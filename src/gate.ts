@@ -347,10 +347,10 @@ function standingOf(thread: Listed, doneAt: number): Standing {
   if (BUSY.has(thread.status) || thread.handoffBlocked || thread.activityRunStatus != null || thread.pendingRuntimeRequest) return "open";
   if (thread.pendingBackgroundTasks?.length || thread.runningSubagentCount || thread.pendingGuestMessageCount) return "open";
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null || thread.archivedAt != null) return "open";
-  // T3 may go on by itself after a usage limit. It decides that soon after the turn ended, and the list says so from then on.
+  // T3 may go on by itself after a usage limit. It decides that soon after the turn ended, and the list says so from then on. What it says about an earlier turn stays there.
   if (thread.status === "failed" && thread.lastErrorClass === "usage_limit") {
-    const { limitRecovery: again } = thread, undecided = again?.runId !== thread.latestRunId && thread.usageLimitResetAt != null;
-    if (again?.autoResume || (undecided && Date.now() < timeOf(thread.latestRunCompletedAt) + DECIDES)) return "open";
+    const { limitRecovery: again } = thread, decided = again?.runId === thread.latestRunId;
+    if (decided ? again!.autoResume : (thread.usageLimitResetAt != null || again?.autoResume) && Date.now() < timeOf(thread.latestRunCompletedAt) + DECIDES) return "open";
   }
   // The app's own snoozes run out first, so that a T3 window that was away can't alert after all. Settling takes a thread out of a longer one.
   const until = timeOf(thread.snoozedUntil);

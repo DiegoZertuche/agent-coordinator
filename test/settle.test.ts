@@ -148,6 +148,7 @@ const OPEN: Record<string, (thread: Thread) => () => void> = {
   "has a guest's message": (thread) => { thread.listed = { pendingGuestMessageCount: 1 }; return () => { thread.listed = {}; }; },
   "goes on after a usage limit": (thread) => { thread.listed = { ...limited(-10), limitRecovery: { runId: thread.runs[0].id, autoResume: true } }; return () => { thread.listed = limited(-10); }; },
   "has just stopped at a usage limit, so T3 may still decide to go on": (thread) => { thread.listed = limited(0); return () => { assert.deepEqual(thread.listed, limited(0), "nothing but time went by"); }; },
+  "went on after a usage limit and has just stopped at it again": (thread) => { thread.listed = { ...limited(0), usageLimitResetAt: null, limitRecovery: { runId: "the run before", autoResume: true } }; return () => {}; },
   "is pinned": (thread) => { thread.listed = { pinnedAt: new Date(START).toISOString() }; return () => { thread.listed = {}; }; },
   "isn't to be settled by itself": (thread) => { thread.listed = { autoSettleDisabledAt: new Date(START).toISOString() }; return () => { thread.listed = {}; }; },
   "is archived": (thread) => { thread.listed = { archivedAt: { epochMilliseconds: START } }; return () => { thread.listed = {}; }; },
@@ -162,6 +163,14 @@ for (const [why, begin] of Object.entries(OPEN)) test(`a thread that ${why} is l
   await pass(MINUTE);
   over();
   await pass(MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("T3 won't go on after a usage limit: a restart that was meant for an earlier turn holds nothing back", async (t) => {
+  const { pass, set, settled, worker } = await setup(t);
+  worker.listed = { ...limited(-10), limitRecovery: { runId: "the run before", autoResume: true } };
+  set("done");
+  await pass();
   assert.deepEqual(settled(), ["thread-worker"]);
 });
 
@@ -283,16 +292,14 @@ test("a waiting message that was taken back or joined the turn: T3 compares with
   assert.deepEqual([settled(), sent()[0].expectedLatestRunId], [["thread-worker"], worker.runs.at(-1).id]);
 });
 
-test("a turn that came and went between two looks at T3 counts with what it left running", async (t) => {
-  const { pass, set, sent, standin, worker, link } = await setup(t);
+test("a turn that came and went before the app read the thread counts with what it left running", async (t) => {
+  const { pass, set, sent, standin, worker } = await setup(t);
+  // The thread is free in T3's list. Then a turn starts a dev server and ends, and it's the newest one the app reads.
+  let turns = 0;
+  standin.beforeRuns = () => { if (++turns === 1) worker.ask("Show it", { from: "agent" }).end().background({ taskId: "b1", kind: "command" }); };
   set("done");
-  const { gate } = link(), standing = gate.standing.bind(gate);
-  // The thread is free in the first list. Then a turn starts a dev server and ends.
-  gate.standing = async (id) => { const is = await standing(id); worker.ask("Show it", { from: "agent" }).end().background({ taskId: "b1", kind: "command" }); gate.standing = standing; return is; };
   await pass(5 * MINUTE);
-  assert.deepEqual(sent(), []);
-  assert.equal(worker.behind[0].pendingBackgroundTasks.length, 1);
-  assert.ok(standin);
+  assert.deepEqual([turns, sent()], [1, []]);
 });
 
 test("with a T3 this app wasn't tested with, nothing is settled: it may end something the app doesn't know of", async (t) => {
