@@ -1,0 +1,175 @@
+import { NOTE } from "./answers.ts";
+import { lineOf, type Board, type Question } from "./board.ts";
+import { FAILED, type Item } from "./chat.ts";
+import type { Instructions } from "./instructions.ts";
+import type { Link } from "./link.ts";
+import { render } from "./markdown.ts";
+import type { Pages, Suggestion } from "./pages.ts";
+import { titleOf } from "./render.ts";
+import type { Asked, Part } from "./requests.ts";
+import type { Project, Store } from "./store.ts";
+import { lineFor, picksOf } from "./suggest.ts";
+import type { Step } from "./worker.ts";
+
+/** What waits for the user. `line` can't be answered here and leads to T3. What T3 would get stays in the server. */
+export type Card = {
+  id: string; kind: "ask" | "allow" | "choose" | "line" | "change"; task: string | null; thread: string | null; question: string; why: string | null;
+  detail: Part[] | null; notes: Asked["notes"]; picks: string[]; link: string | null; picture: string | null; t3: string | null;
+  /** T3 refused the last answer. */
+  refused: boolean;
+  /** What a coordinator wants changed in its instructions, whole, and on which page. `all` means that it's in force for every project. */
+  change: { old: string | null; new: string | null; page: string; all: boolean } | null;
+};
+/** An answer on its way. `undo` is null for a note that one wasn't sent. `no` is a suggestion that wasn't taken. */
+export type Settled = { id: string; card: string; no?: true; text: string; task: string | null; thread: string | null; undo: boolean | null };
+export type ShownTask = { id: string; title: string; now: string; steps: string[]; stepsDone: number; state: "needs" | "working" | "todo" | "done"; revision: number };
+export type ShownThread = { id: string; task: string; title: string; asked: string; state: "needs" | "working" | "done"; steps: Step[] | null; says: string | null; ending: string | null; loaded: boolean; t3: string | null };
+type Shown = { of: Item; environmentId: string; json: string; pictures: string[] };
+
+/** The words of a line without what a model may put around it: bold, a quote mark, quotation marks or spaces. */
+const words = (line: string) => line.replace(/^[\s>*_"“”]+|[\s*_"“”]+$/g, "").replace(/\s+/g, " ");
+
+/** Takes the lines of open questions off the end of a reply, because their cards stand on the page. */
+function withoutLines(text: string, asked: string[], live: boolean): string {
+  const lines = text.trimEnd().split("\n");
+  const known = (last: string) => last !== "" && asked.some((line) => line === last || (live && last.length > 8 && line.startsWith(last)));
+  while (lines.length > 0 && (lines.at(-1)!.trim() === "" || known(words(lines.at(-1)!)))) lines.pop();
+  return lines.join("\n");
+}
+
+/** Puts a project together for the page, from T3's live state and the board. Its T3 IDs appear only inside links that open T3. */
+export class View {
+  #link: Link;
+  #board: Board;
+  #pages: Pages;
+  #instructions: Instructions;
+  #shown = new Map<string, Map<string, Shown>>();
+  #rendered = new Map<string, { of: string; html: string; pictures: string[] }>();
+
+  constructor({ link, store, instructions }: { link: Link; store: Store; instructions: Instructions }) {
+    this.#link = link;
+    this.#board = store.board;
+    this.#pages = store.pages;
+    this.#instructions = instructions;
+  }
+
+  /**
+   * The open questions of `coord ask` that make room, because the user has written since and the coordinator is busy with
+   * that. Once it's through, those it didn't close are back. The board knows nothing of it, so for the coordinator they stay open.
+   */
+  aside(projectId: string): Set<number> {
+    const board = this.#board, written = this.#link.handles(projectId).filter(({ id }) => !board.isAnswer(projectId, id)), last = Math.max(0, ...written.map(({ at }) => at));
+    const since = (question: Question) => Math.max(question.askedAt, board.againSince(projectId, `q${question.id}`));
+    return new Set(last === 0 ? [] : board.questions(projectId).filter((question) => question.state === "open" && since(question) < last).map((question) => question.id));
+  }
+
+  of(project: Project) {
+    const { id, name } = project, link = this.#link, board = this.#board;
+    const { items, mood, ...chat } = link.chat(id), { environmentId } = link;
+    const tasks = board.tasks(id), links = board.links(id), open = board.questions(id).filter((question) => question.state === "open"), answers = board.answers(id);
+    const onTheWay = answers.filter((answer) => answer.state === "held" || answer.state === "sending");
+    const aside = this.aside(id), waiting = open.filter((question) => !aside.has(question.id) && !onTheWay.some((answer) => answer.target === `q${question.id}`));
+    const refused = (target: string) => answers.some((answer) => answer.target === target && answer.state === "refused");
+    const workers = links.flatMap((entry) => { const worker = link.worker(id, entry.id); return worker ? [{ entry, worker }] : []; });
+
+    const cards: Card[] = [];
+    const requests = (linkId: number | null, taskId: number | null, t3: string | null) => {
+      const from = { task: taskId === null ? null : `t${taskId}`, thread: linkId === null ? null : `h${linkId}` }, { cards: asked, line } = link.requests(id, linkId);
+      for (const { requestId: _, picks, ...card } of asked) if (board.taken(id, card.id) === undefined) cards.push({ ...card, ...from, picks: picks.map((pick) => pick.label), link: null, picture: null, t3: null, refused: refused(card.id) });
+      if (line !== null) cards.push({ ...blank, ...from, id: `line-${from.thread ?? "own"}`, kind: "line", question: line, t3 });
+    };
+    const t3 = link.threadLink(project.threadId);
+    requests(null, null, t3);
+    for (const question of waiting) cards.push({ ...blank, id: `q${question.id}`, kind: "ask", task: `t${question.taskId}`, question: question.text, why: question.why, picks: question.answers, link: question.link, picture: question.picture, refused: refused(`q${question.id}`) });
+    for (const { entry, worker } of workers) requests(entry.id, entry.taskId, worker.t3);
+
+    const suggested = this.#pages.suggestions(id);
+    for (const one of suggested) if (one.state === "open") cards.push(this.#cardOf(one, name));
+
+    const asks = (taskId: number) => waiting.some((question) => question.taskId === taskId);
+    const threads = workers.map(({ entry, worker }): ShownThread => ({
+      id: `h${entry.id}`, task: `t${entry.taskId}`, title: worker.title, asked: entry.asked, state: asks(entry.taskId) ? "needs" : worker.state,
+      steps: worker.steps, says: worker.says === null ? null : this.#render(`${id} ${entry.id}`, worker.says).html, ending: worker.failed ? FAILED : null, loaded: worker.loaded, t3: worker.t3,
+    }));
+    const shownTasks = tasks.map((task): ShownTask => ({
+      id: `t${task.id}`, title: task.title, now: task.now, steps: task.steps, stepsDone: task.stepsDone, state: asks(task.id) ? "needs" : task.state, revision: task.revision,
+    }));
+    const settled = answers.flatMap((answer): Settled[] => {
+      const question = open.find((entry) => `q${entry.id}` === answer.target), thread = links.find((entry) => entry.id === answer.what.link);
+      const entry = { id: answer.id, card: answer.target, task: question ? `t${question.taskId}` : null, thread: thread ? `h${thread.id}` : null };
+      if (answer.state === "dropped") return answer.endedAt! + NOTE > Date.now() ? [{ ...entry, text: answer.why ?? "", undo: null }] : [];
+      return answer.state === "refused" ? [] : [{ ...entry, text: answer.label, undo: answer.state === "held" }];
+    });
+    for (const one of suggested) if (one.state === "held" || ((one.state === "applied" || one.state === "declined") && one.endedAt! + NOTE > Date.now())) settled.push(settledOf(one, name));
+    const busy = mood === "working" || workers.some(({ worker }) => worker.state === "working");
+    return {
+      id, name, t3, ...chat, mood: cards.length > 0 ? "needs" as const : busy ? "working" as const : "resting" as const,
+      /** The coordinator itself, which is what the dots in the chat are about. */
+      replying: mood === "working", cards, settled, tasks: shownTasks, threads, items: this.#items(id, items, [...open.map(lineOf), ...suggested.map(lineFor)], [...threads, ...shownTasks]),
+    };
+  }
+
+  /** Local pictures that are on the page right now. */
+  pictures(project: Project): Set<string> {
+    const { items, cards, threads } = this.of(project);
+    return new Set([...items.flatMap((item) => item.pictures), ...cards.flatMap((card) => card.picture ?? []), ...threads.flatMap((thread) => this.#rendered.get(`${project.id} ${thread.id.slice(1)}`)?.pictures ?? [])]);
+  }
+
+  /** The title a message is about, or undefined if there's no such task or thread in the project. */
+  titleOf(project: Project, about: string): string | undefined {
+    const { tasks, threads } = this.of(project);
+    return [...tasks, ...threads].find((entry) => entry.id === about)?.title;
+  }
+
+  #cardOf(one: Suggestion, name: string): Card {
+    const fits = this.#instructions.fits(one), version = this.#pages.current(one.page, one.page === "project" ? one.projectId : null)!.id;
+    return {
+      ...blank, id: `s${one.id}-v${version}`, kind: "change", question: one.question, why: fits ? one.why : "The page has changed since. This no longer fits.",
+      picks: fits ? picksOf(one) : ["OK"], change: { old: one.old, new: one.new, page: titleOf(one.page, name), all: one.page !== "project" },
+    };
+  }
+
+  #items(projectId: string, items: Item[], asked: string[], titled: { id: string; title: string }[]): Shown[] {
+    const { environmentId } = this.#link, old = this.#shown.get(projectId), shown = new Map<string, Shown>();
+    const lines = asked.map(words), titles = titled.toSorted((a, b) => b.title.length - a.title.length);
+    for (let item of items) {
+      if (item.who === "them" && lines.length > 0) {
+        const text = withoutLines(item.text, lines, item.live === true);
+        if (text === "" && !item.files) continue;
+        if (text !== item.text.trimEnd()) item = { ...item, text };
+      }
+      if (item.who === "me" && item.text.startsWith("About ")) {
+        const about = titles.find(({ title }) => item.text.startsWith(`About ${title}: `));
+        if (about) item = { ...item, about: about.id, text: item.text.slice(`About ${about.title}: `.length) };
+      }
+      const last = old?.get(item.id), same = last && last.environmentId === environmentId && JSON.stringify(last.of) === JSON.stringify(item);
+      shown.set(item.id, same ? last : show(item, environmentId));
+    }
+    this.#shown.set(projectId, shown);
+    return [...shown.values()];
+  }
+
+  #render(key: string, text: string) {
+    const of = `${this.#link.environmentId} ${text}`;
+    let last = this.#rendered.get(key);
+    if (last?.of !== of) this.#rendered.set(key, (last = { of, ...render(text, { environmentId: this.#link.environmentId }) }));
+    return last;
+  }
+}
+
+const blank = { task: null, thread: null, why: null, detail: null, notes: [], picks: [], link: null, picture: null, t3: null, refused: false, change: null };
+
+/** What a tap on a suggestion did, or will do once the time for Undo is over. */
+function settledOf(one: Suggestion, name: string): Settled {
+  const [what] = picksOf(one), page = titleOf(one.page, name), yes = one.pick === 0;
+  const text = yes ? `${{ Change: "Changed in", Add: "Added to", Remove: "Taken out of" }[what]} ${page}` : { Change: "Not changed", Add: "Not added", Remove: "Not taken out" }[what]!;
+  return { id: `s${one.id}`, card: `s${one.id}`, text, task: null, thread: null, undo: one.state === "held", ...(yes ? {} : { no: true as const }) };
+}
+
+/** The user's own messages stay plain text. Replies become safe HTML. */
+function show(item: Item, environmentId: string): Shown {
+  if (item.who !== "them") return { of: item, environmentId, json: JSON.stringify(item), pictures: [] };
+  const { html, pictures } = render(item.text, { environmentId });
+  const { text: _text, ...rest } = item;
+  return { of: item, environmentId, json: JSON.stringify({ ...rest, html }), pictures };
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#e1e5f0">
+<title>Coordinators</title>
+<meta name="apple-mobile-web-app-title" content="Coordinators">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div id="app" data-view="home">
+  <nav id="list" aria-label="Projects">
+    <div id="bar"><span id="me"></span><h1 id="title"></h1><span class="menubox"><button id="listdots" class="icon dots" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g></svg></button></span></div>
+    <div id="groups"></div>
+  </nav>
+  <main id="pane">
+    <header id="head"><button id="back" class="icon" aria-label="Back"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg></button><span id="host"></span><span id="where"></span><button id="toggle"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v11h-13zM11.5 4.5v11"/></svg>Tasks</button><span id="headact" hidden></span><span class="menubox"><button id="headdots" class="icon dots" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g></svg></button></span></header>
+    <div id="tabs" role="tablist" aria-label="Project" hidden></div>
+    <div id="docbar" hidden></div>
+    <button id="tochat" hidden><svg class="arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg>Back to chat</button>
+    <div id="view" tabindex="0" role="region" aria-label="Conversation"></div>
+    <div id="lowbar" hidden></div>
+    <p id="line" role="status"></p>
+    <form id="box"><span id="about" hidden></span><div><textarea id="text" rows="1" enterkeyhint="send"></textarea><button id="send" aria-label="Send"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5v-11M5.2 9.2L10 4.5l4.8 4.7"/></svg></button></div></form>
+  </main>
+  <aside id="side" aria-label="Tasks and threads" hidden>
+    <div id="sidebar"><div id="sidetabs" role="tablist" aria-label="Panel"></div><button id="shut" class="icon" aria-label="Close the panel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg></button></div>
+    <div id="lists"></div>
+  </aside>
+  <div id="menu" role="menu" hidden><button role="menuitem" data-do="rules">Instructions</button><button role="menuitem" data-go="devices">Devices and alerts</button><button role="menuitem" data-go="add">Add a phone</button><a role="menuitem" id="open-t3">Open in T3</a></div>
+  <p id="note" role="status" hidden></p>
+</div>
+</body>
+</html>

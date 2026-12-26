@@ -1,0 +1,281 @@
+import { randomUUID } from "node:crypto";
+import type { Linked } from "./board.ts";
+import { isAwaited } from "./chat.ts";
+import { idOf } from "./home.ts";
+import type { Setup } from "./pages.ts";
+import { startText } from "./render.ts";
+import type { Project } from "./store.ts";
+
+/** What the connection to T3 offers. Only the gate calls it. */
+export interface T3 {
+  /** Resolves when the stream ends, rejects when it breaks. */
+  follow(threadId: string, after: number | undefined, onItem: (item: any) => void): Promise<void>;
+  history(threadId: string, cursor: string): Promise<any>;
+  dispatch(command: Record<string, unknown>): Promise<void>;
+  projects(fresh?: boolean): Promise<{ id: string; workspaceRoot: string }[]>;
+  createProject(given: NewProject): Promise<void>;
+  /** Marked as not from the user. Gives the ID of the message, if T3 said it. */
+  note(threadId: string, text: string): Promise<string | null>;
+  /** Active and archived ones. `fresh` asks T3 even if it answered a moment ago. */
+  threads(fresh?: boolean): Promise<Listed[]>;
+}
+export type NewProject = { commandId: string; projectId: string; title: string; folder: string };
+/** A thread as T3's list has it. */
+export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] };
+export type Verdict = { verdict: "ok" | "elsewhere" | "gone"; title: string; busy: boolean };
+/** Allow once, deny, or the answer to each question by its ID. */
+export type Reply = { decision: "accept" | "decline" } | { answers: Record<string, string> };
+
+const LONGEST_SNOOZE = 5 * 60_000;
+const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
+export class NotAllowed extends Error {}
+
+/**
+ * The only door to T3. T3's own permission covers every project on this Mac, so this is what keeps the
+ * app to the allowed ones. Callers name a project by the app's own ID and never see or pass a thread ID.
+ * A linked thread is named by its link. It can be read, its requests answered, and T3 kept quiet about it for some minutes, and nothing else.
+ */
+export class Gate {
+  #t3: T3;
+  #projects: () => Project[];
+  /** Threads T3 has shown to sit in the expected T3 project. */
+  #confirmed = new Set<string>();
+  #links: (projectId: string) => Linked[];
+  /** Links T3's list has shown to sit in their project's own T3 project, and those whose stream has shown it too. */
+  #checked = new Set<string>();
+  #shown = new Set<string>();
+
+  #setups: () => Setup[];
+
+  constructor(t3: T3, projects: () => Project[], links: (projectId: string) => Linked[] = () => [], setups: () => Setup[] = () => []) {
+    this.#t3 = t3;
+    this.#projects = projects;
+    this.#links = links;
+    this.#setups = setups;
+  }
+
+  async follow(projectId: string, after: number | undefined, onItem: (item: any) => void): Promise<void> {
+    const project = this.#find(projectId);
+    await this.#t3.follow(project.threadId, after, (item) => {
+      const at = item.kind === "snapshot" ? item.projection.thread.projectId : item.event?.payload?.projectId;
+      if (at !== undefined && at !== project.threadProjectId) {
+        this.#confirmed.delete(project.threadId);
+        throw new NotAllowed("This thread sits in another T3 project.");
+      }
+      if (item.kind === "snapshot") this.#confirmed.add(project.threadId);
+      onItem(item);
+    });
+  }
+
+  async history(projectId: string, cursor: string): Promise<any> {
+    return this.#t3.history(this.#confirmedThread(projectId), cursor);
+  }
+
+  /** The same `id` always gives the same IDs, so T3 ignores a repeated send. */
+  async send(projectId: string, { id, text }: { id: string; text: string }): Promise<void> {
+    const threadId = this.#confirmedThread(projectId);
+    await this.#t3.dispatch({
+      type: "message.dispatch",
+      commandId: `coordinator-ui:${projectId}:send:${id}`,
+      messageId: `coordinator-ui:${projectId}:message:${id}`,
+      threadId,
+      createdBy: "user",
+      creationSource: "web",
+      text,
+      attachments: [],
+      deliveryIntent: "auto",
+      dispatchMode: { type: "start_immediately" },
+    });
+  }
+
+  /** As T3's own Stop: messages that still wait are held until `resume` or the next message. */
+  async stop(projectId: string, runId: string): Promise<void> {
+    await this.#command(projectId, { type: "run.interrupt", runId, holdQueue: true });
+  }
+
+  async resume(projectId: string): Promise<void> {
+    await this.#command(projectId, { type: "queue.resume" });
+  }
+
+  async seen(projectId: string, at: string): Promise<void> {
+    await this.#command(projectId, { type: "thread.visit", visitedAt: at });
+  }
+
+  /**
+   * Keeps T3 quiet about how a turn ends, for some minutes at most. Only during a turn, because T3 could tell about one
+   * that has just ended after all. Fails when T3 says no, as it does while something waits for the user.
+   */
+  async snooze(projectId: string, linkId: number | null, until: number): Promise<"set" | "refused"> {
+    if (!(until > Date.now() && until <= Date.now() + LONGEST_SNOOZE)) throw new NotAllowed("A snooze is for 5 minutes at most.");
+    const threadId = this.#confirmedFor(projectId, linkId), thread = (await this.#t3.threads(true)).find((entry) => entry.id === threadId), project = this.#find(projectId);
+    if (thread === undefined || thread.projectId !== (linkId === null ? project.threadProjectId : project.t3ProjectId)) throw new NotAllowed("This thread sits in another T3 project.");
+    if (!BUSY.has(thread.status) || thread.status === "queued" || thread.pendingRuntimeRequest) return "refused";
+    this.#confirmedFor(projectId, linkId);
+    await this.#t3.dispatch({ type: "thread.snooze", commandId: `coordinator-ui:${randomUUID()}`, threadId, snoozedUntil: new Date(until).toISOString() });
+    return "set";
+  }
+
+  /** False once the thread is deleted in T3. Fails when T3 can't answer. */
+  async exists(projectId: string): Promise<boolean> {
+    const { threadId } = this.#find(projectId);
+    return (await this.#t3.threads(true)).some((thread) => thread.id === threadId);
+  }
+
+  /** The project's folder, its coordinator's folder, and the worktrees T3 itself reports for the project. */
+  async folders(projectId: string): Promise<string[]> {
+    const project = this.#find(projectId);
+    const [projects, threads] = await Promise.all([this.#t3.projects(), this.#t3.threads()]);
+    const root = (id: string) => projects.filter((entry) => entry.id === id).map((entry) => entry.workspaceRoot);
+    const worktrees = threads.flatMap((thread) =>
+      thread.projectId === project.t3ProjectId && thread.worktreePath !== null ? [thread.worktreePath] : [],
+    );
+    return [...new Set([...root(project.t3ProjectId), ...root(project.threadProjectId), ...worktrees])];
+  }
+
+  /** Asks T3 where each linked thread of a project sits. Only a thread that passes can be followed. */
+  async check(projectId: string, fresh = true): Promise<Map<number, Verdict>> {
+    this.#find(projectId);
+    const threads = new Map((await this.#t3.threads(fresh)).map((thread) => [thread.id, thread]));
+    const project = this.#find(projectId);
+    return new Map(this.#links(projectId).map((link): [number, Verdict] => {
+      const thread = threads.get(link.threadId), key = keyOf(projectId, link);
+      if (thread?.projectId === project.t3ProjectId) {
+        this.#checked.add(key);
+        return [link.id, { verdict: "ok", title: thread.title, busy: BUSY.has(thread.status) || Boolean(thread.pendingRuntimeRequest) || (thread.status !== "failed" && isAwaited(thread.pendingBackgroundTasks)) }];
+      }
+      this.#checked.delete(key);
+      this.#shown.delete(key);
+      return [link.id, { verdict: thread ? "elsewhere" : "gone", title: "", busy: false }];
+    }));
+  }
+
+  /** Every item is checked again, because a thread can move and a link can be removed while it's followed. */
+  async followLinked(projectId: string, linkId: number, after: number | undefined, onItem: (item: any) => void): Promise<void> {
+    const link = this.#link(projectId, linkId), key = keyOf(projectId, link);
+    if (!this.#checked.has(key)) throw new NotAllowed("T3 hasn't confirmed this thread's project.");
+    try {
+      await this.#t3.follow(link.threadId, after, (item) => {
+        const { t3ProjectId } = this.#find(projectId);
+        if (this.#link(projectId, linkId).threadId !== link.threadId) throw new NotAllowed("This link is another one now.");
+        const at = item.kind === "snapshot" ? item.projection.thread.projectId : item.event?.payload?.projectId;
+        if (at !== undefined && at !== t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+        if (item.kind === "snapshot") this.#shown.add(key);
+        onItem(item);
+      });
+    } finally {
+      this.#checked.delete(key);
+      this.#shown.delete(key);
+    }
+  }
+
+  /** Answers a request of the coordinator, or of a linked thread that is being followed. The same `id` answers once. */
+  async respond(projectId: string, linkId: number | null, requestId: string, reply: Reply, id: string): Promise<void> {
+    const threadId = this.#confirmedFor(projectId, linkId);
+    if ("decision" in reply && reply.decision !== "accept" && reply.decision !== "decline") throw new NotAllowed("Only allow once and deny can be sent.");
+    const answer = "decision" in reply ? { decision: reply.decision } : { answers: reply.answers };
+    await this.#t3.dispatch({ type: "runtime-request.respond", commandId: `coordinator-ui:${projectId}:answer:${id}`, threadId, requestId, ...answer });
+  }
+
+  /** Where the project's work happens, and where its coordinator runs. */
+  async roots(projectId: string): Promise<{ folder: string | null; home: string | null }> {
+    const project = this.#find(projectId), projects = await this.#t3.projects();
+    const root = (id: string) => projects.find((entry) => entry.id === id)?.workspaceRoot ?? null;
+    return { folder: root(project.t3ProjectId), home: root(project.threadProjectId) };
+  }
+
+  /** The T3 project of a new project's folder, or of its coordinator's. T3 doesn't see that two paths lead to the same folder, so that's checked here. */
+  async t3Project(setupId: string, which: "folder" | "home"): Promise<string> {
+    const setup = this.#setup(setupId), folder = setup[which], id = idOf(folder);
+    const find = async () => (await this.#t3.projects(true)).find((entry) => { try { return idOf(entry.workspaceRoot) === id; } catch { return false; } })?.id;
+    const before = await find();
+    if (before !== undefined) return before;
+    const projectId = `coordinator-ui-${setup.id}-${which}`;
+    try {
+      await this.#t3.createProject({ commandId: `coordinator-ui:${setup.id}:${which}:${setup.attempt}`, projectId, title: which === "folder" ? setup.name : coordinatorOf(setup), folder });
+    } catch (error) {
+      // T3 also says no when the folder has got a project in the meantime.
+      const now = await find();
+      if (now === undefined) throw error;
+      return now;
+    }
+    return projectId;
+  }
+
+  /** The only place that starts a thread. Its permissions are fixed here. */
+  async makeThread(setupId: string): Promise<void> {
+    const setup = this.#setup(setupId);
+    if (setup.homeT3ProjectId === null) throw new NotAllowed("This setup has no T3 project yet.");
+    if ((await this.#t3.threads(true)).some((thread) => thread.id === setup.threadId)) return;
+    await this.#t3.dispatch({
+      type: "thread.create", commandId: `coordinator-ui:${setup.id}:thread:${setup.attempt}`, createdBy: "user", creationSource: "web",
+      threadId: setup.threadId, projectId: setup.homeT3ProjectId, title: coordinatorOf(setup),
+      modelSelection: { instanceId: "claudeAgent", model: setup.model, options: [{ id: "effort", value: setup.effort }] },
+      runtimeMode: "auto", interactionMode: "default", branch: null, worktreePath: null,
+    });
+  }
+
+  /** The first message of a new coordinator, unless a turn shows it's there. The page leaves it out by its ID. */
+  async hello(setupId: string): Promise<void> {
+    const setup = this.#setup(setupId);
+    if ((await this.#t3.threads(true)).find((thread) => thread.id === setup.threadId)?.latestRunId) return;
+    await this.#t3.dispatch({
+      type: "message.dispatch", commandId: `coordinator-ui:${setup.id}:hello:${setup.attempt}`, messageId: `coordinator-ui:${setup.id}:hello`, threadId: setup.threadId,
+      createdBy: "user", creationSource: "web", text: startText(), attachments: [], deliveryIntent: "auto", dispatchMode: { type: "start_immediately" },
+    });
+  }
+
+  /**
+   * Tells a coordinator something that isn't from the user, by itself or for another project's coordinator, which has to be on the list too.
+   * During a turn or an open request it isn't sent: T3 would take it as the answer.
+   */
+  async note(projectId: string, text: string, from?: string): Promise<{ messageId: string | null } | "busy"> {
+    if (from !== undefined) this.#find(from);
+    const threadId = this.#confirmedThread(projectId), thread = (await this.#t3.threads(true)).find((entry) => entry.id === threadId);
+    if (thread === undefined || thread.projectId !== this.#find(projectId).threadProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+    if (BUSY.has(thread.status) || thread.pendingRuntimeRequest) return "busy";
+    if (from !== undefined) this.#find(from);
+    return { messageId: await this.#t3.note(threadId, text) };
+  }
+
+  #setup(id: string): Setup {
+    const setup = this.#setups().find((entry) => entry.id === id);
+    if (!setup) throw new NotAllowed("This project isn't being set up.");
+    return setup;
+  }
+
+  async #command(projectId: string, command: Record<string, unknown>) {
+    const threadId = this.#confirmedThread(projectId);
+    await this.#t3.dispatch({ commandId: `coordinator-ui:${randomUUID()}`, threadId, ...command });
+  }
+
+  #find(projectId: string): Project {
+    const project = this.#projects().find((entry) => entry.id === projectId);
+    if (!project) throw new NotAllowed("This project isn't on the list.");
+    return project;
+  }
+
+  #link(projectId: string, linkId: number): Linked {
+    this.#find(projectId);
+    const link = this.#links(projectId).find((entry) => entry.id === linkId);
+    if (!link) throw new NotAllowed("This thread isn't linked to this project.");
+    return link;
+  }
+
+  /** The coordinator's thread, or a linked one that is being followed. */
+  #confirmedFor(projectId: string, linkId: number | null): string {
+    if (linkId === null) return this.#confirmedThread(projectId);
+    const link = this.#link(projectId, linkId);
+    if (!this.#shown.has(keyOf(projectId, link))) throw new NotAllowed("T3 hasn't confirmed this thread's project.");
+    return link.threadId;
+  }
+  #confirmedThread(projectId: string): string {
+    const { threadId } = this.#find(projectId);
+    if (!this.#confirmed.has(threadId)) throw new NotAllowed("T3 hasn't confirmed this thread's project.");
+    return threadId;
+  }
+}
+
+/** T3 lists the coordinator's own folder as a project too, so its name says which one it is. */
+const coordinatorOf = ({ name }: Setup) => `${name} (coordinator)`;
+const keyOf = (projectId: string, link: Linked) => JSON.stringify([projectId, link.id, link.threadId]);

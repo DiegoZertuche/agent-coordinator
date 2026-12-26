@@ -1,0 +1,360 @@
+# How it works
+
+The whole design, for whoever builds here. [PRODUCT.md](PRODUCT.md) says what the app is for, and [SECURITY.md](SECURITY.md) what must never happen. What was tried on a real T3, and what it showed, is in [findings.md](findings.md).
+
+**The approved look** is [`look/index.html`](look/index.html), and [`look/instructions.html`](look/instructions.html) for the Instructions screen and suggestions. Both open in a browser. Pictures of the finished screens are in [`look/screens/`](look/screens/).
+
+The app was built in four stages, and some tests and notes still name them: 1 the chat, 2 tasks, threads and answers, 3 New project and instructions, 4 the phone and alerts. Coordinators that ask each other came between 3 and 4. `test/earlier/` holds the few files of the older stages that show old data still opens.
+
+## The idea
+
+Someone runs several projects in T3 Code, with one coordinator per project: the one agent they talk to, which plans, starts threads, checks the work and comes back only when needed. T3 shows that as a list of chats. This app shows what's going on without asking.
+
+1. One page with every project, its coordinator's chat, its tasks and its threads.
+2. The chat is the same conversation as in T3. The user can write in either place, and their messages count as theirs.
+3. "New project" makes the folder, the T3 project and its coordinator, instructions included.
+4. The user hears only when they're needed, and the alert says why.
+5. The same app works well on the phone.
+
+**What would make it a failure:** clutter, alerts for things that don't need the user, a task list that's wrong or behind, and touching projects that aren't on the list.
+
+**Not there, for now:** dark mode, sending attachments, and coordinators that aren't Claude. Other models can work as threads.
+
+## Why it uses T3's live connection
+
+| | A. A local app on T3's live connection | B. T3's command and tools, as [`agent-team`](https://github.com/DiegoZertuche/agent-team) does | C. A changed copy of T3's own app |
+|---|---|---|---|
+| The user's messages count as theirs | Yes | No, T3 marks them as not from the user | Yes |
+| Live replies and permission requests | Yes | Only by asking again and again, and no permission requests | Yes |
+| Upkeep | Check again with each T3 update | Lowest | Highest: a huge app that changes daily |
+| Phone | Yes | Yes | No |
+
+**A was chosen.** Its price is that this connection is internal to T3 and can change with an update. See [T3 updates](#t3-updates).
+
+## The parts
+
+```text
+ Mac browser ─┐                      ┌─ T3 Code: chats, threads, live state
+              ├─ the app's server ───┤
+ phone ───────┘   (on the Mac)       └─ the app's own data: projects, tasks,
+ (Tailscale)            ▲                questions, decisions
+                        │
+             `coord` command, used by the coordinators
+```
+
+**The server** is a small Node program in TypeScript, which Node runs directly. It holds the only connection to T3 and passes updates to open pages as they happen. It uses T3's own client code, bundled into one file in [`vendor/t3-client/`](../vendor/t3-client/README.md).
+
+**The page** is plain HTML, CSS and JavaScript, without a framework. A package is added only when it clearly earns its place, such as the one that shows Markdown safely. The page gets short chat items with finished, safe HTML. It never gets one of T3's IDs, except inside the link that opens a thread there.
+
+**The data** lives in `~/.coordinator/`, outside every project, so nothing lands in a repo. It's one SQLite file that the server and `coord` both write to, and the server notices the other's changes within half a second.
+
+- **Nothing live is stored:** no copy of a chat, and no thread titles, states or replies. Those always come from T3.
+- **"Needs you" is never stored** either. A task needs the user while it has an open question, and that's worked out each time.
+- **Numbers such as `q3` are never used again,** also after a removal.
+- **Older code can open newer data.** The database's `user_version` stays 2 as long as tables are only added. So a new part gets a table of its own, and going back to an older version of the app keeps working. `test/upgrade.test.ts` checks both ways.
+
+| Where | What |
+|---|---|
+| `src/main.ts`, `src/parts.ts`, `src/config.ts` | The commands, how the parts are put together, and the folders and ports |
+| `src/gate.ts`, `src/link.ts`, `src/t3.ts`, `src/device.ts`, `src/thread-id.ts` | The way to T3: the check of the list, following threads, the connection, the key, and reading a thread's ID or link |
+| `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
+| `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
+| `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts` | Projects, tasks and questions, `coord`, and answers on their way |
+| `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
+| `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
+| `src/alerts.ts`, `src/push.ts`, `src/quiet.ts` | Alerts, and a quiet T3 |
+| `src/autostart.ts`, `src/running.ts`, `src/build.ts`, `src/log.ts`, `src/starter.ts`, `src/command.ts` | Starting with the Mac, asking the app that runs, its version, its log, the small start scripts, and finding other programs |
+
+## Projects
+
+- **Nothing about one person's setup is in the code:** no folders, names or IDs. A new install starts with no projects. "New project" makes one, and `npm run add` adds a coordinator that already exists.
+- Each has a name, a one-sentence purpose, a folder, a T3 project and a coordinator thread. A coordinator's own T3 project and the one its workers use can differ.
+- The server only reads or acts on these projects, their coordinators and the threads those coordinators linked. Everything else in T3 is refused in the server itself, not just hidden on the page. A thread that T3 says sits in another project is refused too, and nothing from it is passed on.
+
+## The chat
+
+- It shows the user's messages and the coordinator's final reply for each turn. Work in between is one quiet "working" line. Worker messages and automatic checks aren't shown.
+- **A turn that the user didn't start and that has nothing for them is hidden.** It ends with exactly `Nothing for you.`, `No response needed.` or `No response requested.` The same text shows if the user started the turn or wrote during it.
+- **An answer in the middle of a turn stays visible,** by T3's own rule. If T3 folds away the first real reply after a message of the user, the app keeps it.
+- **Text that's being written** shows once it has a second paragraph. If it turns out not to be the final reply, it folds into one quiet line, "Earlier in this reply". Shorter remarks stay hidden. Folding never moves what's being read.
+- It opens at the first unread message. Drafts are kept per project on that device.
+- **Stop does what T3's own Stop does:** messages behind it are held. Such a message says "Waiting", with "Send now". Stopping without the hold would throw away the reports of threads the coordinator started.
+- **Sending never changes the thread.** Model, effort, permission mode and interaction mode stay as they are.
+- **Attachments** show as a quiet line, such as "1 picture, open in T3".
+- **Pictures** show only if they're in the project's folder in T3, or in a worktree that T3 itself reports for one of that project's threads. The name of a folder proves nothing, and a link that leads elsewhere is refused.
+
+## Tasks, questions and `coord`
+
+Coordinators keep their list through a small command instead of editing a file, so the page can always read it and two writers can't overwrite each other. `~/.coordinator/coord help` lists all of it.
+
+- **Tasks** have a title, a short "now" line, optional steps, a state (needs you, working, to do, done) and any number of threads.
+- **Questions** belong to a task and have a text, a reason with the coordinator's recommendation, and two to four short answers. A question can carry a link or a picture. Free text is always possible through the message box.
+- **"Needs you" always means an open question.** Something ready for review or a failure is one too, with answers such as "Looks good" and "Not yet".
+- **A question never changes.** To change one, the coordinator closes it and asks again, which gives a new number. So an answer only ever belongs to the words that were on the screen.
+- **Decisions** are dated notes the coordinator must remember. There is no screen to edit them: people tell their coordinator, and it changes them with `coord`.
+- **`coord` finds its project** by the folder it runs in: the coordinator's own, the project's, or anything inside them. `--project <name>` works everywhere. It works when the server is off. It always uses the data folder it sits in, so a test copy can't reach the real one, and it never opens the key for T3.
+- **What it leaves out, it says.** `coord` alone shows everything that's open and ends with what isn't shown, so a coordinator that lost its memory never believes it has seen it all.
+
+**Adding a task on the page** is instant and costs nothing. The coordinator sees it the next time it runs `coord`. **Starting one** sends the coordinator a message.
+
+**In T3, a question is plain text.** `coord ask` gives the coordinator one line to end its reply with, holding the question and its answers. T3 shows that line, and the page shows the card in its place, so it appears once in each.
+
+**Questions don't use T3's own question tool,** because that holds the coordinator's turn until the user answers, and it couldn't handle anything else meanwhile. If a thread does ask through T3, one question with two to four answers gets a card in the same style. Anything else keeps one red line with the link to T3.
+
+**A permission card** shows the exact command and offers only Allow once and Deny. T3 doesn't pass on what a file edit would change, which web page would be opened, or what a subagent would do, so those keep the red line too ([findings.md](findings.md#what-a-permission-card-cant-show)). A card from a thread has one quiet line with the thread's title.
+
+### How an answer travels
+
+```text
+ tap ─► held ──5 s──► sending ─► sent        question: answered, with the answer
+         │              │
+         ├─ Undo ─► undone                    question: open, as before
+         │              ├─ T3 refuses twice ─► refused      question: open again, and the card says so
+         │              └─ connection lost: stays "sending", same ID again once connected
+         └─ T3 no longer has that request ─► dropped  the page says that nothing was sent
+```
+
+- **Undo lasts 5 seconds** and is on every card, also on a permission. The answer then goes to the coordinator as the user's message, such as "Reminder emails: The day before".
+- **A tap counts only for a button that stood still.** A reply growing above a card pushes its buttons down, so a tap on one that moved within the last moment does nothing.
+- **Each step names the state it starts from,** so a second window or a double tap can't take the same step twice. A different answer gets "Already answered."
+- **T3 remembers each ID,** also of something it refused. So a repeat after a lost connection keeps its ID, and a new tap gets a new one. T3 uses the same error for a refusal and for trouble of its own, so after one the app asks once more with the same ID and believes the second reply.
+- **While T3 can't be reached,** an answer stays held, and Undo keeps working.
+- **`coord close` and `coord remove` refuse** while an answer is on its way, and print it.
+- **A request from T3** is known by its thread, its ID and everything the card showed. The server compares that at the tap and again just before sending. If anything differs, nothing is sent.
+
+If the user writes instead of tapping, here or in T3, the coordinator closes the question with `coord`.
+
+### Once the user has written
+
+**The open questions step aside** (`aside` in `src/view.ts`), because it's the coordinator's turn then. Their cards and red marks go on every device as soon as T3 has the message, and come back below the reply if the coordinator didn't close them. For `coord` and `status.md` they stay open all along.
+
+- **Nothing is stored for this.** The app reads it from T3's state: whether something the user wrote after the question still waits, or is in a turn that goes on. So it's right again after a reload or a restart, and stays as it was while T3 is away.
+- **It ends with the turn,** also if that fails or is stopped, or with an answer that T3 marked in a turn that goes on, if Claude had read the message by then. A message that T3 holds back after Stop doesn't count.
+- **Only what the user wrote counts,** not a tap on an answer or on Start, a note, or another coordinator's message. Permission requests, T3's own questions and suggested changes stay, because they need a tap.
+
+## A thread
+
+What it was asked, its latest progress, its task, and "Open in T3".
+
+- **Asked to:** one plain sentence the coordinator writes when it links the thread. T3's own first message is a long brief.
+- **Latest:** the thread's to-do steps if it keeps them in T3, otherwise its latest reply. Never raw commands and file edits. After an error it says "This turn ended with an error."
+- **State:** live from T3, except that a thread shows "needs you" while its task has an open question on the page.
+- **What the app can do there:** read, answer a request, and snooze it while it works. No message, no stop, no other change. The message box still goes to the coordinator, with "About …" added, so the user never has to manage workers.
+
+## What a coordinator is told
+
+**The text** has three parts:
+
+- **The fixed part,** `AGENTS.md`: the job, the folders and files, launching and checking threads, and `coord`. It's the same for everyone and comes with the app, so an app update can improve it. People can read it in the app but don't edit it there. The text is [`texts/coordinator.md`](../texts/coordinator.md).
+- **Ways of working,** `ways-of-working.md`: how the person likes to work, for all their coordinators. How to talk to them, when to interrupt, what always needs their OK, the default model, how to set up a project, and how work gets checked. Everyone starts from the same default, [`texts/ways-of-working.md`](../texts/ways-of-working.md), whose part on setting up a project comes from [Boris Cherny's thread of 2026-12-23](https://x.com/bcherny/status/2135821781680509089). Each person then changes what they like, and an app update never touches it.
+- **For this project:** its name, purpose and folder, and any rules the user gives for it.
+
+None of the texts name a folder, person or ID. The app fills those in for each project, on whatever computer it runs. If two disagree, the project's rules win, then the ways of working. The last two live in the app's data, so changing them never needs a code change.
+
+**How a coordinator gets it.** Each coordinator has its own small folder, outside the project's folder and outside `~/.coordinator/`, where the key for T3 is. For new ones that's `~/Coordinators/<name>`, or where `COORDINATOR_HOMES` says. The always-loaded part stays short, because long instructions are followed less well.
+
+| File | What's in it | Loaded | Who changes it |
+|---|---|---|---|
+| `AGENTS.md` | The fixed part | Always | Comes with the app |
+| `ways-of-working.md` | How the user likes to work, for every coordinator | Always | The user, or a suggestion the user taps Add on |
+| `project.md` | This project's name, folder, purpose, agent and special rules | Always | Same as `ways-of-working.md` |
+| `status.md` | The coordinator's thread ID, open tasks, questions waiting for the user, running threads. Written by the app whenever they change, so after a compaction the coordinator sees the present state and not a summary of it | Always | The coordinator, through `coord` |
+| `decisions.md` | What the user decided for this project, with dates | When needed | The coordinator, through `coord`, also when the user wants one changed |
+| `checklists.md` | How to brief a builder, how to check finished work and how to run routines. Shared by every coordinator | When needed | Same as `ways-of-working.md` |
+
+- `CLAUDE.md` only loads the four that are always needed, so any other agent can start from `AGENTS.md`. Claude Code reads it at the start and again from disk each time the chat is compacted, so it can't be summarized away.
+- `CLAUDE.md` has to sit at the top of that folder. Claude Code doesn't reload one from a subfolder by itself after a compaction.
+- Workers run in the project's folder or a worktree of it, so they never load these files. They aren't secret, though: workers run as the same Mac user and could open them.
+- **"Start now" is in the first message** and not in `AGENTS.md`, because that is loaded again after every compaction. The coordinator could say hello again in the middle of its work. The app shows it as the last part of "What comes with the app".
+
+**Changing it**
+
+- **The user, in the app:** an Instructions screen with "Ways of working", "This project" and the checklists. Edit, save, and see earlier versions with one-tap restore. Undo after a save lasts 8 seconds.
+- **A coordinator:** `coord` can suggest a change to any of them. The user sees a card with the exact old and new wording and taps Change, Add or Remove, or Don't. Nothing changes before that. The server enforces this, because these rules include what needs the user's OK. An answer typed in T3 doesn't count, so the line there says to open the app. If the page has changed since, the card says the suggestion no longer fits. After Don't there's no message: `coord` and `status.md` show how the last three ended.
+- **After a change** the app rewrites the files and sends each affected coordinator a short, quiet note with the new wording, because an open chat only rereads the file when it's compacted or restarted. The note goes out once nothing has changed for 15 seconds, so several quick saves make one. If the wording is longer than 1,500 characters, it names the files instead.
+- **If a file was changed outside the app,** the app keeps that text, puts the approved one back, shows the difference and asks the user which one to keep. It looks every second, and acts once the file has been still for 2 seconds. If the file changes again meanwhile, that is another card, and a tap on the old one does nothing. A changed `status.md` or `decisions.md`, or a file that lost its shape, is kept in `kept/` in the same folder under an ID such as `k1`, and the coordinator is told. `coord remove k1` marks it as dealt with, and the file stays.
+- Text that isn't saved stays on that device. If the page got a newer version meanwhile, saving never overwrites it: the person sees both and picks.
+
+**A coordinator that was there before** keeps working as it is. `npm run instructions` gives it these files. Its own files with the same names move into `kept/`, and `--undo` brings them back.
+
+**Not in this folder:** how to run and test the project, and its code rules. Builders need those, so they go in the project's own `AGENTS.md`. Nor secrets, nor what a coordinator learns along the way, because Claude Code already keeps such notes per folder.
+
+## Notes from the app
+
+What the app tells a coordinator by itself never looks like the user. Only what the user types or taps goes over the live connection. Notes go through T3's own command, `t3 thread send`, which marks them as not from the user.
+
+- **That command has full access for itself,** for about a quarter of a second, because it runs as the Mac's user. The coordinator's thread and the turn stay in `auto`. It sits behind `src/gate.ts`, which allows it only for a coordinator's own thread on the list.
+- **A note goes out only while the coordinator rests and nothing waits for an answer.** T3 would take it as the answer to an open question of its own. If a running turn failed, a note behind it would stay held. What the user has waiting in that chat goes first, also after a Stop.
+- **The command takes no ID,** so the app looks in the thread for the note before it sends it again. After a long break it reads further back first, because T3 sends only the last part of a chat.
+- `src/notes.ts` sends every note, one at a time per coordinator. What there is to say comes from its sources: `src/changes.ts`, `src/messages.ts` and `src/stuck.ts`.
+
+## Coordinators that ask each other
+
+"Ask Postcard which day the January issue goes out", said in Juniper's chat, brings the answer into the same chat. It's allowed by default, without a card or a tap.
+
+- **`coord tell <project> "<message>"`** writes the message down, up to 2,000 characters. `coord` alone shows a coordinator whom it can reach, and whether its messages have arrived.
+- **Only between coordinators on the list.** T3 gives every thread's shell the thread's ID (`T3CODE_THREAD_ID`). That's how a coordinator is told apart from a worker in the same folder, and why none can speak as another. So `tell` has no `--project`. Outside T3 only a coordinator's own folder counts.
+- **The app brings it** as a note: once, in order, and only while the other one rests. While the app is off, it waits. The gate checks both ends.
+- **What the other one gets** says who it's from, and that it's a request and not the user's OK: [`texts/message.md`](../texts/message.md).
+- **Six messages** may go between the same two until the user writes in either chat. Then `coord` says to ask the user, and the server brings no more either. The app has to run to notice that the user wrote.
+- **On the page** it stands in the chat of the one that got it, as "From Juniper" with that project's small robot, and the text in grey. It shows even if the coordinator has nothing for the user. The app goes by T3's ID for the message, so text that only looks like one is never shown that way. A long one folds.
+- A project that was renamed or removed keeps the name it had. What hasn't arrived when one of the two is taken off the list is dropped.
+- Someone who doesn't want this for a project writes it on that project's page.
+
+## New project
+
+1. **Folder.** Make it if it doesn't exist, as a local git repo, so workers can get their own copies. T3 makes no worktree from a repo without a commit, so a new one starts with one empty commit. An existing folder is used as it is, and nothing is written there.
+2. **T3 project.** Make it, or use the one T3 already has for that folder. T3 compares paths as they're written and would make a second project for a link or other capitals, so the app compares the folder itself (its device and inode).
+3. **Coordinator.** Make its own folder with its files, and register that in T3 as "<name> (coordinator)". Start it there in `auto` mode, with the Claude model and effort under "Default model" in the ways of working: the first name there that starts with `claude-`, and the effort beside it. If there's none, the page says so, and the app doesn't pick one by itself. Its first message only asks it to say hello, and its reply is the hello.
+
+The page shows these three steps. Each can be repeated safely, also after a restart or a lost reply. If one fails, the page says which and offers to try again or to take it off the list. Either way, nothing that was made gets deleted.
+
+The app refuses the user's home folder itself and any folder above it, one that's a coordinator's or the app's own, and one that another project on the list already works in.
+
+## Alerts
+
+**The app sends its own,** with the reason: "Juniper: When should reminders go out?" `src/alerts.ts` decides, and `src/push.ts` sends.
+
+| Reason | What it says, under the project's name |
+|---|---|
+| A question from `coord ask`, or one asked through T3 | The question |
+| A suggested change, or a file changed outside | The card's question |
+| A permission request, of the coordinator or a linked thread | The card's question. Never the command itself |
+| The coordinator's own turn failed | "This turn ended with an error." |
+| The coordinator ended a turn with text, whoever started it | The first 120 characters, unless it is exactly one of the three texts that hide a turn |
+
+T3 0.1.18 can add the end of a thread to a running turn, and then marks the answer that came before. Such an answer counts as a reply of its own, at once. The page goes by the same rules, so the two never disagree.
+
+**Each reason goes out once** to each device with alerts on, 5 seconds after it came up. It doesn't:
+
+- if it was answered or taken back by then
+- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. On the Mac that also needs a key or the mouse within the last minute
+- if the chat was opened in T3 after it came up
+- for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night
+- for what was already there when alerts are turned on for the first time
+
+If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it's back. A device that its alert hadn't reached by then still gets it.
+
+**How it gets there:** a hidden page gets no updates, so the server sends them: [Web Push](https://www.rfc-editor.org/rfc/rfc8030), encrypted with Node's own crypto, through the push service of each browser. It calls only the known hosts of Apple, Google, Mozilla and Microsoft, only over `https`, and follows no redirects. On the iPhone this needs the app on the home screen. The alert is written so that iOS shows and opens it by itself ([Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/)), because a tap on the older kind [sometimes gets lost there](https://bugs.webkit.org/show_bug.cgi?id=268797).
+
+**Once it's answered,** the alert goes from the phone when the app is opened there, because iOS allows no silent removal. On the Mac an open page clears it within a minute.
+
+### Keeping T3 quiet
+
+T3 sends an alert of its own for each finished thread. `src/quiet.ts` snoozes the coordinators' threads and their linked ones in T3 while they work. T3 then skips that alert, and the thread returns to T3's list by itself.
+
+- **A snooze only runs out.** Ending it early, or setting a shorter one, could bring the alert back ([findings.md](findings.md#snoozing-let-it-run-out)). So each is for 5 minutes, renewed once less than 2.5 minutes are left, and a new one follows after a message, because that ends it.
+- **Only while a phone gets the app's alerts:** they're on, the last push was accepted, and the app was used there within the last 14 days. A push that fails for good, or three failed tries in a row, end that. Alerts on the Mac alone don't count.
+- **Otherwise T3 has its voice back within 5 minutes.** The same if the app stops or crashes.
+- **A longer snooze that the user set** is left alone.
+- **T3 still sends its own alert** for a permission request, a question asked through T3, or a failure. So those can arrive twice.
+
+## Stuck work
+
+The server sees every linked thread live, so it tells the coordinator about these (`src/stuck.ts`). A scheduled check would cost a turn every half hour even when nothing happened.
+
+| What | When |
+|---|---|
+| A thread failed | After 2 minutes, unless T3 told the coordinator already or it's working again |
+| It waits for an answer | After 2 minutes, if it still does |
+| Its turn ended, and neither T3 nor the thread told the coordinator | After 2 minutes |
+| It's working, but nothing changed | After 30 minutes in which the Mac was awake and connected to T3 |
+
+- **Each thing once.** What's open at the same time goes in one note. If the coordinator has looked by then, it gets nothing.
+- **A thread that waits for something of its own in the background,** such as a command, a subagent or the checks of its pull request, still works, as T3 sees it. The 30 minutes apply to it too.
+- **Coordinators from before** get one note that asks them to pause a scheduled task that only looks for stuck work.
+- While the app is off, workers still report to their coordinators, but nobody looks for silent ones. It catches up when it starts.
+
+## Starting with the Mac
+
+`npm run autostart -- on` writes a small script, `~/.coordinator/app`, and one file that runs it, `~/Library/LaunchAgents/app.coordinator-ui.plist` (`src/autostart.ts`). `off` takes both back.
+
+- **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone, it looks for another that can run the app.
+- **After a crash** macOS starts it again after 30 seconds. After 5 crashes in 10 minutes it stays off until the next login or `npm start`. If the app isn't paired or already runs, it ends without a failure, so nothing starts it again.
+- **After an update** `npm start` compares the running app with the files, and restarts it if they differ. An open page loads the new files the next time it comes to the front, never while someone types.
+- **The log** is `~/.coordinator/app.log`. At 1 MB it becomes `app.log.1`, and the one before is deleted. It holds no chat text, key or sign-in link. A crash is logged with the kind of error and the place in the code, without its message.
+- **Not in Desktop, Documents or Downloads,** because macOS may block the app there in the background. `on` says so.
+
+## Security
+
+- **The app pairs with T3 once,** like a phone does, with permission to read and to run threads, and nothing more. T3's tokens last an hour and renew themselves. By T3's source, they can still be renewed for 30 days. After a longer break, the user pairs again. They can end it in T3 under Settings → Sharing & access.
+- **That access is powerful:** T3 can't limit it to a few projects, and whoever holds it can run commands on the Mac. So it stays in a file only the user can read, never reaches the page, and is never logged.
+- Chat text comes from agents and sometimes from the web, so the page treats it as text and loads nothing from outside.
+- The page can't give any thread full access. A new coordinator's mode is fixed to `auto` in `src/gate.ts`, and no request from the page has a field for it.
+- **A sign-in link** carries its code after the `#`, so it's in no log, and the code leaves the address bar once it's used. A sign-in ends 30 days after its last use.
+
+### Two doors
+
+The server listens on this Mac only. A phone comes in through [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve), never the public internet. Tailscale passes on the address the sender wrote, so a device could claim to be the Mac's own browser. That's why phones have a port of their own, and the port decides which rules apply.
+
+| | Mac | Phone |
+|---|---|---|
+| Listens on | `127.0.0.1:4747` | `127.0.0.1:4748` |
+| `Host` has to be | `127.0.0.1:4747` | This Mac's name in Tailscale and the port, as Tailscale says it now |
+| `Origin`, if there is one | `http://127.0.0.1:4747` | `https://` and the same |
+| Codes and sign-ins | Only those made for the Mac | Only those made for a phone |
+| Refused as well | | Anything that came from the public internet, and everything while Tailscale's entry isn't exactly the app's own |
+
+| Who tries to get in from the tailnet | What stops it |
+|---|---|
+| A device that isn't signed in | It gets the empty page, its icon and fonts. Everything else needs a token, and tokens come only from a code shown on the Mac |
+| Someone guessing the 8 digits | 5 wrong tries end the digits and the QR code. Without an open "Add a phone" there's nothing to guess |
+| A photo of the QR code | It works once and for 10 minutes. If someone else was faster, the phone isn't let in, and the Mac shows a device the user doesn't know, with "Sign out" next to it |
+| Another web page on the phone | The token is in this address's own storage and sent as a header, which another page can't read or add. The page can't be put in a frame |
+| A lost phone | "Sign out" on the Mac cuts the open connection at once and deletes the phone's push address |
+| Someone on the internet | Serve is reachable only in the tailnet. If the entry is public after all, the phone's door refuses everything, and the Mac's page says why |
+
+### The entry in Tailscale
+
+| When | Command |
+|---|---|
+| "Add a phone", if the app has no entry | `tailscale serve --bg --yes --https=8444 http://127.0.0.1:4748` |
+| No phone is signed in and no code is open any more, or `npm run phone -- off` | `tailscale serve --yes --https=8444 --set-path=/ off` |
+
+- **The port** is the first free one from 8444 to 8460. It's remembered, so the address stays the same.
+- **The app touches only an entry that is exactly its own:** this Mac's name and port, only the path `/`, leading to `http://127.0.0.1:4748`, and not public. It never makes anything public and changes no other setting of Tailscale.
+- **If the entry is gone or taken,** the app doesn't put it back by itself. "Devices and alerts" on the Mac says that phones can't reach it, and why. "Add a phone" brings it back.
+- If another program has port 4748 when the app starts, the app removes its entry, so the tailnet never reaches that program.
+- A new name for the Mac in Tailscale means adding the phone again.
+
+### On the phone
+
+- **An iPhone app on the home screen starts signed out,** because it shares nothing with Safari. So Safari doesn't use up the code from the QR. It hands it on in two places, the page's own address and a cookie for 10 minutes, and the home-screen app signs in with it. If neither arrives, the app asks for the 8 digits.
+- **Without the Mac** it still opens: the phone keeps the page itself, and no chat. If the app was already open, the content stays, with one line above the message box.
+
+## T3 updates
+
+At startup and on reconnecting, the server compares T3's version with those it was tested with (`TESTED` in `src/t3.ts`). If it's another one, one line says so, and **everything keeps working** as long as T3 still accepts the connection. If T3 refuses it, the page points to T3 until the app is updated.
+
+[`vendor/t3-client/README.md`](../vendor/t3-client/README.md) says how to test a new version and rebuild the client file.
+
+## When something is off
+
+- **T3 not running, or the connection drops:** the page keeps showing what it has, says it's not connected, and reconnects by itself. An unsent message stays in the box.
+- **The Mac is asleep:** the phone can't reach it, and says so. Nothing sends alerts then, because T3's own come from the same Mac.
+- **The app is off:** coordinators and T3 work as before, with T3's own alerts.
+
+## How it's checked
+
+- **The parts, `coord` and the server:** `npm test`.
+- **The page:** `npm run test:browser` clicks through it in Chrome against a stand-in for T3, at the seven sizes in `test/look.ts`.
+- **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
+- **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
+- **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.
+
+## Where it differs from the mockups
+
+- On the phone, only the Chat tab gets a red dot, because that's where the question is answered. In the mockup one question marks two tabs.
+- Undo after an answer lasts 5 seconds. In the mockup it stays.
+- A chat opens at the first unread message, not always at the end.
+- Swiping back on the phone goes back one screen.
+- The "Mockup" entries in the "…" menu are gone. On the project list it holds "Add a phone" and "Devices and alerts" instead.
+- **Added since, with pictures in [`look/screens/`](look/screens/):**
+  - the permission card, pairing with T3, signing in a phone, devices and alerts, and the "not connected" line
+  - Stop beside the working dots, and "Stopped." or "This turn ended with an error."
+  - a failed setup step with "Try again" and "Take it off the list", and its place in the project list
+  - the Back arrow on the phone during a setup, so nobody is stuck on a failed one
+  - the "Newer / Yours" card, and "Remove" for a suggestion that takes a line out
+  - a first message of more than a few words as normal text in its bubble
+  - one quiet line on an instructions page while a coordinator can't be told about it, such as "Juniper hasn't heard about this yet."
+  - "From Juniper" in the chat

@@ -1,0 +1,167 @@
+// Builds T3 threads the way T3's own reducer leaves them, for tests and the stand-in.
+let count = 0;
+const date = (ms: number) => ({ epochMilliseconds: ms });
+export const START = Date.parse("2026-12-01T09:00:00.000Z");
+
+type Status = "preparing" | "queued" | "starting" | "running" | "waiting" | "completed" | "interrupted" | "failed" | "cancelled";
+type From = "me" | "agent" | "note" | "schedule" | "t3" | "guest";
+type Say = { from?: From; attachments?: { type: string; mimeType: string }[]; intent?: string };
+
+export class Thread {
+  now = START;
+  runs: any[] = [];
+  items: any[] = [];
+  messages: any[] = [];
+  requests: any[] = [];
+  plans: any[] = [];
+  seen: number | null = null;
+  /** Until when T3 keeps it out of its list and quiet, and since when. */
+  snoozed: { until: number; at: number } | null = null;
+  subagents: any[] = [];
+  /** What runs on in the background, for each of Claude's own threads behind this one. */
+  behind: any[] = [];
+  projectId = "p-home";
+  title = "A thread";
+  /** Items before this one are older pages. */
+  from = 0;
+  #run: any = null;
+
+  /** A user message that starts a turn. */
+  ask(text: string, options: Say & { status?: Status } = {}) {
+    const run = { id: `run-${++count}`, ordinal: this.runs.length + 1, status: options.status ?? "running", userMessageId: "", startedAt: date(this.now) };
+    this.#run = run;
+    this.runs.push(run);
+    run.userMessageId = this.#user(text, { intent: "turn_start", ...options }).messageId;
+    return this;
+  }
+  /** A user message that joins the running turn. */
+  steer(text: string, options: Say = {}) {
+    this.#user(text, { intent: "steer", ...options });
+    return this;
+  }
+  /** The same, but Claude is still busy with something and hasn't read it. */
+  unread(text: string, options: Say = {}) {
+    this.steer(text, options);
+    return this.update({ status: "pending", completedAt: null });
+  }
+  /** It has read it now, so what it says next is about it. T3 moves the message there. */
+  read() {
+    const at = this.items.findIndex(({ item }) => item.type === "user_message" && item.status === "pending"), [row] = this.items.splice(at, 1), now = date(this.#tick());
+    this.items.push({ ...row, item: { ...row.item, status: "completed", completedAt: now, updatedAt: now } });
+    return this;
+  }
+  /** A user message that waits for the running turn. T3 keeps it out of the timeline until it runs. */
+  queue(text: string, options: Say & { held?: boolean; startedAt?: null } = {}) {
+    const id = `message-${++count}`;
+    this.messages.push({ id, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.#tick()), ...who(options.from) });
+    this.runs.push({ id: `run-${++count}`, ordinal: this.runs.length + 1, status: "queued", queueHeld: options.held, userMessageId: id, startedAt: null });
+    return this;
+  }
+  says(text: string, more: object = {}) {
+    return this.#item({ type: "assistant_message", messageId: `message-${++count}`, text, streaming: false, ...more });
+  }
+  /** Changes the latest item, as a growing reply does. */
+  update(more: object) {
+    const row = this.items.at(-1);
+    row.item = { ...row.item, ...more };
+    return this;
+  }
+  tool(more: object = {}) {
+    return this.#item({ type: "command_execution", input: "ls", output: "SECRET TOOL OUTPUT", ...more });
+  }
+  /** T3 says in the running turn that a thread has ended. */
+  notice() {
+    return this.#item({ type: "notification", source: { kind: "system", launchedThreadId: "t-worker" }, outcome: "completed", summary: "SECRET NOTICE" });
+  }
+  /** An answer that ended Claude's turn, although T3's goes on for something that came in meanwhile. */
+  answers(text: string) {
+    return this.says(text, { phase: "final_answer" });
+  }
+  thinks(text = "SECRET THOUGHTS") {
+    return this.#item({ type: "reasoning", text, streaming: false });
+  }
+  sendToUser(message: string) {
+    return this.#item({
+      type: "dynamic_tool", toolName: "mcp__t3-code__send_to_user", input: { message },
+      output: { content: [{ type: "text", text: JSON.stringify({ sentMessage: message }) }], structuredContent: { sentMessage: message } },
+    });
+  }
+  needs(type: string, more: object) {
+    const id = `request-${++count}`;
+    this.#item({ type, requestId: id, ...more });
+    if (type === "user_input_request" || type === "approval_request") {
+      this.requests.push({ id, kind: type === "user_input_request" ? "user_input" : "command", status: "pending", responseCapability: { type: "live" } });
+    }
+    return this;
+  }
+  /** Asks to run a tool, as Claude's threads do in T3: the tool call, and beside it the request with its text. */
+  wants(call: { type?: string; input?: unknown; toolName?: string; fileName?: string }, more: { prompt?: string; reason?: string; options?: { decision: string; label: string }[]; pushHooks?: object } = {}) {
+    const nativeItemRef = { driver: "claudeAgent", nativeId: `toolu_${++count}`, strength: "strong" }, tool = { type: "command_execution", ...call };
+    this.#item({ ...tool, status: "running", nativeItemRef });
+    return this.needs("approval_request", { status: "waiting", nativeItemRef, prompt: tool.type === "command_execution" ? call.input : "Claude wants to use a tool", ...more });
+  }
+  /** Asks one of T3's own questions. */
+  wonders(question: string, options: { label: string; description?: string }[], more: object = {}) {
+    return this.needs("user_input_request", { status: "waiting", questions: [{ id: question, header: "Question", question, options, multiSelect: false, ...more }] });
+  }
+  /** The thread's to-do list for the running turn. */
+  plan(...steps: [string, "pending" | "running" | "completed"][]) {
+    this.plans = [{ id: "plan", kind: "todo_list", status: "active", runId: this.#run.id, steps: steps.map(([text, status], i) => ({ id: `s${i}`, text, status })) }];
+    return this;
+  }
+  /** Commands and the like that run on after a turn. `awaited`: the agent goes on once it ends. */
+  background(...tasks: { taskId: string; kind: string; awaited?: true }[]) {
+    this.behind = [{ id: "behind-1", pendingBackgroundTasks: tasks }];
+    return this;
+  }
+  /** The oldest request that still waits is answered or withdrawn. */
+  resolve() {
+    this.requests.find((request) => request.status === "pending").status = "resolved";
+    return this;
+  }
+  end(status: Status = "completed") {
+    this.#run.status = status;
+    this.#run = null;
+    return this;
+  }
+  state(): any {
+    // T3 sends only the recent messages too.
+    const old = new Set(this.items.slice(0, this.from).map(({ item }) => item.type === "user_message" && item.messageId));
+    return {
+      projection: {
+        thread: { id: "t-mine", title: this.title, projectId: this.projectId, lastVisitedAt: this.seen === null ? null : date(this.seen), snoozedUntil: this.snoozed && date(this.snoozed.until), snoozedAt: this.snoozed && date(this.snoozed.at) },
+        runs: this.runs.map((run) => ({ ...run })), attempts: [], messages: this.messages.filter(({ id }) => !old.has(id)), runtimeRequests: this.requests.map((request) => ({ ...request })),
+        plans: this.plans, visibleTurnItems: this.items.slice(this.from), turnItems: [], subagents: this.subagents, providerThreads: this.behind,
+      },
+      sequence: 1, partial: null, historyCursor: this.from > 0 ? String(this.from) : null,
+    };
+  }
+
+  #tick() {
+    return (this.now += 60_000);
+  }
+  #user(text: string, options: Say) {
+    const messageId = `message-${++count}`;
+    this.messages.push({ id: messageId, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.now), ...who(options.from) });
+    this.#item({ type: "user_message", messageId, text, attachments: options.attachments ?? [], inputIntent: options.intent, ...who(options.from) });
+    return this.items.at(-1).item;
+  }
+  #item(fields: any) {
+    const at = date(this.#tick());
+    const id = `item-${++count}`;
+    this.items.push({
+      position: this.items.length, visibility: "local", sourceThreadId: "t-mine", sourceItemId: id,
+      item: { id, threadId: "t-mine", runId: this.#run?.id ?? null, status: "completed", ordinal: this.items.length, parentItemId: null, startedAt: at, completedAt: at, updatedAt: at, ...fields },
+    });
+    return this;
+  }
+}
+
+function who(from: From = "me") {
+  if (from === "agent") return { createdBy: "agent", creationSource: "mcp", senderThreadId: "t-worker" };
+  if (from === "note") return { createdBy: "agent", creationSource: "mcp" };
+  if (from === "t3") return { createdBy: "agent", creationSource: "server" };
+  if (from === "schedule") return { createdBy: "user", creationSource: "server", scheduledTaskId: "task" };
+  if (from === "guest") return { createdBy: "user", creationSource: "web", context: { records: [], guest: { name: "Someone", text: "hi" } } };
+  return { createdBy: "user", creationSource: "web" };
+}

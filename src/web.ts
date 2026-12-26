@@ -1,0 +1,509 @@
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Alerts } from "./alerts.ts";
+import type { Answers } from "./answers.ts";
+import { Problem } from "./board.ts";
+import { build } from "./build.ts";
+import { Codes, hash } from "./codes.ts";
+import type { Door } from "./devices.ts";
+import { NotAllowed } from "./gate.ts";
+import type { Instructions } from "./instructions.ts";
+import type { Link } from "./link.ts";
+import { blocks } from "./markdown.ts";
+import { openPicture } from "./pictures.ts";
+import { squares } from "./qr.ts";
+import type { Push } from "./push.ts";
+import type { Page } from "./render.ts";
+import { Screen } from "./screen.ts";
+import { Refusal, type Setups } from "./setup.ts";
+import type { Store } from "./store.ts";
+import { BUILT_FOR, Declined } from "./t3.ts";
+import type { Reach } from "./tailscale.ts";
+import type { View } from "./view.ts";
+
+const HEADERS = {
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cross-origin-resource-policy": "same-origin",
+  "cache-control": "no-store",
+};
+const FILES: Record<string, string> = {
+  "/": "text/html; charset=utf-8",
+  "/style.css": "text/css; charset=utf-8",
+  "/icon.svg": "image/svg+xml",
+  "/app.js": "text/javascript; charset=utf-8",
+  "/robots.js": "text/javascript; charset=utf-8",
+  "/board.js": "text/javascript; charset=utf-8",
+  "/rules.js": "text/javascript; charset=utf-8",
+  "/editor.js": "text/javascript; charset=utf-8",
+  "/diff.js": "text/javascript; charset=utf-8",
+  "/setup.js": "text/javascript; charset=utf-8",
+  "/devices.js": "text/javascript; charset=utf-8",
+  "/alerts.js": "text/javascript; charset=utf-8",
+  "/dom.js": "text/javascript; charset=utf-8",
+  "/fonts/bricolage-grotesque-700.woff2": "font/woff2",
+  "/fonts/ibm-plex-mono-400.woff2": "font/woff2",
+  "/sw.js": "text/javascript; charset=utf-8",
+  "/manifest.webmanifest": "application/manifest+json",
+  "/icon-180.png": "image/png",
+  "/icon-192.png": "image/png",
+  "/icon-512.png": "image/png",
+};
+/** What a phone keeps, so the page opens without this Mac. */
+const KEPT = Object.keys(FILES).filter((path) => !/^\/(sw\.js|manifest\.webmanifest|icon-\d+\.png)$/.test(path));
+const PAGE = new URL("../page/", import.meta.url);
+const BODY_LIMIT = 1024 * 1024;
+/** T3 refuses longer messages. */
+const TEXT_LIMIT = 120_000;
+/** Text can grow many times a second. The page doesn't need each step. */
+const PAUSE = 50;
+/** A page that stopped reading, such as one in a sleeping tab, is cut off and starts over. */
+const BACKLOG_LIMIT = 16 * 1024 * 1024;
+/** How often an open page hears that this Mac is still there. */
+const BEAT = 15_000;
+
+/** An answer other than success. The text is for the page's log and says nothing private. */
+class Failure extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** What a browser has to call this app at one of its doors. */
+export type Address = { host: string; origin: string };
+/** Tailscale Serve passes on whatever a sender wrote as the address, so phones get a port of their own. Null closes it. */
+export type PhoneDoor = { port: number; address: () => Address | null;
+  /** Whether phones can get here, and how to make sure they can. Only a tap on "Add a phone" does that. */
+  reach: () => Reach; publish: () => Promise<Reach> };
+/** Who asks, once that's known. */
+type Asker = { door: Door; token: string; id: string };
+
+/** Serves the page and its data on this Mac only. Tailscale brings phones to a second port, with its own address and sign-ins. */
+export class Web {
+  #link: Link;
+  #store: Store;
+  #answers: Answers;
+  #instructions: Instructions;
+  #setups: Setups;
+  #screen: Screen;
+  #view: View;
+  #port: number;
+  #now: () => number;
+  #server: Server;
+  #address = "";
+  #phone: PhoneDoor | undefined;
+  #phoneServer: Server | null = null;
+  /** The port phones are led to, or null while it isn't open. */
+  phonePort: number | null = null;
+  #push: Push;
+  #alerts: Alerts;
+  readonly codes = new Codes();
+  /** How many pages are getting a code for a phone right now. Its address has to stay until they have it. */
+  adding = 0;
+  /** The open live feeds, with the device each belongs to. */
+  #feeds = new Map<ServerResponse, { id: string; changed: () => void }>();
+  /** Goes up when the list of devices changes, so a page that shows it asks again. */
+  #devicesAt = 0;
+  #beat: number;
+  /** Which version of the files this app runs. */
+  build = build();
+
+  constructor({ link, store, answers, instructions, setups, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+    this.#link = link;
+    this.#store = store;
+    this.#answers = answers;
+    this.#instructions = instructions;
+    this.#setups = setups;
+    this.#push = push;
+    this.#alerts = alerts;
+    this.#screen = new Screen({ store, coord, environment: () => link.environmentId, unheard });
+    this.#view = view;
+    this.#port = port;
+    this.#now = now;
+    this.#beat = beat;
+    this.#link.setMaxListeners(100);
+    this.#phone = phone;
+    this.#server = this.#serve("mac");
+    store.devices.on("change", () => this.onDevices());
+    store.devices.on("out", (id) => { for (const [feed, device] of this.#feeds) if (device.id === id) feed.destroy(); });
+  }
+
+  /** The list of devices changed, or how phones get here, or a code ended. A page that shows it asks again. */
+  onDevices() {
+    this.#devicesAt++;
+    for (const { changed } of this.#feeds.values()) changed();
+  }
+
+  async listen(): Promise<string> {
+    await new Promise<void>((resolve, reject) => {
+      this.#server.once("error", reject).listen(this.#port, "127.0.0.1", () => resolve());
+    });
+    this.#address = `127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
+    return `http://${this.#address}`;
+  }
+
+  #serve(door: Door) {
+    return createServer((req, res) => { this.#answer(door, req, res).catch((error) => fail(res, error)); });
+  }
+
+  /** Opens the port that Tailscale leads phones to. False if another program has it. */
+  async openPhone(): Promise<boolean> {
+    if (this.phonePort !== null) return true;
+    const server = this.#serve("phone"), { port } = this.#phone!;
+    if (!(await new Promise((resolve) => server.once("error", () => resolve(false)).listen(port, "127.0.0.1", () => resolve(true))))) return false;
+    this.#phoneServer = server;
+    this.phonePort = (server.address() as AddressInfo).port;
+    return true;
+  }
+  async closePhone() {
+    const server = this.#phoneServer;
+    this.#phoneServer = this.phonePort = null;
+    if (server) await shut(server);
+  }
+
+  /** A link that signs one browser in. The code follows the #, so it's never sent as part of an address. */
+  signInLink(): string {
+    return `http://${this.#address}/#${this.codes.make("mac", this.#now()).code}`;
+  }
+
+  /** The same for a phone, with 8 digits in case the link doesn't make it to the home screen. Null while phones can't get here. */
+  phoneCode(): { link: string; digits: string; ends: number } | null {
+    const address = this.phonePort === null ? null : this.#phone!.address();
+    if (address === null) return null;
+    const { code, digits, ends } = this.codes.make("phone", this.#now());
+    return { link: `${address.origin}/#${code}`, digits: digits!, ends };
+  }
+
+  async close() {
+    await Promise.all([this.closePhone(), ...(this.#server.listening ? [shut(this.#server)] : [])]);
+  }
+
+  async #answer(door: Door, req: IncomingMessage, res: ServerResponse) {
+    for (const [name, value] of Object.entries(HEADERS)) res.setHeader(name, value);
+    // The exact address, so a website that points its own name at this Mac gets nothing.
+    const address = door === "mac" ? { host: this.#address, origin: `http://${this.#address}` } : this.#phone!.address();
+    if (address === null || req.headers.host !== address.host) throw new Failure(403, "wrong address");
+    if (req.headers.origin !== undefined && req.headers.origin !== address.origin) throw new Failure(403, "wrong origin");
+    // Tailscale marks what comes from the public internet, and nothing may.
+    if (req.headers["tailscale-funnel-request"] !== undefined) throw new Failure(403, "not from the internet");
+
+    const [path, query = ""] = req.url!.split("?");
+    if (!path.startsWith("/api/")) return this.#file(door, req, res, path);
+    if (path === "/api/signin" && req.method === "POST") return this.#signIn(door, req, res);
+    const token = req.headers["x-page-token"], agent = req.headers["user-agent"] ?? "";
+    const device = typeof token === "string" ? this.#store.devices.use(hash(token), door, agent, this.#now()) : null;
+    if (device === null) throw new Failure(401, "not signed in");
+    const asker: Asker = { door, token: token as string, id: device.id };
+    if (path === "/api/live" && req.method === "GET") return this.#live(res, asker, agent);
+    if (path === "/api/devices" || path.startsWith("/api/devices/")) return this.#devices(req, res, path, asker);
+    if (path === "/api/alerts" && req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ open: this.#alerts.open(device.id) }));
+    if (path === "/api/here" && req.method === "POST") {
+      const { page, view, project, active } = await readBody(req);
+      if (!isId(page) || typeof view !== "string" || view.length > 20 || (project !== null && !isShort(project)) || typeof active !== "boolean") throw new Failure(400, "bad request");
+      this.#alerts.here(device.id, { page, view, project, active });
+      return void res.writeHead(204).end();
+    }
+    if (path.startsWith("/api/alerts/")) return this.#turnAlerts(req, res, path, asker, address.origin);
+    if (path === "/api/phone" && req.method === "POST") return this.#add(req, res, asker);
+
+    if (path === "/api/new" && req.method === "POST") return this.#new(res, await readBody(req));
+    if (path === "/api/new/again" && req.method === "POST") {
+      this.#setups.again(String((await readBody(req)).id));
+      return void res.writeHead(204).end();
+    }
+    if (path === "/api/new/off" && req.method === "POST") {
+      if (!this.#setups.takeOff(String((await readBody(req)).id))) throw new Failure(410, "not there any more");
+      return void res.writeHead(204).end();
+    }
+    if (path.startsWith("/api/pages/")) return this.#page(req, res, path, new URLSearchParams(query));
+    const [, id, action] = /^\/api\/projects\/([^/]+)\/(\w+)$/.exec(path) ?? [];
+    if (id === undefined || !this.#store.projects().some((project) => project.id === id)) throw new Failure(404, "not found");
+    if (req.method === "GET" && action === "picture") return this.#picture(res, id, new URLSearchParams(query).get("path") ?? "");
+    const act = this.#actions[action];
+    if (req.method !== "POST" || act === undefined || !Object.hasOwn(this.#actions, action)) throw new Failure(404, "not found");
+    await act(id, await readBody(req));
+    res.writeHead(204).end();
+  }
+
+  #actions: Record<string, (projectId: string, body: any) => Promise<void>> = {
+    send: async (projectId, { id, text, about = null }) => {
+      if (!isId(id) || typeof text !== "string" || text.trim() === "" || (about !== null && typeof about !== "string")) throw new Failure(400, "bad message");
+      const title = about === null ? null : this.#view.titleOf(this.#project(projectId), about);
+      if (title === undefined) throw new Failure(410, "not there any more");
+      const all = title === null ? text : `About ${title}: ${text}`;
+      if (all.length > TEXT_LIMIT) throw new Failure(413, "too long");
+      await this.#link.send(projectId, { id, text: all });
+    },
+    answer: async (projectId, { card, pick }) => {
+      if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
+      const result = card.startsWith("s") ? this.#instructions.tap(projectId, card, pick) : this.#answers.tap(projectId, card, pick);
+      if (result === "other") throw new Failure(409, "already answered");
+      if (result === "changed") throw new Failure(410, "not there any more");
+    },
+    undo: async (projectId, { id }) => {
+      if (typeof id !== "string") throw new Failure(400, "bad answer");
+      if (!(/^s\d+$/.test(id) ? this.#instructions.undo(projectId, id) : this.#answers.undo(projectId, id))) throw new Failure(410, "already sent");
+    },
+    task: async (projectId, { key, title }) => {
+      if (!isId(key) || typeof title !== "string") throw new Failure(400, "bad task");
+      this.#store.board.addTask(projectId, { title, byUser: true }, `${projectId} ${key}`);
+    },
+    /** The message has an ID of this task as it was on the screen, so a second tap or try sends nothing new. */
+    start: async (projectId, { task, revision }) => {
+      const { board } = this.#store, found = board.tasks(projectId).find((entry) => `t${entry.id}` === task);
+      const started = found?.startedAt != null && found.revision === revision + 1;
+      if (started) return;
+      if (!found || found.state !== "todo" || found.revision !== revision) throw new Failure(410, "not there any more");
+      try {
+        await this.#link.send(projectId, { id: `start-${found.id}-${revision}`, text: `Start “${found.title}”.` });
+      } catch (error) {
+        if (error instanceof Declined) board.notStarted(projectId, found.id, revision);
+        throw error;
+      }
+      board.startTask(projectId, found.id, revision, this.#now());
+    },
+    open: async (projectId, { thread }) => {
+      this.#link.open(projectId, Number(/^h(\d+)$/.exec(String(thread))?.[1] ?? NaN));
+    },
+    /** Only the turn the page was showing. If another has started since, it goes on. */
+    stop: async (projectId, { runId }) => {
+      const current = this.#link.chat(projectId).runId;
+      if (current !== null && current === runId) await this.#link.stopTurn(projectId, current);
+    },
+    resume: (projectId) => this.#link.resume(projectId),
+    older: (projectId) => this.#link.older(projectId),
+    seen: async (projectId, { at }) => {
+      if (typeof at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(at) || Number.isNaN(Date.parse(at))) throw new Failure(400, "bad time");
+      this.#alerts.visited(projectId, at);
+      await this.#link.seen(projectId, at);
+    },
+  };
+
+  /** Only what the user typed is taken from the page. How the coordinator runs is decided by the app. */
+  async #new(res: ServerResponse, { id, name, purpose, folder }: any) {
+    if (!isId(id) || [name, purpose, folder].some((text) => typeof text !== "string")) throw new Failure(400, "bad project");
+    this.#setups.begin({ id, name, purpose, folder });
+    res.writeHead(204).end();
+  }
+
+  /** Reads and changes a page of instructions. Nothing but a signed-in page gets here, and `coord` has no way to. */
+  async #page(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams) {
+    const [, name, id, action] = /^\/api\/pages\/(?:(ways|checklists|project\/([^/]+)|fixed)|blocks)(?:\/(save|restore|keep|back|follow|compare))?$/.exec(path) ?? [];
+    const answer = (value: object | null) => { if (value === null) throw new Failure(404, "not found"); res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value)); };
+    if (path === "/api/pages/blocks" && req.method === "POST") {
+      const { body } = await readBody(req);
+      if (typeof body !== "string") throw new Failure(400, "bad text");
+      return answer({ blocks: blocks(body) });
+    }
+    if (name === "fixed" && req.method === "GET" && action === undefined) return answer(this.#screen.fixed(query.get("project")));
+    const page = (id === undefined ? name : "project") as Page, projectId = id === undefined ? null : decodeURIComponent(id);
+    if (name === undefined || name === "fixed" || !this.#screen.feed().some((entry) => entry.page === page && entry.project === projectId)) throw new Failure(404, "not found");
+    if (req.method === "GET" && action === undefined) return answer(query.has("version") ? this.#screen.version(page, projectId, Number(query.get("version"))) : this.#screen.page(page, projectId));
+    if (req.method !== "POST" || action === undefined) throw new Failure(404, "not found");
+
+    const given = await readBody(req), { base, body, version, outside, which } = given, called = typeof given.name === "string" && page === "project" ? given.name : undefined;
+    const number = (value: unknown) => { if (!Number.isInteger(value)) throw new Failure(400, "bad request"); return value as number; };
+    const text = () => { if (typeof body !== "string") throw new Failure(400, "bad text"); return body; };
+    const instructions = this.#instructions;
+    if (action === "save") answer(instructions.save(page, projectId, { base: number(base), body: text(), name: called }));
+    else if (action === "restore") answer(instructions.restore(page, projectId, { base: number(base), version: number(version) }));
+    else if (action === "keep") {
+      if (which !== "outside" && which !== "app") throw new Failure(400, "bad request");
+      const open = this.#store.pages.outside().some((entry) => entry.id === outside && entry.page === page && (projectId === null || entry.projectId === projectId));
+      if (!open) throw new Failure(410, "not there any more");
+      answer(instructions.keep(number(outside), which, number(base)));
+    } else if (action === "back") answer({ done: instructions.takeBack(page, projectId, { version: version === undefined ? undefined : number(version), outside: outside === undefined ? undefined : number(outside) }) });
+    else if (action === "follow") {
+      const next = instructions.follow(page, projectId, { base: number(base), body: text() });
+      answer({ ...next, blocks: blocks(next.body) });
+    } else answer({ changes: this.#screen.difference(page, projectId, text(), called ?? null) });
+  }
+
+  #project(id: string) {
+    const project = this.#store.projects().find((entry) => entry.id === id);
+    if (!project) throw new Failure(404, "not found");
+    return project;
+  }
+
+  async #file(door: Door, req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.method !== "GET" || !Object.hasOwn(FILES, path)) throw new Failure(404, "not found");
+    let body: Buffer | string = await readFile(new URL(path === "/" ? "index.html" : path.slice(1), PAGE));
+    if (path === "/") body = body.toString().replace("<html", `<html data-door="${door}" data-build="${this.build}"`);
+    else if (path === "/sw.js") body = `const BUILD = "${this.build}", KEEP = ${JSON.stringify(door === "phone" ? KEPT : [])};\n${body}`;
+    res.writeHead(200, { "content-type": FILES[path] }).end(body);
+  }
+
+  /** A page that is signed in already, and says so with its token, stays the same device. */
+  async #signIn(door: Door, req: IncomingMessage, res: ServerResponse) {
+    const { code, digits } = await readBody(req), before = req.headers["x-page-token"];
+    const open = this.codes.open(this.#now()), right = this.codes.take(door, { code, digits }, this.#now());
+    // Too many wrong guesses end a code that the Mac may still show.
+    if (!right && open && !this.codes.open(this.#now())) this.onDevices();
+    if (!right) throw new Failure(401, "this code has been used or is too old");
+    const token = randomBytes(32).toString("base64url");
+    this.#store.devices.add(hash(token), door, req.headers["user-agent"] ?? "", this.#now(), typeof before === "string" ? hash(before) : undefined);
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token }));
+  }
+
+  /** A code for one more phone. Only the Mac gives one, so a lost phone can't let another one in. */
+  async #add(req: IncomingMessage, res: ServerResponse, { door }: Asker) {
+    if (door === "phone") throw new Failure(403, "only on the Mac");
+    if (this.#phone === undefined) throw new Failure(404, "not found");
+    await readBody(req);
+    const answer = (value: object) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
+    const before = this.#store.setting("httpsPort"), others = this.#store.devices.list(this.#now()).some((device) => device.door === "phone");
+    this.adding++;
+    try {
+      const reach = await this.#phone.publish(), code = reach.state === "on" ? this.phoneCode() : null;
+      if (code === null) return answer({ why: reach.state === "trouble" ? reach.why : "failed", port: this.#phone.port });
+      answer({ squares: squares(code.link), digits: code.digits, ends: code.ends, came: this.codes.came, moved: others && before !== null && before !== this.#store.setting("httpsPort") });
+    } finally {
+      this.adding--;
+    }
+  }
+
+  /** Each device turns alerts on and off for itself. With `again` the page only says what its browser has now. */
+  async #turnAlerts(req: IncomingMessage, res: ServerResponse, path: string, { id }: Asker, origin: string) {
+    if (req.method !== "POST" || !/\/(on|off)$/.test(path)) throw new Failure(404, "not found");
+    const { subscription, again } = await readBody(req);
+    if (path === "/api/alerts/off") {
+      this.#store.devices.unsubscribe(id);
+      return void res.writeHead(204).end();
+    }
+    if (path !== "/api/alerts/on") throw new Failure(404, "not found");
+    if (again === true && !this.#push.has(id)) throw new Failure(409, "alerts are off");
+    if (!this.#push.subscribe(id, subscription, origin)) throw new Failure(400, "not a push service");
+    void this.#alerts.look(); // what comes up from now on is news
+    const sent = again === true ? null : await this.#push.send(id, { topic: "on", title: "Coordinators", body: "Alerts are on.", open: "" });
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sent }));
+  }
+
+  /** Who is signed in. The Mac can sign out anyone, a phone only itself, so a lost one can't lock the user out. */
+  async #devices(req: IncomingMessage, res: ServerResponse, path: string, { door, id }: Asker) {
+    const { devices } = this.#store;
+    if (path === "/api/devices" && req.method === "GET") {
+      const live = new Set([...this.#feeds.values()].map((feed) => feed.id));
+      const list = devices.list(this.#now()).map((device) => ({ id: device.id, name: device.name, phone: device.door === "phone", usedAt: device.usedAt, here: device.id === id, live: live.has(device.id) }));
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ devices: list, alerts: this.#push.state(id), pushKey: this.#push.publicKey(), ...(door === "mac" && this.#phone ? { adding: this.codes.open(this.#now()), came: this.codes.came, ...reachOf(this.#phone) } : {}) }));
+    }
+    const asked = /^\/api\/devices(?:\/([\w-]+))?\/out$/.exec(path), which = asked?.[1];
+    if (req.method !== "POST" || asked === null) throw new Failure(404, "not found");
+    if (door === "phone" && which !== id) throw new Failure(403, "only on the Mac");
+    await readBody(req);
+    // Answered first, because signing out also cuts this page's own connections.
+    res.writeHead(204).end();
+    if (which === undefined) devices.outAll();
+    else devices.out(which);
+  }
+
+  /** One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there. */
+  #live(res: ServerResponse, { door, token, id }: Asker, agent: string) {
+    res.writeHead(200, { "content-type": "application/x-ndjson" });
+    const before = { top: "", projects: new Map<string, { about: Map<string, string>; order: string; items: Map<string, string> }>() };
+    let timer: NodeJS.Timeout | null = null;
+
+    const send = () => {
+      timer = null;
+      const { status, versionNote } = this.#link;
+      const all = this.#store.projects().flatMap((project) => {
+        try {
+          return [this.#view.of(project)];
+        } catch (error) {
+          // Another program may have taken it off the list just now.
+          if (error instanceof NotAllowed) return [];
+          throw error;
+        }
+      });
+      // The page forgets one that isn't on the list, so if it comes back, the page needs all of it.
+      for (const id of before.projects.keys()) if (!all.some((project) => project.id === id)) before.projects.delete(id);
+      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), pages: this.#screen.feed(), folder: this.#setups.startsWith(),
+        setups: this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })) });
+      const projects = all.flatMap((project) => {
+        const { items, ...about } = project;
+        const last = before.projects.get(project.id) ?? { about: new Map<string, string>(), order: "", items: new Map<string, string>() };
+        const order = JSON.stringify(items.map((item) => item.of.id));
+        const now = { about: new Map(Object.entries(about).map(([name, value]) => [name, JSON.stringify(value)])), order, items: new Map(items.map((item) => [item.of.id, item.json])) };
+        const changed = items.filter((item) => last.items.get(item.of.id) !== item.json);
+        before.projects.set(project.id, now);
+        const news = [...now.about].filter(([name, json]) => last.about.get(name) !== json);
+        if (news.length === 0 && order === last.order && changed.length === 0) return [];
+        const parts = [`"id":${JSON.stringify(project.id)}`, ...news.filter(([name]) => name !== "id").map(([name, json]) => `"${name}":${json}`), `"items":[${changed.map((item) => item.json).join()}]`, ...(order === last.order ? [] : [`"order":${order}`])];
+        return [`{${parts.join()}}`];
+      });
+      if (top === before.top && projects.length === 0) return;
+      before.top = top;
+      res.write(`${top.slice(0, -1)},"projects":[${projects.join()}]}\n`);
+      if (res.writableLength > BACKLOG_LIMIT) res.destroy();
+    };
+    const changed = () => {
+      timer ??= setTimeout(send, PAUSE);
+    };
+    this.#link.on("change", changed);
+    this.#store.board.on("change", changed);
+    this.#feeds.set(res, { id, changed });
+    // An open page counts as used, and ends with its sign-in.
+    const beat = setInterval(() => {
+      let known = true;
+      try { known = this.#store.devices.use(hash(token), door, agent, this.#now()) !== null; } catch {} // a locked database can say so at the next one
+      if (known) res.write("\n");
+      else res.destroy();
+    }, this.#beat).unref();
+    res.on("close", () => {
+      clearInterval(beat);
+      this.#feeds.delete(res);
+      this.#link.off("change", changed);
+      this.#store.board.off("change", changed);
+      if (timer) clearTimeout(timer);
+    });
+    send();
+  }
+
+  async #picture(res: ServerResponse, projectId: string, path: string) {
+    const shown = this.#view.pictures(this.#project(projectId));
+    if (!shown.has(path)) throw new Failure(404, "not found");
+    const picture = await openPicture(path, { shown, folders: await this.#link.gate.folders(projectId) });
+    if (picture === null) throw new Failure(404, "not found");
+    res.writeHead(200, { "content-type": picture.type, "content-length": picture.body.length }).end(picture.body);
+  }
+}
+
+const shut = (server: Server) => new Promise((resolve) => {
+  server.close(resolve);
+  server.closeAllConnections();
+});
+/** "on", "off", or why phones can't get here. */
+const reachOf = ({ reach, port }: PhoneDoor) => { const now = reach(); return { reach: now.state === "trouble" ? now.why : now.state, port }; };
+const isShort = (text: unknown): text is string => typeof text === "string" && text.length <= 100;
+const isId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{8,64}$/.test(id);
+
+async function readBody(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size <= BODY_LIMIT) chunks.push(chunk);
+  }
+  if (size > BODY_LIMIT) throw new Failure(413, "too long");
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    if (typeof body === "object" && body !== null && !Array.isArray(body)) return body;
+  } catch {}
+  throw new Failure(400, "bad request");
+}
+
+function fail(res: ServerResponse, error: unknown) {
+  if (res.headersSent) return res.destroy();
+  const [status, message] =
+    error instanceof Failure ? [error.status, error.message]
+    : error instanceof NotAllowed ? [404, "not found"]
+    : error instanceof Problem ? [400, error.message]
+    : [502, "T3 didn't take it"];
+  const field = error instanceof Refusal ? { field: error.field } : {};
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: message, ...field }));
+}

@@ -1,0 +1,321 @@
+import { EventEmitter } from "node:events";
+import { isAbsolute } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+
+export type State = "todo" | "working" | "done";
+export type Task = {
+  id: number; title: string; now: string; steps: string[]; stepsDone: number; state: State; byUser: boolean;
+  /** When the user tapped Start. Empty again once the coordinator changes the task. */
+  startedAt: number | null; revision: number; changedAt: number;
+};
+export type Linked = {
+  id: number; taskId: number; threadId: string; asked: string;
+  /** Why the page can't show it: T3 has it in another project, or no longer has it. */
+  problem: "elsewhere" | "gone" | null;
+};
+/** Never changes once asked, so an answer always belongs to the words the user saw. */
+export type Question = {
+  id: number; taskId: number; text: string; why: string; answers: string[]; link: string | null; picture: string | null;
+  state: "open" | "answered" | "closed"; answer: string | null; askedAt: number; endedAt: number | null;
+};
+export type Decision = { id: number; text: string; at: number };
+/** One tap of the user, from the wait for Undo until T3 has it. `target` is a question or a request of T3. */
+export type Answer = {
+  id: string; projectId: string; target: string; what: any; label: string;
+  state: "held" | "sending" | "sent" | "undone" | "refused" | "dropped"; due: number; why: string | null; endedAt: number | null;
+};
+export type Removed = { name: string; threads: number; questions: number };
+
+/** Something that can't be done, as a sentence for whoever asked. */
+export class Problem extends Error {}
+
+/** What a coordinator ends its reply with, so the question also reads well in T3. */
+export const lineOf = (question: { text: string; answers: string[] }) => `${question.text} (${question.answers.join(" / ")})`;
+
+export const TABLES = `
+  CREATE TABLE known (projectId TEXT PRIMARY KEY, threadId TEXT NOT NULL UNIQUE, folder TEXT, home TEXT) STRICT;
+  CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId TEXT NOT NULL, title TEXT NOT NULL, now TEXT NOT NULL,
+    steps TEXT NOT NULL, stepsDone INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('todo', 'working', 'done')),
+    byUser INTEGER NOT NULL, key TEXT UNIQUE, startedAt INTEGER, revision INTEGER NOT NULL, changedAt INTEGER NOT NULL) STRICT;
+  CREATE TABLE links (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId TEXT NOT NULL, taskId INTEGER NOT NULL, threadId TEXT NOT NULL,
+    asked TEXT NOT NULL, problem TEXT, UNIQUE (projectId, threadId)) STRICT;
+  CREATE TABLE questions (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId TEXT NOT NULL, taskId INTEGER NOT NULL, text TEXT NOT NULL,
+    why TEXT NOT NULL, answers TEXT NOT NULL, link TEXT, picture TEXT, state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'closed')),
+    answer TEXT, askedAt INTEGER NOT NULL, endedAt INTEGER) STRICT;
+  CREATE UNIQUE INDEX one_open_question ON questions (taskId) WHERE state = 'open';
+  CREATE TABLE decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, projectId TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+  CREATE TABLE answers (id TEXT PRIMARY KEY, projectId TEXT NOT NULL, target TEXT NOT NULL, what TEXT NOT NULL, label TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('held', 'sending', 'sent', 'undone', 'refused', 'dropped')),
+    due INTEGER NOT NULL, why TEXT, endedAt INTEGER) STRICT;
+  CREATE UNIQUE INDEX one_answer ON answers (target) WHERE state IN ('held', 'sending', 'sent');`;
+
+/** A text as given, without the space around it. Too long or empty is refused, because cutting it would change its meaning. */
+function fit(text: string, name: string, limit: number, { lines = false, empty = false } = {}): string {
+  const is = text.trim();
+  if (is === "" && !empty) throw new Problem(`The ${name} can't be empty.`);
+  if (!lines && /[\r\n]/.test(is)) throw new Problem(`The ${name} has to be one line.`);
+  const long = [...is].length;
+  if (long > limit) throw new Problem(`The ${name} can have ${limit.toLocaleString("en-US")} characters. This one has ${long.toLocaleString("en-US")}.`);
+  return is;
+}
+
+const taskOf = (row: any): Task => ({
+  id: row.id, title: row.title, now: row.now, steps: JSON.parse(row.steps), stepsDone: row.stepsDone, state: row.state,
+  byUser: row.byUser === 1, startedAt: row.startedAt, revision: row.revision, changedAt: row.changedAt,
+});
+const questionOf = ({ projectId: _, ...row }: any): Question => ({ ...row, answers: JSON.parse(row.answers) });
+
+/** What each project's coordinator keeps for the page. Emits "change", also when another program wrote. */
+export class Board extends EventEmitter {
+  #db: DatabaseSync;
+  #writes = 0;
+  #linksAt = "";
+  #linksOf = new Map<string, Linked[]>();
+
+  constructor(db: DatabaseSync) {
+    super();
+    this.setMaxListeners(100);
+    this.#db = db;
+  }
+
+  tasks(projectId: string): Task[] {
+    return this.#all("SELECT * FROM tasks WHERE projectId = ? ORDER BY id", projectId).map(taskOf);
+  }
+  /** Asked for each item of each linked thread, so it's read again only after a change, also one by another program. */
+  links(projectId: string): Linked[] {
+    const at = `${this.#writes} ${this.#version()}`;
+    if (this.#linksAt !== at) this.#linksOf.clear();
+    this.#linksAt = at;
+    let links = this.#linksOf.get(projectId);
+    if (!links) this.#linksOf.set(projectId, (links = this.#all("SELECT id, taskId, threadId, asked, problem FROM links WHERE projectId = ? ORDER BY id", projectId)));
+    return links;
+  }
+  /** The links whose task isn't done. */
+  active(projectId: string): number[] {
+    return this.#all("SELECT links.id FROM links JOIN tasks ON tasks.id = links.taskId WHERE links.projectId = ? AND tasks.state != 'done'", projectId).map((row) => row.id);
+  }
+  questions(projectId: string): Question[] {
+    return this.#all("SELECT * FROM questions WHERE projectId = ? ORDER BY id", projectId).map(questionOf);
+  }
+  decisions(projectId: string): Decision[] {
+    return this.#all("SELECT id, text, at FROM decisions WHERE projectId = ? ORDER BY at, id", projectId);
+  }
+
+  /** The same `key` adds a task once, also when it's sent twice. */
+  addTask(projectId: string, given: Partial<Task> & { title: string }, key: string | null = null): Task {
+    return this.#write(() => {
+      const before = key === null ? undefined : this.#get("SELECT * FROM tasks WHERE key = ? AND projectId = ?", key, projectId);
+      if (before) return taskOf(before);
+      const task = checked({ now: "", steps: [], stepsDone: 0, state: "todo", ...given });
+      return taskOf(this.#get("INSERT INTO tasks (projectId, title, now, steps, stepsDone, state, byUser, key, revision, changedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) RETURNING *",
+        projectId, task.title, task.now, JSON.stringify(task.steps), task.stepsDone, task.state, given.byUser ? 1 : 0, key, Date.now()));
+    });
+  }
+
+  changeTask(projectId: string, id: number, change: Partial<Task>): Task {
+    return this.#write(() => {
+      const task = checked({ ...this.#task(projectId, id), ...change });
+      const open = this.#get("SELECT id FROM questions WHERE taskId = ? AND state = 'open'", id);
+      if (task.state === "done" && open) throw new Problem(`t${id} can't be done while q${open.id} is open. Close it first: coord close q${open.id}`);
+      return taskOf(this.#get("UPDATE tasks SET title = ?, now = ?, steps = ?, stepsDone = ?, state = ?, startedAt = NULL, revision = revision + 1, changedAt = ? WHERE id = ? RETURNING *",
+        task.title, task.now, JSON.stringify(task.steps), task.stepsDone, task.state, Date.now(), id));
+    });
+  }
+
+  /** The user tapped Start. False if the task is no longer the one on their screen. */
+  startTask(projectId: string, id: number, revision: number, at: number): boolean {
+    return this.#write(() => this.#run(
+      "UPDATE tasks SET state = 'working', startedAt = ?, revision = revision + 1, changedAt = ? WHERE id = ? AND projectId = ? AND revision = ? AND state = 'todo'",
+      at, at, id, projectId, revision) > 0);
+  }
+
+  link(projectId: string, taskId: number, threadId: string, asked: string): Linked {
+    return this.#write(() => {
+      this.#task(projectId, taskId);
+      if (this.#get("SELECT 1 FROM known WHERE projectId = ? AND threadId = ?", projectId, threadId)) throw new Problem("That's the coordinator's own thread. Link the threads that do the work.");
+      const sentence = fit(asked, `sentence for --asked`, 300);
+      return this.#get(`INSERT INTO links (projectId, taskId, threadId, asked) VALUES (?, ?, ?, ?)
+        ON CONFLICT (projectId, threadId) DO UPDATE SET taskId = excluded.taskId, asked = excluded.asked, problem = NULL
+        RETURNING id, taskId, threadId, asked, problem`, projectId, taskId, threadId, sentence);
+    });
+  }
+
+  /** The server's last verdict, so `coord` can tell why a thread isn't on the page. */
+  setProblem(linkId: number, problem: Linked["problem"]) {
+    this.#write(() => this.#run("UPDATE links SET problem = ? WHERE id = ? AND problem IS NOT ?", problem, linkId, problem));
+  }
+
+  ask(projectId: string, taskId: number, given: { text: string; why: string; answers: string[]; link?: string | null; picture?: string | null }): Question {
+    return this.#write(() => {
+      const task = this.#task(projectId, taskId);
+      if (task.state === "done") throw new Problem(`t${taskId} is done. Open it again first: coord change t${taskId} --state working`);
+      const open = this.#get("SELECT id FROM questions WHERE taskId = ? AND state = 'open'", taskId);
+      if (open) throw new Problem(`t${taskId} already has an open question, q${open.id}. Close it first: coord close q${open.id}`);
+      const text = fit(given.text, "question", 300), why = fit(given.why, "reason for --why", 1000, { lines: true });
+      const answers = given.answers.map((answer) => fit(answer, "answer", 60));
+      if (answers.length < 2 || answers.length > 4) throw new Problem(`A question needs two to four --answer. You gave ${answers.length}.`);
+      if (new Set(answers).size < answers.length) throw new Problem("The answers have to be different from each other.");
+      const link = given.link ?? null, picture = given.picture ?? null;
+      if (link !== null && !/^https?:\/\/[^\s/]/.test(link)) throw new Problem("The --link has to be a web address that starts with https:// or http://.");
+      if (picture !== null && !isAbsolute(picture)) throw new Problem("The --picture has to be the full path of a file.");
+      return questionOf(this.#get("INSERT INTO questions (projectId, taskId, text, why, answers, link, picture, state, askedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) RETURNING *",
+        projectId, taskId, text, why, JSON.stringify(answers), link, picture, Date.now()));
+    });
+  }
+
+  close(projectId: string, id: number, answer?: string): Question {
+    return this.#write(() => {
+      const question = this.#question(projectId, id);
+      if (question.state !== "open") throw new Problem(`q${id} is already closed${question.answer === null ? "." : `, with "${question.answer}".`}`);
+      this.#free(question);
+      const said = answer === undefined ? null : fit(answer, "answer", 1000, { lines: true });
+      return questionOf(this.#get("UPDATE questions SET state = ?, answer = ?, endedAt = ? WHERE id = ? RETURNING *", said === null ? "closed" : "answered", said, Date.now(), id));
+    });
+  }
+
+  decide(projectId: string, text: string, at: number): Decision {
+    return this.#write(() => this.#get("INSERT INTO decisions (projectId, text, at) VALUES (?, ?, ?) RETURNING id, text, at", projectId, fit(text, "decision", 2000, { lines: true }), at));
+  }
+
+  remove(projectId: string, what: { task?: number; question?: number; decision?: number; thread?: string }): Removed {
+    return this.#write(() => {
+      if (what.task !== undefined) {
+        const task = this.#task(projectId, what.task);
+        for (const question of this.questions(projectId)) if (question.taskId === task.id) this.#free(question);
+        const threads = this.#run("DELETE FROM links WHERE taskId = ?", task.id), questions = this.#run("DELETE FROM questions WHERE taskId = ?", task.id);
+        this.#run("DELETE FROM tasks WHERE id = ?", task.id);
+        return { name: task.title, threads, questions };
+      }
+      if (what.question !== undefined) {
+        const question = this.#question(projectId, what.question);
+        this.#free(question);
+        this.#run("DELETE FROM questions WHERE id = ?", question.id);
+        return { name: question.text, threads: 0, questions: 0 };
+      }
+      if (what.decision !== undefined) {
+        const row = this.#get("DELETE FROM decisions WHERE id = ? AND projectId = ? RETURNING text", what.decision, projectId);
+        if (!row) throw new Problem(`There's no decision d${what.decision} in this project. See them all: coord --all`);
+        return { name: row.text, threads: 0, questions: 0 };
+      }
+      if (this.#run("DELETE FROM links WHERE threadId = ? AND projectId = ?", what.thread!, projectId) === 0) throw new Problem(`There's no linked thread ${what.thread} in this project. See them all: coord --all`);
+      return { name: what.thread!, threads: 0, questions: 0 };
+    });
+  }
+
+  /** Takes a tap. A question has to be open, and the first answer wins. */
+  hold(answer: Pick<Answer, "id" | "projectId" | "target" | "what" | "label" | "due">): "held" | "same" | "other" {
+    return this.#write(() => {
+      const before = this.#get("SELECT label FROM answers WHERE target = ? AND state IN ('held', 'sending', 'sent')", answer.target);
+      if (before) return before.label === answer.label && this.#open(answer.target) ? "same" : "other";
+      if (!this.#open(answer.target)) return "other";
+      this.#run("DELETE FROM answers WHERE target = ?", answer.target);
+      this.#run("INSERT INTO answers (id, projectId, target, what, label, state, due) VALUES (?, ?, ?, ?, ?, 'held', ?)",
+        answer.id, answer.projectId, answer.target, JSON.stringify(answer.what), answer.label, answer.due);
+      return "held";
+    });
+  }
+
+  /** One step of an answer. False if it isn't at `from` any more, so two programs can't both take it. */
+  move(id: string, from: Answer["state"], to: Answer["state"], why: string | null = null): boolean {
+    return this.#write(() => {
+      const row = this.#get("UPDATE answers SET state = ?, why = ?, endedAt = ? WHERE id = ? AND state = ? RETURNING target, label", to, why, to === "sending" ? null : Date.now(), id, from);
+      if (row && to === "sent") this.#run("UPDATE questions SET state = 'answered', answer = ?, endedAt = ? WHERE id = ? AND state = 'open'", row.label, Date.now(), questionIn(row.target));
+      return row !== undefined;
+    });
+  }
+
+  /** The ones on their way, and those that didn't get there. */
+  answers(projectId?: string): Answer[] {
+    return this.#all("SELECT * FROM answers WHERE state IN ('held', 'sending', 'refused', 'dropped') AND projectId = coalesce(?, projectId) ORDER BY due, id", projectId ?? null)
+      .map((row) => ({ ...row, what: JSON.parse(row.what) }));
+  }
+
+  /** What was tapped for a target, from the tap on and also after it was sent. T3 needs a moment to take its request away. */
+  taken(projectId: string, target: string): string | undefined {
+    return this.#get("SELECT label FROM answers WHERE target = ? AND projectId = ? AND state IN ('held', 'sending', 'sent')", target, projectId)?.label;
+  }
+
+  /** T3 refused Start for good. The next try has to look like another one to T3. */
+  notStarted(projectId: string, id: number, revision: number) {
+    this.#write(() => this.#run("UPDATE tasks SET revision = revision + 1 WHERE id = ? AND projectId = ? AND revision = ?", id, projectId, revision));
+  }
+
+  /** Looks for changes by other programs until the returned function is called. */
+  watch(every = 500): () => void {
+    let last = this.#version();
+    const timer = setInterval(() => {
+      const now = this.#version();
+      if (now === last) return;
+      last = now;
+      this.emit("change");
+    }, every).unref();
+    return () => clearInterval(timer);
+  }
+
+  /** Changes when another connection has written. */
+  #version(): number {
+    return (this.#db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+  }
+
+  #task(projectId: string, id: number): Task {
+    const row = this.#get("SELECT * FROM tasks WHERE id = ? AND projectId = ?", id, projectId);
+    if (row) return taskOf(row);
+    const all = this.tasks(projectId).map((task) => `t${task.id}`);
+    throw new Problem(`There's no task t${id} in this project. ${all.length === 0 ? "It has no tasks yet." : `Its tasks: ${all.join(", ")}.`} See them all: coord --all`);
+  }
+
+  #question(projectId: string, id: number): Question {
+    const row = this.#get("SELECT * FROM questions WHERE id = ? AND projectId = ?", id, projectId);
+    if (!row) throw new Problem(`There's no question q${id} in this project. See them all: coord --all`);
+    return questionOf(row);
+  }
+
+  #open(target: string): boolean {
+    const id = questionIn(target);
+    return id === null || this.#get("SELECT 1 FROM questions WHERE id = ? AND state = 'open'", id) !== undefined;
+  }
+
+  /** Refuses while an answer to it is on its way. */
+  #free(question: Question) {
+    if (question.state !== "open") return;
+    const row = this.#get("SELECT label FROM answers WHERE target = ? AND state IN ('held', 'sending')", `q${question.id}`);
+    if (row) throw new Problem(`The user has just answered q${question.id} with "${row.label}", so it can't be closed or removed. Their message is on its way.`);
+  }
+
+  /** Every change reads and writes in one go, so two writers at once lose nothing. */
+  #write<T>(work: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    let result: T;
+    try {
+      result = work();
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+    this.#writes++;
+    this.emit("change");
+    return result;
+  }
+  #all(sql: string, ...values: any[]): any[] {
+    return this.#db.prepare(sql).all(...values).map((row) => ({ ...row }));
+  }
+  #get(sql: string, ...values: any[]): any {
+    const row = this.#db.prepare(sql).get(...values);
+    return row && { ...row };
+  }
+  #run(sql: string, ...values: any[]): number {
+    return Number(this.#db.prepare(sql).run(...values).changes);
+  }
+}
+
+const questionIn = (target: string): number | null => (/^q\d+$/.test(target) ? Number(target.slice(1)) : null);
+
+function checked(task: Pick<Task, "title" | "now" | "steps" | "stepsDone" | "state">) {
+  const steps = task.steps.map((step) => fit(step, "step", 200));
+  if (steps.length > 40) throw new Problem(`A task can have 40 steps. You gave ${steps.length}.`);
+  if (!Number.isInteger(task.stepsDone) || task.stepsDone < 0 || task.stepsDone > steps.length) {
+    throw new Problem(`${task.stepsDone} steps can't be done: this task has ${steps.length} step${steps.length === 1 ? "" : "s"}. Say how many are done with --steps-done.`);
+  }
+  return { title: fit(task.title, "title", 120), now: fit(task.now, "text for --now", 600, { lines: true, empty: true }), steps, stepsDone: task.stepsDone, state: task.state };
+}

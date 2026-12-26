@@ -1,0 +1,204 @@
+// Stands in for T3: threads built in memory, and a connection that can be cut.
+import * as t3 from "../vendor/t3-client/client.js";
+import type { NewProject } from "../src/gate.ts";
+import { Declined, type Connection } from "../src/t3.ts";
+import type { Project } from "../src/store.ts";
+import { Thread } from "./threads.ts";
+
+export class Standin {
+  threads = new Map<string, Thread>();
+  /** What reached T3, in order. */
+  calls: any[] = [];
+  /** Thrown by the next connection attempts. */
+  problem: Error | null = null;
+  version = "0.1.18";
+  folders: { id: string; workspaceRoot: string }[] = [];
+  worktrees: { id: string; projectId: string; worktreePath: string | null; title: string; status: string }[] = [];
+  /** Lets a command arrive but breaks the connection before the answer. */
+  dropAfterDispatch = false;
+  /** Breaks the connection before a command arrives. */
+  dropBeforeDispatch = false;
+  /** T3's no: `always` refuses for good, `after` takes the command and still says no once. */
+  refuse: "always" | "after" | null = null;
+  connections = 0;
+  /** Runs before each step that makes something, and can throw. */
+  before: (what: string) => void = () => {};
+  /** Runs when a note has arrived, before its command ends. */
+  afterNote: () => void = () => {};
+  /** Notes that aren't from the user, with their thread. */
+  notes: [threadId: string, text: string][] = [];
+  /** Threads whose stream T3 refuses, although they exist. */
+  broken = new Set<string>();
+  #cut = 0;
+  taken: any[] = [];
+  #seen = new Set<string>();
+  #refused = new Set<string>();
+  #sequence = 1;
+  #followers = new Set<{ threadId: string; onItem: (item: any) => void; end: (error: Error) => void }>();
+
+  /** A thread that works for a project, in the project's own T3 project. */
+  work(id: string, name: string, thread: Thread): string {
+    thread.projectId = `t3-${id}`;
+    this.threads.set(`thread-${name}`, thread);
+    return `thread-${name}`;
+  }
+
+  /** The commands of one kind that T3 took. */
+  took(type: string) {
+    return this.taken.filter((command) => command.type === type);
+  }
+
+  /** The project the tests allow, with its thread. */
+  add(id: string, thread: Thread): Project {
+    thread.projectId = `home-${id}`;
+    this.threads.set(`thread-${id}`, thread);
+    return { id, name: id, t3ProjectId: `t3-${id}`, threadId: `thread-${id}`, threadProjectId: `home-${id}` };
+  }
+
+  /** How long T3 takes to list its threads. */
+  slowList = 0;
+
+  /** Tells followers that a thread changed. */
+  push(id: string) {
+    this.#sequence++;
+    for (const follower of [...this.#followers]) if (follower.threadId === `thread-${id}` || follower.threadId === id) this.#send(follower);
+  }
+
+  /** Deletes a thread, as the user can do in T3. */
+  remove(id: string) {
+    this.threads.delete(`thread-${id}`);
+    const item = { kind: "event", sequence: ++this.#sequence, event: { type: "thread.deleted", threadId: `thread-${id}`, payload: {} } };
+    for (const follower of [...this.#followers]) if (follower.threadId === `thread-${id}`) follower.onItem(item);
+  }
+
+  drop() {
+    this.#cut++;
+    for (const follower of [...this.#followers]) follower.end(new Error("cut"));
+  }
+
+  connect = async (): Promise<Connection> => {
+    this.calls.push(["connect"]);
+    if (this.problem) throw this.problem;
+    this.connections++;
+    const mine = this.#cut;
+    const live = () => { if (this.problem || mine !== this.#cut) throw new Error("cut"); };
+    return {
+      environmentId: "env-1",
+      version: this.version,
+      close: async () => {},
+      t3: {
+        follow: (threadId, after, onItem) => new Promise<void>((_resolve, reject) => {
+          this.calls.push(["follow", threadId, after]);
+          if (!this.threads.has(threadId) || this.broken.has(threadId)) return reject(new Error("Thread was not found."));
+          const follower = { threadId, onItem, end: (error: Error) => { this.#followers.delete(follower); reject(error); } };
+          this.#followers.add(follower);
+          setImmediate(() => {
+            if (after === undefined || after < this.#sequence) this.#send(follower);
+            try { onItem({ kind: "synchronized", sequence: this.#sequence }); } catch (error) { follower.end(error as Error); }
+          });
+        }),
+        history: async (threadId, cursor) => {
+          live();
+          this.calls.push(["history", threadId, cursor]);
+          const end = Number(cursor), start = Math.max(0, end - 30);
+          return {
+            snapshotSequence: this.#sequence, items: this.threads.get(threadId)!.items.slice(start, end),
+            nextCursor: start > 0 ? String(start) : null, hasMoreHistory: start > 0,
+          };
+        },
+        dispatch: async (command: any) => {
+          live();
+          this.before(command.type);
+          if (this.dropBeforeDispatch) { this.dropBeforeDispatch = false; this.drop(); throw new Error("cut"); }
+          this.calls.push(["dispatch", command]);
+          // As T3 does: a receipt for each ID, also for a no.
+          if (this.#refused.has(command.commandId) || this.refuse === "always") { this.#refused.add(command.commandId); throw new Declined("T3 says no."); }
+          if (!this.#seen.has(command.commandId)) {
+            if (command.type === "runtime-request.respond" && !this.threads.get(command.threadId)!.requests.some((request) => request.id === command.requestId && request.status === "pending")) {
+              this.#refused.add(command.commandId);
+              throw new Declined("This request isn't pending.");
+            }
+            if (command.type === "thread.snooze") {
+              const thread = this.threads.get(command.threadId)!, why = thread.requests.some((one) => one.status === "pending" && one.kind !== "user_input") ? "has a pending approval" : thread.runs.some((run) => run.status === "queued") ? "has a queued run" : null;
+              if (why) { this.#refused.add(command.commandId); throw new Declined(`Thread ${why} and cannot be snoozed.`); }
+            }
+            this.#seen.add(command.commandId);
+            this.taken.push(command);
+            this.onCommand(command);
+          }
+          if (this.refuse === "after") { this.refuse = null; throw new Declined("T3 had trouble."); }
+          if (this.dropAfterDispatch) { this.dropAfterDispatch = false; this.drop(); throw new Error("cut"); }
+        },
+        // As T3 does: one project for a path as it's written, and a remembered answer for each command ID.
+        createProject: async (given: NewProject) => {
+          live();
+          this.before("project");
+          if (this.dropBeforeDispatch) { this.dropBeforeDispatch = false; this.drop(); throw new Error("cut"); }
+          this.calls.push(["project", given]);
+          if (this.#refused.has(given.commandId) || this.refuse === "always") { this.#refused.add(given.commandId); throw new Declined("T3 says no."); }
+          if (!this.#seen.has(given.commandId)) {
+            if (this.folders.some((entry) => entry.workspaceRoot === given.folder || entry.id === given.projectId)) { this.#refused.add(given.commandId); throw new Declined("T3 has it already."); }
+            this.#seen.add(given.commandId);
+            this.folders.push({ id: given.projectId, workspaceRoot: given.folder });
+          }
+          if (this.dropAfterDispatch) { this.dropAfterDispatch = false; this.drop(); throw new Error("cut"); }
+        },
+        note: async (threadId: string, text: string) => {
+          live();
+          this.before("note");
+          this.notes.push([threadId, text]);
+          const thread = this.threads.get(threadId)!;
+          thread.now = Date.now();
+          thread.ask(text, { from: "note" });
+          thread.snoozed = null;
+          this.push(threadId.replace("thread-", ""));
+          const { id } = thread.messages.at(-1);
+          this.afterNote();
+          return id;
+        },
+        projects: async () => { live(); return this.folders; },
+        threads: async () => { live(); await new Promise((resolve) => setTimeout(resolve, this.slowList)); live(); return [...[...this.threads].map(([id, thread]) => ({
+          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.at(-1)?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle",
+        })), ...this.worktrees]; },
+      },
+    };
+  };
+
+  /** What T3 does with a command. Tests and the browser check can replace it. */
+  onCommand = (command: any) => {
+    if (command.type === "thread.create") {
+      const thread = new Thread();
+      Object.assign(thread, { projectId: command.projectId, title: command.title });
+      this.threads.set(command.threadId, thread);
+      return;
+    }
+    const thread = this.threads.get(command.threadId)!;
+    if (command.type === "message.dispatch") {
+      const busy = thread.runs.some((run) => run.status === "running");
+      thread.now = Math.max(thread.now, Date.now());
+      busy ? thread.steer(command.text) : thread.ask(command.text);
+      thread.items.at(-1).item.messageId = command.messageId;
+      thread.messages.at(-1).id = command.messageId;
+      if (!busy) thread.runs.at(-1).userMessageId = command.messageId;
+      thread.snoozed = null; // as every message does
+    }
+    if (command.type === "run.interrupt") thread.end("interrupted");
+    if (command.type === "runtime-request.respond") {
+      const request = thread.requests.find((entry) => entry.id === command.requestId);
+      Object.assign(request, { status: "resolved", decision: command.decision, answers: command.answers });
+    }
+    if (command.type === "thread.snooze") thread.snoozed = { until: Date.parse(command.snoozedUntil), at: Date.now() };
+    if (command.type === "thread.visit") thread.seen = Date.parse(command.visitedAt);
+    this.push(command.threadId.replace("thread-", ""));
+  };
+
+  #send(follower: { threadId: string; onItem: (item: any) => void; end: (error: Error) => void }) {
+    const { projection, historyCursor } = this.threads.get(follower.threadId)!.state();
+    try {
+      follower.onItem({ kind: "snapshot", snapshotSequence: this.#sequence, projection, historyCursor, hasMoreHistory: historyCursor !== null, latestLocalTurnOrdinal: null });
+    } catch (error) {
+      follower.end(error as Error);
+    }
+  }
+}
+export { t3 };

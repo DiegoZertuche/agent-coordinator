@@ -1,0 +1,118 @@
+// The real app with made-up projects, to try by hand. T3 is the stand-in, so nothing real can be touched.
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tell } from "../src/changes.ts";
+import { Messages } from "../src/messages.ts";
+import { parts } from "../src/parts.ts";
+import { quoted, writeStarter } from "../src/starter.ts";
+import { Store } from "../src/store.ts";
+import { Declined } from "../src/t3.ts";
+import { suggest } from "../src/suggest.ts";
+import { NAMES, homes, months, team, words } from "./samples.ts";
+import { proxy } from "./proxy.ts";
+import { Standin } from "./standin.ts";
+import { temp } from "./temp.ts";
+
+const dir = realpathSync(temp(null, { name: "coordinator-demo-" }));
+const user = join(dir, "user"), places = join(user, "Coordinators"), work = join(user, "Projects", "work");
+mkdirSync(work, { recursive: true });
+copyFileSync(new URL("./picture.png", import.meta.url), join(work, "the new page.png"));
+const standin = new Standin(), store = new Store(join(dir, "data"));
+const { threads, board } = team({ two: true });
+for (const [id, thread] of Object.entries({ ...threads, "long history": months(join(user, "Projects")) })) store.addProject({ ...standin.add(id, thread), name: NAMES[id] ?? id });
+board(store.board, standin);
+homes(store, places);
+tell(store, "long history", { stuck: "1" });
+suggest(store, "lantern", "ways", { new: "When something is ready, start with how I can try it.", under: "Talking to me", question: "Add a rule about trying things?", why: "Twice this week you had to ask me how to open what was ready." });
+standin.folders = store.projects().flatMap((project) => [{ id: project.t3ProjectId, workspaceRoot: work }, { id: project.threadProjectId!, workspaceRoot: join(places, project.id) }]);
+
+/** A new project with "fail" in its name isn't started the first time. */
+const failed = new Set<string>();
+standin.before = (what) => {
+  const setup = store.pages.setups().find((setup) => /fail/i.test(setup.name) && !failed.has(setup.id));
+  if (what !== "thread.create" || !setup) return;
+  failed.add(setup.id);
+  throw new Declined("no");
+};
+
+const later = (ms: number, act: () => void) => setTimeout(act, ms);
+const arrive = standin.onCommand;
+/** Every message gets an answer that grows for some seconds. A few words do more. */
+standin.onCommand = (command) => {
+  arrive(command);
+  const thread = standin.threads.get(command.threadId)!;
+  if (command.type === "runtime-request.respond") return void later(1500, () => { if (thread.runs.at(-1).status === "running") thread.says("Thanks, going on.").end(); standin.push(command.threadId.replace("thread-", "")); });
+  if (command.type !== "message.dispatch") return;
+  if (command.messageId.endsWith(":hello")) {
+    const { name } = store.pages.setups().find((setup) => setup.threadId === command.threadId)!;
+    return void later(2000, () => { thread.says(`Hi, I’m looking after ${name}.\n\nWhat should we start with?`).end(); standin.push(command.threadId); });
+  }
+  const id = command.threadId.replace("thread-", ""), run = thread.runs.at(-1);
+  const word = command.text.trim().toLowerCase(), change = (act: () => void) => { if (run.status === "running") { act(); standin.push(id); } };
+  if (word === "cut") {
+    later(2000, () => { standin.problem = new Error("cut"); standin.drop(); });
+    later(8000, () => { standin.problem = null; });
+  }
+  if (run.answered) return;
+  run.answered = true;
+  if (word === "ask") {
+    return void later(1000, () => change(() => thread.wonders("Which size?", [{ label: "Small", description: "Fits next to the text." }, { label: "Large", description: "Fills the page." }])));
+  }
+  if (word === "allow") {
+    return void later(1000, () => change(() => thread.wants({ input: `npm install \\\n  --save-exact \\\n  ${"a-package-with-a-long-name ".repeat(8)}\nnpm test` }, { reason: "This command requires approval" })));
+  }
+  if (word === "fail") return void later(1500, () => change(() => thread.says("I got this far.").end("failed")));
+  const other = store.projects().find((project) => project.id === (id === "juniper" ? "lantern" : "juniper")); // Postcard is always at work here, so what it's told waits
+  if (word === "talk" && other) {
+    return void later(1500, () => change(() => { messages.send(id, other.id, "Which day does the January issue go out? I need it for the banner."); thread.says(`I’ve asked ${other.name}. I’ll tell you when they answer.`).end(); }));
+  }
+  const steps = word === "long" ? 20 : 6;
+  // Its own row, because a message sent meanwhile comes after it.
+  let reply: any;
+  for (let i = 1; i <= steps; i++) later(1000 + i * 500, () => change(() => { reply ??= thread.says("", { streaming: true }).items.at(-1)!.item; reply.text = words(i); }));
+  later(1500 + steps * 500, () => change(() => { reply.streaming = false; thread.end(); }));
+};
+
+/** A coordinator reads a note and has nothing to say. If another one asks it something, it answers, and that one tells the user. */
+standin.afterNote = () => {
+  const [threadId, text] = standin.notes.at(-1)!, thread = standin.threads.get(threadId)!, id = store.idFor(threadId)!, asker = messages.of(id).findLast((one) => one.toId === id)?.fromId;
+  later(2500, () => {
+    if (thread.runs.at(-1).status !== "running") return;
+    if (text.includes("Which day") && asker) { messages.send(id, asker, "The January issue goes out on Friday, January 8."); thread.says("Nothing for you."); }
+    if (text.includes("Friday, January 8")) thread.says("The January issue goes out on Friday, January 8. I’ll put that on the banner.");
+    thread.end();
+    standin.push(threadId.replace("thread-", ""));
+  });
+};
+
+const coord = quoted(writeStarter(join(dir, "data")));
+const messages = new Messages(store);
+/** Brings a second window in as a phone. The demo never touches Tailscale. */
+const between = await proxy(() => web.phonePort);
+const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord,
+  post: async () => new Response(null, { status: 201 }) }); // no alert leaves the demo
+await web.listen();
+await web.openPhone();
+app.start();
+const unwatch = store.board.watch();
+later(2000, () => { const file = join(places, "postcard", "checklists.md"); writeFileSync(file, readFileSync(file, "utf8").replace("Run it, or see proof that it ran", "Run it yourself. A summary is not proof")); });
+console.log(`Made-up projects. Each link signs in one window, for 10 minutes:
+${[1, 2, 3, 4].map(() => web.signInLink()).join("\n")}
+This one opens as a phone, best in a narrow window:
+${web.phoneCode()!.link}
+"Add a phone" in the "…" menu makes another. Its QR code leads to this Mac only, so a real phone can't use it.
+Alerts can be turned on, but none is ever sent from here.
+Send "long" for a long answer, "ask" for a question in T3, "allow" for a permission request, "fail" for a turn that ends
+with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have the coordinator ask another project.
+A new project with "fail" in its name fails once. One coordinator suggests a change, and one file was changed outside the app.
+The coordinators' files are in ${places}.
+The coordinators' command: ${coord} --project Juniper
+As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"
+Ctrl+C stops it.`);
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, async () => {
+  unwatch();
+  await between.close();
+  await app.stop();
+  store.close();
+  process.exit(0);
+});

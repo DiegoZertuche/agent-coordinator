@@ -1,0 +1,1119 @@
+// The page. The server sends what changed, and each message is updated in place, so nothing being read or selected moves.
+import { $, anchor, esc, fill, make, morph } from './dom.js';
+import { alerts } from './alerts.js';
+import { DOTS, arrow, baseOf, homeHTML, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waiting, waitingHTML } from './board.js';
+import { devices, showDigits, showSteps } from './devices.js';
+import { cast, paint, solo } from './robots.js';
+import { inRules, instructions } from './rules.js';
+import { atDesk, newProject, showAway, showSetup } from './setup.js';
+
+/** This page was opened on a phone, through Tailscale. */
+const { door, build: BUILD } = document.documentElement.dataset, FAR = door === 'phone';
+/** An iPhone's or iPad's browser, where this isn't an app on the home screen yet. */
+const BROWSER = FAR && !('Notification' in window) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const app = $('#app'), middle = $('#view'), text = $('#text'), log = make('<div class="log" role="log"></div>'), tail = make('<div class="tail"></div>');
+const S = {
+  token: localStorage.getItem('token'),
+  signedOut: false,
+  cut: false, // the app's own server doesn't answer
+  live: null, // { build, status, versionNote, builtFor }
+  projects: new Map(),
+  setups: new Map(), // projects that are being made
+  making: null, // one the server has taken a moment ago, before the live data shows it
+  folder: '', // where the next project's folder goes
+  pid: localStorage.getItem('project'),
+  view: 'home', // home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
+  open: null, // the open task or thread
+  trail: [], // the way back
+  doc: null, // the page of instructions that is open
+  ver: null, // and the earlier version of it
+  edit: false, // it's being written
+  tab: 'tasks', // what the panel shows
+  panel: localStorage.getItem('panel') !== 'off', // the panel beside the chat, on a wide screen
+  over: false, // the panel over the chat, on a narrower one
+  unfold: new Set(), // the finished lists that are open
+  shown: null, // the project whose chat is on the page
+  item: null, // the task or thread that is on the page
+  place: null, // what was being read in the chat before a task or thread was opened
+  goTop: null, // where to scroll once the next screen is drawn
+  sending: new Set(),
+  failed: new Map(), // why the last message of a project wasn't sent
+  toEnd: null, // a message just sent, which scrolls into view when it arrives
+};
+const here = () => S.projects.get(S.pid);
+function viewNow() {
+  // Before a phone is in: how to put this on the home screen, the digits to type, or that the Mac can't be reached.
+  if (BROWSER) return 'steps';
+  if (FAR && S.signedOut) return 'digits';
+  if (FAR && S.cut && !S.live) return 'away';
+  if (inRules(S.view) || PAGES.includes(S.view)) return S.view;
+  if (S.setups.has(S.pid) && !(isPhone() && S.view === 'home')) return 'setup';
+  if (!isPhone() && S.live && S.projects.size + S.setups.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
+  return !isPhone() && (S.view === 'home' || S.view === 'list') ? 'chat' : S.view;
+}
+/** Screens of their own, beside those of a project. */
+const PAGES = ['new', 'devices', 'add'], TITLES = { new: 'New project', devices: 'Devices and alerts', add: 'Add a phone' }, OUTSIDE = ['steps', 'digits', 'away'];
+const itemOf = (p, id) => p && [...p.tasks, ...p.threads].find((entry) => entry.id === id);
+/** The server puts its own words before the ID a message was sent with. */
+const arrived = (p, id) => Boolean(id) && p.order.some((shown) => shown.endsWith(id));
+
+// ---------- the screen ----------
+let form = '';
+const isPhone = () => form === 'phone';
+function measure() {
+  // Only while someone types, because an iPhone can go on reporting the smaller size after its keyboard has closed.
+  const vv = document.activeElement?.matches('input, textarea') ? window.visualViewport : null, h = Math.round(vv ? vv.height : innerHeight), w = innerWidth, root = document.documentElement, c = root.classList;
+  form = w <= 760 || (h <= 500 && w <= 960) ? 'phone' : w < 1180 ? 'mid' : 'wide';
+  for (const f of ['wide', 'mid', 'phone']) c.toggle(f, f === form);
+  c.toggle('flat', isPhone() && w >= 560 && h <= 500); // a phone on its side
+  c.toggle('short', isPhone() && h <= 660);
+  c.toggle('low', !isPhone() && h <= 700);
+  c.toggle('keys', innerHeight - h > 120); // the keyboard is open
+  root.style.setProperty('--h', `${h}px`);
+  root.style.setProperty('--y', `${vv ? Math.round(vv.offsetTop) : 0}px`);
+}
+/** The window changed size, or the keyboard opened or closed. */
+function fit() {
+  const was = form;
+  hold(measure);
+  if (form !== was) {
+    menu();
+    S.over = false;
+    if (isPhone() && S.pid) {
+      const { open, view } = S, way = ['rules', 'doc', 'versions', 'version'];
+      Object.assign(S, { view: 'home', open: null, trail: [] });
+      visit({ view: 'chat' });
+      if (open) visit({ view: kindOf(open), open });
+      if (PAGES.includes(view)) visit({ view });
+      if (inRules(view)) for (const next of way.slice(0, way.indexOf(view) + 1)) visit({ view: next });
+    }
+    draw();
+  }
+  size();
+  paint();
+}
+
+// ---------- signing in and the live data ----------
+async function call(path, body, signal = AbortSignal.timeout(20_000)) {
+  const response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': S.token }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
+  if (response.status === 401 && path !== '/api/signin' && !BROWSER) signedOut();
+  if (!response.ok) throw Object.assign(new Error(path), { status: response.status, ...await response.json().then(({ error, field }) => ({ says: error, field }), () => ({})) });
+  return response;
+}
+const act = (pid, action, body = {}) => call(`/api/projects/${encodeURIComponent(pid)}/${action}`, body);
+
+/** A project and a card to open as soon as they're there. An alert leads to one. */
+let wanted = null;
+/** What this page could still sign in with. The address and a cookie are the two ways a code gets from Safari to the app on the home screen. */
+let codes = [];
+const COOKIE = '; Path=/; Secure; SameSite=Strict';
+/** Takes what follows the # in the address: a code that works once, or `open=<project>.<card>`. */
+function arrival() {
+  const code = location.hash.slice(1);
+  if (BROWSER) {
+    if (/^[\w-]+$/.test(code)) document.cookie = `code=${code}; Max-Age=600${COOKIE}`;
+    return;
+  }
+  const kept = FAR && /(?:^|; )code=([\w-]+)/.exec(document.cookie)?.[1];
+  if (kept) codes.push(kept);
+  if (!code) return;
+  history.replaceState(history.state ?? (isPhone() ? stateNow() : null), '', '/');
+  if (code.startsWith('open=')) {
+    const [, project, card] = /^open=(.*?)(?:\.([^.]*))?$/.exec(code);
+    try {
+      wanted = { project: decodeURIComponent(project), card: decodeURIComponent(card ?? '') };
+    } catch {} // nothing this app made
+    return;
+  }
+  codes = [code, ...codes.filter((other) => other !== code)];
+}
+async function signIn(given, signal) {
+  const { token } = await (await call('/api/signin', given, signal)).json();
+  S.token = token;
+  S.signedOut = false;
+  localStorage.setItem('token', token);
+}
+/** Tries the codes, one after the other. One that's used up changes nothing. Without an answer they stay for the next try. */
+async function enter(signal) {
+  while (codes.length) {
+    try {
+      await signIn({ code: codes[0] }, signal);
+      codes = [];
+    } catch (error) {
+      if (error.status === undefined) throw error;
+      codes.shift();
+    }
+  }
+  if (FAR) document.cookie = `code=; Max-Age=0${COOKIE}`;
+}
+
+function signedOut() {
+  stream.abort();
+  if (FAR) {
+    localStorage.removeItem('token');
+    // Nothing of what it showed stays on a phone that was signed out.
+    if (S.live) return location.reload();
+    S.token = null;
+    if (codes.length) return void listen();
+  }
+  S.signedOut = true;
+  draw();
+}
+/** Signed out from this very page. */
+function left() {
+  stream.abort();
+  localStorage.removeItem('token');
+  location.reload();
+}
+/** What was typed on a phone. Gives back what went wrong. */
+async function enterDigits(digits) {
+  try {
+    await signIn({ digits });
+  } catch (error) {
+    return error.status === 401 ? 'That code didn’t work. Check it, or get a new one on your Mac.' : 'Can’t reach your Mac. Try again.';
+  }
+  listen();
+}
+
+const visible = () => document.visibilityState === 'visible';
+let stream = new AbortController();
+/** The server says something every 15 seconds. A phone's connection can go silent without ending. */
+const SILENCE = 35_000, FIRST = 6_000, AGAIN = 10_000;
+/**
+ * Reads the live stream, and starts it again whenever it ends. Only while the page is visible, because a browser
+ * allows few connections at once, and a handful of forgotten tabs would use them all.
+ */
+async function listen() {
+  stream.abort();
+  if (!visible() || BROWSER) return;
+  const mine = (stream = new AbortController());
+  for (let tries = 0; !mine.signal.aborted; tries++) {
+    const one = new AbortController();
+    let silence;
+    const heard = (ms) => { clearTimeout(silence); silence = setTimeout(() => one.abort(), ms); };
+    mine.signal.addEventListener('abort', () => one.abort(), { signal: one.signal });
+    try {
+      heard(tries ? AGAIN : FIRST);
+      // The home screen starts the app with its first code every time, so a phone that is in doesn't ask with it again.
+      if (codes.length && !(FAR && S.token)) await enter(one.signal);
+      if (!S.token) return signedOut();
+      const response = await call('/api/live', undefined, one.signal);
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let rest = '', part; !(part = await reader.read()).done;) {
+        heard(SILENCE);
+        const lines = (rest + part.value).split('\n');
+        rest = lines.pop();
+        for (const line of lines) if (line) take(JSON.parse(line));
+        tries = 0;
+      }
+    } catch {}
+    clearTimeout(silence);
+    one.abort(); // also if this page couldn't read what came, so the connection isn't kept
+    if (mine.signal.aborted) return;
+    S.cut = true;
+    watched = null;
+    draw();
+    await wait(Math.min(500 * 2 ** tries, 5000));
+  }
+}
+
+// ---------- a newer version of this page ----------
+/** Gets the new files. They are loaded when the page next comes to the front, so never while someone reads or types. */
+let newer = null, later = null;
+function renew(build) {
+  if (!FAR || build === BUILD || build === newer) return;
+  newer = build;
+  clearTimeout(later);
+  later = null;
+  // The phone keeps all files or none, and says that it has none only by giving the worker up.
+  const failed = () => { if (newer === build) later ??= setTimeout(retry, 30_000); };
+  navigator.serviceWorker?.getRegistration().then((worker) => worker?.update()).then(async (worker) => {
+    if (!worker) return; // it keeps no files at all
+    const coming = worker.installing;
+    if (coming) coming.addEventListener('statechange', () => { if (coming.state === 'redundant') failed(); });
+    else if (!(await caches.has(`page-${build}`))) failed();
+  }).catch(failed);
+}
+/** The Mac may have been out of reach for a moment. */
+function retry() {
+  clearTimeout(later);
+  newer = later = null;
+  if (S.live) renew(S.live.build);
+}
+async function front() {
+  // What's typed for a new project is kept nowhere else.
+  bell.turned();
+  if (visible() && later !== null) retry();
+  if (!visible()) led = null;
+  if (visible() && newer && S.view !== 'new' && await caches.has(`page-${newer}`).catch(() => false)) return reload();
+  listen();
+}
+/** Where an alert has led since the page came to the front, and whether the page is on its way out for its new files. */
+let led = null, leaving = false;
+/** Takes along where an alert was about to lead. Its tap brings the page to the front too, and may be told only then. */
+function reload() {
+  leaving = true;
+  if (led) history.replaceState(history.state, '', led);
+  location.reload();
+}
+
+/** Everything is made, but the coordinator hasn't said hello yet. Its last step goes on until then, for a minute at most. */
+function awaitHello(before) {
+  for (const setup of before.values()) {
+    const p = S.projects.get(setup.id);
+    if (!p || S.setups.has(p.id) || p.items.size) continue;
+    const { since = Date.now(), worked = false } = setup;
+    if ((worked && p.mood !== 'working') || Date.now() - since >= 60_000) continue;
+    if (setup.since === undefined) setTimeout(() => { if (S.setups.get(p.id)?.since === since) { S.setups.delete(p.id); setupDone(); draw(); } }, 60_000);
+    S.setups.set(p.id, { ...setup, step: 'coordinator', problem: null, since, worked: worked || p.mood === 'working' });
+  }
+}
+/** What was being set up is there now. */
+function setupDone() {
+  if (S.view === 'setup' && S.projects.has(S.pid) && !S.setups.has(S.pid)) opened();
+}
+
+function take({ projects, list, pages, setups, folder, ...live }) {
+  renew(live.build); // first, in case this version can't show the rest
+  const before = S.setups;
+  Object.assign(S, { live, cut: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
+  for (const id of S.projects.keys()) if (!list.includes(id)) S.projects.delete(id);
+  const changed = new Set();
+  for (const { items, order, ...about } of projects) {
+    const p = S.projects.get(about.id) ?? { items: new Map(), order: [] };
+    S.projects.set(about.id, Object.assign(p, about));
+    for (const item of items) {
+      // The first line of a new stream has everything, also what the page already shows.
+      if (JSON.stringify(p.items.get(item.id)) === JSON.stringify(item)) continue;
+      p.items.set(item.id, item);
+      if (about.id === S.pid) changed.add(item.id);
+    }
+    if (order) {
+      p.order = order;
+      for (const id of p.items.keys()) if (!order.includes(id)) p.items.delete(id);
+    }
+    const draft = draftOf(p.id);
+    if (arrived(p, draft.id)) delivered(p.id, draft);
+  }
+  if (S.projects.has(S.making) || S.setups.has(S.making)) S.making = null;
+  awaitHello(before);
+  setupDone();
+  if (!S.projects.has(S.pid) && !S.setups.has(S.pid) && (S.pid === null || S.pid !== S.making)) Object.assign(S, { pid: [...S.projects.keys()][0] ?? null, open: null, view: S.open ? 'chat' : S.view === 'setup' ? 'home' : S.view });
+  rules.take(pages);
+  if (inRules(S.view) && S.view !== 'rules' && !rules.has(S.doc)) S.view = 'rules';
+  draw(changed);
+  lead();
+  bell.arrived();
+}
+/** Goes to what an alert is about: its card, or the page of instructions that was changed. If that's settled, the chat is where it was. */
+function lead() {
+  if (!wanted) return;
+  const { project, card } = wanted;
+  wanted = null;
+  if (!S.projects.has(project) && !S.setups.has(project)) return;
+  if (S.pid !== project || !['chat', 'setup'].includes(S.view)) openProject(project);
+  if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
+  const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);
+  if (found) middle.scrollTop = startOf(found);
+}
+
+// ---------- drawing ----------
+function lineNow() {
+  if (S.signedOut) return 'This page isn’t signed in. Run npm start for a new link.';
+  const { status, versionNote, builtFor } = S.live ?? { status: 'connecting' };
+  if (S.cut) return FAR ? 'Can’t reach your Mac. Trying again.' : 'Not connected. Reconnecting.';
+  if (status !== 'connected') {
+    return {
+      offline: 'T3 isn’t running. Trying again.',
+      'signed-out': 'T3 signed this page out. Run npm run pair.',
+      'not-paired': 'Not connected to T3 yet. Run npm run pair.',
+      refused: 'T3 has changed too much for this page. Use T3 for now.',
+    }[status] ?? 'Not connected. Reconnecting.';
+  }
+  if (S.failed.has(S.pid) && (!isPhone() || talking())) return S.failed.get(S.pid);
+  return versionNote ? `T3 is ${versionNote} now. This page was made for ${builtFor}.` : '';
+}
+
+const talking = () => ['chat', 'task', 'thread'].includes(viewNow());
+/** The project that was being set up opens by itself. */
+function opened() {
+  Object.assign(S, { view: 'chat', tab: 'tasks' });
+  if (isPhone()) history.replaceState(stateNow(), '');
+  else setTimeout(() => text.focus({ preventScroll: true }));
+}
+/** A coordinator that has only said hello waves. */
+const moodOf = (p) => (p.mood === 'resting' && p.items.size === 1 && [...p.items.values()][0].who === 'them' ? 'hello' : p.mood);
+function draw(changed = new Set()) {
+  const p = here(), setup = S.setups.get(S.pid), making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
+  // Who is being set up sits after the others, and keeps that seat.
+  const order = [...new Set([...S.projects.keys(), ...S.setups.keys()])], seat = (p) => order.indexOf(p.id);
+  const line = lineNow(), view = viewNow(), talk = talking();
+  const item = S.open === null ? null : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = inRules(view) || PAGES.includes(view) || view === 'setup' || outside, side = Boolean(p) && !bare && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
+  const focused = document.activeElement?.closest('[data-k]')?.dataset.k;
+  if (view !== 'chat') leaveChat();
+  if (!inRules(view)) rules.leave();
+  gear.leave();
+  if (view === 'home') S.place = null;
+  Object.assign(app.dataset, { view, side: side ? 'on' : 'off' });
+
+  // the list
+  const needy = all.filter((p) => p.mood === 'needs');
+  $('#title').textContent = needy.length || making.length || rules.told() ? 'Projects' : all.length ? 'Nothing needs you' : '';
+  fill($('#me'), cast(isPhone() ? 'you' : 'me'));
+  const row = (p) => `<button class="project" data-project="${esc(p.id)}" data-k="p-${esc(p.id)}" ${!isPhone() && !bare && p === here() ? 'aria-current="true"' : ''}>${cast('list', seat(p), moodOf(p))}<span class="card"><span class="name">${esc(p.name)}</span>${
+    isPhone() ? `<span class="st">${p.mood === 'working' ? `${mark('working')}Working` : 'Resting'}</span>` : p.cards.length ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
+  const arriving = (setup) => `<button class="project" data-project="${esc(setup.id)}" data-k="p-${esc(setup.id)}" ${!isPhone() && view === 'setup' && setup.id === S.pid ? 'aria-current="true"' : ''}>${cast('list', seat(setup), setup.problem === null ? 'setup' : 'needs')}<span class="card"><span class="name">${esc(setup.name)}</span>${
+    isPhone() ? `<span class="st">${setup.problem === null ? `${mark('working')}Setting up` : `${mark('needs')}Not finished`}</span>` : setup.problem === null ? '' : `<span class="says">${esc(setup.problem)}</span>`}</span>${isPhone() ? arrow() : ''}</button>`;
+  const more = making.map(arriving).join('') + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
+  const groups = () => morph($('#groups'), isPhone()
+    ? `${line ? `<p class="homeline" role="status">${options(line)}</p>` : ''}<div class="first">${all.map((p) => homeHTML(p, seat(p))).join('')}</div><div class="rest">${all.filter((p) => !needy.includes(p)).map(row).join('')}${more}</div>`
+    : all.map(row).join('') + more);
+  still($('#list'), '.need, .settled, .project', groups);
+
+  // the middle
+  $('#head').hidden = (!p && !bare) || outside;
+  $('#box').hidden = !p || p.refused || !talk;
+  $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
+  $('#toggle').hidden = isPhone() || side || !p || bare;
+  $('#listdots').hidden = !S.live;
+  $('#headdots').hidden = !isPhone() || !p || bare;
+  for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told());
+  if (p?.t3) $('#open-t3').href = p.t3;
+  hold(() => {
+    $('#line').textContent = (p && talk) || PAGES.includes(view) || view === 'setup' ? line : '';
+    $('#about').hidden = !item;
+    $('#about').textContent = item ? `About ${item.title}` : '';
+  });
+  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : p?.name ?? '';
+  fill($('#host'), !bare ? p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
+  if (p) {
+    if (text.dataset.p !== p.id) {
+      text.dataset.p = p.id;
+      text.value = draftOf(p.id).text;
+      text.placeholder = `Message ${p.name}`;
+      text.setAttribute('aria-label', `Message the ${p.name} coordinator`);
+    }
+    text.readOnly = S.sending.has(p.id);
+    $('#box').classList.toggle('sending', S.sending.has(p.id));
+    size();
+  }
+  $('#tabs').hidden = !isPhone() || !p || !(view === 'chat' || view === 'list');
+  if (p) morph($('#tabs'), tabsHTML(p, [['chat', 'Chat'], ['tasks', 'Tasks'], ['threads', 'Threads']], view === 'chat' ? 'chat' : S.tab, true));
+  if (S.open !== null && !item && !bare) lost();
+  if (bare) {
+    S.item = null;
+    if (inRules(view)) rules.show(view);
+    else if (view === 'new') maker.show(middle);
+    else if (view === 'away') showAway(middle);
+    else if (view === 'steps') showSteps(middle);
+    else if (view === 'digits') showDigits(middle, enterDigits);
+    else if (PAGES.includes(view)) gear.show(view);
+    else if (setup) showSetup(middle, setup, seat(setup), isPhone());
+    else middle.replaceChildren();
+  } else if (item) drawItemPage(p, item);
+  else if (S.open === null && view === 'chat' && p?.loaded && !p.refused) drawChat(p, changed);
+  else if (S.open === null) {
+    leaveChat();
+    S.item = null;
+    const alone = !p ? line : p.refused === 'gone' ? `This thread is gone in T3. To take it off the list: npm run remove -- --name '${p.name}'` : p.refused === 'trouble' ? 'T3 can’t show this thread right now. Trying again.' : p.refused ? 'This thread has moved in T3. Open it there.' : '';
+    middle.replaceChildren(...(alone ? [make(`<p class="alone quiet">${options(alone)}</p>`)] : []));
+  }
+
+  $('#back').hidden = view === 'new' ? S.trail.length === 0 && !isPhone() : !isPhone() || rules.editing();
+  middle.setAttribute('aria-label', inRules(view) ? 'Instructions' : TITLES[view] ?? (view === 'setup' ? 'New project' : outside ? 'Coordinators' : 'Conversation'));
+  app.dataset.edit = inRules(view) && rules.editing() ? 'on' : 'off';
+  rules.bars(view);
+
+  // the panel
+  $('#side').hidden = !side;
+  if (side) {
+    morph($('#sidetabs'), tabsHTML(p, [['tasks', 'Tasks'], ['threads', 'Threads']], S.tab, false));
+    const lists = $('#lists'), box = $('#addbox');
+    still(lists, 'h2, li, .fold', () => morph(lists, panelHTML(p, S)));
+    if ($('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
+  }
+
+  if (S.goTop !== null) (view === 'list' ? $('#lists') : view === 'home' ? $('#list') : view === 'chat' ? {} : middle).scrollTop = S.goTop;
+  S.goTop = null;
+  keepFocus(focused);
+  paint();
+  see();
+  bell.report();
+}
+/** A list that is at its top stays there, so what comes in above is seen. */
+const still = (list, parts, change) => (list.scrollTop > 0 ? anchor(list, parts, change) : change());
+const visibly = (q) => [...document.querySelectorAll(q)].find((el) => el.getClientRects().length > 0);
+const byKey = (key) => visibly(`[data-k="${CSS.escape(key)}"]`);
+
+/** After an answer the focus goes to Undo, and after Undo back to the answers. */
+let refocus = null;
+function keepFocus(focused) {
+  const at = refocus && visibly(`[data-slot="${CSS.escape(refocus.slot)}"]`);
+  if (refocus && !at) refocus = null;
+  if (at && at.matches('.settled') === refocus.settled) {
+    refocus = null;
+    at.querySelector('[data-undo], [data-card]')?.focus({ preventScroll: true });
+  } else if (focused && document.activeElement === document.body) {
+    const el = byKey(focused);
+    (el?.matches('button, input') ? el : el?.querySelector('button, input'))?.focus({ preventScroll: true });
+  }
+}
+
+/** An open task or thread isn't there any more. After a new start of the app it can take a moment until T3 confirms a thread. */
+let losing = null;
+function lost() {
+  losing ??= setTimeout(() => {
+    losing = null;
+    if (S.open === null || itemOf(here(), S.open)) return;
+    if (S.live?.status !== 'connected' || S.cut) return lost();
+    Object.assign(S, { view: 'chat', open: null });
+    if (isPhone()) history.replaceState(stateNow(), '');
+    draw();
+  }, 3000);
+}
+
+// ---------- a task or a thread ----------
+const PARTS = 'h1, .now, h2, .ask, .settled, .steps li, .answers, section > p, .links li, .msg.me, .rich > *, .btn';
+let article = null, watched = null;
+function drawItemPage(p, item) {
+  const key = `${p.id} ${item.id}`, fresh = S.item !== key, thread = item.task !== undefined;
+  if (fresh) {
+    leaveChat();
+    S.item = key;
+    article = make(`<article class="${thread ? 'thread' : 'task'} enter"></article>`);
+    middle.replaceChildren(article);
+  }
+  const mine = arrived(p, S.toEnd);
+  const change = () => {
+    morph(article, thread ? threadHTML(p, item) : taskHTML(p, item));
+    showPictures(p.id, article);
+  };
+  if (fresh || mine) change();
+  else anchor(middle, PARTS, change);
+  if (mine) {
+    S.toEnd = null;
+    article.querySelector('.log .msg.me:last-of-type, .log > :last-child')?.scrollIntoView({ block: 'nearest' });
+  }
+  if (thread && watched !== key && S.live?.status === 'connected') {
+    watched = key;
+    act(p.id, 'open', { thread: item.id }).catch(() => { watched = null; });
+  }
+}
+/** Shows each picture once. On a card and in a thread's reply they have no message of their own. */
+function showPictures(pid, el) {
+  for (const img of el.querySelectorAll('img[data-picture]:not([src])')) {
+    if (img.asked === img.dataset.picture) continue;
+    img.asked = img.dataset.picture;
+    show(pid, img.closest('[data-k]')?.dataset.k ?? '', img);
+  }
+}
+/** Remembers what was being read in the chat, for the way back. */
+function leaveChat() {
+  if (S.shown === null) return;
+  const first = atEnd() ? null : [...log.children].find((el) => el.item && topOf(el) + el.getBoundingClientRect().height > 0);
+  S.place = first ? { pid: S.shown, id: first.item.id, top: topOf(first) } : null;
+  S.shown = null;
+}
+
+// ---------- the chat ----------
+/** The coordinator at its desk, under its first words on a phone. */
+let desk;
+/** Element per message, by its ID. */
+let rows = new Map();
+/** Earlier text that is open, with whether the page keeps it open only until it leaves the screen. */
+const unfolded = new Map();
+
+function drawChat(p, changed) {
+  const fresh = S.shown !== p.id;
+  if (fresh) {
+    S.shown = p.id;
+    S.item = null;
+    rows = new Map();
+    unfolded.clear();
+    log.replaceChildren(tail);
+    desk = undefined;
+    tail.was = null;
+    middle.replaceChildren(log);
+    room = middle.clientHeight;
+  }
+  const following = !fresh && atEnd();
+  // A reply can take the page to its beginning if it's new at the end, or if its beginning is on the screen.
+  const last = p.order.findLastIndex((id) => rows.has(id)), begins = last >= 0 && topOf(rows.get(p.order[last])) >= 0;
+  const leads = (id, i) => last >= 0 && (i > last || (i === last && begins)) && changed.has(id) && p.items.get(id).who === 'them' && !p.items.get(id).earlier;
+  /** The first thing a new coordinator says, before anything else was said. */
+  const isHello = (id) => p.order.length === 1 && p.items.get(id).who === 'them';
+  let tall;
+  const theEnd = () => (tall ? startOf(tall) : middle.scrollHeight);
+  const update = () => {
+    for (const [id, el] of rows) if (!p.items.has(id)) { el.remove(); rows.delete(id); }
+    let next = log.firstElementChild;
+    for (const id of p.order) {
+      let el = rows.get(id);
+      if (!el) {
+        el = document.createElement('div');
+        rows.set(id, el);
+      }
+      const item = p.items.get(id);
+      // The robot of another project changes when the list does.
+      if (el.item !== item || item.who === 'from') drawItem(p, el, item, fresh);
+      if (el === next) next = next.nextElementSibling;
+      else log.insertBefore(el, next);
+    }
+    const asks = p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
+    const had = new Set([...tail.children].map((el) => el.dataset.slot));
+    morph(tail, waitingHTML(p, waiting(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
+    showPictures(p.id, tail);
+    tail.hidden = tail.was === '';
+    // The first thing a new coordinator says stands in a bubble. If it says more than a few words, they're text to read.
+    const hello = p.order.some(isHello);
+    log.classList.toggle('hello', hello);
+    log.classList.toggle('long', hello && rows.get(p.order[0]).textContent.length > 160);
+    desk = hello && isPhone() ? desk ?? log.appendChild(make('<div class="desk"></div>')) : void desk?.remove();
+    if (desk) fill(desk, cast('wide', [...S.projects.keys()].indexOf(p.id), moodOf(p)));
+    // A card that doesn't fit with what follows it shows from its beginning, as a reply does.
+    const ends = log.getBoundingClientRect().bottom;
+    tall = [...tail.children].find((el) => el.matches('.ask') && !had.has(el.dataset.slot) && ends - el.getBoundingClientRect().top > middle.clientHeight);
+  };
+  if (fresh) {
+    update();
+    const place = S.place?.pid === p.id && rows.get(S.place.id);
+    const unread = p.order.length === 1 ? p.order.find(isHello) : p.seenAt && p.order.find((id) => p.items.get(id).who === 'them' && p.items.get(id).at > p.seenAt);
+    if (place) middle.scrollTop += topOf(place) - S.place.top;
+    else middle.scrollTop = unread ? startOf(rows.get(unread)) : theEnd();
+    S.place = null;
+  } else if (following || arrived(p, S.toEnd)) {
+    // A reply longer than the screen stays at its beginning.
+    update();
+    const reply = arrived(p, S.toEnd) ? null : p.order.find((id, i) => leads(id, i) || isHello(id));
+    middle.scrollTop = reply ? Math.min(middle.scrollHeight, startOf(rows.get(reply))) : theEnd();
+    if (arrived(p, S.toEnd)) S.toEnd = null;
+  } else hold(update);
+  if (middle.scrollTop < 400) older();
+}
+
+function drawItem(p, el, item, fresh) {
+  const was = el.item;
+  el.item = item;
+  el.className = item.who === 'note' ? 'end' : `msg ${item.who}`;
+  if (item.who === 'note') return void (el.textContent = item.text);
+  if (item.who === 'from') return drawFrom(el, item);
+  const under = [
+    item.files && inT3(p.t3, esc(item.files)),
+    item.waiting && '<span>Waiting</span>',
+    item.waiting === 'held' && '<button data-resume>Send now</button>',
+  ].filter(Boolean).join('');
+  if (item.who === 'me') return fill(el, `${item.about ? `<button class="quiet about" data-open="${item.about}">${esc(titleOf(p, item.about) ?? '')}</button>` : ''}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under ? `<div class="under">${under}</div>` : ''}`);
+
+  el.rich ??= el.appendChild(make('<div class="rich"></div>'));
+  if (was?.html !== item.html) blocks(p, el, item);
+  if (item.earlier && !el.fold) {
+    el.fold = make('<button class="fold">Earlier in this reply</button>');
+    el.prepend(el.fold);
+    // Text that was on the screen a moment ago stays until it has left it.
+    if (was && !fresh && !document.hidden && onScreen(el)) unfolded.set(item.id, true);
+  } else if (!item.earlier && el.fold) {
+    el.fold.remove();
+    el.fold = null;
+  }
+  if (el.fold) el.fold.setAttribute('aria-expanded', String(unfolded.has(item.id)));
+  el.rich.hidden = Boolean(el.fold) && !unfolded.has(item.id);
+  el.under ??= el.appendChild(make('<div class="under"></div>'));
+  fill(el.under, under);
+  el.under.hidden = !under;
+}
+
+/** What another project's coordinator said. A long one opens with a tap on who it's from. */
+function drawFrom(el, { id, from, project, text: said }) {
+  const seat = [...S.projects.keys()].indexOf(project), long = said.length > 400 || said.split('\n').length > 4, open = unfolded.has(id);
+  const by = `From ${seat < 0 ? '' : solo(seat)}<b>${esc(from)}</b>`;
+  // Not `fill`: the button that was tapped stays the same one.
+  morph(el, `${long ? `<button class="fold by" data-k="by" aria-expanded="${open}">${by}</button>` : `<p class="by">${by}</p>`}<p class="said${long && !open ? ' short' : ''}">${esc(said)}</p>`);
+}
+
+/** Replaces only the paragraphs that differ, so a growing reply keeps the ones being read. */
+function blocks(p, { rich }, { id, html }) {
+  const next = document.createElement('template');
+  next.innerHTML = html;
+  const fresh = [...next.content.childNodes].filter((node) => node.nodeType === 1 || node.data.trim());
+  const now = [...rich.childNodes];
+  let same = 0;
+  const source = fresh.map((node) => node.outerHTML ?? node.data);
+  while (same < fresh.length && same < now.length && rich.source[same] === source[same]) same++;
+  for (const node of now.slice(same)) node.remove();
+  rich.append(...fresh.slice(same));
+  rich.source = source;
+  for (const node of fresh.slice(same)) if (node.nodeType === 1) for (const img of [...(node.matches('img') ? [node] : []), ...node.querySelectorAll('img[data-picture]')]) show(p.id, id, img);
+}
+
+/** Pictures need the page's token, so they can't be plain addresses. Kept per message, because a later one can show a newer version of the same file. */
+const pictures = new Map();
+async function show(pid, message, img) {
+  const path = img.dataset.picture, key = `${pid} ${message} ${path}`;
+  for (let tries = 0; ; tries++) {
+    try {
+      if (!pictures.has(key)) pictures.set(key, load(pid, path));
+      const src = await pictures.get(key), ready = new Image();
+      ready.src = src;
+      await ready.decode();
+      return hold(() => { img.src = src; });
+    } catch (error) {
+      pictures.delete(key);
+      if (error.status !== 502 && error.status !== undefined || tries === 5) {
+        const file = make('<button type="button" class="file"></button>');
+        file.dataset.copy = path;
+        file.textContent = path.split('/').at(-1);
+        return hold(() => img.replaceWith(file));
+      }
+      await wait(2000 * (tries + 1));
+      if (!img.isConnected) return;
+    }
+  }
+}
+const load = async (pid, path) => URL.createObjectURL(await (await call(`/api/projects/${encodeURIComponent(pid)}/picture?path=${encodeURIComponent(path)}`)).blob());
+
+// ---------- what is being read ----------
+const atEnd = () => middle.scrollHeight - middle.scrollTop - middle.clientHeight < 40;
+const topOf = (el) => el.getBoundingClientRect().top - middle.getBoundingClientRect().top;
+const startOf = (el) => middle.scrollTop + topOf(el) - 24;
+const onScreen = (el) => { const r = el.getBoundingClientRect(), v = middle.getBoundingClientRect(); return r.height > 0 && r.bottom > v.top && r.top < v.bottom; };
+
+/** Makes a change without moving what is on the screen: the end if the page is there, else the first paragraph in view. */
+function hold(change) {
+  const had = middle.clientHeight;
+  inPlace(change);
+  room += middle.clientHeight - had;
+}
+/** How high the chat's part of the screen is, as far as `hold` has seen to it. */
+let room = 0;
+// A phone can take some of it without saying so first, for its keyboard or its own edges. The end of the chat goes along, so nothing slips behind the box.
+new ResizeObserver(() => {
+  const less = room - middle.clientHeight;
+  room = middle.clientHeight;
+  if (S.shown !== null && less > 0 && middle.scrollHeight - middle.scrollTop - room - less < 40) middle.scrollTop += less;
+}).observe(middle);
+function inPlace(change) {
+  if (S.shown === null) return S.item === null ? change() : anchor(middle, PARTS, change);
+  if (atEnd()) {
+    const gap = middle.scrollHeight - middle.scrollTop - middle.clientHeight;
+    change();
+    middle.scrollTop = middle.scrollHeight - middle.clientHeight - gap;
+    return;
+  }
+  const inView = (el) => el.getBoundingClientRect().height > 0 && topOf(el) + el.getBoundingClientRect().height > 0;
+  const row = [...log.children].find(inView), first = (row?.rich && [...row.rich.children].find(inView)) || row, was = first && topOf(first);
+  change();
+  const still = first?.isConnected ? first : row;
+  if (still?.isConnected && still.getBoundingClientRect().height > 0) middle.scrollTop += topOf(still) - was;
+}
+
+let loading = false;
+async function older() {
+  const p = here();
+  if (loading || !p?.hasOlder || S.live?.status !== 'connected') return;
+  loading = true;
+  try {
+    await act(p.id, 'older');
+    await wait(100); // the messages come over the live stream
+  } catch {
+    await wait(3000);
+  }
+  loading = false;
+  if (S.shown === p.id && middle.scrollTop < 400) older();
+}
+
+/** Tells T3 that this has been seen, once for each change, and only while the page is in view. */
+const seen = new Map();
+async function see() {
+  const p = here();
+  if (!p || S.shown !== p.id || !visible() || S.cut || S.live?.status !== 'connected') return;
+  const key = `${p.order.at(-1)} ${p.runId} ${p.mood}`;
+  if (seen.get(p.id) === key) return;
+  seen.set(p.id, key);
+  try {
+    await act(p.id, 'seen', { at: new Date().toISOString() });
+  } catch {
+    seen.delete(p.id);
+  }
+}
+
+// ---------- writing ----------
+const draftOf = (pid) => JSON.parse(localStorage.getItem(`draft:${pid}`)) ?? { text: '' };
+/** A draft keeps the ID it was first sent with, so trying again can't post it twice. */
+function keep(pid, draft) {
+  if (draft.text) localStorage.setItem(`draft:${pid}`, JSON.stringify(draft));
+  else localStorage.removeItem(`draft:${pid}`);
+}
+function delivered(pid, draft) {
+  if (draftOf(pid).id !== draft.id) return;
+  keep(pid, { text: '' });
+  S.failed.delete(pid);
+  if (text.dataset.p === pid) text.value = '';
+}
+async function send() {
+  const p = here();
+  if (!p || S.sending.has(p.id) || !text.value.trim()) return;
+  // About something else it's another message.
+  const about = S.open, before = draftOf(p.id), draft = { text: text.value, about, id: (before.about ?? null) === about && before.id || crypto.randomUUID() };
+  keep(p.id, draft);
+  S.sending.add(p.id);
+  S.failed.delete(p.id);
+  S.toEnd = draft.id;
+  draw();
+  try {
+    await act(p.id, 'send', { id: draft.id, text: draft.text.trim(), about });
+    delivered(p.id, draft);
+  } catch (error) {
+    if (draftOf(p.id).id === draft.id) S.failed.set(p.id, error.status === 413 ? 'Too long for T3. Shorten it, or send it in parts.' : 'Not sent. Your message is still here.');
+  }
+  S.sending.delete(p.id);
+  draw();
+}
+function size() {
+  hold(() => {
+    text.style.height = 'auto';
+    text.style.height = `${Math.min(text.scrollHeight, isPhone() ? 112 : 160)}px`;
+  });
+  $('#box').classList.toggle('ready', text.value.trim() !== '');
+}
+
+// ---------- moving around ----------
+const kindOf = (id) => (id.startsWith('h') ? 'thread' : 'task');
+const spot = () => ({ view: S.view, pid: S.pid, open: S.open, tab: S.tab, doc: S.doc, ver: S.ver, top: (S.view === 'list' ? $('#lists') : S.view === 'home' ? $('#list') : middle).scrollTop });
+const stateNow = () => ({ view: S.view, pid: S.pid, open: S.open, tab: S.tab, doc: S.doc, ver: S.ver, trail: S.trail });
+/** One screen further. A phone's own back button goes the same way back. */
+function visit(to) {
+  const from = spot();
+  if (isPhone()) history.replaceState({ ...stateNow(), top: from.top }, '');
+  S.trail = [...S.trail, from];
+  Object.assign(S, { over: false, goTop: 0 }, to);
+  if (isPhone()) history.pushState(stateNow(), '');
+}
+function back(to = () => true) {
+  const at = S.trail.findLastIndex(to);
+  if (isPhone() && at >= 0) return history.go(at - S.trail.length);
+  arrive(S.trail[at] ?? { view: isPhone() ? 'home' : 'chat' }, S.trail.slice(0, Math.max(0, at)));
+}
+/** Shows a screen from before, as it was. */
+function arrive({ view, pid = S.pid, open = null, tab = S.tab, doc = null, ver = null, top = 0 }, trail) {
+  const left = { doc: `doc-${S.doc}`, versions: 'versions', version: `v-${S.ver}`, new: 'new', devices: 'gear', add: 'gear' }[S.view] ?? (S.open ? `row-${S.open}` : `p-${S.pid}`), from = S.open;
+  Object.assign(S, { view: view === 'setup' && !S.setups.has(pid) ? 'chat' : view, pid, open, tab, doc, ver, trail, over: false, goTop: top });
+  draw();
+  if (left === 'gear') return visibly('.dots')?.focus({ preventScroll: true });
+  (byKey(left)?.querySelector('button') ?? byKey(left) ?? byKey(`go-${from}`)?.querySelector('button'))?.focus({ preventScroll: true });
+}
+function openProject(pid) {
+  localStorage.setItem('project', pid);
+  if (S.pid !== pid) Object.assign(S, { toEnd: null, place: null, unfold: new Set() });
+  const view = S.setups.has(pid) ? 'setup' : 'chat';
+  if (isPhone()) visit({ view, pid, open: null, tab: 'tasks' });
+  else Object.assign(S, { view, pid, open: null, trail: [], over: false });
+  draw();
+  if (isPhone()) middle.focus({ preventScroll: true });
+}
+function openNew() {
+  if (S.view !== 'new') visit({ view: 'new', open: null });
+  draw();
+  maker.focus();
+}
+function openPage(view) {
+  if (S.view === view) return;
+  // From one of the two to the other the way back stays the same.
+  if (view !== 'new' && ['devices', 'add'].includes(S.view)) { S.view = view; if (isPhone()) history.replaceState(stateNow(), ''); }
+  else visit({ view, open: null });
+  draw();
+  middle.focus({ preventScroll: true });
+}
+/** The server has it. From here on it goes on by itself, whatever the page shows. */
+function openSetup(pid) {
+  localStorage.setItem('project', pid);
+  Object.assign(S, { pid, making: pid, view: 'setup', open: null, toEnd: null, place: null, unfold: new Set() });
+  if (isPhone()) history.replaceState(stateNow(), '');
+  else S.trail = [];
+  draw();
+  middle.focus({ preventScroll: true });
+}
+function openItem(id, pid = S.pid) {
+  const been = S.trail.findIndex((from) => from.open === id && from.pid === pid);
+  if (been >= 0) {
+    if (isPhone()) return history.go(been - S.trail.length);
+    return arrive(S.trail[been], S.trail.slice(0, been));
+  }
+  if (S.pid !== pid) Object.assign(S, { toEnd: null, place: null, unfold: new Set() });
+  localStorage.setItem('project', pid);
+  visit({ view: kindOf(id), open: id, pid });
+  draw();
+  $('#view h1')?.focus({ preventScroll: true });
+}
+function toChat() {
+  Object.assign(S, { view: 'chat', open: null, trail: [] });
+  draw();
+  middle.focus({ preventScroll: true });
+}
+function pickTab(id) {
+  if (id !== 'chat') S.tab = id;
+  if (isPhone()) {
+    Object.assign(S, { view: id === 'chat' ? 'chat' : 'list', goTop: 0 });
+    history.replaceState(stateNow(), '');
+  }
+  draw();
+}
+function panel(show) {
+  if (form === 'mid') S.over = show;
+  else localStorage.setItem('panel', (S.panel = show) ? 'on' : 'off');
+  draw();
+  visibly(show ? '#sidetabs [aria-selected=true]' : '#toggle')?.focus({ preventScroll: true });
+}
+addEventListener('popstate', () => {
+  const { trail = [], ...to } = history.state ?? { view: 'home' };
+  arrive(to, trail);
+});
+
+function menu(button) {
+  const m = $('#menu'), opens = button && (m.hidden || m.previousElementSibling !== button);
+  for (const dots of document.querySelectorAll('.dots')) dots.setAttribute('aria-expanded', String(dots === button && opens));
+  m.hidden = !opens;
+  if (opens) {
+    button.after(m);
+    m.querySelector('[data-go=add]').hidden = FAR;
+    $('#open-t3').hidden = !here()?.t3 || (isPhone() && button.id !== 'headdots');
+    m.firstElementChild.focus({ preventScroll: true });
+  }
+}
+let noting;
+function note(message, stays = 2500) {
+  const el = $('#note');
+  if (el.contains(document.activeElement)) middle.focus({ preventScroll: true });
+  el.textContent = message;
+  el.classList.remove('takes');
+  el.hidden = false;
+  clearTimeout(noting);
+  noting = setTimeout(unnote, stays);
+}
+function unnote() {
+  if ($('#note').contains(document.activeElement)) middle.focus({ preventScroll: true });
+  $('#note').hidden = true;
+}
+/** Says what was done, with a button that takes it back. */
+function offer(message, takeBack, label = 'Undo') {
+  note('', 8000);
+  const button = make('<button type="button"></button>');
+  button.textContent = label;
+  button.onclick = async () => {
+    unnote();
+    try {
+      await takeBack();
+    } catch {
+      note('That didn’t work. Try again.');
+    }
+  };
+  $('#note').append(make(`<span>${esc(message)}</span>`), button);
+  $('#note').classList.add('takes');
+}
+
+const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
+/** What an alert would be about is on the screen. Nothing is known without a connection. */
+const bell = alerts({
+  FAR, call, draw: () => { if (S.view === 'devices') draw(); }, note,
+  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: S.projects.has(S.pid) && !PAGES.includes(view) && !inRules(view) && view !== 'home' ? S.pid : null } : null; },
+});
+/** "Devices and alerts" and "Add a phone". */
+const gear = devices({ bell, S, FAR, middle, call, draw: () => draw(), note, left, added: () => openPage('devices') });
+async function again(button) {
+  button.disabled = true;
+  try {
+    await call('/api/new/again', { id: button.dataset.again });
+  } catch {
+    note('That didn’t work. Try again.');
+  }
+  button.disabled = false;
+}
+async function takeOff(button) {
+  const { off } = button.dataset, name = S.setups.get(off)?.name;
+  button.disabled = true;
+  try {
+    await call('/api/new/off', { id: off });
+    note(`${name} is off the list. Nothing was deleted.`);
+  } catch (error) {
+    note(error.status === 410 ? 'This has changed. Look at it again.' : 'That didn’t work. Try again.');
+  }
+  button.disabled = false;
+}
+const rules = instructions({
+  S, middle, isPhone, call, draw: () => draw(), visit, back, note, offer,
+  bars: { top: $('#docbar'), head: $('#headact'), low: $('#lowbar') },
+  home: () => { const from = S.trail.at(-1); return (from?.open && titleOf(here(), from.open)) || 'Back to chat'; },
+});
+
+/** A button that waits for its answer, so a second click can't do it again. */
+async function press(button, action, body, pid = S.pid) {
+  const all = button.closest('.answers')?.querySelectorAll('button') ?? [button];
+  for (const el of all) el.disabled = true;
+  try {
+    await act(pid, action, body);
+    return true;
+  } catch (error) {
+    refocus = null;
+    note(body.card?.startsWith('s') && error.status === 410 ? 'This has changed. Look at it again.' : error.status === 409 ? 'Already answered.' : error.status !== 410 ? 'That didn’t work. Try again.' : action === 'undo' ? 'Too late. It’s been sent.' : 'This has changed. Nothing was sent.');
+  } finally {
+    for (const el of all) el.disabled = false;
+  }
+}
+/** Two buttons that take the place of each other: a card's answers and Undo. */
+function swap(button, action, body) {
+  refocus = { slot: button.closest('[data-slot]').dataset.slot, settled: action === 'answer' };
+  press(button, action, body, button.dataset.of);
+}
+
+// A tap counts only for the button that was under the finger. A reply that grows above a card pushes its buttons along.
+const CAREFUL = '[data-card], [data-undo], [data-start], [data-keep]', MOMENT = 400;
+const spots = new WeakMap();
+function settledIn(button, now = performance.now()) {
+  const { x, y } = button.getBoundingClientRect(), was = spots.get(button);
+  if (!was || Math.abs(was.x - x) > 1 || Math.abs(was.y - y) > 1) spots.set(button, { x, y, since: now });
+  return now - spots.get(button).since >= MOMENT;
+}
+(function look() {
+  for (const button of document.querySelectorAll(CAREFUL)) settledIn(button);
+  requestAnimationFrame(look);
+})();
+let pressed = null;
+document.addEventListener('pointerdown', (e) => {
+  const button = e.target.closest(CAREFUL);
+  pressed = button && settledIn(button) ? button : null;
+}, true);
+
+/** What the user is adding to each project's tasks. It keeps its key until the app has it, so trying again can't add it twice. */
+const adding = new Map(), addKeys = new Map();
+async function add() {
+  const box = $('#addbox'), pid = S.pid, title = box.value.trim();
+  if (!title || box.readOnly) return;
+  if (addKeys.get(pid)?.title !== title) addKeys.set(pid, { title, key: crypto.randomUUID() });
+  box.readOnly = true;
+  try {
+    await act(pid, 'task', addKeys.get(pid));
+    addKeys.delete(pid);
+    adding.delete(pid);
+    box.value = '';
+    box.scrollIntoView({ block: 'nearest' });
+  } catch (error) {
+    note(error.status === 400 && error.says ? error.says : 'That didn’t work. Try again.');
+  }
+  box.readOnly = false;
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button, a');
+  if (!$('#menu').hidden && (b?.closest('#menu') || !e.target.closest('#menu, .dots'))) menu();
+  if (S.over && document.contains(e.target) && !e.target.closest('#side, #toggle')) {
+    S.over = false;
+    draw();
+  }
+  if (!b) return;
+  const d = b.dataset;
+  // A click by the keyboard or a screen reader has no place on the screen.
+  if (b.matches(CAREFUL) && e.detail > 0 && b !== pressed) return;
+  pressed = null;
+  if (b.matches('.dots')) menu(b);
+  else if (rules.click(b) || gear.click(b)) return;
+  else if (d.go) openPage(d.go);
+  else if (b.id === 'back') back();
+  else if (b.id === 'tochat') toChat();
+  else if (b.id === 'toggle') panel(true);
+  else if (b.id === 'shut') panel(false);
+  else if (d.tab) pickTab(d.tab);
+  else if (d.open) S.open === d.open ? toChat() : openItem(d.open, d.of);
+  else if (d.card) swap(b, 'answer', { card: d.card, pick: Number(d.pick) });
+  else if (d.undo) swap(b, 'undo', { id: d.undo });
+  else if (d.start) press(b, 'start', { task: d.start, revision: Number(d.revision) });
+  else if ('new' in d) openNew();
+  else if (d.again) again(b);
+  else if (d.off) takeOff(b);
+  else if (d.fold) {
+    S.unfold.delete(d.fold) || S.unfold.add(d.fold);
+    draw();
+  }
+  else if (b.dataset.project) openProject(b.dataset.project);
+  else if (b.dataset.stop) press(b, 'stop', { runId: b.dataset.stop });
+  else if ('resume' in b.dataset) press(b, 'resume');
+  else if (b.dataset.copy) navigator.clipboard.writeText(b.dataset.copy).then(() => note('Path copied'), () => note('Couldn’t copy the path'));
+  else if (b.matches('.fold')) {
+    const { item } = b.parentElement;
+    unfolded.has(item.id) ? unfolded.delete(item.id) : unfolded.set(item.id, false);
+    const was = topOf(b);
+    drawItem(here(), b.parentElement, item);
+    middle.scrollTop += topOf(b) - was;
+  }
+});
+document.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.id === 'addform') add(); else if (e.target.id === 'box') send(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'addbox') adding.set(S.pid, e.target.value); });
+text.addEventListener('input', () => {
+  keep(S.pid, { text: text.value }); // other words are another message
+  if (S.failed.delete(S.pid)) draw();
+  size();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!$('#menu').hidden) {
+      const button = $('#menu').previousElementSibling;
+      menu();
+      button.focus();
+    } else if (S.over) panel(false);
+    else if (S.open !== null || (inRules(S.view) && !rules.editing()) || PAGES.includes(S.view)) back();
+  }
+  // Holding Enter on an answer would press the Undo that takes its place.
+  if (e.repeat && e.target.matches(CAREFUL)) e.preventDefault();
+  if (/^Arrow(Left|Right)$/.test(e.key) && e.target.matches('[role=tab]')) {
+    const all = [...e.target.parentNode.children], next = all[(all.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length].dataset.tab;
+    pickTab(next);
+    visibly(`[data-tab="${next}"]`)?.focus();
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target === text) {
+    e.preventDefault();
+    send();
+  }
+});
+middle.addEventListener('scroll', () => {
+  if (S.shown === null) return;
+  if (middle.scrollTop < 400) older();
+  const gone = [...unfolded].filter(([id, auto]) => auto && rows.has(id) && !onScreen(rows.get(id)));
+  if (gone.length) hold(() => { for (const [id] of gone) { unfolded.delete(id); drawItem(here(), rows.get(id), rows.get(id).item); } });
+}, { passive: true });
+document.addEventListener('visibilitychange', front);
+addEventListener('hashchange', () => { arrival(); listen(); });
+// An alert was tapped while this page was open. A new connection first, because what it's about may not be here yet.
+navigator.serviceWorker?.addEventListener('message', ({ data }) => {
+  if (!data?.lead) return;
+  led = data.lead;
+  if (leaving) return reload();
+  history.replaceState(history.state, '', data.lead); // not a step of its own on the way back
+  arrival();
+  listen();
+});
+// Another tab signed in, or changed a draft that this one shows too.
+addEventListener('storage', (e) => {
+  if (e.key === 'token' && e.newValue) {
+    S.token = e.newValue;
+    listen();
+  }
+  if (e.key === `draft:${text.dataset.p}` && text.value === (JSON.parse(e.oldValue)?.text ?? '')) {
+    text.value = JSON.parse(e.newValue)?.text ?? '';
+    size();
+  }
+});
+addEventListener('resize', fit);
+document.addEventListener('focusin', fit);
+// A little later, so a button that was tapped while typing is still under the finger.
+document.addEventListener('focusout', () => setTimeout(fit, 100));
+window.visualViewport?.addEventListener('resize', fit);
+window.visualViewport?.addEventListener('scroll', measure);
+
+measure();
+if (isPhone() && history.state?.view) Object.assign(S, history.state);
+text.value = '';
+if (FAR && !BROWSER) navigator.serviceWorker?.register('/sw.js').catch(() => {}); // without it, only a start without the Mac doesn't work
+arrival();
+if (BROWSER) draw();
+listen();
+if (!isPhone()) text.focus({ preventScroll: true });

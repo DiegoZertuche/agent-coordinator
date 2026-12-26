@@ -1,0 +1,133 @@
+# Using it
+
+[Installing and updating](../README.md#start) is on the front page. This page is everything after that.
+
+- [Start a project](#start-a-project)
+- [Change what coordinators are told](#change-what-coordinators-are-told)
+- [Add a coordinator you already have](#add-a-coordinator-you-already-have)
+- [Coordinators can ask each other](#coordinators-can-ask-each-other)
+- [On your phone](#on-your-phone)
+- [Alerts](#alerts)
+- [Stuck work](#stuck-work)
+- [Start with the Mac](#start-with-the-mac)
+- [The `coord` command](#the-coord-command)
+- [When something is off](#when-something-is-off)
+- [What it keeps](#what-it-keeps)
+- [Take it off your Mac](#take-it-off-your-mac)
+
+`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app.
+
+## Start a project
+
+Tap **New project**, type a name and what it's for, and tap Create. The app makes the project's folder with a local git repo (or uses the one you name, as it is), its project in T3, and a coordinator with a folder of its own in `~/Coordinators/`. Then the coordinator says hello. If a step fails, the page says which one. Try again goes on from there, and nothing is made twice.
+
+T3 lists two entries for it: the project, where the work happens, and "<name> (coordinator)", where its coordinator runs.
+
+Coordinators run in T3's `auto` mode: they can run commands by themselves, and Claude's own check asks you about the ones it isn't sure of.
+
+## Change what coordinators are told
+
+Under **… → Instructions**: "Ways of working" and "Checklists" are for all projects, and each project has a page of its own. Every save is a version you can go back to. A coordinator can suggest a change, which counts only after you tap it. After a change, each coordinator it concerns gets one short note.
+
+The app keeps these texts in files in each coordinator's folder. If such a file is changed outside the app, the app puts the approved text back and asks you which one to keep.
+
+New coordinators run with the Claude model and effort under "Default model" in "Ways of working", and start their threads with it. At first that's Claude Opus 5.6 with high effort. All of it counts toward your Claude plan.
+
+## Add a coordinator you already have
+
+```sh
+npm run add -- --name <name> --thread <the coordinator's thread ID or link>
+npm run instructions -- --name <name> --for "<what the project is for>"
+```
+
+`add` puts it on the app's list. Every other thread stays closed to the app. If the coordinator's builders work in another T3 project than its own thread, add `--project <T3 project ID>`. Running it again for the same thread corrects the name or the project. `npm run remove -- --name <name>` takes a project off the list and leaves its thread in T3 alone.
+
+`instructions` is optional. It gives that coordinator its files from the app, in the folder it runs in. Files with the same names, such as your own `AGENTS.md`, move into `kept/` in that folder first, and the command says which. `npm run instructions -- --name <name> --undo` brings them back.
+
+## Coordinators can ask each other
+
+Tell one coordinator "Ask Postcard which day the January issue goes out", and the answer comes back in the same chat, under "From Postcard". They can do this without asking you first, but only with other coordinators on the list. A message from one of them never counts as your OK. After six messages between the same two, one of them has to ask you before they go on.
+
+If you don't want this for a project, write that on its page under Instructions.
+
+## On your phone
+
+You need [Tailscale](https://tailscale.com/download) on the Mac and the phone, signed in to the same account. In Tailscale's settings, MagicDNS and HTTPS certificates have to be on.
+
+1. On the Mac: **… → Add a phone**. It shows a QR code and 8 digits, for 10 minutes and one phone.
+2. Scan the code with the phone's camera and open the link.
+3. On an iPhone, follow the four steps it shows to put the app on the home screen, and open it from there. If it asks for a code, type the 8 digits.
+
+Only devices in your tailnet can reach the app, and only a phone you added gets in. "Add a phone" adds one entry to Tailscale Serve, on port 8444 or the next free one. The app removes it once no phone is signed in.
+
+**… → Devices and alerts** lists what is signed in, and signs one or all of it out. A phone that isn't used for 30 days is signed out. `npm run phone -- off` signs out every phone and removes the entry, also while the app is off.
+
+The Mac has to be on and awake.
+
+## Alerts
+
+Under **… → Devices and alerts**, tap **Turn on**, on each device. On an iPhone that works only in the app on the home screen.
+
+An alert comes for a question, a suggested change, a permission request, a turn that ended with an error, and a reply you haven't seen. A tap on it opens the right place. Nothing comes for work that needs nothing from you.
+
+**With a phone that gets alerts,** the app keeps T3 quiet about its projects: T3 no longer sends an alert for each finished thread. For a permission request, a question asked through T3 or an error, T3 still sends its own, so those can come twice.
+
+**Without such a phone, T3 sends its own alert for each finished thread,** as it does without this app. Alerts on the Mac alone don't change that.
+
+Alerts can show the project's name and the question on the lock screen. On an iPhone you can hide that under Settings → Notifications → Show Previews.
+
+## Stuck work
+
+The app watches the threads a coordinator has linked, and tells the coordinator when one fails, waits for an answer, hasn't changed for 30 minutes, or ends without a report. It doesn't need a scheduled task for that.
+
+The app itself never calls a model. A note like this one does start a short turn of the coordinator, and so does the note after you change its instructions.
+
+## Start with the Mac
+
+```sh
+npm run autostart -- on
+```
+
+The app then runs in the background from each login on, and starts again after a crash. `npm start` still opens a sign-in link, and after an update it restarts the app with the new code. `npm run autostart -- off` stops it and takes everything back. If you move this folder, run `on` again there. macOS says once that a background item was added.
+
+It doesn't work if the app's folder is in Desktop, Documents or Downloads, because macOS may block it there.
+
+## The `coord` command
+
+A coordinator keeps the tasks up to date with a small command, `coord`, that works in its own folder and also while the app is off. It also writes to other coordinators with it. `npm run add` and `npm start` put it in the app's data folder, and `add` prints its path. A coordinator with files from the app knows it already. Give any other one that path once, for example:
+
+> Keep my page up to date with `<path>`. Run it without anything to see where things stand, and `<path> help` to see how.
+
+If a thread it links doesn't show up on the page, running `coord` says why.
+
+## When something is off
+
+- **Stop the app:** press Ctrl+C in its terminal. In the background: `npm run autostart -- off`.
+- **Another browser, or the link has expired:** run `npm start` again while the app runs. It opens a new link.
+- **`npm install` warns about an "Unsupported engine":** your Node is too old. The app may still start, but parts of it fail later. It needs 22.20 or newer, or of Node 24, 24.7 or newer.
+- **"The t3 command isn't installed":** open T3 Code, and set up the command under Settings → About.
+- **A line about the version of T3:** the app was tested with T3 0.1.16 and 0.1.18. With any other one it says so, and keeps working as long as T3 accepts the connection. If T3 doesn't, use T3 itself until there's an update here.
+- **T3 signed the app out:** run `npm run pair`. The app picks it up by itself.
+- **End the connection:** in T3, under Settings → Sharing & access, revoke "Coordinator".
+
+## What it keeps
+
+What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects, their tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
+
+Your browser keeps a few things too: its sign-in, which project was open, and messages and instructions you wrote but haven't sent or saved.
+
+**An update of the app** goes on with this data as it is. The new parts are added to the same file, so an older version can still open it afterwards. For a copy, stop the app and copy the whole folder. It holds the key for T3, so keep the copy as safe as the original.
+
+A project taken off the list keeps its tasks on file. They come back when you add it again.
+
+The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests and keep T3 quiet about it, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
+
+Outside that folder, the app writes only a few files in coordinators' folders: the ones it made, and the ones you gave it with `npm run instructions`. With autostart on, there's also one file in `~/Library/LaunchAgents/`. In a project's folder it writes nothing, except the new git repo when it makes the folder.
+
+## Take it off your Mac
+
+1. `npm run phone -- off` and `npm run autostart -- off`, if you used them. Otherwise stop the app with Ctrl+C.
+2. In T3, under Settings → Sharing & access, revoke "Coordinator".
+3. Delete `~/.coordinator` and the folder you cloned.
+
+Your projects, their coordinators' folders in `~/Coordinators` and their chats in T3 stay. The coordinators' files still mention `coord`, which is gone then.

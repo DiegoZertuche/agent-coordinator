@@ -1,0 +1,330 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { Instructions } from "../src/instructions.ts";
+import { Link } from "../src/link.ts";
+import { Store } from "../src/store.ts";
+import { suggest } from "../src/suggest.ts";
+import { View } from "../src/view.ts";
+import { Standin } from "./standin.ts";
+import { temp } from "./temp.ts";
+import { Thread } from "./threads.ts";
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const LINE = "When should reminders go out? (The day before / That morning)";
+
+/** Project "a" with a task and two threads, one of them for that task. */
+async function setup(t: TestContext, chat = new Thread().ask("One").says("First.").end()) {
+  const standin = new Standin(), store = new Store(join(temp(t), "data")), { board } = store;
+  store.addProject(standin.add("a", chat));
+  store.addProject(standin.add("b", new Thread()));
+  board.addTask("a", { title: "Reminder emails", now: "Written.", steps: ["Write", "Try"], stepsDone: 1, state: "working" });
+  board.addTask("a", { title: "Checkout", state: "working" });
+  const worker = new Thread().ask("SECRET BRIEF", { from: "agent" }).says("**Half** done."), other = new Thread();
+  worker.title = "Write the email";
+  other.title = "Fit checkout";
+  board.link("a", 1, standin.work("a", "worker", worker), "Write a short reminder.");
+  board.link("a", 2, standin.work("a", "other", other), "Fit it.");
+  const link = new Link({ connect: standin.connect, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), tendEvery: 5, onProblem: (id, problem) => board.setProblem(id, problem) });
+  t.after(async () => { await link.stop(); store.close(); });
+  link.start();
+  while (!link.ready("a", 1) || !link.ready("a", 2)) await pause(2);
+  const views = new View({ link, store, instructions: new Instructions({ store }) }), view = () => views.of(store.projects()[0]);
+  const ask = (more = {}) => board.ask("a", 1, { text: "When should reminders go out?", why: "I'd take the day before.", answers: ["The day before", "That morning"], ...more });
+  const texts = () => view().items.map(({ json }) => JSON.parse(json)).map((item) => item.text ?? item.html.replace(/<\/?p>/g, "").trim());
+  return { standin, store, board, chat, worker, other, link, views, view, ask, texts };
+}
+
+test("tasks and threads come with their states, under IDs of the app's own", async (t) => {
+  const { view, board } = await setup(t);
+  board.addTask("a", { title: "Gift cards" });
+  board.addTask("a", { title: "Old", state: "done" });
+  const { tasks, threads, cards, mood } = view();
+  assert.deepEqual(tasks.map((task) => [task.id, task.title, task.state]), [["t1", "Reminder emails", "working"], ["t2", "Checkout", "working"], ["t3", "Gift cards", "todo"], ["t4", "Old", "done"]]);
+  assert.deepEqual([tasks[0].now, tasks[0].steps, tasks[0].stepsDone, tasks[0].revision], ["Written.", ["Write", "Try"], 1, 1]);
+  assert.deepEqual(threads, [
+    { id: "h1", task: "t1", title: "Write the email", asked: "Write a short reminder.", state: "working", steps: null, says: "<p><strong>Half</strong> done.</p>\n", ending: null, loaded: true, t3: "t3code://threads/env-1/thread-worker" },
+    { id: "h2", task: "t2", title: "Fit checkout", asked: "Fit it.", state: "done", steps: null, says: null, ending: null, loaded: true, t3: "t3code://threads/env-1/thread-other" },
+  ]);
+  assert.deepEqual([cards, mood], [[], "working"]);
+  const all = JSON.stringify(view());
+  assert.doesNotMatch(all, /SECRET/);
+  assert.doesNotMatch(all.replaceAll(/t3code:\/\/[^"]*/g, ""), /thread-|t3-a|home-a/);
+});
+
+test("an open question makes the card, the task and its thread need the user, whatever T3 says", async (t) => {
+  const { view, ask, worker, standin } = await setup(t);
+  ask({ link: "https://example.com/a" });
+  worker.end();
+  standin.push("worker");
+  const { cards, tasks, threads, mood } = view();
+  assert.deepEqual(cards, [{
+    id: "q1", kind: "ask", task: "t1", thread: null, question: "When should reminders go out?", why: "I'd take the day before.", detail: null, notes: [],
+    picks: ["The day before", "That morning"], link: "https://example.com/a", picture: null, t3: null, refused: false, change: null,
+  }]);
+  assert.deepEqual([mood, tasks[0].state, threads[0].state, threads[1].state], ["needs", "needs", "needs", "done"]);
+});
+
+test("the line of an open question is hidden at the end of a reply, and comes back once it's answered", async (t) => {
+  const { chat, standin, ask, texts, board, view } = await setup(t);
+  chat.ask("Next?").says(`The email is written.\n\n${LINE}`).end();
+  standin.push("a");
+  assert.equal(texts().at(-1), `The email is written.\n${LINE}`, "without a question it's only text");
+  ask();
+  assert.equal(texts().at(-1), "The email is written.");
+  assert.equal(view().cards.length, 1);
+  board.close("a", 1, "The day before");
+  assert.equal(texts().at(-1), `The email is written.\n${LINE}`);
+  assert.equal(view().cards.length, 0);
+});
+
+test("bold, a quote or spaces around the line don't matter, other words do", async (t) => {
+  const { chat, standin, ask, texts } = await setup(t);
+  ask({ text: "Use *this* colour?", answers: ["Yes", "No"] });
+  const last = (text: string) => { chat.ask("x").says(`Done.\n\n${text}`).end(); standin.push("a"); return texts().at(-1)!; };
+  for (const same of ["Use *this* colour? (Yes / No)", "**Use *this* colour? (Yes / No)**", "> Use *this* colour? (Yes / No)", "  Use *this*  colour? (Yes / No)  \n\n", "> **Use *this* colour? (Yes / No)**", "“Use *this* colour? (Yes / No)”"]) assert.equal(last(same), "Done.", same);
+  for (const other of ["Use this colour? (Yes / No)", "Use *this* colour? (Yes / No / Later)", "Use *that* colour? (Yes / No)", "Or: Use *this* colour? (Yes / No)", "Use *this* colour? (Yes / No)\n\nTell me."]) assert.notEqual(last(other), "Done.", other);
+});
+
+test("two questions at the end are both hidden, and a reply that is only the line isn't shown empty", async (t) => {
+  const { chat, standin, ask, texts, board, view } = await setup(t);
+  ask();
+  board.ask("a", 2, { text: "Keep it?", why: "x", answers: ["Yes", "No"] });
+  chat.ask("x").says(`Two things.\n\nKeep it? (Yes / No)\n${LINE}`).end().ask("y").says(LINE).end();
+  standin.push("a");
+  assert.deepEqual(texts().slice(-3), ["x", "Two things.", "y"]);
+  assert.deepEqual(view().cards.map((card) => card.id), ["q1", "q2"]);
+});
+
+test("text that looks like a question makes no card, also with another project's question", async (t) => {
+  const { chat, standin, board, view, texts } = await setup(t);
+  board.addTask("b", { title: "Other" });
+  board.ask("b", 3, { text: "Delete it?", why: "x", answers: ["Yes", "No"] });
+  chat.ask("x").says("Delete it? (Yes / No)").end();
+  standin.push("a");
+  assert.deepEqual([view().cards, texts().at(-1)], [[], "Delete it? (Yes / No)"]);
+});
+
+test("a permission request of a thread is a card that says whose it is, and what can't be shown is a line", async (t) => {
+  const { chat, worker, standin, view } = await setup(t);
+  worker.wants({ input: "npm test" }, { reason: "Why" }).wants({ type: "file_change", fileName: "/a" });
+  chat.ask("x").wants({ input: "ls" });
+  standin.push("worker");
+  standin.push("a");
+  const { cards, threads, tasks, mood } = view();
+  assert.deepEqual(cards.map((card) => [card.kind, card.thread, card.task, card.question, card.detail, card.why, card.picks, card.t3]), [
+    ["allow", null, null, "Allow this command?", [{ text: "ls" }], null, ["Allow once", "Deny"], null],
+    ["allow", "h1", "t1", "Allow this command?", [{ text: "npm test" }], "Why", ["Allow once", "Deny"], null],
+    ["line", "h1", "t1", "It's asking for permission.", null, null, [], "t3code://threads/env-1/thread-worker"],
+  ]);
+  assert.deepEqual([threads[0].state, tasks[0].state, mood], ["needs", "working", "needs"]);
+  assert.doesNotMatch(JSON.stringify(cards).replaceAll(/t3code:\/\/[^"]*/g, ""), /accept|request-|thread-/, "the answers T3 gets stay in the server");
+});
+
+test("while an answer waits, its card gives way to the answer with Undo", async (t) => {
+  const { view, ask, board } = await setup(t);
+  ask();
+  const hold = (id: string) => board.hold({ id, projectId: "a", target: "q1", what: { text: "x" }, label: "The day before", due: 1 });
+  hold("answer-1");
+  assert.deepEqual([view().cards, view().settled], [[], [{ id: "answer-1", card: "q1", text: "The day before", task: "t1", thread: null, undo: true }]]);
+  assert.deepEqual([view().tasks[0].state, view().threads[0].state, view().mood], ["working", "working", "working"]);
+  board.move("answer-1", "held", "sending");
+  assert.equal(view().settled[0].undo, false);
+  board.move("answer-1", "sending", "refused", "x");
+  assert.deepEqual([view().cards.map((card) => [card.id, card.refused]), view().settled], [[["q1", true]], []]);
+});
+
+test("an answered request of T3 stays away until T3 has taken it off, and one that had ended says so", async (t) => {
+  const { view, board, worker, standin } = await setup(t);
+  worker.wants({ input: "ls" });
+  standin.push("worker");
+  const [{ id }] = view().cards;
+  board.hold({ id: "answer-1", projectId: "a", target: id, what: { link: 1 }, label: "Allow once", due: 1 });
+  assert.deepEqual(view().settled.map((entry) => [entry.text, entry.thread]), [["Allow once", "h1"]]);
+  board.move("answer-1", "held", "sending");
+  board.move("answer-1", "sending", "sent");
+  assert.deepEqual([view().cards, view().settled], [[], []]);
+  board.hold({ id: "answer-2", projectId: "a", target: "rgone", what: { link: 1 }, label: "Deny", due: 1 });
+  board.move("answer-2", "held", "dropped", "Not sent. This request had already ended.");
+  assert.deepEqual(view().settled, [{ id: "answer-2", card: "rgone", text: "Not sent. This request had already ended.", task: null, thread: "h1", undo: null }]);
+});
+
+test("a message about a task or thread carries what it's about", async (t) => {
+  const { chat, standin, view, board } = await setup(t);
+  board.addTask("a", { title: "Checkout: phones" });
+  chat.ask("About Checkout: Is it: ready?").says("Yes.").end().ask("About Write the email: Thanks").says("Ok.").end().ask("About Checkout: phones: Hm").end().ask("About Nothing: x").end();
+  standin.push("a");
+  const mine = view().items.map(({ json }) => JSON.parse(json)).filter((item) => item.who === "me").slice(1);
+  assert.deepEqual(mine.map((item) => [item.about, item.text]), [["t2", "Is it: ready?"], ["h1", "Thanks"], ["t3", "Hm"], [undefined, "About Nothing: x"]]);
+});
+
+test("a thread that isn't the project's own isn't on the page", async (t) => {
+  const { board, view, standin, link } = await setup(t), foreign = new Thread().ask("x").wants({ input: "SECRET" });
+  foreign.title = "SECRET TITLE";
+  board.link("a", 1, standin.work("b", "foreign", foreign), "x");
+  while (board.links("a")[2].problem === null) await pause(2);
+  assert.equal(link.worker("a", 3), null);
+  assert.deepEqual(view().threads.map((thread) => thread.id), ["h1", "h2"]);
+  assert.doesNotMatch(JSON.stringify(view()), /SECRET/);
+});
+
+/** Two questions are open, on both tasks. `now` lets the coordinator's chat go on from this moment. */
+async function asked(t: TestContext) {
+  const app = await setup(t), { board, chat, standin, view } = app;
+  app.ask();
+  board.ask("a", 2, { text: "Which phone first?", why: "x", answers: ["Old", "New"] });
+  const now = (what: (chat: Thread) => unknown) => { chat.now = Math.max(chat.now, Date.now() + 1000); what(chat); standin.push("a"); };
+  return { ...app, now, cards: () => view().cards.map((card) => card.id) };
+}
+const BOTH = ["q1", "q2"];
+
+test("the questions step aside while the coordinator handles what the user wrote, with their marks, and come back if they're still open", async (t) => {
+  const { now, cards, view, board, texts } = await asked(t);
+  assert.deepEqual([cards(), view().mood], [BOTH, "needs"]);
+  now((chat) => chat.ask("Neither. Ask me tomorrow."));
+  const { mood, tasks, threads } = view();
+  assert.deepEqual([cards(), mood, tasks.map((task) => task.state), threads.map((thread) => thread.state)], [[], "working", ["working", "working"], ["working", "done"]]);
+  assert.deepEqual(board.questions("a").map((question) => question.state), ["open", "open"], "for the coordinator nothing has changed");
+  now((chat) => chat.says("Fine, and the build is green."));
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.end());
+  assert.deepEqual([cards(), view().mood, view().tasks.map((task) => task.state), texts().at(-1)], [BOTH, "needs", ["needs", "needs"], "Fine, and the build is green."]);
+});
+
+test("one that the coordinator closes stays away, and one it asks meanwhile shows at once", async (t) => {
+  const { now, cards, board, ask } = await asked(t);
+  now((chat) => chat.ask("The day before."));
+  board.close("a", 1);
+  // The coordinator's clock is the same one.
+  t.mock.method(Date, "now", () => Date.parse("2100-01-01"));
+  ask({ text: "At what time?" });
+  assert.deepEqual(cards(), ["q3"]);
+  now((chat) => chat.says("Good.").end());
+  assert.deepEqual(cards(), ["q2", "q3"]);
+});
+
+for (const [how, end] of Object.entries({ failed: "failed", stopped: "interrupted", cancelled: "cancelled" } as const)) test(`they come back when that turn is ${how}`, async (t) => {
+  const { now, cards } = await asked(t);
+  now((chat) => chat.ask("What about Friday?"));
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.says("Let me").end(end));
+  assert.deepEqual(cards(), BOTH);
+});
+
+test("a message that joins a running turn counts until that turn ends, and one that waits for the next until that one does", async (t) => {
+  const { now, cards, chat } = await asked(t);
+  now((chat) => chat.ask("x", { from: "note" }).says("Looking."));
+  assert.deepEqual(cards(), BOTH, "the coordinator is busy with something else");
+  now((chat) => chat.steer("Friday"));
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.queue("And Saturday"));
+  now((chat) => chat.end());
+  assert.deepEqual(cards(), [], "the one that waits hasn't had its turn");
+  now(() => { const run = chat.runs.at(-1); run.status = "running"; });
+  assert.deepEqual(cards(), []);
+  now(() => { const run = chat.runs.at(-1); run.status = "completed"; });
+  assert.deepEqual(cards(), BOTH);
+});
+
+test("one that T3 holds back until the user says so doesn't count", async (t) => {
+  const { now, cards } = await asked(t);
+  now((chat) => chat.queue("Friday", { held: true }));
+  assert.deepEqual(cards(), BOTH);
+});
+
+test("an answer that T3 marks in a turn that goes on ends it, if the coordinator had read the message by then", async (t) => {
+  const { now, cards } = await asked(t);
+  now((chat) => chat.ask("How is it going?").answers("All green."));
+  assert.deepEqual(cards(), BOTH);
+  now((chat) => chat.notice().tool().unread("And the phone?"));
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.answers("The thread is done."));
+  assert.deepEqual(cards(), [], "that was about the thread");
+  now((chat) => chat.read());
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.answers("Works too."));
+  assert.deepEqual(cards(), BOTH);
+});
+
+for (const [why, field] of Object.entries({ "a restart": "restartContinuationOfRunId", "a usage limit": "usageLimitContinuationOfRunId", "the user's Continue there": "manualContinuationOfRunId" })) test(`a turn that T3 goes on with after ${why} still handles it`, async (t) => {
+  const { now, cards, chat } = await asked(t);
+  now((chat) => chat.ask("Friday"));
+  const first = chat.runs.at(-1).id;
+  now((chat) => { chat.end("interrupted").ask("Go on.", { from: "t3" }); chat.runs.at(-1)[field] = first; });
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.says("Done.").end());
+  assert.deepEqual(cards(), BOTH);
+});
+
+test("what isn't from the user hides nothing: a note, another agent, a schedule, a guest, T3 itself", async (t) => {
+  const { now, cards } = await asked(t);
+  for (const from of ["note", "agent", "schedule", "guest", "t3"] as const) {
+    now((chat) => chat.ask("Something", { from }).steer("More", { from }));
+    assert.deepEqual(cards(), BOTH, from);
+    now((chat) => chat.end());
+  }
+});
+
+test("a tap isn't a message: an answer to one question, Start, or what the user told T3's own card", async (t) => {
+  const { now, cards, board, chat } = await asked(t);
+  const as = (id: string) => { chat.items.at(-1).item.messageId = chat.messages.at(-1).id = chat.runs.at(-1).userMessageId = id; };
+  board.hold({ id: "tapped-1", projectId: "a", target: "q1", what: { text: "x" }, label: "The day before", due: 0 });
+  now((chat) => { chat.ask("Reminder emails: The day before"); as("coordinator-ui:a:message:tapped-1"); });
+  assert.deepEqual(cards(), ["q2"], "on its way");
+  board.move("tapped-1", "held", "sending");
+  board.move("tapped-1", "sending", "sent");
+  assert.deepEqual(cards(), ["q2"]);
+  for (const id of ["coordinator-ui:a:hello", "coordinator-ui:a:message:start-3-0", "async-answer:request-1", "approval-feedback:request-1"]) {
+    now((chat) => { chat.end().ask("Something"); as(id); });
+    assert.deepEqual(cards(), ["q2"], id);
+  }
+  now((chat) => { chat.end().ask("Something"); as("coordinator-ui:a:message:00000000-0000-4000-8000-000000000001"); });
+  assert.deepEqual(cards(), []);
+});
+
+test("a question whose answer the user takes back shows, also if they wrote before that", async (t) => {
+  const { now, cards, board } = await asked(t);
+  board.hold({ id: "tapped-1", projectId: "a", target: "q1", what: { text: "x" }, label: "The day before", due: 0 });
+  now((chat) => chat.ask("Wait"));
+  assert.deepEqual(cards(), []);
+  t.mock.method(Date, "now", () => Date.parse("2100-01-01"));
+  board.move("tapped-1", "held", "undone");
+  assert.deepEqual(cards(), ["q1"]);
+});
+
+test("permission requests, T3's own questions and suggestions need a tap, so they stay", async (t) => {
+  const { now, view, store, worker, standin } = await asked(t), old = store.pages.current("ways")!.body.split("\n").find((line) => line.startsWith("- "))!.slice(2);
+  store.pages.setHome({ projectId: "a", folder: "/a-home", folderId: "1:1", kept: null });
+  suggest(store, "a", "ways", { question: "Shall I always write short?", why: "x", old, new: "Something else." });
+  worker.wants({ input: "ls" });
+  standin.push("worker");
+  now((chat) => chat.ask("Friday").wonders("Which day?", [{ label: "Friday" }, { label: "Sunday" }]));
+  assert.deepEqual([view().cards.map((card) => card.kind).sort(), view().mood], [["allow", "change", "choose"], "needs"]);
+});
+
+test("it holds without T3 and over a new connection, and a message that T3 never got hides nothing", async (t) => {
+  const { now, cards, standin, link } = await asked(t);
+  standin.dropBeforeDispatch = true;
+  await assert.rejects(link.send("a", { id: "00000000-0000-4000-8000-000000000001", text: "Friday" }));
+  while (standin.connections < 2 || !link.ready("a", null)) await pause(2);
+  assert.deepEqual(cards(), BOTH);
+  now((chat) => chat.ask("Friday"));
+  standin.problem = new Error("off");
+  standin.drop();
+  while (link.status === "connected") await pause(2);
+  assert.deepEqual(cards(), []);
+  standin.problem = null;
+  while (!link.ready("a", null)) await pause(2);
+  assert.deepEqual(cards(), []);
+  now((chat) => chat.end());
+  assert.deepEqual(cards(), BOTH);
+});
+
+test("the message of a long turn is known although T3 doesn't send its item any more", async (t) => {
+  const { now, cards, chat } = await asked(t);
+  now((chat) => { chat.ask("Friday"); for (let i = 0; i < 5; i++) chat.tool(); });
+  const state = chat.state.bind(chat);
+  chat.state = () => { const is = state(); is.projection.visibleTurnItems = is.projection.visibleTurnItems.slice(-3); is.historyCursor = "1"; return is; };
+  now(() => {});
+  assert.deepEqual(cards(), []);
+});

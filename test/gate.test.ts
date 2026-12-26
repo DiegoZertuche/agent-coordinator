@@ -1,0 +1,278 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Linked } from "../src/board.ts";
+import { Gate, NotAllowed, type T3 } from "../src/gate.ts";
+import type { Project } from "../src/store.ts";
+
+const project: Project = { id: "mine", name: "Mine", t3ProjectId: "p-mine", threadId: "t-mine", threadProjectId: "p-home" };
+const snapshot = (projectId: string) => ({ kind: "snapshot", snapshotSequence: 1, projection: { thread: { projectId } } });
+
+/** Records what reaches T3. */
+function fake(items: any[] = [snapshot("p-home")]) {
+  const calls: any[] = [];
+  const t3: T3 = {
+    async follow(threadId, after, onItem) { calls.push(["follow", threadId, after]); for (const item of items) onItem(item); },
+    async history(threadId, cursor) { calls.push(["history", threadId, cursor]); return { items: [] }; },
+    async dispatch(command) { calls.push(["dispatch", command]); },
+    async projects() {
+      return [
+        { id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }, { id: "p-other", workspaceRoot: "/dev/other" },
+      ];
+    },
+    async threads() {
+      return [
+        { projectId: "p-mine", worktreePath: "/w/mine/a" }, { projectId: "p-mine", worktreePath: null },
+        { projectId: "p-other", worktreePath: "/elsewhere/mine/a" }, { projectId: "p-home", worktreePath: "/w/home/a" },
+      ];
+    },
+  };
+  return { calls, gate: new Gate(t3, () => [project]) };
+}
+const ready = async (items?: any[]) => {
+  const f = fake(items);
+  await f.gate.follow("mine", undefined, () => {});
+  f.calls.length = 0;
+  return f;
+};
+
+for (const [name, id] of [["an unknown project", "nope"], ["a thread ID used as a project ID", "t-mine"], ["T3's own project ID", "p-mine"], ["an object's built-in name", "__proto__"]]) {
+  test(`${name} throws NotAllowed and T3 receives no call`, async () => {
+    const { gate, calls } = await ready();
+    for (const attempt of [
+      () => gate.follow(id, undefined, () => {}), () => gate.history(id, "c"), () => gate.folders(id),
+      () => gate.send(id, { id: "12345678", text: "x" }), () => gate.stop(id, "r"), () => gate.resume(id), () => gate.seen(id, "2026-01-01T00:00:00.000Z"),
+    ]) await assert.rejects(attempt, NotAllowed);
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("a listed thread that sits in another T3 project is refused, and nothing from it is passed on", async () => {
+  const { gate, calls } = fake([snapshot("p-other"), { kind: "event", sequence: 2 }]);
+  const passed: any[] = [];
+  await assert.rejects(() => gate.follow("mine", undefined, (item) => passed.push(item)), NotAllowed);
+  assert.deepEqual(passed, []);
+  calls.length = 0;
+  await assert.rejects(() => gate.send("mine", { id: "12345678", text: "x" }), NotAllowed);
+  await assert.rejects(() => gate.history("mine", "c"), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("a thread that moves to another T3 project is refused from then on", async () => {
+  const moved = { kind: "event", sequence: 2, event: { type: "thread.metadata-updated", payload: { projectId: "p-other" } } };
+  const { gate, calls } = fake([snapshot("p-home"), moved]);
+  await assert.rejects(() => gate.follow("mine", undefined, () => {}), NotAllowed);
+  calls.length = 0;
+  await assert.rejects(() => gate.send("mine", { id: "12345678", text: "x" }), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("nothing is sent before T3 has shown where the thread sits", async () => {
+  const { gate, calls } = fake();
+  await assert.rejects(() => gate.send("mine", { id: "12345678", text: "x" }), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("send builds the same command and message IDs from the same id, and names no model or mode", async () => {
+  const { gate, calls } = await ready();
+  await gate.send("mine", { id: "12345678", text: "Hello" });
+  await gate.send("mine", { id: "12345678", text: "Hello" });
+  await gate.send("mine", { id: "87654321", text: "Hello" });
+  const [first, second, third] = calls.map((call) => call[1]);
+  assert.deepEqual(first, second);
+  assert.notEqual(first.commandId, third.commandId);
+  assert.notEqual(first.messageId, third.messageId);
+  assert.deepEqual(first, {
+    type: "message.dispatch", commandId: first.commandId, messageId: first.messageId, threadId: "t-mine",
+    createdBy: "user", creationSource: "web", text: "Hello", attachments: [],
+    deliveryIntent: "auto", dispatchMode: { type: "start_immediately" },
+  });
+});
+
+test("send, stop, resume and seen are the only commands for a coordinator that's there, and the gate offers nothing else", async () => {
+  const { gate, calls } = await ready();
+  await gate.stop("mine", "run-1");
+  await gate.resume("mine");
+  await gate.seen("mine", "2026-01-01T00:00:00.000Z");
+  assert.deepEqual(calls.map(([, { commandId, ...command }]) => command), [
+    { type: "run.interrupt", threadId: "t-mine", runId: "run-1", holdQueue: true },
+    { type: "queue.resume", threadId: "t-mine" },
+    { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
+  ]);
+  const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
+  assert.deepEqual(methods, ["check", "constructor", "exists", "folders", "follow", "followLinked", "hello", "history", "makeThread", "note", "respond", "resume", "roots", "seen", "send", "snooze", "stop", "t3Project"]);
+});
+
+test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {
+  const { gate } = await ready();
+  assert.deepEqual(await gate.folders("mine"), ["/dev/mine", "/dev/home", "/w/mine/a"]);
+});
+
+/** Two projects. The threads and what each says about itself can be changed while the test runs. */
+function linked() {
+  const other: Project = { id: "other", name: "Other", t3ProjectId: "p-other", threadId: "t-other", threadProjectId: "p-other" };
+  const link = (id: number, threadId: string): Linked => ({ id, taskId: 1, threadId, asked: "x", problem: null });
+  const links: Record<string, Linked[]> = { mine: [link(1, "t-in"), link(2, "t-foreign"), link(3, "t-deleted"), link(4, "t-home")], other: [link(5, "t-foreign")] };
+  const calls: any[] = [];
+  const list = [
+    { id: "t-mine", projectId: "p-home" }, { id: "t-in", projectId: "p-mine" }, { id: "t-foreign", projectId: "p-other" }, { id: "t-home", projectId: "p-home" },
+  ].map((entry) => ({ ...entry, worktreePath: null, title: `Title of ${entry.id}`, status: "idle", pendingRuntimeRequest: false }));
+  let push: (item: any) => void = () => {}, end: () => void = () => {};
+  const t3: T3 = {
+    follow: (threadId, after, onItem) => new Promise((resolve, reject) => {
+      calls.push(["follow", threadId, after]);
+      end = resolve;
+      push = (item) => { try { onItem(item); } catch (error) { reject(error); } };
+      push(snapshot(list.find((entry) => entry.id === threadId)!.projectId));
+    }),
+    async history() { throw new Error("not used"); },
+    async dispatch(command) { calls.push(["dispatch", command]); },
+    async projects() { return [{ id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }]; },
+    async threads() { return list as any; },
+  };
+  return { gate: new Gate(t3, () => [project, other], (id) => links[id] ?? []), calls, links, list, push: (item: any) => push(item), end: () => end() };
+}
+const accept = { decision: "accept" as const };
+
+test("T3 says where each linked thread sits, and only the project's own T3 project counts", async () => {
+  const { gate, calls } = linked();
+  const verdicts = await gate.check("mine");
+  assert.deepEqual([...verdicts].map(([id, { verdict }]) => [id, verdict]), [[1, "ok"], [2, "elsewhere"], [3, "gone"], [4, "elsewhere"]]);
+  assert.deepEqual(verdicts.get(1), { verdict: "ok", title: "Title of t-in", busy: false });
+  assert.equal(verdicts.get(2)!.title, "", "nothing about a thread of another project, not even its title");
+  assert.deepEqual(calls, []);
+});
+
+test("a thread that goes on after its own background work is busy, although T3's list calls its turn completed", async () => {
+  const { gate, list } = linked(), busy = async (more: object) => { Object.assign(list[1], more); return (await gate.check("mine")).get(1)!.busy; };
+  assert.equal(await busy({ status: "completed", pendingBackgroundTasks: [{ taskId: "b1", kind: "command", awaited: true }] }), true);
+  assert.equal(await busy({ status: "failed" }), false);
+  assert.equal(await busy({ status: "completed", pendingBackgroundTasks: [{ taskId: "b1", kind: "command" }] }), false);
+});
+
+test("a thread of another T3 project is never followed or answered", async () => {
+  const { gate, calls } = linked();
+  await gate.check("mine");
+  for (const id of [2, 3, 4, 5, 99]) {
+    await assert.rejects(() => gate.followLinked("mine", id, undefined, () => assert.fail("passed on")), NotAllowed, String(id));
+    await assert.rejects(() => gate.respond("mine", id, "r", accept, "12345678"), NotAllowed, String(id));
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("without T3's word, a linked thread isn't followed, also on the next connection", async () => {
+  const { gate, calls, end } = linked();
+  await assert.rejects(() => gate.followLinked("mine", 1, undefined, () => {}), NotAllowed);
+  await gate.check("mine");
+  const first = gate.followLinked("mine", 1, 7, () => {});
+  assert.deepEqual(calls, [["follow", "t-in", 7]]);
+  end();
+  await first;
+  await assert.rejects(() => gate.followLinked("mine", 1, undefined, () => {}), NotAllowed);
+  await assert.rejects(() => gate.respond("mine", 1, "r", accept, "12345678"), NotAllowed);
+  assert.equal(calls.length, 1);
+});
+
+test("what the stream itself says counts too, so a thread that moved after the check shows nothing", async () => {
+  const { gate, list } = linked();
+  await gate.check("mine");
+  list[1].projectId = "p-other";
+  await assert.rejects(() => gate.followLinked("mine", 1, undefined, () => assert.fail("passed on")), NotAllowed);
+});
+
+test("a thread that moves away while it's followed ends the stream, and can't be answered any more", async () => {
+  const { gate, calls, push } = linked(), passed: any[] = [];
+  await gate.check("mine");
+  const following = assert.rejects(gate.followLinked("mine", 1, undefined, (item) => passed.push(item)), NotAllowed);
+  push({ kind: "event", sequence: 2, event: { type: "turn-item.updated", payload: {} } });
+  await gate.respond("mine", 1, "r", accept, "12345678");
+  push({ kind: "event", sequence: 3, event: { type: "thread.metadata-updated", payload: { projectId: "p-other" } } });
+  await following;
+  assert.equal(passed.length, 2);
+  await assert.rejects(() => gate.respond("mine", 1, "r", accept, "12345679"), NotAllowed);
+  assert.equal(calls.filter(([what]) => what === "dispatch").length, 1);
+});
+
+test("once the link is removed, or its project is off the list, the next item isn't passed on", async () => {
+  const { gate, links, push } = linked(), passed: any[] = [];
+  await gate.check("mine");
+  const following = assert.rejects(gate.followLinked("mine", 1, undefined, (item) => passed.push(item)), NotAllowed);
+  links.mine = links.mine.filter((link) => link.id !== 1);
+  push({ kind: "event", sequence: 2 });
+  await following;
+  assert.equal(passed.length, 1);
+  await assert.rejects(() => gate.respond("mine", 1, "r", accept, "12345678"), NotAllowed);
+});
+
+test("an answer is only yes once, no, or the chosen words, with the same ID each time", async () => {
+  const { gate, calls } = linked();
+  void gate.follow("mine", undefined, () => {});
+  await gate.check("mine");
+  void gate.followLinked("mine", 1, undefined, () => {});
+  calls.length = 0;
+  await gate.respond("mine", 1, "r-1", accept, "12345678");
+  await gate.respond("mine", null, "r-2", { decision: "decline" }, "12345679");
+  await gate.respond("mine", null, "r-3", { answers: { size: "Small" } }, "12345680");
+  assert.deepEqual(calls.map((call) => call[1]), [
+    { type: "runtime-request.respond", commandId: "coordinator-ui:mine:answer:12345678", threadId: "t-in", requestId: "r-1", decision: "accept" },
+    { type: "runtime-request.respond", commandId: "coordinator-ui:mine:answer:12345679", threadId: "t-mine", requestId: "r-2", decision: "decline" },
+    { type: "runtime-request.respond", commandId: "coordinator-ui:mine:answer:12345680", threadId: "t-mine", requestId: "r-3", answers: { size: "Small" } },
+  ]);
+  calls.length = 0;
+  for (const bad of ["acceptForSession", "acceptAlways", "cancel"]) await assert.rejects(() => gate.respond("mine", 1, "r", { decision: bad } as any, "12345678"), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("the project's folder and its coordinator's come from T3", async () => {
+  const { gate } = linked();
+  assert.deepEqual(await gate.roots("mine"), { folder: "/dev/mine", home: "/dev/home" });
+  assert.deepEqual(await gate.roots("other"), { folder: null, home: null });
+});
+
+const MINUTE = 60_000, soon = () => Date.now() + 5 * MINUTE;
+/** The coordinator's thread and the linked one are followed, and both have a turn. */
+async function working() {
+  const all = linked(), { gate, calls, list } = all;
+  await gate.check("mine");
+  void gate.follow("mine", undefined, () => {}).catch(() => {});
+  void gate.followLinked("mine", 1, undefined, () => {}).catch(() => {});
+  for (const entry of list) entry.status = "running";
+  calls.length = 0;
+  return all;
+}
+
+test("a snooze is only ever set, and only for a time that runs out by itself soon", async () => {
+  const { gate, calls } = await working(), until = soon();
+  assert.equal(await gate.snooze("mine", null, until), "set");
+  assert.equal(await gate.snooze("mine", 1, until), "set");
+  assert.deepEqual(calls.map(([, { commandId, ...command }]) => command), ["t-mine", "t-in"].map((threadId) => ({ type: "thread.snooze", threadId, snoozedUntil: new Date(until).toISOString() })));
+  assert.notEqual(calls[0][1].commandId, calls[1][1].commandId);
+  calls.length = 0;
+  for (const wrong of [soon() + MINUTE, Date.now() - 1, 0, NaN, Infinity]) await assert.rejects(() => gate.snooze("mine", 1, wrong), NotAllowed, String(wrong));
+  assert.deepEqual(calls, []);
+});
+
+test("a thread is only snoozed during a turn, and not while something waits for the user", async () => {
+  const { gate, calls, list } = await working(), entry = list.find(({ id }) => id === "t-in")!;
+  for (const status of ["idle", "completed", "failed", "queued"]) {
+    entry.status = status;
+    assert.equal(await gate.snooze("mine", 1, soon()), "refused", status);
+  }
+  Object.assign(entry, { status: "running", pendingRuntimeRequest: true });
+  assert.equal(await gate.snooze("mine", 1, soon()), "refused");
+  assert.deepEqual(calls, []);
+});
+
+test("a thread of another T3 project, one that isn't linked, and one T3 hasn't confirmed are never snoozed", async () => {
+  const fresh = linked();
+  for (const entry of fresh.list) entry.status = "running";
+  for (const id of [null, 1]) await assert.rejects(() => fresh.gate.snooze("mine", id, soon()), NotAllowed, String(id));
+  assert.deepEqual(fresh.calls, []);
+  const { gate, calls, list, links } = await working();
+  for (const id of [2, 3, 4, 5, 99]) await assert.rejects(() => gate.snooze("mine", id, soon()), NotAllowed, String(id));
+  await assert.rejects(() => gate.snooze("nope", null, soon()), NotAllowed);
+  list.find(({ id }) => id === "t-in")!.projectId = "p-other";
+  await assert.rejects(() => gate.snooze("mine", 1, soon()), NotAllowed);
+  links.mine = [];
+  await assert.rejects(() => gate.snooze("mine", 1, soon()), NotAllowed);
+  assert.deepEqual(calls, []);
+});

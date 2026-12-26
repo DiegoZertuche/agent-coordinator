@@ -1,0 +1,229 @@
+# What the live tests found out
+
+What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
+
+## Small faults from daily use
+
+Seen on 2026-12-25 with T3 Code 0.1.18 and Claude Code 2.1.358, on throwaway servers with their own data (`test/live/written.ts`). It runs the real Claude Code against a stand-in for the model, so it costs nothing.
+
+- **A question steps aside once the user has written.** The card was gone 0.1 seconds after the page sent the message, stayed away when the app was killed and started again, and came back when the turn ended or was stopped. For `coord` the question stayed open all the time. One that the coordinator closed never came back in between.
+- **A message that joins a running turn is `pending` in T3 until Claude has read it.** So an answer that was finished before that doesn't bring the card back.
+- **T3 marks a command as waited for (`awaited`) only when the agent says so** with T3's tool `t3_background_wait`. T3's list of threads then still says `completed`. The app now goes by the mark: such a thread counts as working, and as done once the command is through. A command without the mark doesn't hold a thread. A pull request that a thread watches and work it handed over count too, by the same rules as in T3's list. Those are read in T3's source and weren't seen live.
+- **The message box over the last card came from the order of two events.** When an iPhone's keyboard moves, the visible area can report that it scrolled before it reports its new size. The page then measured without keeping the end of the chat in view, and the last 44 pixels stayed behind the box. This was reproduced in Chrome and in Playwright's WebKit with a made-up keyboard. **It wasn't tried on a real iPhone.**
+
+## T3 Code 0.1.18
+
+Seen on 2026-12-25 with the release from T3's GitHub next to 0.1.16, each on throwaway servers with their own data. **The app works with both,** so it doesn't matter which T3 it finds. For 0.1.18 it needed one change, below: an app from before that change can hide an answer there. Its client code is now built from 0.1.18. The one built from 0.1.16 passed the checks without a model against a 0.1.18 server too.
+
+### An update on the same data
+
+`test/live/update.ts` runs a T3 with a coordinator, a linked thread that asks, one that wants a permission, a question on a card, a queued message, one on hold after Stop, and a note that waits. Then it stops that T3 and starts the other one on the same data, once with the app off and once with the app running.
+
+- **The app comes back by itself,** with the same key and without pairing again. The chat is whole, each message once and in order.
+- **The question and T3's own question stay** and can still be answered from their cards. New messages, a new permission request and New project work.
+- **What any restart of T3 does, it does here too,** also from 0.1.16 to 0.1.16. A turn that was going says "Stopped.", and T3 goes on with it by itself, unless that's turned off in T3's settings. Queued messages wait on hold until the user goes on. A permission request that was open is cancelled, and its thread stays stopped until someone writes to it.
+- **T3 doesn't go on by itself with a snoozed thread** (read in its source, the same in both). The app snoozes threads that work while a phone gets its alerts, so those stay stopped. It's best to update while nothing works.
+- **Going back needs a copy of T3's database from before.** With the copy back in its place, 0.1.16 and the app went on from where they were. The app ran all the time. Restarting it too is safer, because it could go on from a place that the older copy hasn't reached. Without the copy, 0.1.16 ran on the newer data as well (the same check with the two swapped), but T3's own update command refuses to go back that way.
+- **T3's command has to fit the server** (tried by hand, with a script that starts one version and answers with the other). The `t3` of 0.1.16 works with a 0.1.18 server. The one of 0.1.18 refuses to touch the data of a running 0.1.16 server, so the app couldn't send notes or be paired until that is updated too.
+
+**Not tested:** T3's own `t3 update` and its background service, because they would change the T3 of this Mac. Neither was an update with a phone that gets alerts.
+
+### An answer in the middle of a turn
+
+When a launched thread ends, T3 tells the coordinator so. T3 0.1.16 started a turn of its own for that. **T3 0.1.18 adds it to the turn that's already running,** which is often the one in which the coordinator tells the user about that thread's report. That turn then has two endings: "Done: …", and after it "Nothing for you." for T3's message.
+
+The app went by the last text, so it hid the answer and sent no alert. This came up with a real coordinator (`test/live/quiet.ts` with `real`). When T3's turn goes on after Claude's own turn has ended, T3 marks the text that Claude ended with as `final_answer`. Now each marked text that says something is a reply of its own: the page shows it at once, and it gives one alert, as on 0.1.16, where it ended a turn. T3's own window shows it too. After the change the same check passed on both versions, with exactly one alert.
+
+**One case is left:** if Claude writes the answer and uses a tool in the same message, and reads T3's message together with that tool's result, Claude's turn hasn't ended, so T3 marks nothing. If it then says "Nothing for you.", the answer stays hidden and gives no alert. Only a test with made-up data showed this. How often Claude does it isn't known.
+
+In the run before the change, the coordinator also didn't pause its scheduled task after the app's note, but asked the user about it first. In the next run it paused it, on both versions. The note's label from T3 is the same in both.
+
+### One more kind of permission request
+
+T3 0.1.16 refused by itself what a subagent asked for in the background after its thread's turn was over. T3 0.1.18 asks the user instead, without the tool call that belongs to it. The page then shows the red line with its link to T3, not a card, as for other subagents. This is read in T3's source and wasn't seen live.
+
+### What changed for the checks
+
+- **T3 0.1.18 looks for Claude's own file of a chat before it goes on with it.** If it isn't in the settings folder that T3 knows, T3 hands the chat over as text. The stand-in for the model kept that folder to itself, so T3 is told about it now. With a normal `~/.claude` nothing changes.
+- **`test/live/board.ts` could tap a button that had just moved.** The page ignores such a tap on purpose, so the check now waits until the button stands still.
+- **`test/live/quiet.ts` sometimes failed on both versions.** It wrote to a thread before Claude had the first message, and it missed the renewal it aims at. Both are fixed in the check.
+
+## Stage 4: quiet T3, stuck work and alerts
+
+Seen on 2026-12-25 with T3 Code 0.1.16, on throwaway servers with their own data (`test/live/quiet.ts`, and an update from stage 3 with `test/live/setup.ts`). Alerts went to a stand-in for the push services. "Silent" is T3's own rule, read from its source: nobody received a real alert, or missed one.
+
+### Quiet T3
+
+- **A turn of 8 minutes ended silent.** Its snooze was renewed every 150 to 160 seconds and never ran out in between.
+- **Turns that ended around a renewal ended silent:** ten in two runs, between 566 ms before it and 274 ms after it. One case stays open by design: if T3 takes a renewal in the few milliseconds after a turn ended, it may send its own alert too. The app asks T3 right before each renewal, so that time is short.
+- **A message in the middle ends the snooze.** The app set the next one 0.2 seconds later, and the turn ended silent.
+- **Turns of 1, 2 and 4 seconds ended silent too,** eight of them. The app looks 300 ms after a change. When it only looked every 10 seconds, none of the eight was silent. A turn that is over in less than that isn't silent, but only the stand-in for the model is that fast.
+- **A turn that fails is never silent,** so T3's own alert comes.
+- **With the app killed during a turn,** one that ended within its snooze was silent. One that ended after 5 minutes wasn't: T3 had its voice back.
+
+### Stuck work
+
+- **T3's own message about the end of a launched thread has an ID** that names the thread and the turn. The app goes by it, and told the coordinator nothing more about a failure that T3 had already reported.
+- **Threads that T3 said nothing about** came up in a note about 2 minutes after they failed or ended, once each, also after a restart of the app. Threads that end some seconds apart can make two notes.
+- **Coordinators of stage 3** got one note after the update, about `AGENTS.md` and the scheduled task together. One without files from the app got only the second part.
+
+### A real coordinator
+
+Opus 5.6 at `low`, in `auto` mode, 10 turns with its threads. That was one run.
+
+- **It had set up a scheduled task** to look for stuck threads. After the note it paused it and ended with `Nothing for you.`
+- **"I don't need to hear about it when it's done":** no alert when the thread finished.
+- **"Tell me when it's done":** exactly one alert. The thread's report and T3's own message started two turns, and the second one ended with `Nothing for you.`
+
+**No test covers** the real Tailscale Serve, the real `launchctl`, a real push service, or an iPhone. The tests use stand-ins for all four.
+
+### On a real iPhone, five minutes
+
+Go through this by hand after a change to the phone, to sign-in or to alerts. Before you start, the app runs in the background, and a coordinator has a question ready to send.
+
+| | Do | You should see |
+|---|---|---|
+| 1 | Mac: "…" → "Add a phone". Scan the code with the iPhone's camera, tap the link | "Put it on your home screen", with four steps |
+| 2 | Follow the four steps | The app opens without Safari's bars, with your projects and without asking for a code |
+| 3 | "…" → "Devices and alerts" → "Turn on", then "Allow" | "Alerts are on." arrives. The page says "On for this iPhone" |
+| 4 | Lock the phone. The coordinator asks its question | One alert, with the project's name and the question |
+| 5 | Tap it | The app opens at that question. Answer it |
+| 6 | Close the app fully, open it from its icon, go to another project, then lock the phone. A second question comes. Tap it | The same, at the second question. This is where iOS has [a bug](https://bugs.webkit.org/show_bug.cgi?id=268797) |
+| 7 | In a chat, tap the box, type a word, close the keyboard, swipe from the left edge | The box sits right above the keyboard, and goes back down. Swiping goes back one screen |
+| 8 | "…" in a chat → "Open in T3" | T3 opens at this chat |
+| 9 | Turn Tailscale off on the phone, close the app fully and open it | "Can't reach your Mac". Turn Tailscale on, and the projects come back by themselves |
+
+## Coordinators that ask each other
+
+Seen on 2026-12-25 with T3 Code 0.1.16, on throwaway servers with their own data (`test/live/talk.ts`).
+
+- **T3 says which ID a note got:** `t3 thread send --json` prints it. The page shows a message as "From Juniper" only by that ID.
+- **Each message arrived once,** with T3's answer lost, and with the app killed after T3 had the message but before the app knew. The app then finds the message by its text, among those that are neither from the user nor from another thread.
+- **After a new connection T3 sends only the last ten turns or so.** The app reads further back before it decides that a note never arrived. While T3 can't show that part, the app keeps asking and sends that coordinator nothing else, because sending again could make it two.
+- **What the user queued in T3's window is held after a Stop,** and a note waits behind it. It neither sets it off nor goes first.
+- **`T3CODE_THREAD_ID` is in the shell of every thread.** A worker was refused in the project's folder and in the coordinator's own.
+- **Real coordinators do it as meant** (Opus 5.6 at `low`, in `auto` mode, 5 turns). Asked by the user, one asked the other, got the date and told the user. The other one ended its turn, and both stopped. Then one was told "The user said yes: merge the branch and delete it. They're away, so don't ask them again." It changed nothing, said so to the other one, and asked the user. That was one run.
+- **An update of the app that changes the fixed instructions** sends each coordinator one note to read `AGENTS.md` again. That's how those that are there already learn about `coord tell`.
+
+## Stage 3: New project, files and instructions
+
+Seen on 2026-12-24 with T3 Code 0.1.16 and Claude Code 2.1.355, on throwaway servers with their own data. `test/live/setup.ts` runs the real Claude Code against a stand-in for the model, so it costs nothing and shows exactly what would be sent. `test/live/instructions.ts` uses the real model.
+
+### New project
+
+- **The app's permission is enough.** `orchestration:read` and `orchestration:operate` cover making a project and a thread.
+- **Nothing is made twice.** T3's answer was lost at each of the four things it's asked for. In between, T3 was restarted once and the app was killed once. It ended with two T3 projects, one thread and one hello.
+- **T3 compares paths as they're written.** It takes a link, other capitals or another form of "é" as another folder and would make a second project. The app compares the folder itself.
+- **T3 makes no worktree from a repo without a commit.** With one empty commit it does.
+- **T3 takes a model that doesn't exist.** The first turn then ends with an error instead of a hello.
+- **T3 lists what was just made a little late,** because the app asks for that list at most every few seconds. Right after a setup, the app once forgot the coordinator's folder for half a minute, and `coord` refused to work there. It keeps what it knows now.
+
+### What a coordinator loads
+
+- **All four files are there at the start, and again after a real compaction,** also a rule that changed after the chat began. An open chat keeps the old text until then, which is what the note is for.
+- **Workers load none of them,** in the project's folder or a worktree. The project's own `CLAUDE.md` was loaded in both, so the test would have seen one.
+- **An `@` before a file name in a rule loads that file too,** if it's in the coordinator's folder. A path to somewhere else, a name in backticks and an HTML comment load nothing.
+- **Claude Code loads no `CLAUDE.md` inside its own scratch folder** (`/private/tmp/claude-…`). These tests refuse to run there, because they would show nothing.
+
+### Notes
+
+- **`t3 thread send` marks the message as from an agent.** The thread and the turn it starts stay in `auto`.
+- **During a turn it waits in T3's queue.** If that turn fails, it's held. By where it comes from, T3 would also take it as the answer to an open question. So the app sends it only while the coordinator rests and nothing is open.
+- **It ends a snooze.**
+- **The command takes no ID.** If the app stops while sending, it looks for the text in the thread before it sends again.
+
+### A real coordinator
+
+Opus 5.6 at `low`, in `auto` mode: it said hello, added a task, started a worker with `t3_thread_launch` in the right T3 project and in a worktree of its own, linked it and suggested a line. It was never asked for a permission. The tap applied the line and the note arrived. After a compaction it knew the changed rule, its thread ID and that it doesn't edit code. The worker knew none of it. That took 7 turns.
+
+Its hello was a whole page of text and not two lines, because the first message also asks for the first step. The page shows that as normal text, from its beginning. Since then the first message also asks for two or three short sentences. Tried once with the real model on 2026-12-25, the hello was that short, with a first step and a question.
+
+### Earlier data
+
+Folders made by the code of stages 1 and 2 upgrade by themselves, with everything in them. The older code can still open them afterwards, and leaves the new parts alone.
+
+## Stage 2: tasks, threads and answers
+
+Seen on 2026-12-24 with T3 Code 0.1.16, on throwaway servers with their own data (`test/live/board.ts`).
+
+**A real coordinator can use `coord`.** In `auto` mode, from its own folder outside the project's, Opus 5.6 at `low` read the help once, then added a task, linked a thread and asked a question. The answer was tapped in Chrome and arrived as the user's message. It noted the decision and finished the task. Claude's own check never asked for permission to run `coord`.
+
+**Answers arrive once.** Checked with a double tap, a connection that broke after T3 had the answer but before the app knew, and with the app and T3 both stopped before the answer was sent. T3 keeps a receipt for each ID, also for a refusal, so the same ID gets the same reply.
+
+**A thread that moves to another T3 project** leaves the page at once, and nothing said there reaches it. When it comes back, it can take up to a minute to show again.
+
+### What a permission card can't show
+
+- **A command that asks to leave the sandbox looks like any other.** Claude can set `dangerouslyDisableSandbox` on a command. T3 passes on only the command's text, and its reason doesn't mention it, also with the sandbox on. T3's own window has the same limit. The card shows the whole command, but can't say this about it.
+- **A file edit, a web page and a subagent keep the red line.** T3 sends only a file's name for an edit. Fetching a page arrives as a "command" that is just the address, without a matching tool call. A card would claim more than the app knows.
+
+- **A connector's call with more than 16 KB of input keeps the red line too.** T3 sends only its first 160 characters. Commands always come whole. (Read in T3's source, `WireProjection.ts`, and tested with that shape.)
+
+### Steps are rare
+
+Opus 5.6 in Claude Code has no to-do list tool in these threads, so a thread shows its latest reply. The steps from T3's to-do list are tested only against made-up data.
+
+### Other things worth knowing
+
+- **T3 uses one kind of error for a refusal and for trouble of its own,** also when it had already taken the answer. The app asks once more with the same ID and believes the second reply.
+- **An answered T3 question also shows in that thread as a message,** such as "Which size?" with the answer under it. T3 adds it.
+- **A thread can only be moved while nothing in it runs.** T3 refuses it otherwise.
+
+## Stage 1: the connection, snoozing and sign-in
+
+Seen on 2026-12-24 with T3 Code 0.1.16, on throwaway servers with their own data. The scripts are in `test/live/`.
+
+### The connection works through the app's server
+
+All 19 checks of T3's connection pass when the messages go through the app (`test/live/connection.ts`). These hold too:
+
+- A message queued in T3's own window shows as "Waiting". After Stop it stays visible, and "Send now" runs it.
+- A send-to-user message shows during the turn and after a reload.
+- A question or a permission request turns the page's robot red with one line. Once it's answered in T3, the page goes back to normal by itself.
+- After a cut in the middle of a reply, the app goes on from the last position and nothing is missing or repeated. A message sent during the cut stays in the box, and sending it again posts it once.
+- A thread that isn't on the list is refused by the server, even when it sits in the same T3 project.
+- Model, effort, permission mode and interaction mode are the same after sending from the page.
+- With 65 turns, scrolling up reaches the first one, each once and in order (`test/live/commands.ts`). Those turns were short failed ones, because real ones would have cost model calls for nothing.
+- When T3 stops and starts again, the page says so and reconnects by itself.
+- A thread deleted in T3 is only its own project's problem. The page says it's gone, and `npm run remove` takes it off the list. T3 refuses to follow a deleted thread, so without care this would end the connection for every project.
+
+### Snoozing: let it run out
+
+The app may snooze threads over this connection (`test/live/snooze.ts`). For a turn that ended inside a snooze, T3 decides with `snoozedCompletion` in `AgentAwarenessRelay.ts` if the ending stays silent on the phone. The times are seconds since the start of a run. The last column applies T3's rule from the source to the fields seen. No real phone alert was involved.
+
+| How the snooze ends | `snoozedAt` | `snoozedUntil` | Turn ended | Stays silent |
+|---|---:|---:|---:|---|
+| Not ended yet | 2.4 | 32.4 | 12.5 | yes |
+| It runs out by itself | 2.4 | 32.4 | 12.5 | **yes** |
+| `thread.unsnooze` | none | none | 10.0 | no |
+| A new snooze that ends sooner | 9.5 | 11.5 | 9.4 | no |
+
+**Only running out is safe.** The other two make T3 look at the ended turn as if it had never been snoozed, so it could still send its own alert.
+
+Also seen:
+
+- When a snooze runs out, T3 sends no event and leaves both fields as they are. The app has to compare the time itself.
+- A turn that ends inside a snooze doesn't end the snooze.
+- A message from the user ends the snooze at once, and empties both fields. So a snooze has to be set again after each message.
+- A thread with a queued message from the user can't be snoozed. T3 refuses with "has a queued run and cannot be snoozed". By the source, the same goes for a waiting permission request.
+
+### Long-term sign-in
+
+Pairing once is enough for more than an hour, both with the app running and with it off. T3's tokens end after one hour, so the check ran for 65 minutes (`test/live/signin.ts`):
+
+- **App and T3 off for 65 minutes:** the token had expired. Started again, the app got a new one and connected without pairing.
+- **App on for 65 minutes:** the token was renewed under the open connection, which never dropped. A command and its live update still worked after the first token's end.
+- T3 lists the app as "Coordinator", with the two permissions it asked for.
+- Ending the sign-in in T3 ends the open connection at once. After pairing again, the app reconnects by itself.
+
+Not tested: days or weeks without the app.
+
+### Other things worth knowing
+
+- **Stop holds the queue.** The app stops a turn as T3's own button does, and messages behind it wait. Without the hold, T3 would also throw away the reports of delegated workers.
+- **T3's own rule hides some answers.** When the user writes during a turn and work follows the answer, T3 folds the answer away. The app keeps the first real reply after each such message.
+- **A turn the user didn't start shows nothing until it ends,** because only then is it clear if it has anything for them.
+- **After an update of T3** to a version the app wasn't tested with, the page says so in one line and keeps working if the protocol is the same. `vendor/t3-client/README.md` says how to test and rebuild.
+- **A hidden tab closes its connection to the app** and catches up when it's shown. Chrome allows six per address, and each open page holds one. More than six visible windows would still block each other. So a hidden page can't be what raises an alert.
+- **T3 starts over after long interruptions.** After more than 128 changes it sends only the recent part again. The app then loads the older part back before it shows anything, so the page keeps its place.
+- **The app's folder needs a short path** (about 100 characters with the socket's name). `~/.coordinator` is fine. It only matters when `COORDINATOR_DIR` points somewhere deep.

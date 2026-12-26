@@ -1,0 +1,252 @@
+// Adding a phone on the Mac, how it comes in, and the list of devices.
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import type { BrowserContext, Page } from "playwright-core";
+import { SIZES, problemsOf, sideways, windowOf } from "./look.ts";
+import { button, open, pause, picture, until } from "./page.ts";
+import { Thread } from "./threads.ts";
+
+const chat = () => ({ mine: new Thread().ask("One").says("SECRET ANSWER.").end() });
+const on = { state: "on" } as const;
+const item = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
+const choose = async (page: Page, name: string) => { await page.locator(".dots:visible").first().click(); await item(page, name).click(); };
+/** What the camera of a phone would read off the screen. */
+const scan = async (page: Page): Promise<string> => {
+  const shot = (await page.locator(".qr").screenshot()).toString("base64");
+  return page.evaluate(async (shot) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(shot), (c) => c.charCodeAt(0))]));
+    return (await new (window as any).BarcodeDetector({ formats: ["qr_code"] }).detect(image))[0].rawValue;
+  }, shot);
+};
+/** An iPhone's Safari has no Notification. The app on its home screen says that it's one. */
+const iPhone = async (context: BrowserContext, app: boolean) => {
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript((app) => {
+    if (!app) delete (window as any).Notification;
+    Object.defineProperty(navigator, "standalone", { get: () => app });
+  }, app);
+  return page;
+};
+const AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1";
+const contextOf = (page: Page, size: keyof typeof SIZES = "phone") => page.context().browser()!.newContext({ ...windowOf(size), userAgent: AGENT });
+
+describe("adding a phone, and the devices", { concurrency: 4 }, () => {
+  test("the whole way: the code on the Mac, Safari's steps, the app on the home screen, and the list on the Mac", async (t) => {
+    const { page, web, between } = await open(t, chat(), { reach: on });
+    await choose(page, "Add a phone");
+    await page.locator(".qr").waitFor();
+    assert.match((await page.locator(".digits").textContent())!, /^\d{4} \d{4}$/);
+    await picture(page, "wide-add-a-phone");
+    const link = await scan(page);
+    assert.ok(link.startsWith(`${between.address.origin}/#`), link);
+
+    const context = await contextOf(page);
+    t.after(() => context.close());
+    const safari = await iPhone(context, false), problems = problemsOf(safari, between.address.origin);
+    await safari.goto(link);
+    await safari.getByRole("heading", { name: "Put it on your home screen" }).waitFor();
+    assert.equal(await safari.locator("ol li").count(), 4);
+    assert.equal(safari.url(), link, "the app on the home screen starts with this address");
+    assert.equal(web.codes.open(Date.now()), true, "Safari leaves the code alone");
+    await picture(safari, "phone-home-screen");
+    await safari.close();
+
+    const app = await iPhone(context, true);
+    await app.goto(link);
+    await app.locator(".project").waitFor();
+    assert.equal(app.url(), `${between.address.origin}/`);
+    await page.locator(".device").nth(1).waitFor();
+    assert.equal(await page.locator("#where").textContent(), "Devices and alerts");
+    // The page asks again every 15 seconds, and the phone can be on the list a moment before it's in use.
+    await page.locator(".device").nth(1).filter({ hasText: /^iPhone.*In use now/ }).waitFor({ timeout: 25_000 });
+    await picture(page, "wide-devices");
+
+    // The home screen starts the app with the same address every time, and that code is used up.
+    await app.goto("about:blank");
+    await app.goto(link);
+    await app.locator(".project").waitFor();
+    assert.deepEqual(problems, []);
+  });
+
+  test("the app on the home screen gets in with only the cookie, and the cookie is gone after", async (t) => {
+    const { page, web, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page);
+    t.after(() => context.close());
+    const safari = await iPhone(context, false);
+    await safari.goto(web.phoneCode()!.link);
+    await safari.getByRole("heading").waitFor();
+    const [cookie] = await context.cookies();
+    assert.deepEqual([cookie.secure, cookie.sameSite], [true, "Strict"]);
+    assert.ok(cookie.expires * 1000 < Date.now() + 10 * 60_000 + 5000);
+    const app = await iPhone(context, true);
+    await app.goto(`${between.address.origin}/`);
+    await app.locator(".project").waitFor();
+    assert.deepEqual(await context.cookies(), []);
+  });
+
+  test("with neither, it asks for the digits, and says when they're wrong", async (t) => {
+    const { page, web, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page);
+    t.after(() => context.close());
+    const app = await iPhone(context, true);
+    await app.goto(`${between.address.origin}/#already-used`);
+    await app.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();
+    await picture(app, "phone-code");
+    const { digits } = web.phoneCode()!, wrong = String((Number(digits) + 1) % 1e8).padStart(8, "0"), box = app.getByRole("textbox");
+    await box.fill(wrong);
+    await button(app, "Continue").click();
+    await app.getByRole("alert").getByText("That code didn’t work.").waitFor();
+    assert.equal(await box.getAttribute("aria-invalid"), "true");
+    await picture(app, "phone-code-wrong");
+    await box.fill(`${digits.slice(0, 4)} ${digits.slice(4)}`);
+    assert.equal(await app.getByRole("alert").count(), 0);
+    await box.press("Enter");
+    await app.locator(".project").waitFor();
+  });
+
+  test("scanned while the Mac can't be reached, the code is used once it can", async (t) => {
+    const { page, web, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), app = await iPhone(context, true), { link } = web.phoneCode()!;
+    t.after(() => context.close());
+    await app.route("**/api/**", (route) => route.abort());
+    await app.goto(link);
+    await app.getByRole("heading", { name: "Can’t reach your Mac" }).waitFor();
+    await app.unroute("**/api/**");
+    await app.locator(".project").waitFor({ timeout: 12_000 });
+    assert.ok(between.asked.length > 0);
+  });
+
+  test("a phone signed out on the Mac shows nothing of a chat any more, and asks for the digits", async (t) => {
+    const { page, web } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), app = await iPhone(context, true);
+    t.after(() => context.close());
+    await app.goto(web.phoneCode()!.link);
+    await app.locator(".project").click();
+    await app.getByText("SECRET ANSWER.").waitFor();
+    await choose(page, "Devices and alerts");
+    await button(page, "Sign out iPhone").click();
+    await app.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();
+    assert.equal((await app.content()).includes("SECRET"), false);
+    await until("the Mac's list is shorter", async () => (await page.locator(".device").count()) === 1);
+  });
+
+  test("a phone sees all devices and can sign out only itself", async (t) => {
+    const { page, web, store } = await open(t, chat(), { size: "phone", away: true });
+    store.devices.add("b".repeat(64), "mac", "Mozilla/5.0 (Macintosh) Chrome/140.0", Date.now() - 1000);
+    await page.locator("#listdots").click();
+    assert.equal(await item(page, "Add a phone").isVisible(), false);
+    await picture(page, "phone-menu");
+    await item(page, "Devices and alerts").click();
+    await until("both are there", async () => (await page.locator(".device").count()) === 2);
+    assert.equal(await page.locator(".device button").count(), 1);
+    assert.equal(await page.getByText("Sign out all").count(), 0);
+    assert.deepEqual(await sideways(page), []);
+    await picture(page, "phone-devices");
+    await page.locator("#back").click();
+    assert.equal(await page.locator("#list").isVisible(), true);
+    await page.goForward();
+    await page.locator(".device button").click();
+    await page.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();
+    assert.equal(web.phoneCode() !== null, true);
+    assert.equal(store.devices.list().length, 1);
+  });
+
+  test("Sign out all ends this page too", async (t) => {
+    const { page, store } = await open(t, chat(), { reach: on });
+    store.devices.add("c".repeat(64), "phone", AGENT, Date.now());
+    await choose(page, "Devices and alerts");
+    await button(page, "Sign out all").click();
+    await page.getByText("This page isn’t signed in. Run npm start for a new link.").waitFor();
+    assert.equal((await page.content()).includes("SECRET"), false);
+    assert.equal(store.devices.list().length, 0);
+  });
+
+  test("Escape, Back to chat and the menu work on both screens, by keyboard too", async (t) => {
+    const { page } = await open(t, chat(), { reach: on }), at = () => page.locator("#where").textContent();
+    for (const name of ["Devices and alerts", "Add a phone"]) {
+      await page.locator("#listdots").focus();
+      await page.keyboard.press("Enter");
+      while ((await page.evaluate(() => document.activeElement!.textContent)) !== name) await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await until(name, async () => (await at()) === name);
+      assert.equal(await page.locator("#box").isVisible(), false);
+      await page.keyboard.press("Escape");
+      await until("the chat is back", async () => (await at()) === "mine");
+      assert.equal(await page.evaluate(() => document.activeElement!.id), "listdots");
+      await choose(page, name);
+      await button(page, "Back to chat").click();
+      assert.equal(await at(), "mine");
+      assert.equal(await page.locator("#box").isVisible(), true);
+    }
+  });
+
+  test("a code that ended says so, and there's a new one a tap away", async (t) => {
+    const { page, web, store, time } = await open(t, chat(), { reach: on });
+    await choose(page, "Add a phone");
+    const first = await page.locator(".digits").textContent();
+    time.shift = 11 * 60_000;
+    web.onDevices();
+    await page.getByText("This code has ended.").waitFor();
+    assert.equal(await page.locator(".qr").count(), 0);
+    await button(page, "New code").click();
+    await page.locator(".qr").waitFor();
+    assert.notEqual(await page.locator(".digits").textContent(), first);
+    assert.equal(store.devices.list().length, 1);
+  });
+
+  test("a code that ended while another phone is in use says so too, and the next one still leads to the list", async (t) => {
+    const { page, web, store, time } = await open(t, chat(), { reach: on });
+    store.devices.add("another", "phone", AGENT, Date.now());
+    await choose(page, "Add a phone");
+    await page.locator(".qr").waitFor();
+    time.shift = 11 * 60_000;
+    store.devices.use("another", "phone", AGENT, Date.now() + time.shift);
+    web.onDevices();
+    await page.getByText("This code has ended.").waitFor();
+    assert.equal(await page.locator("#where").textContent(), "Add a phone");
+    await button(page, "New code").click();
+    const digits = (await page.locator(".digits").textContent())!;
+    assert.equal(web.codes.take("phone", { digits }, Date.now() + time.shift), true);
+    web.onDevices();
+    await page.locator(".device").nth(1).waitFor();
+  });
+
+  for (const [why, says] of Object.entries({
+    missing: "Your phone reaches this Mac through Tailscale. Install it on both and sign in, then try again.", stopped: "Tailscale is off on this Mac. Turn it on, then try again.",
+    "no-https": "HTTPS Certificates", failed: "Tailscale didn’t answer as expected.", gone: "The app’s entry in Tailscale is gone.", taken: "Something else has taken the app’s address in Tailscale.",
+    public: "open to the whole internet", "others-changed": "Another entry in Tailscale changed", port: "Another program on this Mac uses port 0",
+  })) test(`without a way for phones, both screens say why: ${why}`, async (t) => {
+    const { page } = await open(t, chat(), { reach: { state: "trouble", why } as any });
+    await choose(page, "Add a phone");
+    await page.locator("#view").getByText(says).waitFor();
+    await button(page, "Try again").waitFor();
+    if (why === "missing") await picture(page, "wide-no-tailscale");
+    await choose(page, "Devices and alerts");
+    await page.getByRole("heading", { name: "Phones can’t reach this Mac" }).waitFor();
+    assert.ok((await page.locator("#view").textContent())!.includes(says));
+    if (why === "gone") await picture(page, "wide-devices-trouble");
+  });
+
+  for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) test(`${size}: everything fits`, async (t) => {
+    const { page, web, between } = await open(t, chat(), { size, reach: on });
+    for (const name of ["Add a phone", "Devices and alerts"]) {
+      await choose(page, name);
+      await page.locator(".qr, .device").first().waitFor();
+      assert.deepEqual(await sideways(page), [], name);
+      await picture(page, `${size}-${name.toLowerCase().replaceAll(" ", "-")}`);
+      if (await page.locator("#back").isVisible()) await page.locator("#back").click();
+    }
+    const context = await contextOf(page, size);
+    t.after(() => context.close());
+    const safari = await iPhone(context, false), app = await iPhone(await contextOf(page, size), true);
+    await safari.goto(web.phoneCode()!.link);
+    await app.goto(`${between.address.origin}/`);
+    for (const [page, name] of [[safari, "steps"], [app, "digits"]] as const) {
+      await page.locator(".page h1").waitFor();
+      assert.deepEqual(await sideways(page), [], name);
+      await picture(page, `${size}-${name}`);
+    }
+    await app.context().close();
+  });
+});

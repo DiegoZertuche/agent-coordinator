@@ -1,0 +1,44 @@
+# Security
+
+*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
+
+**Who uses it:** one person per copy, on their own Mac and later their phone. Nobody else uses that copy.
+
+## What we protect
+1. **The access to T3.** Whoever has it can run commands on the Mac. This is the one that matters most.
+2. **The user's other projects.** T3's access covers all of them, so the app itself has to refuse everything not on its list.
+3. **Speaking as the user.** Only what the user types or taps may count as the user's message.
+4. **The chats and project files.**
+
+## What must never happen
+- The T3 key reaches the page, a log, a repo or an outside service.
+- The app acts on a project or thread that isn't on its list.
+- Text in a chat, from an agent or the web, runs as code or loads something from outside.
+- The app can be reached from the public internet, or by another web page open in the browser.
+- An agent changes the instructions, or gives itself more permission, without the user's tap.
+- Something is merged, deployed, deleted, paid for or sent to someone without the user's OK.
+
+The app itself enforces the first four. The last two also depend on the agents following their instructions, and on auto mode, which checks their commands.
+
+With phones, alerts and coordinators that talk to each other, these must never happen either:
+- Someone in the user's Tailscale network who isn't signed in sees or does anything in the app.
+- An alert leaves the Mac unencrypted, or goes anywhere but to a known push service (Apple, Google, Mozilla, Microsoft).
+- A message from another coordinator counts as the user's OK, or is shown as the user's words.
+- A worker, or a project that isn't on the list, writes to a coordinator through the app.
+
+## Risks that are fine
+- Everything running as the user on the Mac, all agents included, could read or change the app's files. The app can't prevent that. It does notice a changed instructions file and asks the user about it.
+- Someone sitting at the user's unlocked Mac can use the app.
+- One tap is enough for any answer, also a risky one. There's Undo for a few seconds.
+- The data on the Mac isn't encrypted by the app itself.
+- An update of T3 can break the app for a while. T3 keeps working.
+- Someone holding the user's unlocked phone can use the app. Alerts can show the project's name and the question on the lock screen.
+- Coordinators can message each other without a tap, so a wrong or tricked one can ask another for something. The other one is told that it's a request and not the user's OK, and after six messages the user has to write.
+- An agent running as the user on the Mac could pose as a coordinator, or change the app's data by hand.
+- To tell a coordinator something, the app uses T3's own command, which has full access for about a quarter of a second. It's only used for coordinators on the list.
+- If an agent changes a coordinator's instructions file, another one could read the changed file until the app puts it back, about three seconds later.
+
+## If something goes wrong
+End the app's access in T3 under Settings → Sharing & access. That cuts it off at once. A lost phone is signed out from the Mac.
+
+For phones: `npm run phone -- off` signs out all phones and removes the app's address from Tailscale.

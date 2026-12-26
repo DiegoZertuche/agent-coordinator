@@ -1,0 +1,93 @@
+// Puts the app together. The real start, the demo and the tests all use this, so they run the same thing.
+import { Alerts } from "./alerts.ts";
+import { Answers } from "./answers.ts";
+import { Changes } from "./changes.ts";
+import { Files } from "./files.ts";
+import { Instructions } from "./instructions.ts";
+import { Link } from "./link.ts";
+import { Messages } from "./messages.ts";
+import { Notes } from "./notes.ts";
+import { Push } from "./push.ts";
+import { Quiet } from "./quiet.ts";
+import { Setups } from "./setup.ts";
+import type { Store } from "./store.ts";
+import { Stuck } from "./stuck.ts";
+import type { Connection } from "./t3.ts";
+import { Tailscale, type Reach } from "./tailscale.ts";
+import { View } from "./view.ts";
+import { Web, type Address } from "./web.ts";
+
+type Given = {
+  store: Store; connect: () => Promise<Connection>; port: number;
+  /** The port for phones, and the `tailscale` command that leads there, or null without one. Tests can give an address instead. Without `phone`, the app is only for this Mac. */
+  phone?: { port: number; tailscale?: string | null; address?: () => Address | null; reach?: () => Reach; publish?: () => Promise<Reach> };
+  /** The app's data folder, where coordinators' folders go, the user's home folder, and how coordinators call `coord`. */
+  dir: string; homes: string; user: string; coord: string;
+  onProblem?: (what: string) => (projectId: string, error: Error | null) => void;
+  /** Shorter times, for tests. */
+  delay?: (ms: number) => Promise<void>; hold?: number; every?: number; tendEvery?: number; noteWait?: number; noteAgain?: number; noteEvery?: number; beat?: number; alertWait?: number; quietEvery?: number; now?: () => number;
+  /** How alerts leave this Mac. Without it, none do. */
+  post?: typeof fetch;
+};
+
+const nowhere = async () => { throw new Error("no alerts from here"); };
+
+export function parts({ store, connect, port, phone, dir, homes, user, coord, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, alertWait, quietEvery, now, post = nowhere }: Given) {
+  const { board, pages } = store;
+  const messages = new Messages(store);
+  const link = new Link({
+    connect, delay, tendEvery, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), setups: () => pages.setups(), delivered: (id) => messages.delivered(id),
+    onProblem: (linkId, problem) => board.setProblem(linkId, problem), onFolders: (id, roots) => store.setFolders(id, roots),
+  });
+  const answers = new Answers({ board, link, hold, every }), instructions = new Instructions({ store, hold });
+  const files = new Files({ store, coord, onProblem: onProblem("Couldn't write the files of") });
+  const setups = new Setups({ store, gate: link.gate, files, dir, homes, user, delay });
+  const changes = new Changes({ store, wait: noteWait }), notes = new Notes({ store, link, sources: [changes, messages, new Stuck({ store, link, now })], every: noteEvery, again: noteAgain, onProblem: onProblem("Couldn't send the note to") });
+  const push = new Push({ store, post, now }), view = new View({ link, store, instructions }), alerts = new Alerts({ store, link, view, push, now, wait: alertWait }), quiet = new Quiet({ store, link, push, now, every: quietEvery });
+  const web = new Web({ link, store, answers, instructions, setups, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
+  const signedIn = () => store.devices.list(now?.()).some(({ door }) => door === "phone");
+  const tailscale = phone?.tailscale === undefined ? null : new Tailscale({
+    command: phone.tailscale, store, port: phone.port, needed: () => signedIn() || web.codes.open((now ?? Date.now)()) || web.adding > 0,
+    door: { open: () => web.openPhone(), close: () => web.closePhone() },
+  });
+  /** The last phone may have been signed out, or ran out. */
+  const look = () => void tailscale?.look();
+  let tidying: NodeJS.Timeout | undefined;
+  /** What a locked database didn't let it do comes with the next one. */
+  const tidy = () => { try { store.devices.tidy(now?.()); } catch {} };
+  return {
+    link, answers, instructions, files, setups, messages, notes, push, alerts, web, tailscale,
+    start() {
+      messages.start(link);
+      link.start();
+      answers.start();
+      instructions.start();
+      files.start();
+      setups.resume();
+      notes.start();
+      alerts.start();
+      quiet.start();
+      store.devices.tidy(now?.());
+      tidying = setInterval(tidy, 60_000).unref();
+      store.devices.on("change", look);
+      tailscale?.on("change", () => web.onDevices());
+      tailscale?.start();
+    },
+    async stop() {
+      answers.stop();
+      instructions.stop();
+      files.stop();
+      setups.stop();
+      await notes.stop();
+      await alerts.stop();
+      await quiet.stop();
+      await link.stop();
+      messages.stop(link);
+      await setups.idle();
+      clearInterval(tidying);
+      store.devices.off("change", look);
+      await tailscale?.stop();
+      await web.close();
+    },
+  };
+}

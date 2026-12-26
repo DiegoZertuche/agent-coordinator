@@ -1,0 +1,248 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { lineOf, Problem } from "../src/board.ts";
+import { Store } from "../src/store.ts";
+import { temp } from "./temp.ts";
+
+const project = (id: string) => ({ id, name: id, t3ProjectId: `t3-${id}`, threadId: `thread-${id}`, threadProjectId: `home-${id}` });
+function setup(t: TestContext) {
+  const dir = join(temp(t), "data"), store = new Store(dir);
+  t.after(() => store.close());
+  for (const id of ["a", "b"]) store.addProject(project(id));
+  return { dir, store, board: store.board };
+}
+/** Runs a few lines in another process, with `board` ready. */
+async function elsewhere(dir: string, code: string) {
+  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e",
+    `import { Store } from ${JSON.stringify(new URL("../src/store.ts", import.meta.url).href)};
+     const store = new Store(${JSON.stringify(dir)}), board = store.board; ${code}; store.close();`], { stdio: ["ignore", "inherit", "inherit"] });
+  assert.deepEqual(await once(child, "exit"), [0, null]);
+}
+const ask = { text: "Which colour?", why: "Both fit. I'd take blue.", answers: ["Blue", "Green"] };
+const tap = (questionId: number, more: object = {}) => ({ id: `answer-${questionId}-${Math.random()}`, projectId: "a", target: `q${questionId}`, what: { question: questionId, pick: 0 }, label: "Blue", due: 5000, ...more });
+
+test("a task keeps what it was given, and a change leaves the rest alone", (t) => {
+  const { board } = setup(t);
+  const task = board.addTask("a", { title: "Reminders", now: "Writing.", steps: ["Write", "Try"], stepsDone: 1, state: "working" });
+  assert.deepEqual({ ...task, changedAt: 0 }, { id: 1, title: "Reminders", now: "Writing.", steps: ["Write", "Try"], stepsDone: 1, state: "working", byUser: false, startedAt: null, revision: 1, changedAt: 0 });
+  const after = board.changeTask("a", 1, { stepsDone: 2 });
+  assert.deepEqual([after.title, after.now, after.steps, after.stepsDone, after.state, after.revision], ["Reminders", "Writing.", ["Write", "Try"], 2, "working", 2]);
+  assert.deepEqual(board.tasks("a").map((entry) => entry.title), ["Reminders"]);
+  assert.deepEqual(board.tasks("b"), []);
+});
+
+test("the same key adds a task once", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One", byUser: true }, "key-1");
+  assert.equal(board.addTask("a", { title: "One", byUser: true }, "key-1").id, 1);
+  assert.equal(board.tasks("a").length, 1);
+});
+
+test("text and numbers that don't fit are refused with a sentence, never cut", (t) => {
+  const { board } = setup(t);
+  const { id } = board.addTask("a", { title: "One", steps: ["x"] });
+  const refused = (act: () => unknown, says: RegExp) => assert.throws(act, (error) => error instanceof Problem && says.test(error.message));
+  refused(() => board.addTask("a", { title: "x".repeat(121) }), /120 characters/);
+  refused(() => board.addTask("a", { title: "  " }), /title/);
+  refused(() => board.addTask("a", { title: "two\nlines" }), /one line/);
+  refused(() => board.changeTask("a", id, { stepsDone: 2 }), /1 step/);
+  refused(() => board.changeTask("a", id, { now: "x".repeat(601) }), /600 characters/);
+  for (const answers of [["One"], ["1", "2", "3", "4", "5"]]) refused(() => board.ask("a", id, { ...ask, answers }), /two to four/);
+  refused(() => board.ask("a", id, { ...ask, answers: ["Yes", "Yes"] }), /different/);
+  refused(() => board.ask("a", id, { ...ask, answers: ["Yes", "x".repeat(61)] }), /60 characters/);
+  refused(() => board.ask("a", id, { ...ask, text: "x".repeat(301) }), /300 characters/);
+  refused(() => board.ask("a", id, { ...ask, link: "javascript:alert(1)" }), /https/);
+  refused(() => board.ask("a", id, { ...ask, picture: "drawing.png" }), /full path/);
+  assert.equal(board.questions("a").length, 0);
+  assert.equal(board.tasks("a")[0].revision, 1);
+});
+
+test("quotes, emoji and other scripts stay as written", (t) => {
+  const { board } = setup(t);
+  const title = `"It's" -- a 👩‍👩‍👧 \\ $HOME; DROP TABLE tasks`;
+  assert.equal(board.addTask("a", { title }).title, title);
+  const question = board.ask("a", 1, { ...ask, text: "¿Qué *color*?", answers: ["Azul / verde", "-n"] });
+  assert.equal(lineOf(question), "¿Qué *color*? (Azul / verde / -n)");
+});
+
+test("another project's things aren't there", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  const question = board.ask("a", 1, ask);
+  for (const act of [() => board.changeTask("b", 1, { now: "x" }), () => board.ask("b", 1, ask), () => board.close("b", question.id), () => board.link("b", 1, "t-1", "x"), () => board.remove("b", { task: 1 })]) assert.throws(act, /There's no/);
+});
+
+test("a task has one open question, and closing it makes room for the next, under a new number", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  assert.equal(board.ask("a", 1, ask).id, 1);
+  assert.throws(() => board.ask("a", 1, ask), /t1 already has an open question, q1/);
+  assert.equal(board.close("a", 1, "Green, but dark").answer, "Green, but dark");
+  assert.deepEqual([board.questions("a")[0].state], ["answered"]);
+  assert.throws(() => board.close("a", 1), /q1 is already closed/);
+  assert.equal(board.ask("a", 1, ask).id, 2);
+  assert.equal(board.close("a", 2).state, "closed");
+});
+
+test("a task can't be done while its question is open", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.ask("a", 1, ask);
+  assert.throws(() => board.changeTask("a", 1, { state: "done" }), /t1 can't be done while q1 is open/);
+  board.close("a", 1);
+  assert.equal(board.changeTask("a", 1, { state: "done" }).state, "done");
+  assert.throws(() => board.ask("a", 1, ask), /t1 is done/);
+});
+
+test("a thread is linked once: again moves it, and the coordinator's own thread is refused", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.addTask("a", { title: "Two" });
+  const link = board.link("a", 1, "t-1", "Do one.");
+  board.setProblem(link.id, "elsewhere");
+  assert.equal(board.links("a")[0].problem, "elsewhere");
+  assert.deepEqual(board.link("a", 2, "t-1", "Do two."), { id: link.id, taskId: 2, threadId: "t-1", asked: "Do two.", problem: null });
+  assert.equal(board.links("a").length, 1);
+  assert.throws(() => board.link("a", 1, "thread-a", "x"), /coordinator's own thread/);
+  assert.throws(() => board.link("a", 1, "t-2", ""), /asked/);
+});
+
+test("removing takes out one thing, or a task with what belongs to it, and numbers don't come back", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.link("a", 1, "t-1", "x");
+  board.ask("a", 1, ask);
+  board.decide("a", "We use blue.", 1000);
+  assert.deepEqual(board.remove("a", { decision: 1 }), { name: "We use blue.", threads: 0, questions: 0 });
+  assert.deepEqual(board.remove("a", { task: 1 }), { name: "One", threads: 1, questions: 1 });
+  assert.deepEqual([board.tasks("a"), board.links("a"), board.questions("a"), board.decisions("a")], [[], [], [], []]);
+  assert.equal(board.addTask("a", { title: "Next" }).id, 2);
+  board.link("a", 2, "t-1", "x");
+  assert.equal(board.remove("a", { thread: "t-1" }).name, "t-1");
+  assert.throws(() => board.remove("a", { thread: "t-1" }), /There's no/);
+});
+
+test("the first tap holds an answer. The same again is the same, another one is refused", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.ask("a", 1, ask);
+  const first = tap(1);
+  assert.equal(board.hold(first), "held");
+  assert.equal(board.hold(tap(1)), "same");
+  assert.equal(board.hold(tap(1, { label: "Green", what: { question: 1, pick: 1 } })), "other");
+  assert.deepEqual(board.answers("a").map(({ id, state }) => [id, state]), [[first.id, "held"]]);
+});
+
+test("each step of an answer is taken once, and sending it answers the question", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.ask("a", 1, ask);
+  const { id } = tap(1), answer = { ...tap(1), id };
+  board.hold(answer);
+  assert.equal(board.move(id, "held", "sending"), true);
+  assert.equal(board.move(id, "held", "sending"), false);
+  assert.equal(board.move(id, "held", "undone"), false);
+  assert.equal(board.questions("a")[0].state, "open");
+  assert.equal(board.move(id, "sending", "sent"), true);
+  assert.deepEqual([board.questions("a")[0].state, board.questions("a")[0].answer], ["answered", "Blue"]);
+  assert.deepEqual(board.answers("a"), []);
+  assert.equal(board.hold(tap(1)), "other", "an answered question takes no more");
+});
+
+test("after an undo or a refusal the question is open and takes a new answer", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.ask("a", 1, ask);
+  const one = tap(1), two = tap(1);
+  board.hold(one);
+  assert.equal(board.move(one.id, "held", "undone"), true);
+  assert.equal(board.hold(two), "held");
+  board.move(two.id, "held", "sending");
+  board.move(two.id, "sending", "refused", "T3 said no.");
+  assert.deepEqual(board.answers("a").map(({ state, why }) => [state, why]), [["refused", "T3 said no."]]);
+  assert.equal(board.questions("a")[0].state, "open");
+  assert.equal(board.hold(tap(1)), "held");
+  assert.deepEqual(board.answers("a").map(({ state }) => state), ["held"], "a new tap replaces the note about the old one");
+});
+
+test("closing or removing a question fails while its answer is on its way, and says the answer", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.ask("a", 1, ask);
+  const answer = tap(1);
+  board.hold(answer);
+  const busy = /The user has just answered q1 with "Blue"/;
+  assert.throws(() => board.close("a", 1, "x"), busy);
+  assert.throws(() => board.remove("a", { question: 1 }), busy);
+  assert.throws(() => board.remove("a", { task: 1 }), busy);
+  board.move(answer.id, "held", "undone");
+  assert.equal(board.close("a", 1).state, "closed");
+});
+
+test("starting works from To do, at the revision that was on the screen", (t) => {
+  const { board } = setup(t);
+  board.addTask("a", { title: "One" });
+  assert.equal(board.startTask("a", 1, 7, 1000), false);
+  assert.equal(board.startTask("a", 1, 1, 1000), true);
+  assert.equal(board.startTask("a", 1, 1, 1000), false);
+  assert.deepEqual([board.tasks("a")[0].state, board.tasks("a")[0].startedAt], ["working", 1000]);
+  assert.equal(board.changeTask("a", 1, { now: "On it." }).startedAt, null, "the coordinator has picked it up");
+});
+
+test("a project taken off the list keeps its tasks for later, but drops an answer that wasn't sent", (t) => {
+  const { store, board } = setup(t);
+  board.addTask("a", { title: "One" });
+  board.ask("a", 1, ask);
+  board.hold(tap(1));
+  store.setFolders("a", { folder: "/work/a", home: "/home/a" });
+  store.removeProject("a");
+  assert.deepEqual(board.answers(), []);
+  assert.equal(store.idFor("thread-a"), "a");
+  store.addProject(project("a"));
+  assert.deepEqual([board.tasks("a").length, board.questions("a")[0].state], [1, "open"]);
+  assert.deepEqual(store.folders("a"), { folder: "/work/a", home: "/home/a" });
+});
+
+test("a folder T3 doesn't list yet, or any more, doesn't make the app forget where it is", (t) => {
+  const { store } = setup(t);
+  store.setFolders("a", { folder: "/work/a", home: "/home/a" });
+  store.setFolders("a", { folder: "/work/moved", home: null });
+  assert.deepEqual(store.folders("a"), { folder: "/work/moved", home: "/home/a" });
+});
+
+test("two writers at once lose nothing", async (t) => {
+  const { dir, board } = setup(t);
+  board.addTask("a", { title: "Shared" });
+  await Promise.all([
+    elsewhere(dir, `for (let i = 0; i < 60; i++) { board.addTask("a", { title: "x" + i }); board.changeTask("a", 1, { now: "n" + i }); }`),
+    elsewhere(dir, `for (let i = 0; i < 60; i++) { board.addTask("a", { title: "y" + i }); board.changeTask("a", 1, { state: i % 2 ? "working" : "todo" }); }`),
+  ]);
+  const [shared, ...rest] = board.tasks("a");
+  assert.equal(new Set(rest.map((task) => task.title)).size, 120);
+  assert.deepEqual([shared.now, shared.state, shared.revision], ["n59", "working", 121]);
+});
+
+test("a change by another program is noticed within a second", async (t) => {
+  const { dir, board } = setup(t);
+  t.after(board.watch());
+  let changes = 0;
+  board.on("change", () => changes++);
+  await elsewhere(dir, `board.addTask("a", { title: "From outside" })`);
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  // Opening the data writes too, so on a busy Mac that can be seen by itself.
+  assert.ok(changes === 1 || changes === 2, String(changes));
+  assert.equal(board.tasks("a").length, 1);
+});
+
+test("a link added or removed by another program counts at once", async (t) => {
+  const { dir, board } = setup(t);
+  board.addTask("a", { title: "One" });
+  assert.deepEqual(board.links("a"), []);
+  await elsewhere(dir, `board.link("a", 1, "t-1", "x")`);
+  assert.equal(board.links("a").length, 1);
+  await elsewhere(dir, `board.remove("a", { thread: "t-1" })`);
+  assert.deepEqual(board.links("a"), []);
+});
