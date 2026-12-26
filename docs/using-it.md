@@ -16,7 +16,7 @@
 - [What it keeps](#what-it-keeps)
 - [Take it off your Mac](#take-it-off-your-mac)
 
-`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app.
+`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app, and `npm start help` lists them.
 
 ## Start a project
 
@@ -116,7 +116,7 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 - **Stop the app:** press Ctrl+C in its terminal. In the background: `npm run autostart -- off`.
 - **Another browser, or the link has expired:** run `npm start` again while the app runs. It opens a new link.
-- **`npm install` warns about an "Unsupported engine":** your Node is too old. The app may still start, but parts of it fail later. It needs 22.20 or newer, or of Node 24, 24.7 or newer.
+- **"This app needs Node 22 from 22.20 on, or Node 24.7 or newer":** your Node is too old, so nothing was started. Install a newer one from [nodejs.org](https://nodejs.org) and run the command again. `npm install` says it too, between npm's own lines. If the app starts with the Mac, the line is in its log, and `npm run autostart -- on` sets it right after you've installed a newer one.
 - **"The t3 command isn't installed":** open T3 Code, and set up the command under Settings → About.
 - **A line about the version of T3:** the app was tested with T3 0.1.16 and 0.1.18. With any other one it says so, and keeps working as long as T3 accepts the connection. If T3 doesn't, use T3 itself until there's an update here.
 - **T3 signed the app out:** run `npm run pair`. The app picks it up by itself.
