@@ -17,7 +17,7 @@ Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins w
 
 - **`src/gate.ts` is the only way to T3.** Every command and every thread goes through its check of the list. Nothing else may call T3.
 - **The key for T3 stays in `src/device.ts` and its file.** Never in a log, an error or anything the page gets.
-- **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. No message, stop or other change, and only while T3 says it sits in the project.
+- **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. Once all its tasks are done, the app may also settle it, only while T3 shows nothing open or running there. No message, stop or other change, and only while T3 says it sits in the project.
 - **What the user answers goes only to what was on their screen.** A tap carries the ID of the exact card, and is sent once.
 - **Only the user's tap changes the instructions.** `src/instructions.ts` is reached from a signed-in page and nowhere else. `coord` can only suggest, and a file changed outside is put back and shown.
 - **Outside its own folder the app writes only through `src/home.ts`:** seven fixed names in a coordinator's folder it made or was given, never through a link. `src/setup.ts` makes a project's new folder and touches no existing one. `src/autostart.ts` may write its one file in `~/Library/LaunchAgents`.
