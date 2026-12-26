@@ -55,7 +55,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 | Where | What |
 |---|---|
-| `src/main.ts`, `src/parts.ts`, `src/config.ts` | The commands, how the parts are put together, and the folders and ports |
+| `src/main.ts`, `src/parts.ts`, `src/config.ts`, `src/node-version.cjs` | The commands, how the parts are put together, the folders and ports, and saying in plain words if Node is too old (the versions are in `engines` in `package.json`) |
 | `src/gate.ts`, `src/link.ts`, `src/t3.ts`, `src/device.ts`, `src/thread-id.ts` | The way to T3: the check of the list, following threads, the connection, the key, and reading a thread's ID or link |
 | `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
@@ -254,11 +254,13 @@ T3 sends an alert of its own for each finished thread. `src/quiet.ts` snoozes th
 Once a task is done, `src/settle.ts` settles its threads in T3, so T3's lists show only what's still going on. A turn that ended isn't enough, because the thread may still get more work.
 
 - **All of its tasks have to be done,** in every project on the list. A coordinator's own thread is never settled, and neither is one that isn't linked.
-- **Nothing may be open in it.** Settling ends what an agent left running there, and drops waiting messages from other agents, without a word ([findings.md](findings.md#settling-a-thread)). So the app waits for a turn, a waiting message, a request, any background command, a watched pull request, and a restart after a usage limit. A thread with a dev server stays in the list until that ends.
-- **A message that comes in at that moment isn't lost.** The app names the last run it saw, and T3 refuses if there's a newer one.
+- **Nothing may be open in it.** Settling ends what an agent left running there, and drops waiting messages from other agents, without a word ([findings.md](findings.md#settling-a-thread)). So the app waits for a turn, a waiting message, a request, any background command, a watched pull request, and a restart after a usage limit. T3 decides about that restart soon after the turn ended, so the app gives it 5 minutes. A thread with a dev server stays in the list until that ends.
+- **What runs in T3's own terminals isn't seen.** The app's access doesn't cover them, and T3's list doesn't name them. Settling leaves such a program running, but the thread leaves the list. Only a project action that the user set to stop when its thread is settled is ended.
+- **A message that comes in at that moment isn't lost.** The app names the newest run it saw, and T3 refuses if there's a newer one. T3's list can leave that run out, for example when a waiting message was taken back. So the app reads it from the thread, and then looks at the list once more.
 - **The app's own snooze runs out first.** A longer one doesn't hold a thread back, so done threads leave "Snoozed".
 - **Pinned and archived threads** stay as they are, and so do ones for which the user turned off T3's automatic settling.
-- **Once for each time a task gets done.** A thread that comes out of "settled" again stays out, whether the user took it out or a message did. The same goes for one the user wrote in after the task was done. If the task is opened and done again, it counts anew.
+- **Once for each time a task gets done.** A thread that comes out of "settled" again stays out, whether the user took it out or a message did. The same goes for one the user wrote in after the task was done. A message from an agent only puts it off until that's answered. If the task is opened and done again, it counts anew.
+- **Only with a T3 version the app was tested with.** Another one may end things the app doesn't know of. Its threads are settled once the app knows that version.
 - **Only tasks finished from now on.** The database notes when a task gets done (`finished`), also from `coord` while the app is off. Tasks that an earlier version saw done have no such note, so an update settles nothing old.
 - **If T3's answer gets lost,** the app doesn't guess. It looks at T3's list again, which shows whether the thread was settled or came out since.
 
@@ -284,7 +286,7 @@ The server sees every linked thread live, so it tells the coordinator about thes
 
 `npm run autostart -- on` writes a small script, `~/.coordinator/app`, and one file that runs it, `~/Library/LaunchAgents/app.coordinator-ui.plist` (`src/autostart.ts`). `off` takes both back.
 
-- **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone, it looks for another that can run the app.
+- **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone or too old, it looks for another that can run the app.
 - **After a crash** macOS starts it again after 30 seconds. After 5 crashes in 10 minutes it stays off until the next login or `npm start`. If the app isn't paired or already runs, it ends without a failure, so nothing starts it again.
 - **After an update** `npm start` compares the running app with the files, and restarts it if they differ. An open page loads the new files the next time it comes to the front, never while someone types.
 - **The log** is `~/.coordinator/app.log`. At 1 MB it becomes `app.log.1`, and the one before is deleted. It holds no chat text, key or sign-in link. A crash is logged with the kind of error and the place in the code, without its message.

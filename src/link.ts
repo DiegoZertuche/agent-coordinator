@@ -110,6 +110,7 @@ export class Link extends EventEmitter {
       createProject: (...args) => ask((t3) => t3.createProject(...args)),
       note: async (...args) => now().note(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
+      runs: (...args) => ask((t3) => t3.runs(...args)),
     }, this.#projects, this.#links, options.setups, options.due);
   }
 

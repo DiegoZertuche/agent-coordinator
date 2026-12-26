@@ -18,7 +18,10 @@ export interface T3 {
   note(threadId: string, text: string): Promise<string | null>;
   /** Active and archived ones. `fresh` asks T3 even if it answered a moment ago. */
   threads(fresh?: boolean): Promise<Listed[]>;
+  /** All runs of a thread, also the ones its list leaves out. */
+  runs(threadId: string): Promise<Run[]>;
 }
+type Run = { id: string; ordinal: number; status: string };
 export type NewProject = { commandId: string; projectId: string; title: string; folder: string };
 /** A thread as T3's list has it. */
 export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] } & Partial<Standings>;
@@ -28,7 +31,7 @@ type Standings = {
   settledOverride: string | null; unsettledAt: Time; snoozedUntil: Time; snoozedAt: Time; pinnedAt: Time; autoSettleDisabledAt: Time; archivedAt: Time; latestUserAuthoredMessageAt: Time;
   /** Something waits or runs, also what `status` doesn't show. */
   handoffBlocked: boolean; activityRunStatus: string | null; runningSubagentCount: number; pendingGuestMessageCount: number;
-  lastErrorClass: string | null; limitRecovery: { runId: string; autoResume: boolean; snooze?: boolean } | null;
+  lastErrorClass: string | null; usageLimitResetAt: Time; latestRunCompletedAt: Time; limitRecovery: { runId: string; autoResume: boolean } | null;
 };
 /** For a thread whose tasks are all done. `open`: something goes on or waits there, or the user keeps it. `left`: it's settled, or the user has come back to it. */
 export type Standing = "free" | "open" | "left";
@@ -37,6 +40,8 @@ export type Verdict = { verdict: "ok" | "elsewhere" | "gone"; title: string; bus
 export type Reply = { decision: "accept" | "decline" } | { answers: Record<string, string> };
 
 const LONGEST_SNOOZE = 5 * 60_000;
+/** T3 looks every few seconds if it should go on after a usage limit. */
+const DECIDES = 5 * 60_000;
 const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 export class NotAllowed extends Error {}
@@ -141,19 +146,27 @@ export class Gate {
 
   /**
    * Settles a linked thread whose tasks are all done. T3 would end what an agent left running there, and drop the messages of other agents,
-   * without a word. So nothing may be open, and T3 gets the run seen here and says no if another one has come since.
+   * without a word. So nothing may be open, and T3 gets the newest run seen here and says no if another one has come since.
    * T3 does the same `attempt` for the same run only once.
    */
   async settle(projectId: string, linkId: number, attempt: number): Promise<"settled" | "open" | "left"> {
-    this.#link(projectId, linkId);
-    const threads = await this.#t3.threads(true);
-    // From here on nothing can change before the command is on its way.
-    const { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
-    if (!due) throw new NotAllowed("This thread isn't due to be settled.");
-    if (thread?.projectId !== this.#find(projectId).t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
-    const standing = standingOf(thread, due.at);
+    const look = async () => {
+      this.#link(projectId, linkId);
+      const threads = await this.#t3.threads(true), { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
+      if (!due) throw new NotAllowed("This thread isn't due to be settled.");
+      if (thread?.projectId !== this.#find(projectId).t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+      return { threadId, due, standing: standingOf(thread, due.at) };
+    };
+    const first = await look();
+    if (first.standing !== "free") return first.standing;
+    const runs = await this.#t3.runs(first.threadId), newest = runs.toSorted((a, b) => a.ordinal - b.ordinal).at(-1);
+    // Without a run to name, T3 couldn't notice another one.
+    if (!newest || runs.some(({ status }) => BUSY.has(status))) return "open";
+    // Once more, because a run may have come and gone since, and left something running. From here on nothing can change before the command is on its way.
+    const { threadId, due, standing } = await look();
     if (standing !== "free") return standing;
-    await this.#t3.dispatch({ type: "thread.settle", commandId: `coordinator-ui:settle:${due.id}:${threadId}:${thread.latestRunId}:${attempt}`, threadId, expectedLatestRunId: thread.latestRunId });
+    if (threadId !== first.threadId) return "open";
+    await this.#t3.dispatch({ type: "thread.settle", commandId: `coordinator-ui:settle:${due.id}:${threadId}:${newest.id}:${attempt}`, threadId, expectedLatestRunId: newest.id });
     return "settled";
   }
 
@@ -331,13 +344,14 @@ const timeOf = (time: Time | undefined): number => (time == null ? 0 : typeof ti
 function standingOf(thread: Listed, doneAt: number): Standing {
   // Also T3's own settling, and a message that took it out again.
   if (thread.settledOverride != null || timeOf(thread.unsettledAt) >= doneAt || timeOf(thread.latestUserAuthoredMessageAt) > doneAt) return "left";
-  // A thread that never ran has no run to name, so T3 couldn't notice another one.
-  if (!thread.latestRunId || BUSY.has(thread.status) || thread.handoffBlocked || thread.activityRunStatus != null || thread.pendingRuntimeRequest) return "open";
+  if (BUSY.has(thread.status) || thread.handoffBlocked || thread.activityRunStatus != null || thread.pendingRuntimeRequest) return "open";
   if (thread.pendingBackgroundTasks?.length || thread.runningSubagentCount || thread.pendingGuestMessageCount) return "open";
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null || thread.archivedAt != null) return "open";
-  // T3 may go on by itself after a usage limit. If that's a setting of the user, the list doesn't say so before it does.
-  const { limitRecovery: again } = thread;
-  if (thread.status === "failed" && thread.lastErrorClass === "usage_limit" && !(again?.runId === thread.latestRunId && !again.autoResume && !again.snooze)) return "open";
+  // T3 may go on by itself after a usage limit. It decides that soon after the turn ended, and the list says so from then on.
+  if (thread.status === "failed" && thread.lastErrorClass === "usage_limit") {
+    const { limitRecovery: again } = thread, undecided = again?.runId !== thread.latestRunId && thread.usageLimitResetAt != null;
+    if (again?.autoResume || (undecided && Date.now() < timeOf(thread.latestRunCompletedAt) + DECIDES)) return "open";
+  }
   // The app's own snoozes run out first, so that a T3 window that was away can't alert after all. Settling takes a thread out of a longer one.
   const until = timeOf(thread.snoozedUntil);
   return until > Date.now() && until - timeOf(thread.snoozedAt) <= LONGEST_SNOOZE ? "open" : "free";

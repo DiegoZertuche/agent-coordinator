@@ -35,7 +35,8 @@ export class Settle {
 
   async #look() {
     const { store, link } = this.#o;
-    if (link.status !== "connected") return;
+    // Another version of T3 may end things that this app doesn't know of.
+    if (link.status !== "connected" || link.versionNote !== null) return;
     const due = store.board.due(), now = Date.now();
     if (due.length === 0 || (now - this.#asked.at < AGAIN && due.every(({ id }) => this.#asked.ids.has(id)))) return;
     this.#asked = { ids: new Set(due.map(({ id }) => id)), at: now };

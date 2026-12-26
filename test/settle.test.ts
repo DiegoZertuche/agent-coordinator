@@ -130,11 +130,14 @@ test("a thread that T3 has in another project, or no longer has, is left alone",
 });
 
 const queued = (thread: Thread) => { thread.queue("And this", { from: "agent", held: true }); return () => { thread.runs.pop(); }; };
+/** Stopped at a usage limit so many minutes after the start of the test. */
+const limited = (minutes: number) => ({ status: "failed", lastErrorClass: "usage_limit", latestRunCompletedAt: new Date(START + minutes * MINUTE).toISOString(), usageLimitResetAt: new Date(START + DAY).toISOString() });
 /** What T3 may show as open, and how it ends. */
 const OPEN: Record<string, (thread: Thread) => () => void> = {
   "works": (thread) => { thread.ask("More", { from: "agent" }); return () => { thread.end(); }; },
   "has an agent's message waiting": queued,
-  "has a message waiting that the list doesn't show as its state": (thread) => { const over = queued(thread); thread.listed = { latestRunId: thread.runs[0].id, status: "interrupted" }; return () => { over(); thread.listed = {}; }; },
+  "has a message waiting that T3's list says nothing about": (thread) => { const over = queued(thread); thread.listed = { handoffBlocked: undefined, status: "interrupted" }; return () => { over(); thread.listed = {}; }; },
+  "works on without a turn": (thread) => { thread.listed = { activityRunStatus: "running" }; return () => { thread.listed = {}; }; },
   "asks for a permission": (thread) => { thread.wants({ input: "rm x" }); return () => { thread.resolve(); }; },
   "asks a question": (thread) => { thread.wonders("Which?", [{ label: "A" }]); return () => { thread.resolve(); }; },
   "has a dev server running that nobody waits for": (thread) => { thread.background({ taskId: "b1", kind: "command" }); return () => { thread.background(); }; },
@@ -143,8 +146,8 @@ const OPEN: Record<string, (thread: Thread) => () => void> = {
   "has a kind of work this app doesn't know": (thread) => { thread.background({ taskId: "b1", kind: "something new" }); return () => { thread.background(); }; },
   "has work T3 counts without naming it": (thread) => { thread.listed = { runningSubagentCount: 1 }; return () => { thread.listed = {}; }; },
   "has a guest's message": (thread) => { thread.listed = { pendingGuestMessageCount: 1 }; return () => { thread.listed = {}; }; },
-  "goes on after a usage limit": (thread) => { thread.listed = { status: "failed", lastErrorClass: "usage_limit", limitRecovery: { runId: thread.runs[0].id, autoResume: true } }; return () => { thread.listed = {}; }; },
-  "may go on after a usage limit, by a setting": (thread) => { thread.listed = { status: "failed", lastErrorClass: "usage_limit" }; return () => { thread.listed = { status: "failed", lastErrorClass: "usage_limit", limitRecovery: { runId: thread.runs[0].id, autoResume: false, snooze: false } }; }; },
+  "goes on after a usage limit": (thread) => { thread.listed = { ...limited(-10), limitRecovery: { runId: thread.runs[0].id, autoResume: true } }; return () => { thread.listed = limited(-10); }; },
+  "has just stopped at a usage limit, so T3 may still decide to go on": (thread) => { thread.listed = limited(0); return () => { assert.deepEqual(thread.listed, limited(0), "nothing but time went by"); }; },
   "is pinned": (thread) => { thread.listed = { pinnedAt: new Date(START).toISOString() }; return () => { thread.listed = {}; }; },
   "isn't to be settled by itself": (thread) => { thread.listed = { autoSettleDisabledAt: new Date(START).toISOString() }; return () => { thread.listed = {}; }; },
   "is archived": (thread) => { thread.listed = { archivedAt: { epochMilliseconds: START } }; return () => { thread.listed = {}; }; },
@@ -268,6 +271,38 @@ test("a message that arrives between the look and the command isn't lost, and th
   assert.deepEqual([settled(), worker.runs.at(-1).status, worker.settled.override], [[], "queued", null]);
   worker.runs.at(-1).status = "completed";
   await pass(MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("a waiting message that was taken back or joined the turn: T3 compares with that one, and its list doesn't name it", async (t) => {
+  const { pass, set, sent, settled, worker } = await setup(t);
+  worker.queue("Never mind");
+  worker.runs.at(-1).status = "cancelled";
+  set("done");
+  await pass();
+  assert.deepEqual([settled(), sent()[0].expectedLatestRunId], [["thread-worker"], worker.runs.at(-1).id]);
+});
+
+test("a turn that came and went between two looks at T3 counts with what it left running", async (t) => {
+  const { pass, set, sent, standin, worker, link } = await setup(t);
+  set("done");
+  const { gate } = link(), standing = gate.standing.bind(gate);
+  // The thread is free in the first list. Then a turn starts a dev server and ends.
+  gate.standing = async (id) => { const is = await standing(id); worker.ask("Show it", { from: "agent" }).end().background({ taskId: "b1", kind: "command" }); gate.standing = standing; return is; };
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  assert.equal(worker.behind[0].pendingBackgroundTasks.length, 1);
+  assert.ok(standin);
+});
+
+test("with a T3 this app wasn't tested with, nothing is settled: it may end something the app doesn't know of", async (t) => {
+  const { pass, set, sent, standin, restart, settled } = await setup(t);
+  set("done");
+  await restart(() => { standin.version = "0.1.99"; });
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  await restart(() => { standin.version = "0.1.18"; });
+  await pass();
   assert.deepEqual(settled(), ["thread-worker"]);
 });
 

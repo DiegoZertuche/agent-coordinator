@@ -78,9 +78,9 @@ Alerts can show the project's name and the question on the lock screen. On an iP
 
 ## Done threads
 
-Once a task is done, the app settles its threads in T3, so T3's lists show only what's still going on. That also takes them out of "Snoozed". A new message brings a thread back, and one you take out of "settled" yourself stays out. The app leaves pinned threads alone, and everything that was done before you had this version.
+Once a task is done, the app settles its threads in T3, so T3's lists show only what's still going on. That also takes them out of "Snoozed". A new message brings a thread back, and one you take out of "settled" yourself stays out. The app leaves pinned threads alone, and everything that was done before you had this version. After an update of T3 it settles nothing until there's a version of the app that was tested with it.
 
-**A thread whose dev server still runs stays in the list until that ends,** because settling would end it. The same goes for anything else that's still open there.
+**A thread whose dev server still runs stays in the list until that ends,** because settling would end it. The same goes for anything else an agent left open there. What you started yourself in T3's terminal doesn't hold a thread back: it keeps running, unless it's a project action that you set to stop when its thread is settled.
 
 **If you turned on “Delete settled worktrees” in T3's storage settings,** T3 also deletes the worktrees of threads the app settled, once the days you set there are over. The files that git ignores go with it, and the branch stays. A worktree with uncommitted files stays too, unless you chose otherwise. T3 has this off at first.
 

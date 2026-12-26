@@ -1,5 +1,5 @@
 // Settling the threads of done tasks: what T3 does with a settled thread, and the app as a user runs it. A stand-in for the model, so it costs nothing: about 3 minutes.
-//   The parts: snoozed, ranOut, background, awaited, queued, pinned, between, worktrees, app
+//   The parts: snoozed, ranOut, background, awaited, queued, pinned, between, takenBack, worktrees, app
 //   node test/live/settle.ts [folder] [only this part]
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -48,6 +48,12 @@ const main = async () => {
   const settle = (id: string, more = {}) => said(W.command(id, { type: "thread.settle", ...more }));
   const snooze = (id: string, seconds: number) => W.command(id, { type: "thread.snooze", snoozedUntil: new Date(Date.now() + seconds * 1000).toISOString() });
   const about = (one: any) => JSON.stringify({ status: one.status, override: one.settledOverride, settledAt: Boolean(one.settledAt), snoozedUntil: one.snoozedUntil ?? null, snoozedAt: one.snoozedAt ?? null });
+
+  /** The app's own gate, for one thread of a task that has just been done. `meanwhile` runs after each look at the list. */
+  const gateFor = (threadId: string, meanwhile = async () => {}) => {
+    const link = { id: 1, taskId: 1, threadId, asked: "x", problem: null }, mine = { id: "mine", name: "Mine", t3ProjectId: project, threadId: "another", threadProjectId: project };
+    return new Gate({ ...connection.t3, threads: async () => { const list = await connection.t3.threads(true); await meanwhile(); return list; } }, () => [mine], () => [link], () => [], () => ({ threadId, id: 1, at: Date.now() }));
+  };
 
   const parts = {
     async snoozed() {
@@ -129,12 +135,25 @@ const main = async () => {
       const id = await thread("between");
       await W.send(id, "Hello");
       await rest(id);
-      const link = { id: 1, taskId: 1, threadId: id, asked: "x", problem: null }, mine = { id: "mine", name: "Mine", t3ProjectId: project, threadId: "another", threadProjectId: project };
-      /** The app's own gate. An agent's message reaches T3 after its look at the list, and before its command. */
-      const gate = new Gate({ ...connection.t3, threads: async () => { const list = await connection.t3.threads(true); await t3.t3("thread", "send", id, "FROM-AN-AGENT WORK-FOR-1"); return list; } }, () => [mine], () => [link], () => [], () => ({ threadId: id, id: 1, at: Date.now() }));
-      const was = await said(gate.settle("mine", 1, 0));
+      // An agent's message reaches T3 after the app's last look at the list, and before its command.
+      let looks = 0;
+      const was = await said(gateFor(id, async () => { if (++looks === 2) await t3.t3("thread", "send", id, "FROM-AN-AGENT WORK-FOR-1"); }).settle("mine", 1, 0));
       await rest(id, 2);
       check("a message that arrives between the look and the command isn't lost: T3 refuses, and the message is answered", was.includes("another run") && (await listed(id)).settledOverride == null && W.replies(id).includes("Done."), was);
+    },
+    async takenBack() {
+      for (const [how, type] of [["removed", "queued-run.cancel"], ["steered into the turn", "queued-message.promote-to-steer"]]) {
+        const id = await thread(how);
+        await W.send(id, "WORK-FOR-4");
+        await works(id);
+        const first = W.running(id);
+        await W.queue(id, "Never mind");
+        const waiting = await until("it to wait", () => W.view(id).runs.find((run: any) => run.status === "queued"));
+        await W.command(id, type === "queued-run.cancel" ? { type, runId: waiting.id } : { type, queuedRunId: waiting.id, targetRunId: first.id });
+        await until("all of it to end", () => W.view(id).runs.length > 1 && W.view(id).runs.every((run: any) => ["completed", "cancelled", "interrupted"].includes(run.status)));
+        const { latestRunId } = await listed(id), newest = (await connection.t3.runs(id)).at(-1)!.id, was = await gateFor(id).settle("mine", 1, 0).catch((error) => error.message);
+        check(`a waiting message was ${how}: the app settles the thread`, was === "settled" && (await listed(id)).settledOverride === "settled", `${was}, T3's list names ${latestRunId === newest ? "the newest run" : "an older run"}, ${JSON.stringify(W.view(id).runs.map((run: any) => run.status))}`);
+      }
     },
   };
   for (const result of await Promise.allSettled(Object.values(parts).filter((part) => only === undefined || part.name === only).map((part) => part()))) if (result.status === "rejected") check("ran to the end", false, String(result.reason?.stack ?? result.reason));

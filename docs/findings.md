@@ -4,13 +4,15 @@ What T3 Code and Claude Code really did when the app was tried on them, newest f
 
 ## Settling a thread
 
-Seen on 2026-12-26 with T3 Code 0.1.18, on throwaway servers with their own data (`test/live/settle.ts`), with a stand-in for the model. What was only read in T3's source is marked so.
+Seen on 2026-12-26 with T3 Code 0.1.18 and 0.1.16, on throwaway servers with their own data (`test/live/settle.ts`), with a stand-in for the model. What was only read in T3's source is marked so.
 
 **T3 refuses** to settle a thread that's still running or that has a command it waits for. By the source, it also refuses while a permission request or a message from the user waits. For everything else it settles at once, and some things are lost without a word:
 
 - **A command that nobody waits for is ended,** such as a dev server the agent left running. T3's list names it before that.
 - **Waiting messages from other agents are cancelled.** The state in T3's list can say `interrupted` then, so it doesn't show them. If the command names the last run the app knew (`expectedLatestRunId`), T3 refuses instead: "The thread received another run before settlement." A message that arrived between the app's look and its command was answered that way.
-- **A pin is removed.** By the source, watched pull requests and an armed restart after a usage limit end too, and a project's own script for settled threads runs, if there is one.
+- **T3's list can name an older run than T3 compares with.** After a waiting message was taken back, it named the run before, and T3 refused that one every time. The shorter answer for a thread (`/bounded`) leaves such a run out too. The whole thread (`/api/orchestration/threads/<id>`) has it.
+- **T3's list doesn't show programs in a thread's own terminals.** They ran on after settling. A project action set to stop when its thread is settled was ended.
+- **A pin is removed.** By the source, watched pull requests and an armed restart after a usage limit end too, and a project's own script for settled threads runs, if there is one. T3 arms such a restart within seconds after the turn ended, and only if the user turned that on.
 - **Worktrees stay with T3's own settings.** With "Delete settled worktrees" at 0 days, the next cleanup removed the clean one with its ignored files. Its branch stayed, and so did a worktree with an uncommitted file.
 
 **Settling and snoozing**

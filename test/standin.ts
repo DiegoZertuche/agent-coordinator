@@ -160,8 +160,9 @@ export class Standin {
           return id;
         },
         projects: async () => { live(); return this.folders; },
+        runs: async (threadId) => { live(); return this.threads.get(threadId)!.runs.map(({ id, ordinal, status }) => ({ id, ordinal, status })); },
         threads: async () => { live(); await new Promise((resolve) => setTimeout(resolve, this.slowList)); live(); return [...[...this.threads].map(([id, thread]) => ({
-          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.at(-1)?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", ...listed(thread),
+          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.findLast(({ status, queueHeld, startedAt }) => !(status === "queued" && queueHeld) && !(status === "cancelled" && startedAt === null))?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", ...listed(thread),
         })), ...this.worktrees]; },
       },
     };
