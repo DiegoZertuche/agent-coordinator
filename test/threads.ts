@@ -5,7 +5,7 @@ export const START = Date.parse("2026-12-01T09:00:00.000Z");
 
 type Status = "preparing" | "queued" | "starting" | "running" | "waiting" | "completed" | "interrupted" | "failed" | "cancelled";
 type From = "me" | "agent" | "note" | "schedule" | "t3" | "guest";
-type Say = { from?: From; attachments?: { type: string; mimeType: string }[]; intent?: string };
+type Say = { from?: From; attachments?: { type: string; mimeType: string; name?: string; id?: string }[]; intent?: string };
 
 export class Thread {
   now = START;

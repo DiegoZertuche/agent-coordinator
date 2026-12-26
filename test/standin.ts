@@ -21,6 +21,11 @@ export class Standin {
   /** T3's no: `always` refuses for good, `after` takes the command and still says no once. */
   refuse: "always" | "after" | null = null;
   connections = 0;
+  /** What the user added and no message has taken yet, by T3's ID, and the files of messages. T3 copies the first into the second. */
+  files = new Map<string, Buffer>();
+  /** Runs while T3 takes a file: once at its beginning and after each part. */
+  taking: (name: string, bytes: number) => unknown = () => {};
+  uploads: { name: string; type: string; size: number; picture: boolean }[] = [];
   /** Runs before each step that makes something, and can throw. */
   before: (what: string) => void = () => {};
   /** Runs when a note has arrived, before its command ends. */
@@ -34,6 +39,7 @@ export class Standin {
   #seen = new Set<string>();
   #refused = new Set<string>();
   #sequence = 1;
+  #files = 0;
   #followers = new Set<{ threadId: string; onItem: (item: any) => void; end: (error: Error) => void }>();
 
   /** A thread that works for a project, in the project's own T3 project. */
@@ -114,6 +120,9 @@ export class Standin {
           // As T3 does: a receipt for each ID, also for a no.
           if (this.#refused.has(command.commandId) || this.refuse === "always") { this.#refused.add(command.commandId); throw new Declined("T3 says no."); }
           if (!this.#seen.has(command.commandId)) {
+            // Without a receipt, so the same ID can be tried again with the files.
+            const lost = command.attachments?.find((one: any) => !this.files.has(one.id));
+            if (lost) throw new Declined(`Attachment '${lost.name}' cannot be sent: attachment not found (removed or expired).`);
             if (command.type === "runtime-request.respond" && !this.threads.get(command.threadId)!.requests.some((request) => request.id === command.requestId && request.status === "pending")) {
               this.#refused.add(command.commandId);
               throw new Declined("This request isn't pending.");
@@ -129,6 +138,21 @@ export class Standin {
           if (this.refuse === "after") { this.refuse = null; throw new Declined("T3 had trouble."); }
           if (this.dropAfterDispatch) { this.dropAfterDispatch = false; this.drop(); throw new Error("cut"); }
         },
+        upload: async (file, body) => {
+          live();
+          const id = `pending-${++this.#files}`, chunks: Uint8Array[] = [];
+          this.calls.push(["upload", file]);
+          await this.taking(file.name, 0);
+          for await (const chunk of body) { live(); chunks.push(chunk); await this.taking(file.name, Buffer.concat(chunks).length); }
+          live();
+          const all = Buffer.concat(chunks);
+          if (all.length !== file.size || all.length === 0 || all.length > (file.picture ? 10 : 50) * 1024 * 1024) throw new Error("T3 didn't take the file.");
+          this.files.set(id, all);
+          this.uploads.push(file);
+          return id;
+        },
+        discard: async (id) => { live(); if (id.startsWith("pending-")) this.files.delete(id); },
+        file: async (id, limit) => { live(); this.calls.push(["file", id]); const all = this.files.get(id); return all && all.length <= limit ? all : null; },
         // As T3 does: one project for a path as it's written, and a remembered answer for each command ID.
         createProject: async (given: NewProject) => {
           live();
@@ -176,7 +200,8 @@ export class Standin {
     if (command.type === "message.dispatch") {
       const busy = thread.runs.some((run) => run.status === "running");
       thread.now = Math.max(thread.now, Date.now());
-      busy ? thread.steer(command.text) : thread.ask(command.text);
+      const attachments = command.attachments.map((one: any) => { const id = one.id.replace("pending", "thread"); this.files.set(id, this.files.get(one.id)!); return { ...one, id }; });
+      busy ? thread.steer(command.text, { attachments }) : thread.ask(command.text, { attachments });
       thread.items.at(-1).item.messageId = command.messageId;
       thread.messages.at(-1).id = command.messageId;
       if (!busy) thread.runs.at(-1).userMessageId = command.messageId;

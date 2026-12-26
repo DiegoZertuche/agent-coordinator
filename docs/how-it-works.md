@@ -18,7 +18,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 **What would make it a failure:** clutter, alerts for things that don't need the user, a task list that's wrong or behind, and touching projects that aren't on the list.
 
-**Not there, for now:** dark mode, sending attachments, and coordinators that aren't Claude. Other models can work as threads.
+**Not there, for now:** dark mode, and coordinators that aren't Claude. Other models can work as threads.
 
 ## Why it uses T3's live connection
 
@@ -58,6 +58,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/main.ts`, `src/parts.ts`, `src/config.ts` | The commands, how the parts are put together, and the folders and ports |
 | `src/gate.ts`, `src/link.ts`, `src/t3.ts`, `src/device.ts`, `src/thread-id.ts` | The way to T3: the check of the list, following threads, the connection, the key, and reading a thread's ID or link |
 | `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
+| `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts` | Projects, tasks and questions, `coord`, and answers on their way |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
@@ -80,8 +81,27 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 - It opens at the first unread message. Drafts are kept per project on that device.
 - **Stop does what T3's own Stop does:** messages behind it are held. Such a message says "Waiting", with "Send now". Stopping without the hold would throw away the reports of threads the coordinator started.
 - **Sending never changes the thread.** Model, effort, permission mode and interaction mode stay as they are.
-- **Attachments** show as a quiet line, such as "1 picture, open in T3".
-- **Pictures** show only if they're in the project's folder in T3, or in a worktree that T3 itself reports for one of that project's threads. The name of a folder proves nothing, and a link that leads elsewhere is refused.
+- **Pictures and files in a message** show with it, whoever sent them: [below](#pictures-and-files).
+- **Pictures that a reply names** show only if they're in the project's folder in T3, or in a worktree that T3 itself reports for one of that project's threads. The name of a folder proves nothing, and a link that leads elsewhere is refused.
+
+### Pictures and files
+
+```text
+ page: add ─► made smaller ─► kept in the browser ─► upload ─► Send
+                                                       │         │
+ server:                         checks size and kind ─┘         └─ swaps the page's IDs for T3's
+                                                       │         │
+ T3:                       a signed address, one file ─┘         └─ copies the files into the thread
+```
+
+- **The app does what T3's own window does:** it asks T3 for an address for one file, sends the bytes there, and names the file in the message. T3 copies it into the thread and clears away what no message took after a day. The app lets go of the first copy as soon as the message is in.
+- **The server passes the bytes on as they come.** A file on its way is never whole in its memory, and never on disk. It needs a size, and one that's too large is refused before anything is read. The first bytes say if it's a picture: GIF, JPEG, PNG or WebP. Everything else is a plain file, also an SVG.
+- **The page never sees T3's IDs or addresses for files.** It uses IDs of its own, and a message can only take what was uploaded for the same project. For a picture in the chat it names the message and the place in it.
+- **Pictures show, files don't open.** The server looks at the first bytes again before it passes a picture on, so nothing that could run in the page ever gets there. A file shows as its name, with the link to T3.
+- **The page makes pictures smaller** (2000 pixels, 10 MB) and turns what T3 doesn't take, such as HEIC, into JPEG or PNG, one after the other. That's why HEIC depends on the browser. Redrawing also takes out what else is in a photo, such as where it was taken. A small one goes as it is.
+- **A draft keeps its files:** their names with the text, and the files themselves in the browser's own storage (IndexedDB), until the message is sent or they're taken off. After a reload the upload goes on, but the message waits for another tap on Send.
+- **Nothing is sent twice.** A message keeps its ID through every try, and T3 answers a repeat without doing it again, also when the files are gone by then. If T3 or a restarted app no longer has the files, the page uploads them once more and sends the same message. If words or files change after a try whose answer got lost, the draft becomes another message but remembers the one before. When that one turns up in the chat, what it held leaves the box, unless it was sent again about another task. A message that says the same about the same thing with the same files as one of those tries is that try, and goes out under its ID. A phone that's signed out lets go of the files, but keeps the words with that ID.
+- **T3's limits** for a message are the app's too: 100 files, 80 MB of pictures, 10 MB for a picture. T3 would take files of up to 2 GB, but the page has to keep them, so here it's 50 MB. Each file has 5 minutes to arrive, because T3's server and the app's end a request after that. So files go one after the other.
 
 ## Tasks, questions and `coord`
 
@@ -358,3 +378,4 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - a first message of more than a few words as normal text in its bubble
   - one quiet line on an instructions page while a coordinator can't be told about it, such as "Juniper hasn't heard about this yet."
   - "From Juniper" in the chat
+  - the paperclip in the message box, what was added above the text, and pictures and files in a message

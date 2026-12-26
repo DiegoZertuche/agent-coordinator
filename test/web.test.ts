@@ -68,8 +68,8 @@ const calm = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 test("without a sign-in, nothing under /api answers", async (t) => {
   const { ask } = await setup(t);
-  for (const [method, path] of [["GET", "/api/live"], ["GET", "/api/projects/mine/picture?path=/a.png"], ["GET", "/api/nothing"],
-    ...["send", "stop", "resume", "older", "seen", "answer", "undo", "task", "start", "open"].map((name) => ["POST", `/api/projects/mine/${name}`])]) {
+  for (const [method, path] of [["GET", "/api/live"], ["GET", "/api/projects/mine/picture?path=/a.png"], ["GET", "/api/projects/mine/sent?message=x&n=0"], ["GET", "/api/nothing"],
+    ...["send", "stop", "resume", "older", "seen", "answer", "undo", "task", "start", "open", "upload", "drop"].map((name) => ["POST", `/api/projects/mine/${name}`])]) {
     for (const headers of [{}, { "x-page-token": "wrong" }, { cookie: "x-page-token=wrong" }]) assert.equal((await ask(path, { method, headers: headers as any })).status, 401, path);
   }
 });

@@ -21,7 +21,7 @@
     "pair": "node --disable-warning=ExperimentalWarning src/main.ts pair",
     "test": "node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
     "demo": "node --disable-warning=ExperimentalWarning test/demo.ts",
-    "test:browser": "node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts"
+    "test:browser": "node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts test/browser-files.ts"
   },
   "dependencies": {
     "markdown-it": "14.3.3",

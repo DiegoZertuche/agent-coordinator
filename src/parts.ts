@@ -36,7 +36,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, on
   const { board, pages } = store;
   const messages = new Messages(store);
   const link = new Link({
-    connect, delay, tendEvery, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), setups: () => pages.setups(), delivered: (id) => messages.delivered(id),
+    connect, delay, tendEvery, now, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), setups: () => pages.setups(), delivered: (id) => messages.delivered(id),
     onProblem: (linkId, problem) => board.setProblem(linkId, problem), onFolders: (id, roots) => store.setFolders(id, roots),
   });
   const answers = new Answers({ board, link, hold, every }), instructions = new Instructions({ store, hold });

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
 import type { Linked } from "./board.ts";
-import { WORKING, chatOf, endedOf, handledOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
+import { WORKING, chatOf, endedOf, handledOf, pictureOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
 import { Gate, NotAllowed, type T3, type Verdict } from "./gate.ts";
 import { requestsOf } from "./requests.ts";
@@ -44,6 +44,7 @@ type Options = {
   onProblem?: (linkId: number, problem: Linked["problem"]) => void;
   /** What the app brought a coordinator from others, by its ID in T3. Another map once there's more. */
   delivered?: (projectId: string) => Delivered;
+  now?: () => number;
   onFolders?: (projectId: string, roots: { folder: string | null; home: string | null }) => void;
   tendEvery?: number;
   checkEvery?: number;
@@ -107,8 +108,11 @@ export class Link extends EventEmitter {
       projects: (...args) => ask((t3) => t3.projects(...args)),
       createProject: (...args) => ask((t3) => t3.createProject(...args)),
       note: async (...args) => now().note(...args),
+      upload: async (...args) => now().upload(...args),
+      discard: async (...args) => now().discard(...args),
+      file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
-    }, this.#projects, this.#links, options.setups);
+    }, this.#projects, this.#links, options.setups, options.now);
   }
 
   start() {
@@ -240,8 +244,13 @@ export class Link extends EventEmitter {
   respond(...args: Parameters<Gate["respond"]>) {
     return this.gate.respond(...args);
   }
-  send(projectId: string, message: { id: string; text: string }) {
+  send(projectId: string, message: { id: string; text: string; files?: string[] }) {
     return this.gate.send(projectId, message);
+  }
+  /** A picture that a message on the page has, by its place there. Null if there's none, or T3 has it no more. */
+  async picture(projectId: string, itemId: string, n: number, limit: number): Promise<Buffer | null> {
+    const id = this.chat(projectId).items.some((item) => item.id === itemId) ? pictureOf(this.#entry(projectId).state, itemId, n) : null;
+    return id === null ? null : this.gate.picture(projectId, id, limit);
   }
   stopTurn(projectId: string, runId: string) {
     return this.gate.stop(projectId, runId);

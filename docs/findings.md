@@ -2,6 +2,18 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## Pictures and files
+
+Seen on 2026-12-26 with T3 Code 0.1.18, on throwaway servers with their own data (`test/live/files.ts`: the real page in Chrome, the real app, and the real Claude Code against a stand-in for the model). One short call to a real model showed that it saw a picture and could read a file. T3 0.1.16 has the same calls and limits by its source, but wasn't run.
+
+- **T3 copies a file into the thread when the message comes in.** The first copy stays until the app deletes it, or for a day.
+- **The same message again, with its files gone, is still answered as done.** So a lost answer never doubles a message with files. A new message with missing files is refused, and T3 remembers nothing about it, so the same ID works once they're uploaded again.
+- **T3 stopped or the app killed in the middle of an upload:** the open page starts that file again by itself. It arrived whole, and once.
+- **T3's server doesn't make pictures smaller or turn HEIC into something else.** Its own window does both before it sends. It refuses HEIC as a picture, an empty file, a picture over 10 MB, and a file whose size isn't the one that was announced.
+- **T3 takes a message with neither text nor files.** The app doesn't send one.
+- **For a message without words, T3's window sends a sentence of its own,** which it hides again when it shows the message. The app does the same.
+- **Claude gets a picture as a picture,** and any other file as a path in the text.
+
 ## Small faults from daily use
 
 Seen on 2026-12-25 with T3 Code 0.1.18 and Claude Code 2.1.358, on throwaway servers with their own data (`test/live/written.ts`). It runs the real Claude Code against a stand-in for the model, so it costs nothing.
@@ -92,6 +104,7 @@ Go through this by hand after a change to the phone, to sign-in or to alerts. Be
 | 7 | In a chat, tap the box, type a word, close the keyboard, swipe from the left edge | The box sits right above the keyboard, and goes back down. Swiping goes back one screen |
 | 8 | "…" in a chat → "Open in T3" | T3 opens at this chat |
 | 9 | Turn Tailscale off on the phone, close the app fully and open it | "Can't reach your Mac". Turn Tailscale on, and the projects come back by themselves |
+| 10 | In a chat, tap the paperclip. Take a photo, then choose three from your photos. Turn on flight mode for a moment, then tap Send | The photos show in the box. After flight mode they go on by themselves, and the message arrives once, with four pictures |
 
 ## Coordinators that ask each other
 

@@ -8,11 +8,11 @@ import { Problem } from "./board.ts";
 import { build } from "./build.ts";
 import { Codes, hash } from "./codes.ts";
 import type { Door } from "./devices.ts";
-import { NotAllowed } from "./gate.ts";
+import { FilesGone, NotAllowed } from "./gate.ts";
 import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
 import { blocks } from "./markdown.ts";
-import { openPicture } from "./pictures.ts";
+import { LIMIT, kindOf, openPicture } from "./pictures.ts";
 import { squares } from "./qr.ts";
 import type { Push } from "./push.ts";
 import type { Page } from "./render.ts";
@@ -21,7 +21,9 @@ import { Refusal, type Setups } from "./setup.ts";
 import type { Store } from "./store.ts";
 import { BUILT_FOR, Declined } from "./t3.ts";
 import type { Reach } from "./tailscale.ts";
+import { MOST, NotTaken, receive } from "./uploads.ts";
 import type { View } from "./view.ts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT as ONLY_FILES } from "../vendor/t3-client/client.js";
 
 const HEADERS = {
   "content-security-policy":
@@ -39,6 +41,7 @@ const FILES: Record<string, string> = {
   "/robots.js": "text/javascript; charset=utf-8",
   "/board.js": "text/javascript; charset=utf-8",
   "/rules.js": "text/javascript; charset=utf-8",
+  "/files.js": "text/javascript; charset=utf-8",
   "/editor.js": "text/javascript; charset=utf-8",
   "/diff.js": "text/javascript; charset=utf-8",
   "/setup.js": "text/javascript; charset=utf-8",
@@ -225,6 +228,8 @@ export class Web {
     const [, id, action] = /^\/api\/projects\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (id === undefined || !this.#store.projects().some((project) => project.id === id)) throw new Failure(404, "not found");
     if (req.method === "GET" && action === "picture") return this.#picture(res, id, new URLSearchParams(query).get("path") ?? "");
+    if (req.method === "GET" && action === "sent") return this.#sent(res, id, new URLSearchParams(query));
+    if (req.method === "POST" && action === "upload") return this.#upload(req, res, id, new URLSearchParams(query));
     const act = this.#actions[action];
     if (req.method !== "POST" || act === undefined || !Object.hasOwn(this.#actions, action)) throw new Failure(404, "not found");
     await act(id, await readBody(req));
@@ -232,13 +237,20 @@ export class Web {
   }
 
   #actions: Record<string, (projectId: string, body: any) => Promise<void>> = {
-    send: async (projectId, { id, text, about = null }) => {
-      if (!isId(id) || typeof text !== "string" || text.trim() === "" || (about !== null && typeof about !== "string")) throw new Failure(400, "bad message");
+    send: async (projectId, { id, text, about = null, files = [] }) => {
+      if (!Array.isArray(files) || !files.every(isId) || new Set(files).size < files.length) throw new Failure(400, "bad files");
+      if (files.length > MOST) throw new Failure(413, "too many files");
+      if (!isId(id) || typeof text !== "string" || (text.trim() === "" && files.length === 0) || (about !== null && typeof about !== "string")) throw new Failure(400, "bad message");
       const title = about === null ? null : this.#view.titleOf(this.#project(projectId), about);
       if (title === undefined) throw new Failure(410, "not there any more");
-      const all = title === null ? text : `About ${title}: ${text}`;
+      const said = text.trim() === "" ? "" : text, all = title === null ? said || ONLY_FILES : `About ${title}:${said && ` ${said}`}`;
       if (all.length > TEXT_LIMIT) throw new Failure(413, "too long");
-      await this.#link.send(projectId, { id, text: all });
+      await this.#link.send(projectId, { id, text: all, files });
+    },
+    /** The user took a file off a message they haven't sent. */
+    drop: async (projectId, { file }) => {
+      if (!isId(file)) throw new Failure(400, "bad file");
+      await this.#link.gate.takeOff(projectId, file);
     },
     answer: async (projectId, { card, pick }) => {
       if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
@@ -464,6 +476,22 @@ export class Web {
     send();
   }
 
+  /** A file for the next message goes straight on to T3. The page calls it by an ID of its own. */
+  async #upload(req: IncomingMessage, res: ServerResponse, projectId: string, query: URLSearchParams) {
+    const id = query.get("id"), name = query.get("name") ?? "", type = query.get("type") ?? "";
+    if (!isId(id)) throw new Failure(400, "bad file");
+    await receive(req, { picture: query.get("picture") === "1", name, type }, (file, body) => this.#link.gate.upload(projectId, id, file, body));
+    if (res.destroyed) return this.#link.gate.drop(projectId, id); // the page left or took it off, and doesn't know that it's there
+    res.writeHead(204).end();
+  }
+
+  /** A picture that was sent along with a message on the page. Its first bytes say what it is, so nothing else is ever passed on. */
+  async #sent(res: ServerResponse, projectId: string, query: URLSearchParams) {
+    const n = /^\d{1,3}$/.test(query.get("n") ?? "") ? Number(query.get("n")) : -1, body = await this.#link.picture(projectId, query.get("message") ?? "", n, LIMIT), type = body && kindOf(body);
+    if (!body || !type) throw new Failure(404, "not found");
+    res.writeHead(200, { "content-type": type, "content-length": body.length }).end(body);
+  }
+
   async #picture(res: ServerResponse, projectId: string, path: string) {
     const shown = this.#view.pictures(this.#project(projectId));
     if (!shown.has(path)) throw new Failure(404, "not found");
@@ -500,7 +528,8 @@ async function readBody(req: IncomingMessage): Promise<any> {
 function fail(res: ServerResponse, error: unknown) {
   if (res.headersSent) return res.destroy();
   const [status, message] =
-    error instanceof Failure ? [error.status, error.message]
+    error instanceof Failure || error instanceof NotTaken ? [error.status, error.message]
+    : error instanceof FilesGone ? [409, "the files are gone"]
     : error instanceof NotAllowed ? [404, "not found"]
     : error instanceof Problem ? [400, error.message]
     : [502, "T3 didn't take it"];

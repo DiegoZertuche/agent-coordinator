@@ -139,7 +139,8 @@ export class View {
         if (text !== item.text.trimEnd()) item = { ...item, text };
       }
       if (item.who === "me" && item.text.startsWith("About ")) {
-        const about = titles.find(({ title }) => item.text.startsWith(`About ${title}: `));
+        // Only files about something leave nothing after the title.
+        const about = titles.find(({ title }) => item.text.startsWith(`About ${title}: `) || (item.files && item.text === `About ${title}:`));
         if (about) item = { ...item, about: about.id, text: item.text.slice(`About ${about.title}: `.length) };
       }
       const last = old?.get(item.id), same = last && last.environmentId === environmentId && JSON.stringify(last.of) === JSON.stringify(item);

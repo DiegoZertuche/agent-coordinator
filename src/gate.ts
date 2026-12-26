@@ -5,6 +5,8 @@ import { idOf } from "./home.ts";
 import type { Setup } from "./pages.ts";
 import { startText } from "./render.ts";
 import type { Project } from "./store.ts";
+import { Declined } from "./t3.ts";
+import { MOST, NotTaken, PICTURES } from "./uploads.ts";
 
 /** What the connection to T3 offers. Only the gate calls it. */
 export interface T3 {
@@ -16,10 +18,18 @@ export interface T3 {
   createProject(given: NewProject): Promise<void>;
   /** Marked as not from the user. Gives the ID of the message, if T3 said it. */
   note(threadId: string, text: string): Promise<string | null>;
+  /** Hands T3 a file for a message that's still to come. Gives its ID there. */
+  upload(file: NewFile, body: AsyncIterable<Uint8Array>): Promise<string>;
+  /** Takes back a file that no message has taken. */
+  discard(attachmentId: string): Promise<void>;
+  /** A file of a message, or null if it's gone or larger than `limit`. */
+  file(attachmentId: string, limit: number): Promise<Buffer | null>;
   /** Active and archived ones. `fresh` asks T3 even if it answered a moment ago. */
   threads(fresh?: boolean): Promise<Listed[]>;
 }
 export type NewProject = { commandId: string; projectId: string; title: string; folder: string };
+/** A file on its way to T3. `picture` is one that T3 shows the agent as a picture. */
+export type NewFile = { picture: boolean; name: string; type: string; size: number };
 /** A thread as T3's list has it. */
 export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] };
 export type Verdict = { verdict: "ok" | "elsewhere" | "gone"; title: string; busy: boolean };
@@ -30,6 +40,12 @@ const LONGEST_SNOOZE = 5 * 60_000;
 const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 export class NotAllowed extends Error {}
+/** T3 has a message's files no more, or this app was started again since. The page still has them. */
+export class FilesGone extends Error {}
+
+/** What T3 keeps for a message that's still to come. T3 clears it away after a day. */
+type Kept = { attachment: { type: "image" | "file"; id: string; name: string; mimeType: string; sizeBytes: number }; at: number };
+const KEPT_FOR = 23 * 3600_000;
 
 /**
  * The only door to T3. T3's own permission covers every project on this Mac, so this is what keeps the
@@ -47,8 +63,14 @@ export class Gate {
   #shown = new Set<string>();
 
   #setups: () => Setup[];
+  /** By project and the page's own ID, so a message can only take what was added to it here. */
+  #files = new Map<string, Kept>();
+  /** What was taken off, and when, because that can overtake the file itself. */
+  #off = new Map<string, number>();
+  #now: () => number;
 
-  constructor(t3: T3, projects: () => Project[], links: (projectId: string) => Linked[] = () => [], setups: () => Setup[] = () => []) {
+  constructor(t3: T3, projects: () => Project[], links: (projectId: string) => Linked[] = () => [], setups: () => Setup[] = () => [], now: () => number = Date.now) {
+    this.#now = now;
     this.#t3 = t3;
     this.#projects = projects;
     this.#links = links;
@@ -72,10 +94,16 @@ export class Gate {
     return this.#t3.history(this.#confirmedThread(projectId), cursor);
   }
 
-  /** The same `id` always gives the same IDs, so T3 ignores a repeated send. */
-  async send(projectId: string, { id, text }: { id: string; text: string }): Promise<void> {
+  /**
+   * The same `id` always gives the same IDs, so T3 ignores a repeated send, also one with other uploads of its files.
+   * `files` are the page's own IDs of what it uploaded.
+   */
+  async send(projectId: string, { id, text, files = [] }: { id: string; text: string; files?: string[] }): Promise<void> {
     const threadId = this.#confirmedThread(projectId);
-    await this.#t3.dispatch({
+    const kept = files.map((file) => this.#files.get(fileKey(projectId, file))).filter((one) => one !== undefined && one.at + KEPT_FOR > this.#now()) as Kept[];
+    if (files.length > MOST || kept.reduce((sum, { attachment }) => sum + (attachment.type === "image" ? attachment.sizeBytes : 0), 0) > PICTURES) throw new NotTaken(413, "too many files");
+    if (kept.length < files.length) throw new FilesGone("T3 doesn't have these files.");
+    const command = {
       type: "message.dispatch",
       commandId: `coordinator-ui:${projectId}:send:${id}`,
       messageId: `coordinator-ui:${projectId}:message:${id}`,
@@ -83,10 +111,52 @@ export class Gate {
       createdBy: "user",
       creationSource: "web",
       text,
-      attachments: [],
+      attachments: kept.map(({ attachment }) => attachment),
       deliveryIntent: "auto",
       dispatchMode: { type: "start_immediately" },
-    });
+    };
+    try {
+      await this.#t3.dispatch(command);
+    } catch (error) {
+      if (!(error instanceof Declined) || files.length === 0) throw error;
+      // T3 says no without a receipt if it has a file no more. With them uploaded again, the same ID counts.
+      for (const file of files) await this.drop(projectId, file);
+      throw new FilesGone("T3 didn't take these files.");
+    }
+    // The message has copies of its own.
+    for (const { attachment } of kept) void this.#t3.discard(attachment.id).catch(() => {});
+  }
+
+  /** Hands T3 a file for the next message. `fileId` is the page's own. */
+  async upload(projectId: string, fileId: string, file: NewFile, body: AsyncIterable<Uint8Array>): Promise<void> {
+    this.#confirmedThread(projectId);
+    for (const [key, { at }] of this.#files) if (at + KEPT_FOR <= this.#now()) this.#files.delete(key);
+    for (const [key, at] of this.#off) if (at + KEPT_FOR <= this.#now()) this.#off.delete(key);
+    const id = await this.#t3.upload(file, body), key = fileKey(projectId, fileId), before = this.#files.get(key);
+    if (this.#off.has(key)) return void (await this.#t3.discard(id).catch(() => {}));
+    this.#files.set(key, { attachment: { type: file.picture ? "image" : "file", id, name: file.name, mimeType: file.type, sizeBytes: file.size }, at: this.#now() });
+    if (before) await this.#t3.discard(before.attachment.id).catch(() => {});
+  }
+
+  /** The user took a file off again, for good. */
+  async takeOff(projectId: string, fileId: string): Promise<void> {
+    this.#find(projectId);
+    this.#off.set(fileKey(projectId, fileId), this.#now());
+    await this.drop(projectId, fileId);
+  }
+
+  /** Lets go of a file, which can be uploaded again. T3 gives up only what no message has taken. */
+  async drop(projectId: string, fileId: string): Promise<void> {
+    this.#find(projectId);
+    const key = fileKey(projectId, fileId), kept = this.#files.get(key);
+    this.#files.delete(key);
+    if (kept) await this.#t3.discard(kept.attachment.id).catch(() => {});
+  }
+
+  /** A picture of the coordinator's thread. The caller has to have found its ID in that chat. */
+  async picture(projectId: string, attachmentId: string, limit: number): Promise<Buffer | null> {
+    this.#confirmedThread(projectId);
+    return this.#t3.file(attachmentId, limit);
   }
 
   /** As T3's own Stop: messages that still wait are held until `resume` or the next message. */
@@ -278,4 +348,5 @@ export class Gate {
 
 /** T3 lists the coordinator's own folder as a project too, so its name says which one it is. */
 const coordinatorOf = ({ name }: Setup) => `${name} (coordinator)`;
+const fileKey = (projectId: string, fileId: string) => JSON.stringify([projectId, fileId]);
 const keyOf = (projectId: string, link: Linked) => JSON.stringify([projectId, link.id, link.threadId]);

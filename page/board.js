@@ -66,34 +66,35 @@ const stepsHTML = (steps) => `<ol class="steps">${steps.map(({ text, state }) =>
 const link = (entry) => `<li data-k="go-${entry.id}"><button class="row link" data-open="${entry.id}">${entry.task ? worker(entry) : mark(entry.state)}<span class="t">${esc(entry.title)}</span>${arrow()}</button></li>`;
 
 /** What the user wrote from here, with the replies to it. */
-function saidHTML(p, id) {
+function saidHTML(p, id, sent) {
   let on = false;
   const said = p.order.map((key) => p.items.get(key)).filter((item) => { if (item.who === 'me') on = item.about === id; return on && !item.earlier && item.who !== 'from'; });
   if (said.length === 0) return '';
   return `<div class="log" data-k="said">${said.map((item) => {
     const under = item.waiting ? '<div class="under"><span>Waiting</span></div>' : '', key = `data-k="m-${esc(item.id)}"`;
-    return item.who === 'note' ? `<div class="end" ${key}>${esc(item.text)}</div>` : item.who === 'me' ? `<div class="msg me" ${key}><p>${esc(item.text)}</p>${under}</div>` : `<div class="msg them" ${key}><div class="rich">${item.html}</div></div>`;
+    return item.who === 'note' ? `<div class="end" ${key}>${esc(item.text)}</div>` : item.who === 'me' ? `<div class="msg me" ${key}>${sent(p, item)}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under}</div>` : `<div class="msg them" ${key}><div class="rich">${item.html}</div>${sent(p, item)}</div>`;
   }).join('')}${on && p.replying ? `<div class="typing" data-k="dots">${DOTS}</div>` : ''}</div>`;
 }
 export const DOTS = '<span class="dots3" role="img" aria-label="Working"><i></i><i></i><i></i></span>';
 
-export function taskHTML(p, t) {
+/** `sent` makes the pictures and files of a message. */
+export function taskHTML(p, t, sent) {
   const threads = p.threads.filter((thread) => thread.task === t.id), now = t.now || (t.state === 'todo' ? 'Not started yet.' : '');
   const mine = waiting(p).filter(({ card, settled }) => (card ?? settled).task === t.id && !(card ?? settled).thread);
   const steps = t.steps.map((text, i) => ({ text, state: i < t.stepsDone ? 'done' : i === t.stepsDone && t.state !== 'todo' ? t.state : 'next' }));
   return `<header><h1 tabindex="-1">${esc(t.title)}</h1>${now ? `<p class="now">${esc(now)}</p>` : ''}</header>${waitingHTML(p, mine)}${
     t.state === 'todo' ? `<div class="answers" data-k="start"><button class="btn" data-start="${t.id}" data-revision="${t.revision}">Start</button></div>` : ''}${
     steps.length && t.state !== 'done' ? stepsHTML(steps) : ''}${
-    threads.length ? `<section data-k="threads"><h2>${threads.length > 1 ? 'Threads' : 'Thread'}</h2><ul class="links">${threads.map(link).join('')}</ul></section>` : ''}${saidHTML(p, t.id)}`;
+    threads.length ? `<section data-k="threads"><h2>${threads.length > 1 ? 'Threads' : 'Thread'}</h2><ul class="links">${threads.map(link).join('')}</ul></section>` : ''}${saidHTML(p, t.id, sent)}`;
 }
 
-export function threadHTML(p, h) {
+export function threadHTML(p, h, sent) {
   const task = p.tasks.find((entry) => entry.id === h.task);
   const mine = waiting(p).filter(({ card, settled }) => { const of = card ?? settled; return of.thread ? of.thread === h.id : of.task === h.task; });
   const latest = h.steps ? stepsHTML(h.steps.map(({ text, state }) => ({ text, state: state === 'now' ? (h.state === 'needs' ? 'needs' : 'working') : state }))) : h.says ? `<div class="rich">${h.says}</div>` : '';
   return `<header>${worker(h)}<h1 tabindex="-1">${esc(h.title)}</h1></header>${
     h.asked ? `<section data-k="asked"><h2>Asked to</h2><p>${esc(h.asked)}</p></section>` : ''}${
-    latest || h.ending ? `<section data-k="latest"><h2>Latest</h2>${latest}${h.ending ? `<p class="end" data-k="end">${esc(h.ending)}</p>` : ''}</section>` : ''}${waitingHTML(p, mine, false)}${saidHTML(p, h.id)}${
+    latest || h.ending ? `<section data-k="latest"><h2>Latest</h2>${latest}${h.ending ? `<p class="end" data-k="end">${esc(h.ending)}</p>` : ''}</section>` : ''}${waitingHTML(p, mine, false)}${saidHTML(p, h.id, sent)}${
     task ? `<section data-k="task"><h2>Task</h2><ul class="links">${link(task)}</ul></section>` : ''}${
     h.t3 ? `<div data-k="t3"><a class="btn second" href="${esc(h.t3)}">Open in T3${arrow('out')}</a></div>` : ''}`;
 }

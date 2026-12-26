@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import * as client from "../vendor/t3-client/client.js";
 import { Device, PROTOCOL } from "./device.ts";
-import type { NewProject, T3 } from "./gate.ts";
+import type { NewFile, NewProject, T3 } from "./gate.ts";
 import { readThreadId } from "./thread-id.ts";
 
 /** The T3 version `vendor/t3-client` was built from. */
@@ -39,6 +39,43 @@ export async function createProject(device: Device, { commandId, projectId, titl
   throw new Declined("T3 didn't make a project for this folder.");
 }
 
+type Session = Awaited<ReturnType<typeof client.openSession>>;
+/** T3 gives a signed address for one file, and the address itself is the permission. So it never goes into an error. */
+export async function handOver(session: Session, t3Url: string, { picture, name, type, size }: NewFile, body: AsyncIterable<Uint8Array>): Promise<string> {
+  const { attachmentId, relativeUrl } = await within(20_000, session.call("attachmentsCreateUploadUrl", { type: picture ? "image" : "file", name, mimeType: type, sizeBytes: size }));
+  try {
+    const response = await fetch(new URL(relativeUrl, t3Url), { method: "POST", body, duplex: "half", redirect: "error", signal: AbortSignal.timeout(300_000), headers: { "content-type": "application/octet-stream" } } as unknown as RequestInit);
+    if (!response.ok) throw new Error();
+  } catch {
+    await drop(session, attachmentId).catch(() => {}); // else T3 clears it away after a day
+    throw new Error("T3 didn't take the file.");
+  }
+  return attachmentId;
+}
+const drop = (session: Session, attachmentId: string) => within(20_000, session.call("attachmentsDelete", { attachmentId }));
+/** Reads a file of a message, up to a size. Null if T3 has it no more or it's larger. */
+export async function readFile(session: Session, t3Url: string, attachmentId: string, limit: number): Promise<Buffer | null> {
+  const { relativeUrl } = await within(20_000, session.call("assetsCreateUrl", { resource: { _tag: "attachment", attachmentId } }))
+    .catch((error) => { if (error?._tag === "AssetAttachmentNotFoundError") return { relativeUrl: null }; throw error; });
+  if (relativeUrl === null) return null;
+  const address = new URL(relativeUrl, t3Url);
+  if (address.origin !== new URL(t3Url).origin) return null;
+  let response: Response;
+  try {
+    response = await fetch(address, { redirect: "error", signal: AbortSignal.timeout(20_000) });
+  } catch {
+    throw new Error("T3 didn't give the file.");
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (!response.ok || response.body === null) return void (await response.body?.cancel()) ?? null;
+  for await (const chunk of response.body) {
+    if ((size += chunk.length) > limit) return null; // leaving the loop ends the request
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** T3's own command marks a message as not from the user, and says which ID it got. It makes a short sign-in of its own, with full access, so only the gate calls it. */
 export function sendNote(command: string, threadId: string, text: string): Promise<string | null> {
   if (threadId.startsWith("-") || readThreadId(threadId)?.threadId !== threadId) return Promise.reject(new Error("That isn't a thread ID."));
@@ -72,7 +109,7 @@ export async function connect({ t3Url, dir, t3Command = "t3" }: { t3Url: string;
   if (String(about.orchestrationProtocolVersion) !== PROTOCOL) throw new Refused("T3 speaks another protocol version.");
 
   const socketUrl = await device.socketUrl();
-  let session: Awaited<ReturnType<typeof client.openSession>>;
+  let session: Session;
   try {
     session = await client.openSession({ httpBase: t3Url, socketUrl, environmentId: about.environmentId });
   } catch (error) {
@@ -100,6 +137,9 @@ export async function connect({ t3Url, dir, t3Command = "t3" }: { t3Url: string;
     dispatch: (command) => within(20_000, session.call("dispatchCommand", command)).catch((error) => { throw declined(error); }),
     projects: briefly(async () => (await get("/api/projects")).projects),
     createProject: (given) => createProject(device, given),
+    upload: (file, body) => handOver(session, t3Url, file, body),
+    discard: (attachmentId) => drop(session, attachmentId),
+    file: (attachmentId, limit) => readFile(session, t3Url, attachmentId, limit),
     note: (threadId, text) => sendNote(t3Command, threadId, text),
     threads: briefly(async () => {
       const [active, archived] = await Promise.all([get("/api/orchestration/shell"), session.call("getArchivedShellSnapshot", {})]);

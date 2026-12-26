@@ -98,12 +98,13 @@ If the app runs in a terminal, stop it there with Ctrl+C first. In the backgroun
 - **You decide what coordinators are told.** One page of rules for all projects, one for each project, and every earlier version. A coordinator can suggest a change, but only your tap makes it.
 - **Coordinators can ask each other.** "Ask Postcard which day the January issue goes out", and the answer comes back in the same chat.
 - **It looks out for stuck work.** If a thread fails, waits or goes silent, its coordinator is told.
+- **Pictures and files go along with a message,** from the Mac and from the phone, just as in T3.
 - **On your phone** it's an app on the home screen. It reaches your Mac through [Tailscale](https://tailscale.com/download), never over the public internet.
 
 ## What it reads and keeps
 
 - **To connect to T3, it needs a powerful key.** T3 can't limit it to a few projects, and whoever has it can run commands on your Mac. The app keeps it in a file only you can read, and itself touches only the projects on its list.
-- **Chats aren't stored.** They always come from T3. What the app does keep is in `~/.coordinator`: the list of projects, their tasks, questions, answers and decisions, your instructions, what coordinators told each other, the signed-in devices and the alerts it sent.
+- **Chats and the files in them aren't stored.** They always come from T3. What the app does keep is in `~/.coordinator`: the list of projects, their tasks, questions, answers and decisions, your instructions, what coordinators told each other, the signed-in devices and the alerts it sent.
 - **The page loads nothing from the internet.** Only if you turn alerts on, they go encrypted through the push service of your browser, from Apple, Google, Mozilla or Microsoft.
 - **You can end it any time:** in T3, under Settings → Sharing & access, revoke "Coordinator".
 
@@ -116,7 +117,7 @@ If the app runs in a terminal, stop it there with Ctrl+C first. In the backgroun
 - **Work while your Mac is off or asleep.**
 - **Serve several people,** or be opened from the public internet.
 - **Run on Linux or Windows.** Nobody has tried it there.
-- **Send pictures or files,** or go dark.
+- **Go dark.**
 
 ## The other one
 

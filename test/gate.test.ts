@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Linked } from "../src/board.ts";
-import { Gate, NotAllowed, type T3 } from "../src/gate.ts";
+import { FilesGone, Gate, NotAllowed, type T3 } from "../src/gate.ts";
 import type { Project } from "../src/store.ts";
 
 const project: Project = { id: "mine", name: "Mine", t3ProjectId: "p-mine", threadId: "t-mine", threadProjectId: "p-home" };
@@ -14,6 +14,9 @@ function fake(items: any[] = [snapshot("p-home")]) {
     async follow(threadId, after, onItem) { calls.push(["follow", threadId, after]); for (const item of items) onItem(item); },
     async history(threadId, cursor) { calls.push(["history", threadId, cursor]); return { items: [] }; },
     async dispatch(command) { calls.push(["dispatch", command]); },
+    async upload(file) { calls.push(["upload", file]); return `pending-${calls.length}`; },
+    async discard(id) { calls.push(["discard", id]); },
+    async file(id) { calls.push(["file", id]); return null; },
     async projects() {
       return [
         { id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }, { id: "p-other", workspaceRoot: "/dev/other" },
@@ -88,6 +91,21 @@ test("send builds the same command and message IDs from the same id, and names n
   });
 });
 
+test("a file reaches T3 only for a thread it has shown, and a message takes only what was uploaded for its own project", async () => {
+  const file = { picture: true, name: "a.png", type: "image/png", size: 3 }, body = async function* () { yield Buffer.from("abc"); };
+  const early = fake();
+  await assert.rejects(() => early.gate.upload("mine", "file-0001", file, body()), NotAllowed);
+  await assert.rejects(() => early.gate.picture("mine", "thread-1", 100), NotAllowed);
+  assert.deepEqual(early.calls, []);
+  const { gate, calls } = await ready();
+  for (const id of ["nope", "t-mine", "p-mine"]) await assert.rejects(() => gate.upload(id, "file-0001", file, body()), NotAllowed);
+  await gate.upload("mine", "file-0001", file, body());
+  for (const files of [["pending-1"], ["thread-of-another"], ["file-0001", "file-0002"]]) await assert.rejects(() => gate.send("mine", { id: "12345678", text: "x", files }), FilesGone);
+  assert.equal(calls.length, 1);
+  await gate.send("mine", { id: "12345678", text: "x", files: ["file-0001"] });
+  assert.deepEqual(calls[1][1].attachments, [{ type: "image", id: "pending-1", name: "a.png", mimeType: "image/png", sizeBytes: 3 }]);
+});
+
 test("send, stop, resume and seen are the only commands for a coordinator that's there, and the gate offers nothing else", async () => {
   const { gate, calls } = await ready();
   await gate.stop("mine", "run-1");
@@ -99,7 +117,7 @@ test("send, stop, resume and seen are the only commands for a coordinator that's
     { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
   ]);
   const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
-  assert.deepEqual(methods, ["check", "constructor", "exists", "folders", "follow", "followLinked", "hello", "history", "makeThread", "note", "respond", "resume", "roots", "seen", "send", "snooze", "stop", "t3Project"]);
+  assert.deepEqual(methods, ["check", "constructor", "drop", "exists", "folders", "follow", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "snooze", "stop", "t3Project", "takeOff", "upload"]);
 });
 
 test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {
@@ -126,6 +144,9 @@ function linked() {
     }),
     async history() { throw new Error("not used"); },
     async dispatch(command) { calls.push(["dispatch", command]); },
+    async upload() { throw new Error("not used"); },
+    async discard() {},
+    async file() { return null; },
     async projects() { return [{ id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }]; },
     async threads() { return list as any; },
   };
