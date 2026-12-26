@@ -99,7 +99,7 @@ test("send, stop, resume and seen are the only commands for a coordinator that's
     { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
   ]);
   const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
-  assert.deepEqual(methods, ["check", "constructor", "exists", "folders", "follow", "followLinked", "hello", "history", "makeThread", "note", "respond", "resume", "roots", "seen", "send", "snooze", "stop", "t3Project"]);
+  assert.deepEqual(methods, ["check", "constructor", "exists", "folders", "follow", "followLinked", "hello", "history", "makeThread", "note", "respond", "resume", "roots", "seen", "send", "settle", "snooze", "standing", "stop", "t3Project"]);
 });
 
 test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {
@@ -112,7 +112,7 @@ function linked() {
   const other: Project = { id: "other", name: "Other", t3ProjectId: "p-other", threadId: "t-other", threadProjectId: "p-other" };
   const link = (id: number, threadId: string): Linked => ({ id, taskId: 1, threadId, asked: "x", problem: null });
   const links: Record<string, Linked[]> = { mine: [link(1, "t-in"), link(2, "t-foreign"), link(3, "t-deleted"), link(4, "t-home")], other: [link(5, "t-foreign")] };
-  const calls: any[] = [];
+  const calls: any[] = [], due = new Map<string, number>();
   const list = [
     { id: "t-mine", projectId: "p-home" }, { id: "t-in", projectId: "p-mine" }, { id: "t-foreign", projectId: "p-other" }, { id: "t-home", projectId: "p-home" },
   ].map((entry) => ({ ...entry, worktreePath: null, title: `Title of ${entry.id}`, status: "idle", pendingRuntimeRequest: false }));
@@ -129,7 +129,7 @@ function linked() {
     async projects() { return [{ id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }]; },
     async threads() { return list as any; },
   };
-  return { gate: new Gate(t3, () => [project, other], (id) => links[id] ?? []), calls, links, list, push: (item: any) => push(item), end: () => end() };
+  return { gate: new Gate(t3, () => [project, other], (id) => links[id] ?? [], () => [], (threadId) => (due.has(threadId) ? { threadId, id: 7, at: due.get(threadId)! } : undefined)), calls, links, list, due, push: (item: any) => push(item), end: () => end() };
 }
 const accept = { decision: "accept" as const };
 
@@ -274,5 +274,41 @@ test("a thread of another T3 project, one that isn't linked, and one T3 hasn't c
   await assert.rejects(() => gate.snooze("mine", 1, soon()), NotAllowed);
   links.mine = [];
   await assert.rejects(() => gate.snooze("mine", 1, soon()), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("a linked thread is settled only when it's due, with the run T3 showed, and the same try is one command to T3", async () => {
+  const { gate, calls, list, due } = linked(), entry: any = list.find(({ id }) => id === "t-in");
+  entry.latestRunId = "r-1";
+  await assert.rejects(() => gate.settle("mine", 1, 0), NotAllowed, "its task isn't done");
+  assert.deepEqual([...await gate.standing("mine")], []);
+  due.set("t-in", Date.now());
+  assert.deepEqual([...await gate.standing("mine")], [[1, "free"]]);
+  assert.equal(await gate.settle("mine", 1, 0), "settled");
+  await gate.settle("mine", 1, 0);
+  await gate.settle("mine", 1, 1);
+  const { commandId, ...command } = calls[0][1];
+  assert.deepEqual(command, { type: "thread.settle", threadId: "t-in", expectedLatestRunId: "r-1" });
+  assert.deepEqual([calls[1][1].commandId === commandId, calls[2][1].commandId === commandId], [true, false]);
+  calls.length = 0;
+  entry.pendingBackgroundTasks = [{ kind: "command" }];
+  assert.equal(await gate.settle("mine", 1, 0), "open");
+  Object.assign(entry, { pendingBackgroundTasks: [], settledOverride: "active" });
+  assert.equal(await gate.settle("mine", 1, 0), "left");
+  assert.deepEqual(calls, []);
+});
+
+test("a coordinator's thread, one of another T3 project and one that isn't linked are never settled, also when they're due", async () => {
+  const { gate, calls, list, links, due } = linked();
+  for (const entry of list) { Object.assign(entry, { latestRunId: "r-1" }); due.set(entry.id, 1); }
+  links.mine.push({ id: 6, taskId: 1, threadId: "t-other", asked: "x", problem: null }, { id: 7, taskId: 1, threadId: "t-mine", asked: "x", problem: null });
+  list.push({ ...list[0], id: "t-other" });
+  for (const entry of list) if (entry.id === "t-other" || entry.id === "t-mine") entry.projectId = "p-mine";
+  assert.deepEqual([...await gate.standing("mine")], [[1, "free"]]);
+  for (const id of [2, 3, 4, 5, 6, 7, 99]) await assert.rejects(() => gate.settle("mine", id, 0), NotAllowed, String(id));
+  await assert.rejects(() => gate.settle("nope", 1, 0), NotAllowed);
+  const late = gate.settle("mine", 1, 0);
+  links.mine = [];
+  await assert.rejects(() => late, NotAllowed, "it was unlinked while T3 was asked");
   assert.deepEqual(calls, []);
 });

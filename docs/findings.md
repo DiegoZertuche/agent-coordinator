@@ -2,6 +2,31 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## Settling a thread
+
+Seen on 2026-12-26 with T3 Code 0.1.18, on throwaway servers with their own data (`test/live/settle.ts`), with a stand-in for the model. What was only read in T3's source is marked so.
+
+**T3 refuses** to settle a thread that's still running or that has a command it waits for. By the source, it also refuses while a permission request or a message from the user waits. For everything else it settles at once, and some things are lost without a word:
+
+- **A command that nobody waits for is ended,** such as a dev server the agent left running. T3's list names it before that.
+- **Waiting messages from other agents are cancelled.** The state in T3's list can say `interrupted` then, so it doesn't show them. If the command names the last run the app knew (`expectedLatestRunId`), T3 refuses instead: "The thread received another run before settlement." A message that arrived between the app's look and its command was answered that way.
+- **A pin is removed.** By the source, watched pull requests and an armed restart after a usage limit end too, and a project's own script for settled threads runs, if there is one.
+- **Worktrees stay with T3's own settings.** With "Delete settled worktrees" at 0 days, the next cleanup removed the clean one with its ignored files. Its branch stayed, and so did a worktree with an uncommitted file.
+
+**Settling and snoozing**
+
+- **Settling empties both fields of a snooze,** also of one for a day. By the source, that doesn't bring the phone alert back for a turn that ended inside the snooze: a settled thread gives none, and T3 doesn't keep the silent ending for later. No real phone was involved.
+- **The app still lets its own snooze run out.** By the source, a T3 window on the desktop that wasn't connected when the turn ended could show the alert late if the snooze is gone by then.
+- **One small gap stays** (source only): if the user takes a thread out of "settled", a later change to it, such as a new title, could make T3 send the old alert.
+- **A snooze that ran out leaves both fields in place,** and T3's window goes by the time (source). So the app's snoozes of 5 minutes can't keep a thread in "Snoozed". Longer ones can: set by hand, or by T3 after a usage limit.
+
+**Coming out again**
+
+- **Any new message takes a thread out of "settled",** and is answered. If the user takes it out by hand, T3 marks it as `active`. T3 also notes when it came out (`unsettledAt`, source), so the app can tell after a lost answer.
+- **With the app:** after `coord` said the task was done, its thread was settled 4 seconds later. One with a dev server stayed, and followed once the server had ended. After a lost answer and a killed app, a thread that was taken out meanwhile stayed out. Tasks that got done with the app off were settled when it was back.
+
+**T3 also settles threads by itself,** by default after 7 days without activity or when a pull request is merged (source). It keeps away from pinned ones, and for the days also from snoozed ones.
+
 ## Small faults from daily use
 
 Seen on 2026-12-25 with T3 Code 0.1.18 and Claude Code 2.1.358, on throwaway servers with their own data (`test/live/written.ts`). It runs the real Claude Code against a stand-in for the model, so it costs nothing.

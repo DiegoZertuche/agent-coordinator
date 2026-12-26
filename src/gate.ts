@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Linked } from "./board.ts";
+import type { Due, Linked } from "./board.ts";
 import { isAwaited } from "./chat.ts";
 import { idOf } from "./home.ts";
 import type { Setup } from "./pages.ts";
@@ -21,7 +21,17 @@ export interface T3 {
 }
 export type NewProject = { commandId: string; projectId: string; title: string; folder: string };
 /** A thread as T3's list has it. */
-export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] };
+export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] } & Partial<Standings>;
+/** What the list says about being settled, and what settling would end. A time is a text for an active thread, and T3's own kind of date for an archived one. */
+type Time = string | { epochMilliseconds: number } | null;
+type Standings = {
+  settledOverride: string | null; unsettledAt: Time; snoozedUntil: Time; snoozedAt: Time; pinnedAt: Time; autoSettleDisabledAt: Time; archivedAt: Time; latestUserAuthoredMessageAt: Time;
+  /** Something waits or runs, also what `status` doesn't show. */
+  handoffBlocked: boolean; activityRunStatus: string | null; runningSubagentCount: number; pendingGuestMessageCount: number;
+  lastErrorClass: string | null; limitRecovery: { runId: string; autoResume: boolean; snooze?: boolean } | null;
+};
+/** For a thread whose tasks are all done. `open`: something goes on or waits there, or the user keeps it. `left`: it's settled, or the user has come back to it. */
+export type Standing = "free" | "open" | "left";
 export type Verdict = { verdict: "ok" | "elsewhere" | "gone"; title: string; busy: boolean };
 /** Allow once, deny, or the answer to each question by its ID. */
 export type Reply = { decision: "accept" | "decline" } | { answers: Record<string, string> };
@@ -34,7 +44,7 @@ export class NotAllowed extends Error {}
 /**
  * The only door to T3. T3's own permission covers every project on this Mac, so this is what keeps the
  * app to the allowed ones. Callers name a project by the app's own ID and never see or pass a thread ID.
- * A linked thread is named by its link. It can be read, its requests answered, and T3 kept quiet about it for some minutes, and nothing else.
+ * A linked thread is named by its link. It can be read, its requests answered, T3 kept quiet about it for some minutes, and settled once its tasks are done, and nothing else.
  */
 export class Gate {
   #t3: T3;
@@ -47,12 +57,15 @@ export class Gate {
   #shown = new Set<string>();
 
   #setups: () => Setup[];
+  /** Whether all tasks of a thread are done, and the app hasn't dealt with that yet. */
+  #due: (threadId: string) => Due | undefined;
 
-  constructor(t3: T3, projects: () => Project[], links: (projectId: string) => Linked[] = () => [], setups: () => Setup[] = () => []) {
+  constructor(t3: T3, projects: () => Project[], links: (projectId: string) => Linked[] = () => [], setups: () => Setup[] = () => [], due: (threadId: string) => Due | undefined = () => undefined) {
     this.#t3 = t3;
     this.#projects = projects;
     this.#links = links;
     this.#setups = setups;
+    this.#due = due;
   }
 
   async follow(projectId: string, after: number | undefined, onItem: (item: any) => void): Promise<void> {
@@ -114,6 +127,34 @@ export class Gate {
     this.#confirmedFor(projectId, linkId);
     await this.#t3.dispatch({ type: "thread.snooze", commandId: `coordinator-ui:${randomUUID()}`, threadId, snoozedUntil: new Date(until).toISOString() });
     return "set";
+  }
+
+  /** How T3 has each linked thread that is due to be settled. One that isn't in the project's own T3 project is left out. */
+  async standing(projectId: string): Promise<Map<number, Standing>> {
+    this.#find(projectId);
+    const threads = await this.#t3.threads(true), { t3ProjectId } = this.#find(projectId);
+    return new Map(this.#links(projectId).flatMap(({ id, threadId }): [number, Standing][] => {
+      const thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
+      return due && thread?.projectId === t3ProjectId ? [[id, standingOf(thread, due.at)]] : [];
+    }));
+  }
+
+  /**
+   * Settles a linked thread whose tasks are all done. T3 would end what an agent left running there, and drop the messages of other agents,
+   * without a word. So nothing may be open, and T3 gets the run seen here and says no if another one has come since.
+   * T3 does the same `attempt` for the same run only once.
+   */
+  async settle(projectId: string, linkId: number, attempt: number): Promise<"settled" | "open" | "left"> {
+    this.#link(projectId, linkId);
+    const threads = await this.#t3.threads(true);
+    // From here on nothing can change before the command is on its way.
+    const { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
+    if (!due) throw new NotAllowed("This thread isn't due to be settled.");
+    if (thread?.projectId !== this.#find(projectId).t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+    const standing = standingOf(thread, due.at);
+    if (standing !== "free") return standing;
+    await this.#t3.dispatch({ type: "thread.settle", commandId: `coordinator-ui:settle:${due.id}:${threadId}:${thread.latestRunId}:${attempt}`, threadId, expectedLatestRunId: thread.latestRunId });
+    return "settled";
   }
 
   /** False once the thread is deleted in T3. Fails when T3 can't answer. */
@@ -238,6 +279,11 @@ export class Gate {
     return { messageId: await this.#t3.note(threadId, text) };
   }
 
+  /** A coordinator's own thread never is, whoever linked it. */
+  #dueFor(threadId: string): Due | undefined {
+    return this.#projects().some((project) => project.threadId === threadId) ? undefined : this.#due(threadId);
+  }
+
   #setup(id: string): Setup {
     const setup = this.#setups().find((entry) => entry.id === id);
     if (!setup) throw new NotAllowed("This project isn't being set up.");
@@ -279,3 +325,20 @@ export class Gate {
 /** T3 lists the coordinator's own folder as a project too, so its name says which one it is. */
 const coordinatorOf = ({ name }: Setup) => `${name} (coordinator)`;
 const keyOf = (projectId: string, link: Linked) => JSON.stringify([projectId, link.id, link.threadId]);
+
+const timeOf = (time: Time | undefined): number => (time == null ? 0 : typeof time === "string" ? Date.parse(time) : time.epochMilliseconds);
+
+function standingOf(thread: Listed, doneAt: number): Standing {
+  // Also T3's own settling, and a message that took it out again.
+  if (thread.settledOverride != null || timeOf(thread.unsettledAt) >= doneAt || timeOf(thread.latestUserAuthoredMessageAt) > doneAt) return "left";
+  // A thread that never ran has no run to name, so T3 couldn't notice another one.
+  if (!thread.latestRunId || BUSY.has(thread.status) || thread.handoffBlocked || thread.activityRunStatus != null || thread.pendingRuntimeRequest) return "open";
+  if (thread.pendingBackgroundTasks?.length || thread.runningSubagentCount || thread.pendingGuestMessageCount) return "open";
+  if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null || thread.archivedAt != null) return "open";
+  // T3 may go on by itself after a usage limit. If that's a setting of the user, the list doesn't say so before it does.
+  const { limitRecovery: again } = thread;
+  if (thread.status === "failed" && thread.lastErrorClass === "usage_limit" && !(again?.runId === thread.latestRunId && !again.autoResume && !again.snooze)) return "open";
+  // The app's own snoozes run out first, so that a T3 window that was away can't alert after all. Settling takes a thread out of a longer one.
+  const until = timeOf(thread.snoozedUntil);
+  return until > Date.now() && until - timeOf(thread.snoozedAt) <= LONGEST_SNOOZE ? "open" : "free";
+}

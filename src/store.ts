@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Board, TABLES } from "./board.ts";
+import { Board, DONE_TABLES, TABLES } from "./board.ts";
 import { DEVICE_TABLES, Devices } from "./devices.ts";
 import { PAGE_TABLES, Pages, seed } from "./pages.ts";
 
@@ -52,7 +52,7 @@ export class Store {
           CREATE TABLE signins (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT;`);
       }
       if (version() < 2) this.#db.exec(TABLES);
-      this.#db.exec(PAGE_TABLES + DEVICE_TABLES);
+      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES);
       seed(this.#db);
       this.#db.exec(`INSERT OR IGNORE INTO known (projectId, threadId) SELECT id, threadId FROM projects; PRAGMA user_version = ${VERSION}; COMMIT;`);
     } catch (error) {

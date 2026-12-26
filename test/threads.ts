@@ -17,6 +17,10 @@ export class Thread {
   seen: number | null = null;
   /** Until when T3 keeps it out of its list and quiet, and since when. */
   snoozed: { until: number; at: number } | null = null;
+  /** Whether T3 has it under "settled", or the user took it out of there, and when that was. */
+  settled: { override: "settled" | "active" | null; left: number | null } = { override: null, left: null };
+  /** What else T3's list says about it. */
+  listed: object = {};
   subagents: any[] = [];
   /** What runs on in the background, for each of Claude's own threads behind this one. */
   behind: any[] = [];
