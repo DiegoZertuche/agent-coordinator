@@ -15,7 +15,7 @@
 - [What it keeps](#what-it-keeps)
 - [Take it off your Mac](#take-it-off-your-mac)
 
-`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app.
+`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app, and `npm start help` lists them.
 
 ## Start a project
 
