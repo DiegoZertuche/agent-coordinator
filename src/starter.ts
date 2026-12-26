@@ -13,7 +13,7 @@ export function replaceFile(path: string, text: string, mode: number) {
 }
 
 /** A script that starts a file of this app with the data folder it sits in itself, also through a link. `fail` ends it with a line for whoever called. */
-const script = ({ note, env = {}, fail, file, node, places = "", noApp, noNode, args }: { note: string; env?: Record<string, string>; fail: string; file: string; node: string; /** Where else to look for Node, besides the PATH. */ places?: string; noApp: string; noNode: string; args: string }) => `#!/bin/sh
+const script = ({ note, env = {}, fail, file, node, places = "", noApp, noNode, oldNode, args }: { note: string; env?: Record<string, string>; fail: string; file: string; node: string; /** Where else to look for Node, besides the PATH. */ places?: string; noApp: string; noNode: string; /** What to do when each Node it finds is too old. */ oldNode: string; args: string }) => `#!/bin/sh
 # ${note}
 self=$0
 while [ -h "$self" ]; do
@@ -24,13 +24,19 @@ dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
 ${Object.entries(env).map(([name, value]) => `export ${name}=${quoted(value)}\n`).join("")}fail() { ${fail}; }
 app=${quoted(file)}
 [ -f "$app" ] || fail "${noApp}"
-node=${quoted(node)}
-if [ ! -x "$node" ]; then
-  node=
-  for one in "$(command -v node)"${places}; do
-    if [ -x "$one" ] && "$one" -e 'process.exit(process.features.typescript ? 0 : 1)' 2>/dev/null; then node=$one; break; fi
-  done
-fi
+check=\${app%/*}/node-version.cjs
+# Whether this one can run the app. An older version of the app has no check of its own.
+good() {
+  if [ -f "$check" ]; then "$1" "$check" "${oldNode}"; else "$1" -e 'process.exit(process.features.typescript ? 0 : 1)'; fi 2>/dev/null
+}
+node=
+old=
+for one in ${quoted(node)} "$(command -v node)"${places}; do
+  [ -x "$one" ] || continue
+  if said=$(good "$one"); then node=$one; break; fi
+  old=\${old:-$said}
+done
+[ -n "$node" ] || [ -z "$old" ] || fail "$old"
 [ -n "$node" ] || fail "${noNode}"
 COORDINATOR_DIR="$dir" exec "$node" --disable-warning=ExperimentalWarning "$app" ${args}
 `;
@@ -41,12 +47,17 @@ export function writeStarter(dir: string): string {
   replaceFile(path, script({
     note: "Starts this app's coord command. The app writes this file again each time it runs.", fail: 'echo "$1" >&2; exit 1', file: join(import.meta.dirname, "coord.ts"), node: process.execPath, args: '"$@"',
     noApp: "coord can't find its app in ${app%/src/*}. If it has moved, ask the user to run npm start there.", noNode: "coord can't find Node. Ask the user to run npm start in ${app%/src/*}, which sets it right.",
+    oldNode: "Ask the user to install a newer one from https://nodejs.org, and to run npm start in ${app%/src/*}, which sets it right.",
   }), 0o700);
   return path;
 }
+
+/** What to do when the app can't start with the Mac on this Node. */
+export const newerNode = (root: string) => `Install a newer one from https://nodejs.org, then run npm run autostart -- on in ${root}.`;
 
 /** The script macOS runs at login. What goes wrong ends it without a failure, because trying again wouldn't help. */
 export const appStarter = ({ main, node, env }: { main: string; node: string; env: Record<string, string> }) => script({
   note: "Starts this app with the Mac. Written by npm run autostart -- on, and deleted by off.", env, fail: 'echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1" >> "$dir/app.log"; exit 0', file: main, node, places: " /opt/homebrew/bin/node /usr/local/bin/node", args: "start --background",
   noApp: "The app isn't in ${app%/src/*} any more. Run npm run autostart -- on in its new folder.", noNode: "The app can't find Node. Run npm run autostart -- on in ${app%/src/*}.",
+  oldNode: newerNode("${app%/src/*}"),
 });

@@ -12,16 +12,17 @@
     "node": ">=22.20 <23 || >=24.7"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/main.ts start",
-    "add": "node --disable-warning=ExperimentalWarning src/main.ts add",
-    "remove": "node --disable-warning=ExperimentalWarning src/main.ts remove",
-    "instructions": "node --disable-warning=ExperimentalWarning src/main.ts instructions",
-    "phone": "node --disable-warning=ExperimentalWarning src/main.ts phone",
-    "autostart": "node --disable-warning=ExperimentalWarning src/main.ts autostart",
-    "pair": "node --disable-warning=ExperimentalWarning src/main.ts pair",
-    "test": "node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
-    "demo": "node --disable-warning=ExperimentalWarning test/demo.ts",
-    "test:browser": "node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts"
+    "preinstall": "node src/node-version.cjs",
+    "start": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts start",
+    "add": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts add",
+    "remove": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts remove",
+    "instructions": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts instructions",
+    "phone": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts phone",
+    "autostart": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts autostart",
+    "pair": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts pair",
+    "test": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
+    "demo": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/demo.ts",
+    "test:browser": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts"
   },
   "dependencies": {
     "markdown-it": "14.3.3",

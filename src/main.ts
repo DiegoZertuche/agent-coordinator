@@ -12,9 +12,10 @@ import { build } from "./build.ts";
 import { config as readConfig, type Config } from "./config.ts";
 import { Device, SCOPES, SignedOut } from "./device.ts";
 import { Log } from "./log.ts";
+import tooOld from "./node-version.cjs";
 import { parts } from "./parts.ts";
 import { askRunning, awaitRunning } from "./running.ts";
-import { quoted, writeStarter } from "./starter.ts";
+import { newerNode, quoted, writeStarter } from "./starter.ts";
 import { NO_PROJECTS, Store, privateFolder } from "./store.ts";
 import { connect, Unreachable, type Connection } from "./t3.ts";
 import { Tailscale } from "./tailscale.ts";
@@ -270,6 +271,12 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   } else {
     const background = process.argv.includes("--background"), log = new Log(join(config.dir, "app.log"));
     if (background) {
+      // A start script from before it checked the Node itself. Trying again wouldn't help.
+      const old = tooOld(process.versions.node, newerNode(ROOT));
+      if (old) {
+        log.line(old);
+        process.exit(0);
+      }
       // A crash ends it with a failure, and macOS starts it again.
       process.on("uncaughtException", (error) => { log.crash(error); process.exit(1); });
       if (!mayStart(config.dir)) {

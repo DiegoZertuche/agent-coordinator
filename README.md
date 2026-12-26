@@ -6,7 +6,7 @@
   <a href="https://github.com/DiegoZertuche/agent-coordinator/actions/workflows/test.yml"><img src="https://github.com/DiegoZertuche/agent-coordinator/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f5bd0" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/runs%20on-macOS-1f2a44" alt="Runs on macOS">
-  <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.20-1f7a55" alt="Node 22.20 or newer">
+  <img src="https://img.shields.io/badge/node-22.20%2B%20or%2024.7%2B-1f7a55" alt="Node 22 from 22.20 on, or Node 24.7 or newer">
   <img src="https://img.shields.io/badge/tested%20with%20T3-0.1.16%20and%200.1.18-a86a00" alt="Tested with T3 0.1.16 and 0.1.18">
 </p>
 
@@ -37,7 +37,7 @@ You run several projects with Claude in [T3 Code](https://github.com/pingdotgg/t
 
 ## Start
 
-**Only want to look?** You need git and Node 22.20 or newer (of Node 24, 24.7 or newer), and no T3:
+**Only want to look?** You need git and Node (Node 22 from 22.20 on, or Node 24.7 or newer), and no T3. If your Node is too old, the app says so and doesn't start:
 
 ```sh
 git clone https://github.com/DiegoZertuche/agent-coordinator.git
