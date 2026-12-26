@@ -1,6 +1,6 @@
 // Pictures and files from the real page to the model, on a throwaway T3 with the app as a user runs it: T3 stopped and the app
-// killed in the middle of an upload, T3's answer lost, and files T3 has no more.
-//   node test/live/files.ts [folder]    a stand-in for the model, so it costs nothing: about half a minute
+// killed in the middle of an upload, T3's answer lost, files T3 has no more, and a thread settled while a file about it is on its way.
+//   node test/live/files.ts [folder]    a stand-in for the model, so it costs nothing: about 40 seconds
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ const { check, note, end } = report(), MB = 1024 * 1024;
 const base = ownFolder(), hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const flag = join(base, "go");
 const fake = await model(base, ({ last }) => (last.includes("RESULT") ? "Done." : last.includes("WORK") ? { tool: "Bash", input: { command: `while [ ! -e '${flag}' ]; do sleep 0.05; done`, description: "Work" } } : "Fine."));
-const { t3, home, dir, finish, start, stopApp, stop, said, keyless, ...app } = await set(join(base, "files"), 3783, 4767, fake), browser = await chromium.launch({ channel: "chrome" });
+const { t3, home, dir, finish, start, stopApp, stop, said, keyless, coord, ...app } = await set(join(base, "files"), 3783, 4767, fake), browser = await chromium.launch({ channel: "chrome" });
 let owner = app.owner, W = app.W, line: Awaited<ReturnType<typeof cable>> | undefined;
 try {
   const project = await newProject(t3, "juniper"), thread = await newThread(owner, project, "Juniper (coordinator)", { runtimeMode: "full-access" });
@@ -33,8 +33,8 @@ try {
   const mine = (text: string) => W.view(thread).messages.filter((message: any) => message.role === "user" && message.text.includes(text)), rest = (n: number) => until("the turn's end", () => W.ended(thread).length >= n && !W.running(thread), 40_000);
   const stored = () => readdirSync(join(t3.data, "userdata", "attachments")), fileOf = (id: string) => readFileSync(join(t3.data, "userdata", "attachments", stored().find((name) => name.startsWith(id))!));
   const there = async () => until("everything uploaded", async () => (await page.locator("#added li").count()) > 0 && !(await going.isVisible()), 30_000);
-  /** As over a phone's connection, so there's a middle. */
-  const slow = async (perSecond: number) => (await context.newCDPSession(page)).send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond });
+  /** As over a phone's connection, so there's a middle. One session, because each keeps a limit of its own. */
+  const network = await context.newCDPSession(page), slow = (perSecond: number) => network.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond });
   const again = async () => { await owner.close().catch(() => {}); owner = await connect({ t3Url: t3.url, dir: join(home, "window") }); W = new Window(owner); await W.watch(thread); };
   await box.waitFor();
   const png = readFileSync(join(ROOT, "page/icon-512.png")), list = Buffer.from("three apples, two pears\n");
@@ -131,6 +131,32 @@ try {
   await until("the box to be empty", async () => (await box.inputValue()) === "" && (await page.locator("#added li").count()) === 0, 40_000);
   await sleep(500);
   check("T3's answer lost: it's there once, and the box is empty", mine("SIXTH").length === 1 && (await page.locator(".msg.me", { hasText: "SIXTH" }).count()) === 1);
+
+  // The user writes about a thread, and its task gets done while the file goes. The app looks for such threads every 10 seconds.
+  // At the end, because Chrome keeps the slow speed on a connection it has.
+  const worker = await newThread(owner, project, "Draw the logo"), cwd = join(t3.work, "juniper"), ink = Buffer.alloc(9 * MB, 5);
+  await W.watch(worker);
+  await W.send(worker, "Draw it");
+  await until("the thread's turn to end", () => W.ended(worker).length >= 1 && !W.running(worker), 40_000);
+  for (const args of [["add", "Logo", "--working"], ["link", "t1", worker, "--asked", "Draw it."]]) { const { code, text } = await coord(cwd, ...args); if (code !== 0) throw new Error(text); }
+  await page.locator("#lists [data-open=t1]").click();
+  await page.locator("#view [data-open=h1]").click();
+  await slow(0.55 * MB);
+  await add({ name: "ink.bin", mimeType: "", buffer: ink });
+  await box.fill("ABOUT it");
+  await send.click();
+  await going.filter({ hasText: "Sends when" }).waitFor();
+  await coord(cwd, "change", "t1", "--state", "done");
+  const standing = async (id: string) => ((await owner.t3.threads(true)).find((one) => one.id === id) as any)?.settledOverride ?? null;
+  await until("the thread to be settled", async () => (await standing(worker)) === "settled", 15_000);
+  note(`the thread was settled at ${(await going.textContent())!}`);
+  const early = mine("ABOUT").length === 0;
+  await slow(-1);
+  await until("it in T3", () => mine("ABOUT").length > 0, 30_000);
+  await until("the box to be empty", async () => (await box.inputValue()) === "" && (await page.locator("#added li").count()) === 0, 10_000);
+  check("a file about a thread that's settled meanwhile gets to the coordinator, whole, and once", early && mine("ABOUT").length === 1 && mine("ABOUT")[0].text === "About Draw the logo: ABOUT it" && hash(fileOf(mine("ABOUT")[0].attachments[0].id)) === hash(ink), mine("ABOUT")[0].text);
+  await until("the turn's end", () => !W.running(thread), 40_000);
+  check("the coordinator isn't settled, and the thread stays so", (await standing(thread)) === null && (await standing(worker)) === "settled");
 
   const kept = JSON.stringify(readdirSync(dir)), store = new Store(dir);
   store.close();

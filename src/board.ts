@@ -26,6 +26,9 @@ export type Answer = {
 };
 export type Removed = { name: string; threads: number; questions: number };
 
+/** A thread whose tasks are all done. `id` is another one each time a task gets done, and `at` is when the last one did. */
+export type Due = { threadId: string; id: number; at: number };
+
 /** Something that can't be done, as a sentence for whoever asked. */
 export class Problem extends Error {}
 
@@ -48,6 +51,11 @@ export const TABLES = `
     state TEXT NOT NULL CHECK (state IN ('held', 'sending', 'sent', 'undone', 'refused', 'dropped')),
     due INTEGER NOT NULL, why TEXT, endedAt INTEGER) STRICT;
   CREATE UNIQUE INDEX one_answer ON answers (target) WHERE state IN ('held', 'sending', 'sent');`;
+
+/** When each done task got done, and up to which of those the app has dealt with a thread. Tasks that an earlier version saw done have no row. */
+export const DONE_TABLES = `
+  CREATE TABLE IF NOT EXISTS finished (id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS settled (threadId TEXT PRIMARY KEY, finishedId INTEGER NOT NULL) STRICT;`;
 
 /** A text as given, without the space around it. Too long or empty is refused, because cutting it would change its meaning. */
 export function fit(text: string, name: string, limit: number, { lines = false, empty = false } = {}): string {
@@ -94,6 +102,18 @@ export class Board extends EventEmitter {
   active(projectId: string): number[] {
     return this.#all("SELECT links.id FROM links JOIN tasks ON tasks.id = links.taskId WHERE links.projectId = ? AND tasks.state != 'done'", projectId).map((row) => row.id);
   }
+  /** Threads to settle in T3, or one of them: linked only to done tasks of projects on the list, and not dealt with since the last one got done. Never a coordinator's own. */
+  due(threadId: string | null = null): Due[] {
+    return this.#all(`SELECT links.threadId, max(finished.id) AS id, max(finished.at) AS at FROM links
+      JOIN projects ON projects.id = links.projectId JOIN tasks ON tasks.id = links.taskId LEFT JOIN finished ON finished.taskId = tasks.id
+      WHERE links.threadId = coalesce(?, links.threadId) AND links.threadId NOT IN (SELECT threadId FROM known)
+      GROUP BY links.threadId HAVING sum(tasks.state != 'done') = 0
+        AND max(finished.id) > coalesce((SELECT finishedId FROM settled WHERE settled.threadId = links.threadId), 0)`, threadId);
+  }
+  /** The app settled it, or leaves it where it is, until a task of it gets done again. */
+  dealt({ threadId, id }: Due) {
+    this.#write(() => this.#run("INSERT OR REPLACE INTO settled VALUES (?, ?)", threadId, id));
+  }
   questions(projectId: string): Question[] {
     return this.#all("SELECT * FROM questions WHERE projectId = ? ORDER BY id", projectId).map(questionOf);
   }
@@ -107,18 +127,22 @@ export class Board extends EventEmitter {
       const before = key === null ? undefined : this.#get("SELECT * FROM tasks WHERE key = ? AND projectId = ?", key, projectId);
       if (before) return taskOf(before);
       const task = checked({ now: "", steps: [], stepsDone: 0, state: "todo", ...given });
-      return taskOf(this.#get("INSERT INTO tasks (projectId, title, now, steps, stepsDone, state, byUser, key, revision, changedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) RETURNING *",
+      const added = taskOf(this.#get("INSERT INTO tasks (projectId, title, now, steps, stepsDone, state, byUser, key, revision, changedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) RETURNING *",
         projectId, task.title, task.now, JSON.stringify(task.steps), task.stepsDone, task.state, given.byUser ? 1 : 0, key, Date.now()));
+      this.#finish(added, "todo");
+      return added;
     });
   }
 
   changeTask(projectId: string, id: number, change: Partial<Task>): Task {
     return this.#write(() => {
-      const task = checked({ ...this.#task(projectId, id), ...change });
+      const before = this.#task(projectId, id), task = checked({ ...before, ...change });
       const open = this.#get("SELECT id FROM questions WHERE taskId = ? AND state = 'open'", id);
       if (task.state === "done" && open) throw new Problem(`t${id} can't be done while q${open.id} is open. Close it first: coord close q${open.id}`);
-      return taskOf(this.#get("UPDATE tasks SET title = ?, now = ?, steps = ?, stepsDone = ?, state = ?, startedAt = NULL, revision = revision + 1, changedAt = ? WHERE id = ? RETURNING *",
+      const changed = taskOf(this.#get("UPDATE tasks SET title = ?, now = ?, steps = ?, stepsDone = ?, state = ?, startedAt = NULL, revision = revision + 1, changedAt = ? WHERE id = ? RETURNING *",
         task.title, task.now, JSON.stringify(task.steps), task.stepsDone, task.state, Date.now(), id));
+      this.#finish(changed, before.state);
+      return changed;
     });
   }
 
@@ -183,6 +207,7 @@ export class Board extends EventEmitter {
         const task = this.#task(projectId, what.task);
         for (const question of this.questions(projectId)) if (question.taskId === task.id) this.#free(question);
         const threads = this.#run("DELETE FROM links WHERE taskId = ?", task.id), questions = this.#run("DELETE FROM questions WHERE taskId = ?", task.id);
+        this.#run("DELETE FROM finished WHERE taskId = ?", task.id);
         this.#run("DELETE FROM tasks WHERE id = ?", task.id);
         return { name: task.title, threads, questions };
       }
@@ -271,6 +296,12 @@ export class Board extends EventEmitter {
     if (row) return taskOf(row);
     const all = this.tasks(projectId).map((task) => `t${task.id}`);
     throw new Problem(`There's no task t${id} in this project. ${all.length === 0 ? "It has no tasks yet." : `Its tasks: ${all.join(", ")}.`} See them all: coord --all`);
+  }
+
+  /** Remembers that a task got done. A change to one that was done already is none of that. */
+  #finish({ id, state, changedAt }: Task, before: State) {
+    if (state === "done" && before !== "done") this.#run("INSERT OR REPLACE INTO finished (taskId, at) VALUES (?, ?)", id, changedAt);
+    if (state !== "done") this.#run("DELETE FROM finished WHERE taskId = ?", id);
   }
 
   #question(projectId: string, id: number): Question {

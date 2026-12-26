@@ -532,6 +532,31 @@ describe("files", { concurrency: 4 }, () => {
     assert.match((await line.textContent())!, /“empty.txt” is empty/);
   });
 
+  for (const lose of [false, true]) test(`a file sent about a thread that is settled meanwhile still goes to the coordinator, once${lose ? ", also with T3 gone in between" : ""}`, async (t) => {
+    const { page, box, add, send, standin, store, stuck, going, took, tiles, link } = await start(t, { settleEvery: 20, board: (board, standin) => { board.addTask("mine", { title: "Logo", state: "working" }); board.link("mine", 1, standin.work("mine", "worker", new Thread().ask("Draw it.", { from: "agent" }).says("Drawn.").end()), "Draw it."); } });
+    standin.threads.get("thread-worker")!.title = "Draw the logo";
+    standin.push("worker");
+    await page.locator("#lists [data-open=t1]").click();
+    await page.locator("#view [data-open=h1]").click();
+    await page.locator("#view h1", { hasText: "Draw the logo" }).waitFor();
+    const go = stuck();
+    await add(file("sketch.txt"));
+    await box.fill("Like this");
+    await send.click();
+    await going.filter({ hasText: "Sends when" }).waitFor();
+    store.board.changeTask("mine", 1, { state: "done" });
+    await until("the thread is settled", () => standin.took("thread.settle").length === 1);
+    if (lose) { standin.problem = new Error("cut"); standin.drop(); await pause(100); standin.problem = null; await until("connected", () => link.status === "connected"); }
+    go();
+    await until("it's in T3", () => took().length > 0);
+    await until("the box is empty", async () => (await box.inputValue()) === "" && (await tiles.count()) === 0);
+    await pause(300);
+    const [message] = standin.took("message.dispatch");
+    assert.deepEqual([took().length, message.threadId, message.text, message.attachments.map((one: any) => one.name)], [1, "thread-mine", "About Draw the logo: Like this", ["sketch.txt"]]);
+    assert.deepEqual(standin.took("thread.settle").map(({ threadId }) => threadId), ["thread-worker"], "only the linked thread, and once");
+    assert.equal(standin.files.size, 1, "the message has its file");
+  });
+
   test("the browser's storage failing once loses no file", async (t) => {
     const { page, add, uploaded, box, send, says, line } = await start(t);
     await page.evaluate(() => {

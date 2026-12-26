@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
-import type { Linked } from "./board.ts";
+import type { Due, Linked } from "./board.ts";
 import { WORKING, chatOf, endedOf, handledOf, pictureOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
 import { Gate, NotAllowed, type T3, type Verdict } from "./gate.ts";
@@ -41,6 +41,8 @@ type Options = {
   setups?: () => Setup[];
   /** The links whose task isn't done. */
   active?: (projectId: string) => number[];
+  /** What the board says about a thread whose tasks are all done. */
+  due?: (threadId: string) => Due | undefined;
   onProblem?: (linkId: number, problem: Linked["problem"]) => void;
   /** What the app brought a coordinator from others, by its ID in T3. Another map once there's more. */
   delivered?: (projectId: string) => Delivered;
@@ -112,7 +114,8 @@ export class Link extends EventEmitter {
       discard: async (...args) => now().discard(...args),
       file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
-    }, this.#projects, this.#links, options.setups, options.now);
+      runs: (...args) => ask((t3) => t3.runs(...args)),
+    }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, now: options.now });
   }
 
   start() {

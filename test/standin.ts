@@ -30,6 +30,8 @@ export class Standin {
   before: (what: string) => void = () => {};
   /** Runs when a note has arrived, before its command ends. */
   afterNote: () => void = () => {};
+  /** What happens right before T3 answers with a thread's runs. */
+  beforeRuns: () => void = () => {};
   /** Notes that aren't from the user, with their thread. */
   notes: [threadId: string, text: string][] = [];
   /** Threads whose stream T3 refuses, although they exist. */
@@ -131,6 +133,8 @@ export class Standin {
               const thread = this.threads.get(command.threadId)!, why = thread.requests.some((one) => one.status === "pending" && one.kind !== "user_input") ? "has a pending approval" : thread.runs.some((run) => run.status === "queued") ? "has a queued run" : null;
               if (why) { this.#refused.add(command.commandId); throw new Declined(`Thread ${why} and cannot be snoozed.`); }
             }
+            const no = command.type === "thread.settle" && this.#keeps(command);
+            if (no) { this.#refused.add(command.commandId); throw new Declined(no); }
             this.#seen.add(command.commandId);
             this.taken.push(command);
             this.onCommand(command);
@@ -175,14 +179,17 @@ export class Standin {
           thread.now = Date.now();
           thread.ask(text, { from: "note" });
           thread.snoozed = null;
+          this.#wake(thread);
           this.push(threadId.replace("thread-", ""));
           const { id } = thread.messages.at(-1);
           this.afterNote();
           return id;
         },
         projects: async () => { live(); return this.folders; },
+        runs: async (threadId) => { live(); this.beforeRuns(); return this.threads.get(threadId)!.runs.map(({ id, ordinal, status }) => ({ id, ordinal, status })); },
+        // As in T3, the latest run isn't one that waits on hold or was taken back. T3 does name one that was taken back after the turn had ended.
         threads: async () => { live(); await new Promise((resolve) => setTimeout(resolve, this.slowList)); live(); return [...[...this.threads].map(([id, thread]) => ({
-          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.at(-1)?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle",
+          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.findLast(({ status, queueHeld, startedAt }) => !(status === "queued" && queueHeld) && !(status === "cancelled" && startedAt === null))?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", ...listed(thread),
         })), ...this.worktrees]; },
       },
     };
@@ -200,12 +207,13 @@ export class Standin {
     if (command.type === "message.dispatch") {
       const busy = thread.runs.some((run) => run.status === "running");
       thread.now = Math.max(thread.now, Date.now());
-      const attachments = command.attachments.map((one: any) => { const id = one.id.replace("pending", "thread"); this.files.set(id, this.files.get(one.id)!); return { ...one, id }; });
+      const attachments = (command.attachments ?? []).map((one: any) => { const id = one.id.replace("pending", "thread"); this.files.set(id, this.files.get(one.id)!); return { ...one, id }; });
       busy ? thread.steer(command.text, { attachments }) : thread.ask(command.text, { attachments });
       thread.items.at(-1).item.messageId = command.messageId;
       thread.messages.at(-1).id = command.messageId;
       if (!busy) thread.runs.at(-1).userMessageId = command.messageId;
       thread.snoozed = null; // as every message does
+      this.#wake(thread);
     }
     if (command.type === "run.interrupt") thread.end("interrupted");
     if (command.type === "runtime-request.respond") {
@@ -213,9 +221,35 @@ export class Standin {
       Object.assign(request, { status: "resolved", decision: command.decision, answers: command.answers });
     }
     if (command.type === "thread.snooze") thread.snoozed = { until: Date.parse(command.snoozedUntil), at: Date.now() };
+    if (command.type === "thread.settle") {
+      thread.settled = { ...thread.settled, override: "settled" };
+      thread.snoozed = null;
+      thread.behind = []; // T3 ends them, except the ones that made it refuse
+      for (const run of thread.runs) if (run.status === "queued") run.status = "cancelled";
+    }
     if (command.type === "thread.visit") thread.seen = Date.parse(command.visitedAt);
     this.push(command.threadId.replace("thread-", ""));
   };
+
+  /** The user takes a thread out of "settled". */
+  unsettle(id: string) {
+    this.threads.get(id)!.settled = { override: "active", left: Date.now() };
+    this.push(id);
+  }
+  /** Every message takes it out of there. */
+  #wake(thread: Thread) {
+    thread.settled = { override: null, left: thread.settled.override === "settled" ? Date.now() : thread.settled.left };
+  }
+  /** Why T3 0.1.18 doesn't settle a thread. For everything else it loses, it says nothing. */
+  #keeps({ threadId, expectedLatestRunId }: any): string | null {
+    const { runs, requests, messages, behind } = this.threads.get(threadId)!, mine = (run: any) => messages.find(({ id }) => id === run.userMessageId)?.createdBy === "user";
+    return expectedLatestRunId !== undefined && runs.at(-1)?.id !== expectedLatestRunId ? "The thread received another run before settlement."
+      : requests.some((one) => one.status === "pending") ? "is waiting on an approval or question."
+      : runs.some((run) => run.status === "running") ? "is still running."
+      : runs.some((run) => run.status === "queued" && mine(run)) ? "has a queued message."
+      : behind.some(({ pendingBackgroundTasks }) => pendingBackgroundTasks.some(({ awaited }: any) => awaited)) ? "is still running background agents or commands."
+      : null;
+  }
 
   #send(follower: { threadId: string; onItem: (item: any) => void; end: (error: Error) => void }) {
     const { projection, historyCursor } = this.threads.get(follower.threadId)!.state();
@@ -226,4 +260,14 @@ export class Standin {
     }
   }
 }
+
+const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
+/** The part of T3's list that says what's open in a thread, and where the thread stands there. */
+const listed = (thread: Thread) => ({
+  settledOverride: thread.settled.override, unsettledAt: iso(thread.settled.left), snoozedUntil: iso(thread.snoozed?.until), snoozedAt: iso(thread.snoozed?.at),
+  pendingBackgroundTasks: thread.behind.flatMap(({ pendingBackgroundTasks }) => pendingBackgroundTasks),
+  pendingRuntimeRequest: thread.requests.find((one) => one.status === "pending") ?? null,
+  ...(thread.runs.some((run) => run.status === "running" || run.status === "queued") ? { handoffBlocked: true } : {}),
+  latestUserAuthoredMessageAt: iso(thread.messages.findLast(({ createdBy }) => createdBy === "user")?.createdAt.epochMilliseconds), ...thread.listed,
+});
 export { t3 };
