@@ -34,7 +34,7 @@ export function instructions({ S, bars, middle, isPhone, call, draw, visit, back
 
   const entry = (key) => feed.find((entry) => keyOf(entry) === key);
   const projectOf = (key) => S.projects.get(key?.split('/')[1]);
-  const seatOf = (id) => [...S.projects.keys()].indexOf(id);
+  const seatOf = (id) => S.live.order.indexOf(id);
   const titleOf = (key) => ({ ways: 'Ways of working', checklists: 'Checklists', fixed: 'What comes with the app' })[key] ?? projectOf(key)?.name ?? '';
   const get = async (path) => (await call(path)).json(), post = async (path, body) => (await call(path, body)).json();
 

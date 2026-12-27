@@ -28,7 +28,7 @@ import { askOf, type TeamAnswers } from "./team-answers.ts";
 import type { TeamCare } from "./team-care.ts";
 import { Changed, type TeamSetups } from "./team-setup.ts";
 import type { TeamBoard } from "./team-board.ts";
-import type { TeamView } from "./team-view.ts";
+import type { ShownTeam, TeamView } from "./team-view.ts";
 import type { Known, Reply, Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
 import type { View } from "./view.ts";
@@ -53,6 +53,7 @@ const FILES: Record<string, string> = {
   "/wall.js": "text/javascript; charset=utf-8",
   "/office.js": "text/javascript; charset=utf-8",
   "/order.js": "text/javascript; charset=utf-8",
+  "/archive.js": "text/javascript; charset=utf-8",
   "/rules.js": "text/javascript; charset=utf-8",
   "/files.js": "text/javascript; charset=utf-8",
   "/editor.js": "text/javascript; charset=utf-8",
@@ -282,6 +283,7 @@ export class Web {
     if (path.startsWith("/api/pages/")) return this.#page(req, res, path, new URLSearchParams(query));
     const [, teamId, does] = /^\/api\/teams\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (teamId !== undefined) {
+      this.#isHere(teamId, does);
       if (req.method === "POST" && does === "github" && this.#store.teams().some((team) => team.id === teamId)) return json(res, await this.#teamCare.github(teamId));
       const board = (does === "board" && req.method === "GET") || (does === "post" && req.method === "POST");
       if (board && this.#store.teams().some((team) => team.id === teamId)) return json(res, does === "board" ? await this.#boardOf(teamId, new URLSearchParams(query)) : await this.#write(teamId, await readBody(req)));
@@ -291,6 +293,7 @@ export class Web {
     }
     const [, id, action] = /^\/api\/projects\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (id === undefined || !this.#store.projects().some((project) => project.id === id)) throw new Failure(404, "not found");
+    this.#isHere(id, action);
     if (req.method === "GET" && action === "picture") return this.#picture(res, id, new URLSearchParams(query).get("path") ?? "");
     if (req.method === "GET" && action === "sent") return this.#sent(res, id, new URLSearchParams(query));
     if (req.method === "POST" && action === "upload") return this.#upload(req, res, id, new URLSearchParams(query));
@@ -300,7 +303,22 @@ export class Web {
     res.writeHead(204).end();
   }
 
+  /** An archived project can only be brought back, also by a page that hasn't heard of it yet. */
+  #isHere(id: string, does: string) {
+    if (does !== "archive" && does !== "back" && this.#store.isArchived(id)) throw new Failure(410, "archived");
+  }
+  /** One that's still being made has no place in the list yet that it could come back to. */
+  #isMade(id: string) {
+    if ([...this.#store.pages.setups(), ...this.#store.teamSetups()].some((setup) => setup.id === id)) throw new Failure(409, "still being made");
+  }
+
   #actions: Record<string, (projectId: string, body: any) => Promise<void>> = {
+    /** Its threads go on by themselves. The app has no way to stop them, and starts nothing there until it's back. */
+    archive: async (projectId) => {
+      this.#isMade(projectId);
+      this.#store.archive(projectId);
+    },
+    back: async (projectId) => this.#store.bringBack(projectId),
     send: async (projectId, { id, text, about = null, files = [] }) => {
       if (!Array.isArray(files) || !files.every(isId) || new Set(files).size < files.length) throw new Failure(400, "bad files");
       if (files.length > MOST) throw new Failure(413, "too many files");
@@ -405,6 +423,13 @@ export class Web {
     /** Its program is started or stopped after this answer. How that goes is in the live feed, for every window. `of` is the team that was on the page. */
     start: async (teamId, { of }) => this.#teamCare.turn(teamId, "up", of),
     stop: async (teamId, { of }) => this.#teamCare.turn(teamId, "down", of),
+    /** One that runs is stopped first, after this answer. The live feed says how that goes, and it moves only once the team is off. */
+    archive: async (teamId, { of }) => {
+      this.#isMade(teamId);
+      await this.#teamCare.putAway(teamId, of, () => this.#store.archive(teamId));
+    },
+    /** It's as it was left, so it doesn't start. */
+    back: async (teamId) => this.#store.bringBack(teamId),
     pause: async (teamId, { of }) => this.#teamCare.pause(teamId, true, of),
     resume: async (teamId, { of }) => this.#teamCare.pause(teamId, false, of),
     set: async (teamId, what) => this.#teamCare.set(teamId, what),
@@ -567,8 +592,8 @@ export class Web {
   }
 
   /** The conversations that the page gets: with each team's coordinator, and with whoever was opened. */
-  #talksNow() {
-    return this.#store.teams().flatMap(({ id }) => {
+  #talksNow(away: Set<string>) {
+    return this.#store.teams().filter(({ id }) => !away.has(id)).flatMap(({ id }) => {
       let agents: string[] = [];
       try { agents = this.#talks.shown(id); } catch {} // off the list, or its team can't be read, which its page says
       return agents.flatMap((agent) => {
@@ -594,8 +619,8 @@ export class Web {
       try { write(); } catch (error) { this.#odd("", "the page what's new", error); res.destroy(); }
     };
     const write = () => {
-      const { status, versionNote } = this.#link;
-      const all = this.#store.projects().flatMap((project) => {
+      const { status, versionNote } = this.#link, away = this.#store.archived(), order = this.#store.projects();
+      const everyone = order.flatMap((project) => {
         try {
           const shown = this.#view.of(project);
           this.#oddOnes.delete(project.id);
@@ -607,12 +632,15 @@ export class Web {
           return [unread(project)];
         }
       });
-      const teams = this.#teamsNow();
+      const everyTeam = this.#teamsNow(), all = everyone.filter(({ id }) => !away.has(id)), teams = everyTeam.filter(({ id }) => !away.has(id));
+      // Of an archived one the page gets only this. A face goes by the place among all, so nobody's changes.
+      const archived = [...everyone.filter(({ id }) => away.has(id)).map(({ id, name, mood }) => ({ id, name, seat: order.findIndex((one) => one.id === id), team: false, state: UNSEEN[mood] })),
+        ...everyTeam.filter(({ id }) => away.has(id)).map((team) => ({ id: team.id, name: team.name, seat: team.seat, team: true, state: restOf(team) }))];
       for (const id of before.teams.keys()) if (!teams.some((team) => team.id === id)) before.teams.delete(id);
       const newTeams = teams.filter((team) => before.teams.get(team.id) !== team);
       for (const team of newTeams) before.teams.set(team.id, team);
-      const shown = this.#talksNow(), talkIds = shown.map(({ id }) => id);
-      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(),
+      const shown = this.#talksNow(away), talkIds = shown.map(({ id }) => id);
+      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), order: order.map((project) => project.id), archived, teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(),
         setups: [...this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })), ...this.#store.teamSetups().map(({ id, name, step, problem }) => ({ id, name, step, problem, team: true, seat: teams.find((team) => team.id === id)?.seat ?? this.#store.nextSeat() }))], t3: this.#teamCare.t3() });
       const projects = before.projects(all), talks = before.talks(shown);
       if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
@@ -682,6 +710,9 @@ export class Web {
 const UNREAD: Known = { run: null, problem: null, team: null, old: false, since: null, shares: false };
 /** A project whose data makes no sense. The others go on, and it's tried again with each change. */
 const unread = ({ id, name }: Project) => ({ id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
+/** How an archived one is, in the words of the group. Nothing there stands out, but whoever opens it sees who's held up. */
+const UNSEEN = { needs: "Waits for you", working: "Still working", resting: "Resting", unsure: "Can’t be read" };
+const restOf = ({ mood, state, off, asks }: ShownTeam) => (mood === "unsure" ? state : `${off ? state : "Running"}${asks.length > 0 ? ", waits for you" : ""}`);
 type Chatty = { id: string; items: { of: { id: string }; json: string }[] };
 /** Tells what is new about conversations since the last time, as JSON. One that is all the same is left out. */
 function news(): (all: Chatty[]) => string[] {

@@ -33,6 +33,9 @@ export class Messages implements Source {
     return pages.write(() => {
       const [from, to] = [this.#project(fromId), this.#project(toId)];
       if (from.id === to.id) throw new Problem("That's your own project. This is for the coordinator of another one.");
+      const away = this.#store.archived();
+      if (away.has(from.id)) throw new Problem(`The user has archived ${from.name}, so its messages reach nobody until they bring it back.`);
+      if (away.has(to.id)) throw new Problem(`The user has archived ${to.name}, so its coordinator gets no messages until they bring it back.`);
       const text = fit(given, "message", LONGEST, { lines: true });
       if (this.#count(from.id, to.id) >= MOST) throw new Problem(`Six messages have gone between ${from.name} and ${to.name} since the user last wrote to either of you. Ask the user in this chat whether to go on. Once they've written and the app runs, you can send more.`);
       return pages.get("INSERT INTO messages (fromId, fromName, toId, toName, text, state, askedAt) VALUES (?, ?, ?, ?, ?, 'waiting', ?) RETURNING *", from.id, from.name, to.id, to.name, text, Date.now());
@@ -77,9 +80,10 @@ export class Messages implements Source {
     clearTimeout(this.#looking);
   }
 
+  /** What an archived project sent before waits until it's back, as what was sent to it does. */
   next(projectId: string): Note | null {
     const waiting: Message[] = this.#store.pages.all("SELECT * FROM messages WHERE toId = ? AND state = 'waiting' ORDER BY id", projectId);
-    const one = waiting.find((one) => this.#isListed(one.fromId) && this.#count(one.fromId, projectId, one.id) < MOST);
+    const away = this.#store.archived(), one = waiting.find((one) => this.#isListed(one.fromId) && !away.has(one.fromId) && this.#count(one.fromId, projectId, one.id) < MOST);
     return one ? { text: messageText({ project: one.fromName, message: one.text }), about: { id: String(one.id) }, from: one.fromId } : null;
   }
   /** Also one whose project went off the list while it was on its way. */

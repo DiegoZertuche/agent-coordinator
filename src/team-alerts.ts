@@ -52,9 +52,14 @@ export class TeamAlerts {
   watch() { return this.#o.teams.watch({ calmly: true }); }
   async idle() { await Promise.allSettled([...this.#shares.values()].map(({ asking }) => asking)); }
 
+  /** Those that the user hasn't archived. An archived one is stopped, and if someone starts it all the same, it speaks for itself. */
+  #entries(): TeamEntry[] {
+    const { store } = this.#o, away = store.archived();
+    return store.teams().filter(({ id }) => !away.has(id));
+  }
   /** Each team on the list, those that are being made, and the access to T3 that all of them share. */
   subjects(): Subject[] {
-    const { store } = this.#o, teams = store.teams(), setups = store.teamSetups();
+    const { store } = this.#o, teams = this.#entries(), setups = store.teamSetups();
     return [...teams.flatMap((team) => { try { return [this.#team(team, setups.find(({ id }) => id === team.id))]; } catch (error) { if (error instanceof NotAllowed) return []; throw error; } }),
       ...setups.filter(({ id }) => !teams.some((team) => team.id === id)).map((setup) => this.#setup(setup)), ...(teams.length ? [this.#t3(teams)] : [])];
   }
@@ -114,7 +119,7 @@ export class TeamAlerts {
 
   /** Lets each team know who tells the user. `known` gives the keys of what the user has seen, or got on some device. What a team in `broken` needs can't be told from here, so it speaks for itself. */
   async tell(known: (teamId: string) => Set<string>, broken: Set<string> = new Set()) {
-    const { store, teams, now, lasts } = this.#o, at = now(), entries = store.teams(), { on: reached, phone } = this.#reach(at);
+    const { teams, now, lasts } = this.#o, at = now(), entries = this.#entries(), { on: reached, phone } = this.#reach(at);
     for (const id of this.#shares.keys()) if (!entries.some((team) => team.id === id)) this.#shares.delete(id);
     await Promise.all(entries.map(async ({ id }) => {
       const { team, problem, shares } = teams.of(id), last = this.#shares.get(id), on = reached && !broken.has(id);

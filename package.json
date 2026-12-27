@@ -26,7 +26,7 @@
     "test": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/all.ts",
     "test:app": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
     "demo": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/demo.ts",
-    "test:browser": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts test/browser-files.ts test/browser-teams.ts test/browser-team-talk.ts test/browser-team-care.ts test/browser-team-board.ts"
+    "test:browser": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts test/browser-files.ts test/browser-teams.ts test/browser-team-talk.ts test/browser-team-care.ts test/browser-team-board.ts test/browser-archive.ts"
   },
   "dependencies": {
     "markdown-it": "14.3.3",

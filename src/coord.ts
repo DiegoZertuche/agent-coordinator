@@ -198,13 +198,13 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
       return `Suggested s${made.id}: ${did} ${title}${made.heading === null ? "" : `, under “${made.heading}”`}.\nThe user sees ${sees}. Nothing changes until they tap ${tap}.\nEnd your reply with this line:\n\n${lineFor(made)}\n\nOnly the tap counts. If the user says yes here in the chat, ask them to tap the card.`;
     }
     case "tell": {
-      const [to, text] = texts(["a project's name", "a message"]), messages = new Messages(store), others = store.projects().filter((other) => other.id !== id);
+      const [to, text] = texts(["a project's name", "a message"]), messages = new Messages(store), others = store.projects().filter((other) => other.id !== id), away = store.archived(), reach = others.filter((other) => !away.has(other.id));
       const now = named(store, to), wrote = messages.named(id, to), other = now?.id ?? wrote;
       if (now && wrote && now.id !== wrote) {
         const { name } = others.find((one) => one.id === wrote)!;
         throw new Problem(`The ${now.name} that wrote to you is called ${name} now, and another project is called ${now.name}. To answer, write to ${name}. If you mean the other one, ask the user to tell it.`);
       }
-      if (other === undefined) throw new Problem(others.length === 0 ? "There's no other project on the list." : `There's no project called ${to} on the list. You can reach: ${others.map((one) => one.name).join(", ")}.`);
+      if (other === undefined) throw new Problem(reach.length === 0 ? "There's no other project on the list." : `There's no project called ${to} on the list. You can reach: ${reach.map((one) => one.name).join(", ")}.`);
       const { toName } = messages.send(id, other, text);
       return `Sent to ${toName}. Its coordinator gets it as soon as it's free, or once the app runs again. coord shows whether it has arrived.\nIf you asked something, the answer comes later as a message of its own. Don't wait for it: end your turn, and say who you asked.`;
     }
@@ -351,7 +351,7 @@ One command with an example: ${name} help ask`;
 
 /** Everything a coordinator needs that has lost its memory. What isn't printed is counted. `own` is false for anyone else who looks. */
 function overview(project: Project, store: Store, name: string, all: boolean, own: boolean): string {
-  const { board, pages } = store, others = own ? store.projects().filter((other) => other.id !== project.id) : [];
+  const { board, pages } = store, away = store.archived(), others = own && !away.has(project.id) ? store.projects().filter((other) => other.id !== project.id && !away.has(other.id)) : [];
   // What hasn't arrived yet is still on its way to this one, so it can't be read here first.
   const messages = own ? new Messages(store).of(project.id).filter((one) => one.fromId === project.id || one.state === "arrived") : [], said = all ? messages : messages.slice(-LATEST.messages);
   const clip = (text: string) => (all || text.length <= 200 ? text : `${text.slice(0, 200).trimEnd()}…`);

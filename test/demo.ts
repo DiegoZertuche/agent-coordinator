@@ -16,6 +16,7 @@ import { StandTeams } from "./stand-teams.ts";
 import { Standin } from "./standin.ts";
 import { TeamLife } from "./team-life.ts";
 import { temp } from "./temp.ts";
+import { Thread } from "./threads.ts";
 
 const dir = realpathSync(temp(null, { name: "coordinator-demo-" }));
 const user = join(dir, "user"), places = join(user, "Coordinators"), work = join(user, "Projects", "work");
@@ -24,6 +25,8 @@ copyFileSync(new URL("./picture.png", import.meta.url), join(work, "the new page
 const standin = new Standin(), store = new Store(join(dir, "data"));
 const { threads, board } = team({ two: true });
 for (const [id, thread] of Object.entries({ ...threads, "long history": months(join(user, "Projects")) })) store.addProject({ ...standin.add(id, thread), name: NAMES[id] ?? id });
+store.addProject({ ...standin.add("harbor", new Thread().ask("The market is over. Thank you!").says("Glad it went well. The page says so now, and nothing else is planned.").end()), name: "Harbor Market" });
+store.archive("harbor");
 board(store.board, standin);
 homes(store, places);
 tell(store, "long history", { stuck: "1" });
@@ -159,6 +162,7 @@ The teams answer with made-up words. Trail Map has a plan to approve or change, 
 next one. Weather Desk is at work, so what it shows changes every few seconds, and whoever is busy there reads a message after 5 seconds.
 Bike Shop is stopped, and Night Bus can't be read. To break one, change its files in ${stand.home}.
 New project can make a team too: garden-plan has changes that aren't committed, old-letters has no git, and one with "fail" in its folder's name fails once.
+Harbor Market is archived, at the end of the list. The "…" menu archives the open project, and a team that runs is stopped first.
 The coordinators' files are in ${places}.
 The coordinators' command: ${coord} --project Juniper
 As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"

@@ -271,6 +271,17 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     }
   }
 
+  /** Whether nothing of it runs, for sure. Its program says that without what the team keeps, so it's known also when that can't be read. */
+  async isOff(id: string): Promise<boolean> {
+    const { place } = this.#find(id);
+    try {
+      const { run, problem } = await this.#reader.ask({ ask: "where", place }, this.#o.patience);
+      return problem === "gone" || run === "stopped" || run === "crashed";
+    } catch {
+      return false;
+    }
+  }
+
   /** Whether the team has the call with this ID. Null while nobody can say: it may still be taking it. */
   async has(id: string, once: string): Promise<boolean | null> {
     const { place } = this.#find(id);

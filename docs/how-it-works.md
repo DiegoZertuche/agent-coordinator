@@ -67,6 +67,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/team-answers.ts`, `src/talks.ts`, `src/team-chat.ts` | The user's taps on a team's cards, with Undo, and the conversations with its agents |
 | `src/team-board.ts`, `page/wall.js` | A team's board: its threads, one of them, and what the user writes there |
 | `src/team-setup.ts`, `src/team-care.ts`, `src/team-words.ts`, with `team/src/act.ts` | Making a team, starting, stopping and pausing it, its settings, the teams' access to T3, and what went wrong in plain words |
+| `page/archive.js` | Archiving a project and bringing it back, on the page. The rest is in `src/store.ts` and `src/team-care.ts` |
 | `page/teams.js`, `page/team-new.js`, `page/team-set.js`, `page/office.js`, `page/order.js` | A team's pages, New project with a team, Team settings, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
 | `src/alerts.ts`, `src/team-alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, what a team has for them and who tells the user, a quiet T3, and settling the threads of done tasks |
@@ -77,6 +78,19 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 - **Nothing about one person's setup is in the code:** no folders, names or IDs. A new install starts with no projects. "New project" makes one, and `npm run add` adds a coordinator that already exists.
 - Each has a name, a one-sentence purpose, a folder, a T3 project and a coordinator thread. A coordinator's own T3 project and the one its workers use can differ.
 - The server only reads or acts on these projects, their coordinators and the threads those coordinators linked. Everything else in T3 is refused in the server itself, not just hidden on the page. A thread that T3 says sits in another project is refused too, and nothing from it is passed on.
+
+### An archived project
+
+The user can put a project away and bring it back, in the "…" menu and in the group "Archived" at the end of the list. The table `archived` notes that, and nothing else changes, so it comes back as it was, in its old place.
+
+- **The page gets only its name, its robot and one line** about how it is. It's in no list, office or alert, and the server refuses every other tap on it, also from a page that hasn't heard yet.
+- **The app causes no turn there.** Notes about changes and stuck threads wait until it's back. A message to or from it is refused, and the coordinator who tried is told why. One that was on its way waits. An answer the user had tapped just before still goes out.
+- **T3 is kept quiet about it as before.** The app goes on following its threads, snoozes what works for up to 5 minutes at a time, and settles the threads of done tasks. Neither starts a turn. Without the snooze, T3 would send an alert for each turn that still ends there.
+- **What came up meanwhile sends no alert** when it's back. It's in the list then, like any other question.
+- **A team is stopped first,** as with "Stop the team". The server archives it only once the team is off, also if the page was closed by then. Another tap on Start or Stop before that is the one that counts. If the stop fails, it says why and the team stays in the list. If the app itself ends in between, the team stays in the list.
+- **Undo brings back a team that ran and starts it again.** "Bring back" starts nothing.
+- **An archived team has nothing to say, as it's off.** The app also stops telling it that it speaks for it. So if someone starts it in a terminal, agent-team tells the user by itself, within 3 minutes. The group says "Running" then.
+- **Names and folders stay taken,** and what's refused says that an archived project has it. `add` and `remove` work as before. `add` leaves it archived and says so.
 
 ## The chat
 
@@ -340,7 +354,7 @@ All teams share one access to T3, apart from the app's own. With it they settle 
 
 **The office** draws only what the team keeps. Whoever works sits at a desk, whoever rests is in the lounge, whoever checks something is at the review table, whoever asks a colleague stands beside the desks, and a coordinator with something for the user stands at the user's desk. Someone walks only when that changes. With less motion asked for, they're just there.
 
-**The list** has whoever needs the user first: coordinators, then teams. On a computer it holds still while it's pointed at or used with the keyboard, and sorts itself a moment later. The red marks show at once.
+**The list** has whoever needs the user first: coordinators, then teams. On a computer it holds still while it's pointed at or used with the keyboard, and sorts itself a moment later. The red marks show at once. [Archived projects](#an-archived-project) are in a closed group after all of it.
 
 ## New project
 
@@ -570,6 +584,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - one quiet line on an instructions page while a coordinator can't be told about it, such as "Juniper hasn't heard about this yet."
   - "From Juniper" in the chat
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
+  - "Archive" in the "…" menu, and "Archived" at the end of the list
 
 From [the mockup with teams](../mockup/index.html), with pictures in [`look/screens/`](look/screens/) too:
 

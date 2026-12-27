@@ -1,6 +1,7 @@
 // The page. The server sends what changed, and each message is updated in place, so nothing being read or selected moves.
 import { $, anchor, esc, fill, make, morph } from './dom.js';
 import { alerts } from './alerts.js';
+import { archive } from './archive.js';
 import { DOTS, arrow, baseOf, homeHTML, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waiting, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
@@ -60,6 +61,8 @@ const S = {
 /** The open project, if it has just a coordinator. */
 const here = () => S.projects.get(S.pid);
 const team = () => S.teams.get(S.pid);
+/** A coordinator's face goes by its place among all projects, so archiving one doesn't change the others'. */
+const seatOf = (id) => S.live.order.indexOf(id);
 /** The conversation with an agent of a team. It's empty until something is known of it. */
 const talkWith = (t, agent) => S.talks.get(`${t.id}/${agent}`) ?? { id: `${t.id}/${agent}`, team: t.id, agent, loaded: false, items: new Map(), order: [] };
 /** The conversation on the screen: a coordinator's, or one with an agent of a team. */
@@ -337,7 +340,6 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   renew(live.build); // first, in case this version can't show the rest
   const before = S.setups;
   Object.assign(S, { live, cut: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
-  for (const id of S.projects.keys()) if (!list.includes(id)) S.projects.delete(id);
   const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
   S.teams = new Map(teamList.filter((id) => known.has(id)).map((id) => [id, known.get(id)]));
   for (const id of S.talks.keys()) if (!talkList.includes(id)) S.talks.delete(id);
@@ -361,18 +363,34 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
     if (arrived(p, draft.id)) delivered(p.id, draft);
     settle(p);
   }
+  S.projects = new Map(list.filter((id) => S.projects.has(id)).map((id) => [id, S.projects.get(id)])); // one that's back has its place from before
   for (const t of S.teams.values()) endWords(t);
   if (S.projects.has(S.making) || S.setups.has(S.making) || S.teams.has(S.making)) S.making = null;
   awaitHello(before);
   setupDone();
-  if (!S.projects.has(S.pid) && !S.setups.has(S.pid) && !S.teams.has(S.pid) && (S.pid === null || S.pid !== S.making)) Object.assign(S, { pid: [...S.projects.keys(), ...S.teams.keys()][0] ?? null, inRoom: false, open: null, view: S.open || S.view === 'room' ? 'chat' : S.view === 'setup' ? 'home' : S.view });
+  if (!isKnown(S.pid) && (S.pid === null || S.pid !== S.making)) elsewhere();
   rules.take(pages);
   if (inRules(S.view) && S.view !== 'rules' && !rules.has(S.doc)) S.view = 'rules';
   draw(changed);
   settings.news();
+  away.news();
   lead();
   bell.arrived();
   attach.pump();
+}
+const isKnown = (pid) => [S.projects, S.setups, S.teams].some((all) => all.has(pid));
+/** The open project isn't on the list any more. A phone shows the list then, unless a page of its own is open. */
+function elsewhere() {
+  const inside = !inRules(S.view) && !PAGES.includes(S.view) && (isPhone() ? !['home', 'office'].includes(S.view) : S.main === 'projects' || S.inRoom), was = S.pid;
+  Object.assign(S, { pid: [...S.projects.keys(), ...S.teams.keys()][0] ?? null, inRoom: false, open: null, view: S.open || S.view === 'room' ? 'chat' : S.view === 'setup' ? 'home' : S.view });
+  if (was === null || !S.live.archived.some(({ id }) => id === was)) return;
+  if (S.pid === null) localStorage.removeItem('project');
+  else localStorage.setItem('project', S.pid);
+  if (isPhone() && inside) {
+    Object.assign(S, { view: S.main === 'office' ? 'office' : 'home', trail: [], goTop: 0 });
+    history.replaceState(stateNow(), '');
+  }
+  if (inside) away.gone(was);
 }
 /** Goes to what an alert is about: its card, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was. */
 function lead() {
@@ -422,7 +440,7 @@ function draw(changed = new Set()) {
   const line = lineNow(), view = viewNow(), talk = talking(), main = mainNow(), room = inRoom();
   const p = view === 'office' ? undefined : here(), t = view === 'office' ? undefined : team(), setup = S.setups.get(S.pid), teams = [...S.teams.values()].filter((t) => !S.setups.has(t.id)), making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
   // Who is being set up sits after the others, and keeps that seat.
-  const seats = [...new Set([...S.projects.keys(), ...[...S.setups.values()].filter((s) => !s.team).map((s) => s.id)])], seat = (p) => (p.team ? p.seat : seats.indexOf(p.id));
+  const seats = [...new Set([...(S.live?.order ?? []), ...[...S.setups.values()].filter((s) => !s.team).map((s) => s.id)])], seat = (p) => (p.team ? p.seat : seats.indexOf(p.id));
   const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && p?.refused !== 'unread' && !bare && !room && view !== 'set' && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
   const focused = document.activeElement?.closest('[data-k]')?.dataset.k, on = !bare && view !== 'office' ? talkNow() : undefined;
   if (S.words && S.words.on !== on?.id) S.words = null;
@@ -447,7 +465,7 @@ function draw(changed = new Set()) {
     isPhone() ? `<span class="st">${setup.problem === null ? `${mark('working')}Setting up` : `${mark('needs')}Not finished`}</span>` : setup.problem === null ? '' : `<span class="says">${esc(setup.problem)}</span>`}</span>${isPhone() ? arrow() : ''}</button>`;
   // Nothing renews it but the user, so it stays until they have looked at it.
   const t3Row = teams.length && t3Tells(S.live?.t3) ? `<button class="reminds" data-t3-of="${esc((t ?? teams[0]).id)}" data-k="t3-ends">${esc(t3Line(S.live.t3))}. <span>Connect again</span></button>` : '';
-  const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
+  const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '') + away.html();
   const floors = () => {
     const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: doing(p), says: p.cards[0]?.question, picture: cast('desk', seat(p), moodOf(p)) })),
       ...making.map((s) => ({ id: s.id, name: s.name, seat: seat(s), mood: s.problem === null ? 'working' : 'needs', state: 'Setting up', says: s.problem, picture: atDesk('desk', s, seat(s)) }))];
@@ -483,6 +501,7 @@ function draw(changed = new Set()) {
   $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
+  away.item($('#menu [data-do=archive]'), bare || setup ? undefined : p ?? t);
   for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told());
   const t3 = t3Now();
   if (t3) $('#open-t3').href = t3;
@@ -739,7 +758,7 @@ function drawChat(p, changed, crew) {
     }
     const asks = !crew && p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
     const had = new Set([...tail.children].map((el) => el.dataset.slot));
-    morph(tail, crew ? crew.end() : waitingHTML(p, waiting(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
+    morph(tail, crew ? crew.end() : waitingHTML(p, waiting(p), true, { seat: seatOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
     showPictures(p.id, tail);
     tail.hidden = tail.was === '';
     // The first thing a new coordinator says stands in a bubble. If it says more than a few words, they're text to read.
@@ -747,7 +766,7 @@ function drawChat(p, changed, crew) {
     log.classList.toggle('hello', hello);
     log.classList.toggle('long', hello && rows.get(p.order[0]).textContent.length > 160);
     desk = hello && isPhone() ? desk ?? log.appendChild(make('<div class="desk"></div>')) : void desk?.remove();
-    if (desk) fill(desk, cast('wide', [...S.projects.keys()].indexOf(p.id), moodOf(p)));
+    if (desk) fill(desk, cast('wide', seatOf(p.id), moodOf(p)));
     // A card that doesn't fit with what follows it shows from its beginning, as a reply does.
     const ends = log.getBoundingClientRect().bottom;
     tall = [...tail.children].find((el) => el.matches('.ask') && !had.has(el.dataset.slot) && ends - el.getBoundingClientRect().top > middle.clientHeight);
@@ -815,7 +834,7 @@ function drawItem(p, el, item, fresh) {
 
 /** What another project's coordinator said. A long one opens with a tap on who it's from. */
 function drawFrom(el, { id, from, project, text: said }) {
-  const seat = [...S.projects.keys()].indexOf(project), long = said.length > 400 || said.split('\n').length > 4, open = unfolded.has(id);
+  const seat = seatOf(project), long = said.length > 400 || said.split('\n').length > 4, open = unfolded.has(id);
   const by = `From ${seat < 0 ? '' : solo(seat)}<b>${esc(from)}</b>`;
   // Not `fill`: the button that was tapped stays the same one.
   morph(el, `${long ? `<button class="fold by" data-k="by" aria-expanded="${open}">${by}</button>` : `<p class="by">${by}</p>`}<p class="said${long && !open ? ' short' : ''}">${esc(said)}</p>`);
@@ -1183,6 +1202,11 @@ function back(to = () => true) {
 }
 /** Shows a screen from before, as it was. */
 function arrive({ main = S.main, inRoom = S.inRoom, view, pid = S.pid, open = null, tab = S.tab, doc = null, ver = null, top = 0 }, trail) {
+  // It was archived or taken off the list since.
+  if (S.live && pid !== null && pid !== S.making && !isKnown(pid)) {
+    if (!inRules(view) && !PAGES.includes(view)) view = !isPhone() ? 'chat' : main === 'office' ? 'office' : 'home';
+    [pid, open, inRoom] = [S.pid, null, false];
+  }
   const left = { doc: `doc-${S.doc}`, versions: 'versions', version: `v-${S.ver}`, new: 'new', devices: 'gear', add: 'gear' }[S.view] ?? (S.open ? `row-${S.open}` : `p-${S.pid}`), from = S.open;
   Object.assign(S, { main, inRoom, view: view === 'setup' && !S.setups.has(pid) ? 'chat' : view, pid, open, tab, doc, ver, trail, over: false, goTop: top });
   draw();
@@ -1298,6 +1322,8 @@ function menu(button) {
     const t = button.id === 'headdots' ? team() : undefined, up = t && !['stopped', 'stopping', 'unsure'].includes(t.power.is);
     for (const el of m.children) el.hidden = 'ofTeam' in el.dataset ? !t || (el.dataset.power === 'stop' && !up) || (el.dataset.power === 'start' && !canStart(t)) : Boolean(t);
     if (!t) m.querySelector('[data-go=add]').hidden = FAR;
+    const one = m.querySelector('[data-do=archive]');
+    one.hidden = !one.dataset.of || (isPhone() && button.id !== 'headdots');
     $('#open-t3').hidden = !t3Now() || (isPhone() && button.id !== 'headdots');
     [...m.children].find((el) => !el.hidden).focus({ preventScroll: true });
   }
@@ -1338,6 +1364,7 @@ office((id) => S.teams.get(id));
 const settings = teamSettings({ act, call, draw: () => draw(), note, offer, S });
 const wall = onWall({ call, draw: (changed) => draw(changed), settle: (one) => settleTalk(one), teams: () => S.teams });
 const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
+const away = archive({ S, call, draw: () => draw(), note, offer, isPhone, isBare: () => isBare(viewNow()), open: (pid) => openProject(pid), focus: (pid) => (byKey(`p-${pid}`) ?? visibly('#groups button'))?.focus({ preventScroll: true }) });
 const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
 const bell = alerts({
@@ -1454,7 +1481,7 @@ document.addEventListener('click', (e) => {
   if (b.matches(CAREFUL) && e.detail > 0 && b !== pressed) return;
   pressed = null;
   if (b.matches('.dots')) menu(b);
-  else if (rules.click(b) || gear.click(b)) return;
+  else if (rules.click(b) || gear.click(b) || away.click(b)) return;
   else if (d.go) openPage(d.go);
   else if (b.id === 'back') back();
   else if (b.id === 'tochat' && viewNow() === 'topic') openItem('board', S.pid, 'board');

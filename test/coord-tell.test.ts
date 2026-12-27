@@ -138,3 +138,31 @@ test("a worker sees neither, and neither does someone who looks at a project fro
   await ok(["tell", "Postcard", "Which day?"]);
   for (const [args, more] of [[[], { cwd: "juniper", thread: "thread-worker" }], [[], { cwd: "juniper", thread: null }], [["--project", "Juniper"], POSTCARD]] as const) assert.doesNotMatch(await ok([...args], more), /MESSAGES|OTHER PROJECTS|Which day/);
 });
+
+test("an archived project can't be reached and reaches nobody, isn't offered to others, and coord has no way to change that", async (t) => {
+  const { ok, no, sent, store, bring } = setup(t);
+  await ok(["tell", "Juniper", "hi"], POSTCARD);
+  bring("juniper");
+  store.archive("postcard");
+  assert.equal(await no(["tell", "Postcard", "hi"]), "The user has archived Postcard, so its coordinator gets no messages until they bring it back.");
+  assert.equal(await no(["tell", "Fern", "hi"], POSTCARD), "The user has archived Postcard, so its messages reach nobody until they bring it back.");
+  assert.equal(await no(["tell", "Lantern", "hi"]), "There's no project called Lantern on the list. You can reach: Fern.");
+  const text = await ok([]);
+  assert.match(text, /OTHER PROJECTS\n\s*Fern\n/);
+  assert.equal(sent().length, 1);
+  // Its own page stays in order.
+  await ok(["add", "Print the cards"], POSTCARD);
+  assert.equal(store.board.tasks("postcard").length, 1);
+  for (const command of ["archive", "bring-back", "back"]) assert.match(await no([command], POSTCARD), /^There's no command called/);
+  assert.equal(store.isArchived("postcard"), true);
+});
+
+test("the one that wrote to you is archived, and another project has its name now", async (t) => {
+  const { ok, no, store, bring } = setup(t);
+  await ok(["tell", "Juniper", "hi"], POSTCARD);
+  bring("juniper");
+  store.addProject({ ...store.projects().find(({ id }) => id === "postcard")!, name: "Cards" });
+  store.addProject({ ...store.projects().find(({ id }) => id === "fern")!, name: "Postcard" });
+  store.archive("postcard");
+  assert.match(await no(["tell", "Postcard", "hi"]), /is called Cards now/);
+});

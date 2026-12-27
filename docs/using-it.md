@@ -7,6 +7,7 @@
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
 - [Your teams](#your-teams)
+- [Archive a project](#archive-a-project)
 - [Coordinators can ask each other](#coordinators-can-ask-each-other)
 - [On your phone](#on-your-phone)
 - [Alerts](#alerts)
@@ -107,6 +108,21 @@ That command, its board and its office still work as before. Only teams you make
 - **"This app was started by an agent":** then it can't start or change a team for you. Start the app in your own terminal.
 - **If your teams are kept in a folder of your own,** start the app and run `add` with the same `AGENT_TEAM_HOME`.
 
+## Archive a project
+
+Open the project and tap **… → Archive**, on the Mac or the phone. On the Mac the **…** is above the list, and the line there names the project. It moves to **Archived** at the end of the list, leaves the office and sends no alerts from this app. Undo is there for a few seconds.
+
+Nothing is deleted: the chat, the tasks, the instructions, the files, the threads in T3, and a team's folder and records all stay. To get it back, open **Archived** and tap **Bring back**.
+
+- **A team that runs is stopped first.** The menu says so. Whoever is in the middle of something finishes that. The team stays in the list until it has stopped, and if it can't be stopped, the page says so and it isn't archived. **Bring back** doesn't start it. **Start again** does, and so does Undo right after you archived a team that ran.
+- **A coordinator's work isn't stopped.** What's running goes on in T3, and the menu says so. Use Stop in the chat first if you don't want that. T3 itself may still tell you about a permission request, a question asked in T3 or an error there.
+- **What waits for you stays as it is,** without a mark or an alert, and is there again once the project is back. **Archived** shows who waits for you, or still works.
+- **The app starts nothing there.** The coordinator gets no notes from the app and no messages from other coordinators. What changed or got stuck meanwhile, it hears once it's back.
+- **Its name and folder stay taken,** so a new project needs another name.
+- **If you start an archived team in Terminal,** it stays archived and says "Running". agent-team then tells you by itself what it needs from you, within 3 minutes.
+
+Only you can archive a project or bring it back, on the page. No coordinator or agent can. `npm run remove` takes an archived project off the list like any other.
+
 ## Coordinators can ask each other
 
 Tell one coordinator "Ask Postcard which day the January issue goes out", and the answer comes back in the same chat, under "From Postcard". They can do this without asking you first, but only with other coordinators on the list. A message from one of them never counts as your OK. After six messages between the same two, one of them has to ask you before they go on.
@@ -189,7 +205,7 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 ## What it keeps
 
-What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, the projects' tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
+What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, which of them are archived, the projects' tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
 
 Of a team, it keeps only its name, its robot and where it is, and while it's being made its goal. The rest is read from the team while you look, and never stored.
 
@@ -197,7 +213,7 @@ The files you send go straight on to T3, which keeps them with the chat. The app
 
 Your browser keeps a few things too: its sign-in, which project was open, and messages and instructions you wrote but haven't sent or saved. With an unsent message it keeps its files, so they're still there after a reload or when you open the page again, on that device only. They're deleted there once the message is sent, or you take them off, or sign out on that page. On a phone that you sign out from the Mac, they go the next time the app is open there.
 
-**An update of the app** goes on with this data as it is. The new parts are added to the same file, so an older version can still open it afterwards. For a copy, stop the app and copy the whole folder. It holds the key for T3, so keep the copy as safe as the original.
+**An update of the app** goes on with this data as it is. The new parts are added to the same file, so an older version can still open it afterwards. A version from before projects could be archived shows the archived ones in the list again. For a copy, stop the app and copy the whole folder. It holds the key for T3, so keep the copy as safe as the original.
 
 A project taken off the list keeps its tasks on file. They come back when you add it again.
 

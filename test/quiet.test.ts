@@ -282,3 +282,11 @@ test("the running app does both: it keeps T3 quiet, and tells a coordinator abou
   await pause(30);
   assert.equal(standin.taken.length, snoozes);
 });
+
+test("an archived project's threads go on being snoozed while they work, so T3 doesn't say that each turn ended", async (t) => {
+  const { store, pass, snoozes, standin } = await setup(t);
+  store.archive("one");
+  await pass();
+  await pass(3 * MINUTE);
+  assert.deepEqual([snoozes().length, new Set(standin.taken.map(({ type }) => type))], [4, new Set(["thread.snooze"])]);
+});

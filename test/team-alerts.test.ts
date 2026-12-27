@@ -727,3 +727,51 @@ test("both are asleep with the Mac: once it's awake it's said once", async (t) =
   await pass(10 * MINUTE);
   assert.equal(texts().length + said.length, 1, JSON.stringify([texts(), said]));
 });
+
+// ---------- archived ----------
+test("a stopped team that's archived has nothing to say, on neither side, and nothing is news when it's back", async (t) => {
+  const { store, stand, care, made, id, asks, pass, texts, said } = await setup(t);
+  asks("Which color?");
+  await pass(MINUTE);
+  assert.equal(texts().length, 1);
+  care.turn(id, "down", made.self);
+  await until("it's stopped", () => care.of(id).doing === null);
+  store.archive(id);
+  await pass(10 * MINUTE);
+  assert.deepEqual([texts().length, said, stand.calls.filter(({ cmd }) => cmd === "told").every(({ args }) => args.for > 0)], [1, [], true]);
+  store.bringBack(id);
+  await pass(10 * MINUTE);
+  assert.deepEqual([texts().length, said], [1, []]);
+});
+
+test("started in the terminal while it's archived, a team speaks for itself on the Mac, within 3 minutes, and this app says nothing", async (t) => {
+  const { store, stand, care, made, id, asks, pass, texts, said } = await setup(t);
+  await pass(MINUTE);
+  care.turn(id, "down", made.self);
+  await until("it's stopped", () => care.of(id).doing === null);
+  store.archive(id);
+  await pass();
+  made.up();
+  const before = stand.calls.length;
+  asks("Which color?");
+  await pass(3 * MINUTE + 10 * SECOND);
+  assert.deepEqual([texts(), said.length, stand.calls.length], [[], 1, before]);
+  // Back in the app, the app tells the user again, and what agent-team said isn't said twice.
+  store.bringBack(id);
+  await pass(MINUTE);
+  asks("Which size?");
+  await pass(MINUTE);
+  assert.deepEqual([texts().map(([, , body]) => body), said.length], [["Which size?"], 1]);
+});
+
+test("the teams' access to T3 is only worth an alert for a team that isn't archived", async (t) => {
+  const { store, stand, id, pass, texts } = await setup(t);
+  stand.t3(30);
+  store.archive(id);
+  await pass(25 * DAY, DAY);
+  await pass(MINUTE);
+  assert.deepEqual(texts(), []);
+  store.bringBack(id);
+  await pass(MINUTE);
+  assert.match(texts().at(-1)?.[2] as string, /^Your teams’ access to T3 ends in 5 days/);
+});

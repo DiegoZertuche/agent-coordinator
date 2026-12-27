@@ -177,6 +177,14 @@ test("names are unique, and remove takes a project off the list by its name", as
   await run("--name", "My app", "--thread", "t-coordinator");
   assert.equal(await run("--name", "My app", "--thread", "t-second"), false);
   assert.equal(printed.at(-1), "There is already a project called My app.");
+  const store = new Store(config.dir);
+  store.archive(projects()[0].id);
+  assert.equal(await run("--name", "My app", "--thread", "t-second"), false);
+  assert.equal(printed.at(-1), "There is already an archived project called My app.");
+  assert.equal(await run("--name", "My app", "--thread", "t-coordinator"), true);
+  assert.equal(printed.at(-1), "My app is already on the list. It's archived, and you can bring it back in the app.");
+  assert.equal(store.isArchived(projects()[0].id), true);
+  store.close();
   assert.equal(remove(config, ["--name", "Other"], io), false);
   assert.equal(printed.at(-1), "There is no project called Other.");
   assert.equal(remove(config, [], io), false);

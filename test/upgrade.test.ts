@@ -213,3 +213,26 @@ test("stage 3's code can go on using a file with teams in it, and they stay on t
   assert.deepEqual([again.projects().length, again.teams()], [1, [team]]);
   again.close();
 });
+
+test("an earlier version opens data with archived projects and shows them as before, and this one still knows them after that", async () => {
+  const dir = join(temp(), "data"), { Store: Old } = await import(join(codeOf(STAGE_3), "store.ts")) as { Store: typeof Store };
+  const before = new Old(dir);
+  for (const project of projects) before.addProject(project);
+  before.close();
+  const store = new Store(dir);
+  assert.deepEqual([[...store.archived()], store.projects()], [[], projects], "nothing is archived in data from before this");
+  for (const { id } of projects) store.archive(id);
+  store.close();
+
+  const older = new Old(dir);
+  assert.deepEqual(older.projects(), projects);
+  assert.equal(older.removeProject("One"), true);
+  older.close();
+  const again = new Store(dir);
+  assert.deepEqual([...again.archived()], ["two"]);
+  again.addProject({ ...projects[0], id: "another" });
+  assert.deepEqual([again.idFor("t-1"), [...again.archived()]], ["one", ["two"]], "one that was taken off there comes back as any other");
+  again.addProject({ ...projects[1], name: "Second" });
+  assert.deepEqual([...again.archived()], ["two"], "a new name brings nothing back");
+  again.close();
+});

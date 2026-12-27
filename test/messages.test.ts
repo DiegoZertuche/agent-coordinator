@@ -150,3 +150,17 @@ test("only between two projects on the list, and nothing empty or too long", (t)
   messages.send("juniper", "postcard", "🌱".repeat(2000));
   assert.equal(messages.of("juniper").length, 1);
 });
+
+test("nothing goes to or from an archived project, and what was on its way waits until it's back", (t) => {
+  const { store, messages, next, states } = setup(t);
+  messages.send("juniper", "postcard", "from Juniper");
+  messages.send("lantern", "postcard", "from Lantern");
+  store.archive("juniper");
+  assert.equal(next("postcard"), "from Lantern", "one that's held stands in nobody's way");
+  assert.throws(() => messages.send("juniper", "postcard", "hi"), { message: "The user has archived Juniper, so its messages reach nobody until they bring it back." });
+  assert.throws(() => messages.send("lantern", "juniper", "hi"), { message: "The user has archived Juniper, so its coordinator gets no messages until they bring it back." });
+  assert.deepEqual(states("juniper"), ["waiting"]);
+  store.bringBack("juniper");
+  assert.equal(next("postcard"), "from Juniper");
+  assert.equal(messages.send("lantern", "juniper", "hi").state, "waiting");
+});

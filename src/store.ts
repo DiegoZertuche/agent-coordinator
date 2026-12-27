@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS teamSetups (id TEXT PRIMARY KEY, name TEXT NOT NULL, 
   problem TEXT, repo TEXT, place TEXT, at INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS teamSetupBranches (id TEXT PRIMARY KEY, branch TEXT NOT NULL) STRICT;`;
 export type TeamSetup = { id: string; name: string; goal: string; folder: string; isNew: boolean; step: "folder" | "rules" | "coordinator" | "done"; problem: string | null; repo: string | null; place: string | null; at: number; branch: string | null };
+/** What the user put away, projects and teams alike. It stays on the list with all that's its own. An earlier version knows nothing of this, and shows them as before. */
+const ARCHIVE_TABLES = `
+CREATE TABLE IF NOT EXISTS archived (id TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;`;
 const FACES = 9;
 
 /** Shown on the page and by `npm start` as long as the list is empty. */
@@ -73,7 +76,7 @@ export class Store {
           CREATE TABLE signins (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT;`);
       }
       if (version() < 2) this.#db.exec(TABLES);
-      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + TEAM_TABLES + SETUP_TABLES);
+      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + TEAM_TABLES + SETUP_TABLES + ARCHIVE_TABLES);
       seed(this.#db);
       this.#db.exec(`INSERT OR IGNORE INTO known (projectId, threadId) SELECT id, threadId FROM projects; PRAGMA user_version = ${VERSION}; COMMIT;`);
     } catch (error) {
@@ -92,6 +95,8 @@ export class Store {
   addProject(p: Project) {
     const id = this.idFor(p.threadId) ?? p.id;
     this.#db.prepare("INSERT OR IGNORE INTO known (projectId, threadId) VALUES (?, ?)").run(id, p.threadId);
+    // An earlier version may have taken it off the list, and left this behind.
+    this.#db.prepare("DELETE FROM archived WHERE id = ?1 AND id NOT IN (SELECT id FROM projects)").run(id);
     this.#db.prepare(`INSERT INTO projects VALUES (?, ?, ?, ?, ?) ON CONFLICT (threadId) DO UPDATE
       SET name = excluded.name, t3ProjectId = excluded.t3ProjectId, threadProjectId = excluded.threadProjectId`)
       .run(id, p.name, p.t3ProjectId, p.threadId, p.threadProjectId);
@@ -108,6 +113,7 @@ export class Store {
     this.pages.write(() => {
       this.pages.run("DELETE FROM setups WHERE id = ? AND step != 'done'", id);
       this.pages.run("DELETE FROM projects WHERE id = ?", id);
+      this.pages.run("DELETE FROM archived WHERE id = ?", id);
       this.pages.run("DELETE FROM answers WHERE projectId = ? AND state IN ('held', 'sending')", id);
       this.pages.run("UPDATE messages SET state = 'dropped', endedAt = ? WHERE state = 'waiting' AND (fromId = ? OR toId = ?)", Date.now(), id, id);
     });
@@ -133,9 +139,26 @@ export class Store {
     return this.pages.write(() => {
       this.pages.run("DELETE FROM teamSetups WHERE id IN (SELECT id FROM teams WHERE name = ?)", name);
       this.pages.run("DELETE FROM teamTaps WHERE teamId IN (SELECT id FROM teams WHERE name = ?)", name);
+      this.pages.run("DELETE FROM archived WHERE id IN (SELECT id FROM teams WHERE name = ?)", name);
       return this.pages.run("DELETE FROM teams WHERE name = ?", name);
     }) > 0;
   }
+
+  /** What the user put away. Only their tap on the page does that or takes it back. */
+  archived(): Set<string> {
+    return new Set(this.pages.all("SELECT id FROM archived JOIN (SELECT id FROM projects UNION ALL SELECT id FROM teams) USING (id)").map((row) => row.id));
+  }
+  isArchived(id: string): boolean { return this.archived().has(id); }
+  /** Its name where another project can't have what's its own, because it isn't in the list where the user would look. */
+  named({ id, name }: { id: string; name: string }): string { return this.isArchived(id) ? `${name}, which is archived,` : name; }
+  archive(id: string) {
+    this.pages.write(() => {
+      this.pages.run("INSERT OR IGNORE INTO archived SELECT id, ?2 FROM (SELECT id FROM projects UNION ALL SELECT id FROM teams) WHERE id = ?1", id, Date.now());
+      // What comes up from now on isn't news once it's back: its alerts begin anew then.
+      this.pages.run("DELETE FROM alerts WHERE projectId = ? AND key = 'start'", id);
+    });
+  }
+  bringBack(id: string) { this.pages.write(() => this.pages.run("DELETE FROM archived WHERE id = ?", id)); }
 
   /** The teams that are being made. */
   teamSetups(): TeamSetup[] {

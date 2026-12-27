@@ -84,9 +84,9 @@ export class TeamSetups {
   #free(repo: string, except?: string) {
     const { store } = this.#o, at = settled(repo), no = (message: string) => new Refusal("folder", message);
     const team = [...store.teams(), ...store.teamSetups().map(({ id, name, folder, repo }) => ({ id, name, repo: repo ?? folder }))].find((one) => one.id !== except && isIn(settled(one.repo), at) && isIn(at, settled(one.repo)));
-    if (team) throw no(`${team.name} already works in that folder.`);
-    const solo = [...store.projects().map(({ id, name }) => ({ name, folder: store.folders(id).folder })), ...store.pages.setups()].find(({ folder }) => folder !== null && isIn(settled(folder), at));
-    if (solo) throw no(`${solo.name} works in that folder, and it’s just a coordinator. A project has either a team or just a coordinator.`);
+    if (team) throw no(`${store.named(team)} already works in that folder.`);
+    const solo = [...store.projects().map(({ id, name }) => ({ id, name, folder: store.folders(id).folder })), ...store.pages.setups()].find(({ folder }) => folder !== null && isIn(settled(folder), at));
+    if (solo) throw no(`${store.named(solo)} works in that folder, and it’s just a coordinator. A project has either a team or just a coordinator.`);
   }
 
   /** Checks everything first. The same `id` is the same team, so a repeated tap makes nothing twice. `mark` is what the user saw about the folder. */
@@ -109,7 +109,7 @@ export class TeamSetups {
     store.pages.write(() => {
       if (known()) return;
       const taken = nameTaken(store, called);
-      if (taken) throw new Refusal("name", `There is already a project called ${taken}.`);
+      if (taken) throw new Refusal("name", taken);
       this.#free(where.repo); // another window may have been faster
       if (looked.team) return void store.addTeam({ id, name: called, repo: where.repo, place: where.place! });
       store.pages.run("INSERT INTO teamSetups VALUES (?, ?, ?, ?, ?, 'folder', NULL, NULL, NULL, ?)", id, called, goal.trim(), where.isNew ? where.folder : where.repo, where.isNew ? 1 : 0, Date.now());

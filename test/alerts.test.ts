@@ -806,3 +806,60 @@ test("the question's alert still gets to a device that couldn't be reached befor
   await pass(HOUR);
   assert.deepEqual(texts().map(([to, , body]) => [to, body]), [["phone", "When should reminders go out?"], ["phone 2", "When should reminders go out?"]]);
 });
+
+// ---------- archived ----------
+/** Each question has a task of its own, because one can't have two. */
+const asksAnew = (store: Store, text: string) => store.board.ask("one", store.board.addTask("one", { title: text, state: "working" }).id, { text, why: "Because.", answers: ["Yes", "No"] });
+test("an archived project sends no alert, and what was sent about it is taken away", async (t) => {
+  const { store, alerts, devices, turn, ask, pass, texts, state } = await setup(t);
+  ask();
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual([texts().length, alerts.open(devices.phone).length], [1, 1]);
+  store.archive("one");
+  await pass();
+  assert.deepEqual([state("q1"), alerts.open(devices.phone)], ["over", []]);
+  asksAnew(store, "And how early?");
+  await turn((thread) => thread.says("Something new."));
+  await pass(WAIT);
+  await turn((thread) => thread.tool(), { end: "failed" });
+  await pass(HOUR);
+  assert.equal(texts().length, 1);
+});
+
+test("brought back, what came up meanwhile is on the page and gives no alert, and what comes after that does", async (t) => {
+  const { store, turn, ask, pass, texts } = await setup(t);
+  ask("From before?");
+  await pass();
+  await pass(WAIT);
+  store.archive("one");
+  await pass();
+  asksAnew(store, "Meanwhile?");
+  await turn((thread) => thread.says("Something new."));
+  await pass(10 * MINUTE);
+  store.bringBack("one");
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  assert.deepEqual(texts().map(([, , body]) => body), ["From before?"]);
+  asksAnew(store, "Now?");
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(texts().map(([, , body]) => body), ["From before?", "Now?"]);
+});
+
+test("nothing was known about it when it was archived: what came up meanwhile is no news either", async (t) => {
+  const { store, link, pass, texts } = await setup(t, { look: false }), { ready } = link;
+  link.ready = (id: string, linkId: number | null) => id !== "one" && ready.call(link, id, linkId);
+  await pass();
+  store.archive("one");
+  await pass(MINUTE);
+  asksAnew(store, "Meanwhile?");
+  await pass(MINUTE);
+  link.ready = ready;
+  store.bringBack("one");
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  assert.deepEqual(texts(), []);
+});

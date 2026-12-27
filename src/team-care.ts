@@ -10,8 +10,8 @@ import { SESSION, type Access, type Acted, type Teams } from "./teams.ts";
 /** `doing` is what's under way. `problem` is why the last start or stop didn't work. */
 export type Care = { doing: "starting" | "stopping" | null; problem: string | null };
 export type T3Now = Access & { doing: "connecting" | "disconnecting" | null; problem: string | null };
-/** `of` is the team that the last tap was for. */
-type Power = { want: "up" | "down"; of: string; runs: boolean; problem: string | null };
+/** `of` is the team that the last tap was for, and `then` what a stop was for, if it's not only that. */
+type Power = { want: "up" | "down"; of: string; runs: boolean; problem: string | null; then?: () => void };
 
 /** The upper limits that can be set on the page, and the least and most of each. */
 export const LIMITS: Record<string, [least: number, most: number]> = { max_working: [1, 200], max_agents: [5, 600], hours_per_goal: [1, 1000], review_attempts: [1, 100], replies_without_you: [1, 1000], steps_per_look: [1, 100] };
@@ -54,12 +54,19 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     return of as string;
   }
 
+  /** Does `then` once the team is off for sure, and stops it first if it isn't. Another tap before that is the one that counts. */
+  async putAway(teamId: string, of: unknown, then: () => void) {
+    this.#is(teamId, of);
+    if (await this.#teams.isOff(teamId) && this.of(teamId).doing === null) return then();
+    this.turn(teamId, "down", of, then);
+  }
+
   /** Is done when the last tap is. `of` is the team that was on the screen. */
-  turn(teamId: string, want: "up" | "down", of: unknown) {
+  turn(teamId: string, want: "up" | "down", of: unknown, then?: () => void) {
     const team = this.#is(teamId, of);
     let power = this.#power.get(teamId);
     if (!power) this.#power.set(teamId, (power = { want, of: team, runs: false, problem: null }));
-    [power.want, power.of, power.problem] = [want, team, null];
+    [power.want, power.of, power.problem, power.then] = [want, team, null, then];
     if (!power.runs) void this.#go(teamId, power);
     this.emit("change");
   }
@@ -68,10 +75,13 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     try {
       for (let did = null; did !== power.want && !this.#stopped; ) {
         did = power.want;
-        const problem = await (did === "up" ? this.#start(teamId, power.of) : this.#end(teamId, power.of));
+        let problem = await (did === "up" ? this.#start(teamId, power.of) : this.#end(teamId, power.of));
         // One that never ran, or only an older program, gets its name when it starts.
         if (did === "up" && !problem && power.of === "") power.of = this.#teams.of(teamId).team?.self ?? "";
-        if (power.want === did) power.problem = problem;
+        if (did === "down" && power.then) problem = problem ? `${problem} It isn’t archived.` : (await this.#teams.isOff(teamId)) ? null : "The team still runs, so it isn’t archived. Try again in a moment.";
+        if (power.want !== did) continue;
+        power.problem = problem;
+        if (!problem) power.then?.();
       }
     } catch (error) {
       this.#power.delete(teamId); // it was taken off the list meanwhile

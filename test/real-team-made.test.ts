@@ -102,6 +102,14 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     await stop();
     assert.equal((await yes()).status, 409);
     await start();
+    // Archived, it's stopped first. Back on the list it's as it was, and starts only with a tap.
+    assert.equal((await app.post(`${path}/archive`, { of: app.shown().self })).status, 204);
+    await until("it's archived", () => store.isArchived(id));
+    await until("nothing of it runs", () => daemons(repo).length === 0);
+    assert.equal((await app.post(`${path}/start`, { of: app.shown().self })).status, 410);
+    assert.equal((await app.post(`${path}/back`, {})).status, 204);
+    assert.deepEqual([store.isArchived(id), app.shown().power, daemons(repo).length], [false, { is: "stopped", paused: false, problem: null }, 0]);
+    await start();
     assert.deepEqual([app.shown().asks[0].id, w.keeps((s) => s.tasks().length)], [plan.id, 0]);
     assert.equal((await yes()).status, 204);
     await until("the work begins", () => app.shown().briefs.some((brief) => brief.state === "working"), LONG);

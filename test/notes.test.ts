@@ -573,3 +573,33 @@ test("a coordinator whose note can't be made sense of holds no other up", async 
   await later();
   assert.deepEqual(standin.notes.map(([thread]) => thread), ["thread-two", "thread-one"], "what makes no sense is given up in the end");
 });
+
+test("an archived coordinator gets no note, so no turn starts, and it hears once what it missed when it's back", async (t) => {
+  const { store, standin, messages, run, save, later } = await setup(t);
+  store.archive("one");
+  run();
+  save("ways", null, (body) => `${body}\n- more\n`);
+  store.pages.run("INSERT INTO messages (fromId, fromName, toId, toName, text, state, askedAt) VALUES ('two', 'two', 'one', 'one', 'hi', 'waiting', ?)", Date.now());
+  await later();
+  await until("the other one has it", () => standin.notes.length === 1);
+  await later();
+  assert.deepEqual([standin.notes.map(([thread]) => thread), standin.taken.some((command) => command.threadId === "thread-one"), messages.of("one")[0].state], [["thread-two"], false, "waiting"]);
+  store.bringBack("one");
+  await later();
+  await until("what changed", () => standin.notes.some(([thread]) => thread === "thread-one"));
+});
+
+test("a note that was on its way when its project was archived isn't sent again, and it's known to have arrived when it's back", async (t) => {
+  const { store, pages, standin, run, save, later } = await setup(t);
+  standin.afterNote = () => { store.archive("one"); throw new Error("timed out"); };
+  run();
+  save("project", "one", (body) => `${body}\n- more\n`);
+  await later();
+  await until("it was sent", () => standin.notes.length === 1);
+  await later();
+  assert.deepEqual([standin.notes.length, pages.all("SELECT * FROM notes").length], [1, 1]);
+  store.bringBack("one");
+  await later();
+  await later();
+  assert.deepEqual([standin.notes.length, pages.all("SELECT * FROM notes").length], [1, 0]);
+});

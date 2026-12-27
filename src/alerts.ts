@@ -151,6 +151,7 @@ export class Alerts {
     else {
       const subjects = this.#subjects();
       this.#drop(subjects);
+      for (const id of this.#unread.keys()) if (!subjects.some((one) => one.id === id)) this.#unread.delete(id);
       // What can't be confirmed right now stays as it is.
       for (const one of subjects) if (!one.ready || !this.#sound(one, () => { this.#decide(one, devices); return true; })) { if (!this.#unread.has(one.id)) this.#unread.set(one.id, now()); }
     }
@@ -169,9 +170,10 @@ export class Alerts {
     }
   }
 
+  /** Nothing of what the user archived. */
   #subjects(): Subject[] {
-    const { store, teams } = this.#o;
-    return [...store.projects().map((project) => this.#project(project)), ...(teams?.subjects() ?? [])];
+    const { store, teams } = this.#o, away = store.archived();
+    return [...store.projects().filter(({ id }) => !away.has(id)).map((project) => this.#project(project)), ...(teams?.subjects() ?? [])];
   }
 
   /** Nobody has alerts on. What comes up until someone does is old then, unless nobody at all has said it. */
@@ -184,7 +186,7 @@ export class Alerts {
     });
   }
 
-  /** What was sent about one that isn't on the list any more is taken away. */
+  /** What was sent about one that isn't on the list any more, or is archived, is taken away. */
   #drop(subjects: Subject[]) {
     const left = this.#all("SELECT DISTINCT projectId FROM alerts WHERE state IN ('waiting', 'sent')").filter(({ projectId }) => !subjects.some(({ id }) => id === projectId));
     if (left.length > 0) this.#write(() => { for (const { projectId } of left) this.#run("UPDATE alerts SET state = 'over' WHERE projectId = ? AND state IN ('waiting', 'sent')", projectId); });

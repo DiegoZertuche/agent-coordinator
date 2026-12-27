@@ -26,16 +26,19 @@ export class Screen {
     this.#unheard = unheard;
   }
 
-  /** Every page there is, so that an open window notices a newer version. */
+  /** What was changed outside the app. In an archived project that waits until it's back. */
+  #outside() { const away = this.#store.archived(); return this.#store.pages.outside().filter(({ projectId }) => !away.has(projectId)); }
+
+  /** Every page there is, so that an open window notices a newer version. An archived project's isn't there. */
   feed(): Feed {
-    const { pages } = this.#store, open = pages.outside();
+    const { pages } = this.#store, open = this.#outside(), away = this.#store.archived();
     const of = (page: Page, project: string | null) => ({ page, project, version: pages.current(page, project)?.id ?? 0, outside: open.find((entry) => entry.page === page && (project === null || entry.projectId === project))?.id ?? null, unheard: this.#unheard(page, project) });
-    return [of("ways", null), of("checklists", null), ...pages.homes().flatMap(({ projectId }) => (pages.current("project", projectId) ? [of("project", projectId)] : []))];
+    return [of("ways", null), of("checklists", null), ...pages.homes().flatMap(({ projectId }) => (!away.has(projectId) && pages.current("project", projectId) ? [of("project", projectId)] : []))];
   }
 
   page(page: Page, projectId: string | null) {
     const { pages } = this.#store, now = pages.current(page, projectId)!, title = titleOf(page, now.name ?? "");
-    const outside = pages.outside().find((entry) => entry.page === page && (projectId === null || entry.projectId === projectId));
+    const outside = this.#outside().find((entry) => entry.page === page && (projectId === null || entry.projectId === projectId));
     return {
       version: now.id, title, body: now.body, html: this.#html(now.body), blocks: blocks(now.body), versions: pages.versions(page, projectId).map((version) => this.#listed(version)),
       outside: outside ? { id: outside.id, at: outside.seenAt, changes: renamed(now.name, outside.name, compare(now.body, outside.body)) } : null,

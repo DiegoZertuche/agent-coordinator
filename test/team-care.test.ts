@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Problem } from "../src/board.ts";
 import { NotAllowed } from "../src/gate.ts";
@@ -333,4 +333,99 @@ test("Ctrl+C on the app doesn't break off what it's doing to a team's folder", a
   writeFileSync(at("go"), "");
   await until("the commit is there", () => existsSync(join(folder, ".git/refs/heads/main")));
   await until("its place is made ready too", () => existsSync(at("teams/bin/team")));
+});
+
+// ---------- archiving ----------
+/** What the page's tap on Archive does, and whether the team was put away. */
+async function archiving(t: TestContext, options: Parameters<typeof setup>[1] = {}, patience?: number) {
+  const app = await setup(t, options), { teams, store, stand, id } = app, care = patience === undefined ? app.care : new TeamCare({ teams, home: stand.home, patience });
+  t.after(() => care.stop());
+  return { ...app, care, away: () => store.isArchived(id), still: () => until("it's through", () => care.of(id).doing === null), archive: (of = app.self) => care.putAway(id, of, () => store.archive(id)) };
+}
+
+test("a team that runs is stopped first, and archived only once it is", async (t) => {
+  const { care, teams, id, cmds, away, archive, still } = await archiving(t);
+  await Promise.all([archive(), archive()]);
+  assert.deepEqual([care.of(id), away()], [{ doing: "stopping", problem: null }, false]);
+  await still();
+  assert.deepEqual([teams.of(id).run, cmds(), away(), care.of(id).problem], ["stopped", ["down"], true, null]);
+});
+
+test("a team that's off already is archived at once, without a word to it", async (t) => {
+  for (const off of ["stop", "crash"] as const) {
+    const { made, teams, id, care, stand, away, archive } = await archiving(t);
+    made[off]();
+    await teams.refresh(id);
+    await archive();
+    assert.deepEqual([care.of(id).doing, away(), stand.calls, stand.acts], [null, true, [], []], off);
+  }
+});
+
+test("one that can't be read is archived if it's off, and one whose folder is gone too", async (t) => {
+  const one = await archiving(t), two = await archiving(t);
+  one.made.stop();
+  one.made.spoil();
+  await until("it can't be read", () => one.teams.of(one.id).problem === "unreadable");
+  await one.archive(one.teams.of(one.id).team?.self ?? "");
+  assert.equal(one.away(), true);
+  two.made.close();
+  two.made.spoiled = true;
+  rmSync(two.made.dir, { recursive: true });
+  await until("it's gone", () => two.teams.of(two.id).problem === "gone");
+  await two.archive(two.teams.of(two.id).team?.self ?? "");
+  assert.equal(two.away(), true);
+});
+
+test("a team that doesn't answer isn't archived, the page says so, and another tap can still do it", async (t) => {
+  const { stand, care, id, away, archive, still } = await archiving(t, { patience: 2_000 }, 1);
+  stand.silent = true;
+  await archive();
+  await still();
+  assert.deepEqual([away(), care.of(id).problem], [false, "The team doesn’t answer, so it may still be running. Try again in a moment. It isn’t archived."]);
+  stand.silent = false;
+  await archive();
+  await still();
+  assert.deepEqual([away(), care.of(id).problem], [true, null]);
+});
+
+test("a team that says it stops and still runs isn't archived", async (t) => {
+  const { stand, care, id, made, away, archive, still } = await archiving(t);
+  stand.onCall = (_team, cmd) => { if (cmd === "down") made.up(); };
+  await archive();
+  await still();
+  assert.deepEqual([away(), care.of(id).problem], [false, "The team still runs, so it isn’t archived. Try again in a moment."]);
+});
+
+test("the last tap counts: a start during the stop leaves the team on the list, and running", async (t) => {
+  const { care, teams, id, self, away, archive, still } = await archiving(t);
+  await archive();
+  care.turn(id, "up", self);
+  await still();
+  assert.deepEqual([away(), teams.of(id).run], [false, "up"]);
+  care.turn(id, "down", self);
+  await still();
+  assert.equal(away(), false, "a stop alone archives nothing");
+  // And a stop that's under way can still become this.
+  care.turn(id, "up", self);
+  await still();
+  care.turn(id, "down", self);
+  await archive();
+  await still();
+  assert.equal(away(), true);
+});
+
+test("a team that was started over since isn't touched", async (t) => {
+  const { made, teams, id, self, away, archive, cmds } = await archiving(t);
+  made.startOver();
+  await teams.refresh(id);
+  await assert.rejects(archive(self), /Another team is in this folder now|another|over/i);
+  assert.deepEqual([away(), cmds()], [false, []]);
+});
+
+test("it's taken off the list while it stops: nothing is archived, and nothing breaks", async (t) => {
+  const { store, id, away, archive, still } = await archiving(t);
+  await archive();
+  store.removeTeam("Trail Map");
+  await still();
+  assert.deepEqual([away(), store.teams()], [false, []]);
 });

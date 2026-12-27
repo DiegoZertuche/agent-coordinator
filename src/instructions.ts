@@ -148,13 +148,15 @@ export class Instructions {
   #name(current: Version, given: string): string {
     if (given === current.name) return given;
     const name = fit(given, "name", 40).normalize(), taken = nameTaken(this.#store, name, current.projectId!);
-    if (taken) throw new Problem(`There is already a project called ${taken}.`);
+    if (taken) throw new Problem(taken);
     return name;
   }
 }
 
-/** The project that already has this name, however it's written. */
+/** What to say if a project already has this name, however it's written. */
 export function nameTaken(store: Store, name: string, except?: string): string | undefined {
   const same = (other: string) => other.normalize().toLowerCase() === name.normalize().toLowerCase();
-  return [...store.projects(), ...store.pages.setups(), ...store.teamSetups(), ...store.teams()].find((entry) => entry.id !== except && same(entry.name))?.name;
+  const found = [...store.projects(), ...store.pages.setups(), ...store.teamSetups(), ...store.teams()].find((entry) => entry.id !== except && same(entry.name));
+  return found && taken(store, found);
 }
+export const taken = (store: Store, { id, name }: { id: string; name: string }) => `There is already ${store.isArchived(id) ? "an archived" : "a"} project called ${name}.`;

@@ -97,7 +97,7 @@ export class Setups {
     pages.write(() => {
       if (pages.get("SELECT 1 FROM setups WHERE id = ?", id)) return;
       const called = check("name", () => fit(name, "name", 40).normalize()), taken = nameTaken(this.#o.store, called);
-      if (taken) throw new Refusal("name", `There is already a project called ${taken}.`);
+      if (taken) throw new Refusal("name", taken);
       if (purpose.trim() === "") throw new Refusal("purpose", "Say in one sentence what it’s for.");
       const why = check("purpose", () => fit(purpose, "purpose", 500)), where = this.#where(folder), use = modelIn(pages.current("ways")!.body);
       if (use === null) throw new Problem("A coordinator needs a Claude model and an effort, such as `claude-opus-5-6` and `high`. Add them under “Default model” in Ways of working. Other models for threads can stand next to them.");
@@ -125,9 +125,9 @@ export class Setups {
   }
 
   #where(typed: string) {
-    const { store } = this.#o, where = placeOf(this.#o, typed), team = [...store.teams(), ...store.teamSetups().map(({ name, folder, repo }) => ({ name, repo: repo ?? folder }))].find(({ repo }) => isIn(where.folder, settled(repo)));
+    const { store } = this.#o, where = placeOf(this.#o, typed), team = [...store.teams(), ...store.teamSetups().map(({ id, name, folder, repo }) => ({ id, name, repo: repo ?? folder }))].find(({ repo }) => isIn(where.folder, settled(repo)));
     // Its agents and this coordinator would change the same files, and both would tidy the same threads.
-    if (team) throw new Refusal("folder", `${team.name} works in that folder, and it’s a team. A project has either a team or just a coordinator.`);
+    if (team) throw new Refusal("folder", `${store.named(team)} works in that folder, and it’s a team. A project has either a team or just a coordinator.`);
     return where;
   }
 
@@ -278,12 +278,12 @@ export function placeOf({ store, user, dir, homes, teamHome }: Pick<Options, "st
   }
   if (is && !is.isDirectory()) throw no("That’s a file, not a folder.");
   if (isIn(real(user), folder)) throw no("Choose a folder inside your home folder, not the whole of it.");
-  const { pages } = store, others = [...store.projects().map((project) => ({ name: project.name, ...store.folders(project.id) })), ...pages.setups()];
+  const { pages } = store, others = [...store.projects().map((project) => ({ id: project.id, name: project.name, ...store.folders(project.id) })), ...pages.setups()];
   const theirs = [dir, homes, ...names().theirs.map((name) => join(user, name)), ...pages.homes().map((home) => home.folder), ...others.map((other) => other.home)].filter((path) => path !== null).map(settled);
   if (theirs.some((path) => isIn(folder, path) || isIn(path, folder))) throw no("That folder belongs to a coordinator. Choose another one.");
   if ([teamHome ?? join(user, names().teams)].map(settled).some((path) => isIn(folder, path))) throw no("That’s where the teams keep their own things. Choose another folder.");
   const at = others.find((other) => other.folder !== null && same(settled(other.folder)) === same(folder));
-  if (at) throw no(`${at.name} already works in that folder.`);
+  if (at) throw no(`${store.named(at)} already works in that folder.`);
   let there = folder;
   while (about(there) === null) there = dirname(there);
   try { accessSync(there, constants.W_OK | constants.X_OK); } catch { throw no("This app can’t write there."); }

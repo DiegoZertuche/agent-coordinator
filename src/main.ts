@@ -12,7 +12,7 @@ import { build } from "./build.ts";
 import { NO_T3, config as readConfig, t3Env, type Config } from "./config.ts";
 import { names } from "./copy.ts";
 import { Device, SCOPES, SignedOut } from "./device.ts";
-import { nameTaken } from "./instructions.ts";
+import { nameTaken, taken as takenBy } from "./instructions.ts";
 import { isIn, settled } from "./setup.ts";
 import { Log } from "./log.ts";
 import tooOld from "./node-version.cjs";
@@ -69,6 +69,9 @@ async function paired(config: Config, io: Io): Promise<boolean> {
 
 const USAGE = "Use it like this: npm run add -- --name <name> --thread <the coordinator's thread ID or link> [--project <the T3 project ID its builders use>]\nFor a team that you started: npm run add -- --name <name> --team <its folder>";
 
+/** Only the user's tap in the app brings one back. */
+const AWAY = " It's archived, and you can bring it back in the app.";
+
 /** Puts a project on the list, once T3 has confirmed that its thread and T3 project exist. A running app shows it at once. */
 export async function add(config: Config, args: string[], io: Io, open: (config: Config) => Promise<Connection> = connect): Promise<boolean> {
   const refuse = (line: string) => {
@@ -109,18 +112,18 @@ export async function add(config: Config, args: string[], io: Io, open: (config:
     const store = new Store(config.dir);
     const list = store.projects(), before = list.find((entry) => entry.threadId === threadId);
     const after = { id: before?.id ?? randomUUID(), name, t3ProjectId, threadId, threadProjectId: thread.projectId };
-    const taken = list.some((entry) => entry.name === name && entry !== before) || store.teams().some((team) => team.name === name);
+    const other = [...list, ...store.teams()].find((entry) => entry.name === name && entry !== before), taken = other && takenBy(store, other), away = before && store.isArchived(before.id) ? AWAY : "";
     const root = (id: string) => projects.find((entry) => entry.id === id)?.workspaceRoot ?? null, folder = root(t3ProjectId);
-    const team = folder === null ? undefined : store.teams().find(({ repo }) => isIn(settled(folder), settled(repo)));
+    const team = folder === null ? undefined : store.teams().find(({ repo }) => isIn(settled(folder), settled(repo))), theirs = team && store.named(team);
     if (!taken && !team) {
       store.addProject(after);
       store.setFolders(store.idFor(threadId)!, { folder, home: root(thread.projectId) });
     }
     store.close();
-    if (team) return refuse(`${team.name} works in that project's folder, and it's a team. A project has either a team or just a coordinator.`);
-    if (taken) return refuse(`There is already a project called ${name}.`);
+    if (theirs) return refuse(`${theirs} works in that project's folder, and it's a team. A project has either a team or just a coordinator.`);
+    if (taken) return refuse(taken);
     const coord = quoted(writeStarter(config.dir));
-    io.print(before === undefined ? `Added ${name}. Start the app with npm start, if it isn't running.\nIts coordinator keeps the list with this command. Tell it to run it once, and it explains itself:\n${coord}` : isDeepStrictEqual(before, after) ? `${name} is already on the list.` : `Changed ${name}.`);
+    io.print(before === undefined ? `Added ${name}. Start the app with npm start, if it isn't running.\nIts coordinator keeps the list with this command. Tell it to run it once, and it explains itself:\n${coord}` : isDeepStrictEqual(before, after) ? `${name} is already on the list.${away}` : `Changed ${name}.${away}`);
     return true;
   } finally {
     await connection.close();
@@ -143,11 +146,11 @@ async function addTeam(config: Config, given: string, folder: string, { print }:
     const found = await door.find(folder.startsWith("~") ? join(homedir(), folder.slice(1)) : folder).catch(() => null);
     if (!found?.there) return refuse("There is no team in that folder. New project in the app makes one there.");
     const solo = store.projects().find(({ id }) => { const at = store.folders(id).folder; return at !== null && isIn(settled(at), found.repo); });
-    if (solo) return refuse(`${solo.name} works in that folder, and it's just a coordinator. A project has either a team or just a coordinator.`);
+    if (solo) return refuse(`${store.named(solo)} works in that folder, and it's just a coordinator. A project has either a team or just a coordinator.`);
     const before = store.teams().find((team) => team.place === found.place), taken = nameTaken(store, name, before?.id);
-    if (taken) return refuse(`There is already a project called ${taken}.`);
+    if (taken) return refuse(taken);
     store.addTeam({ name, repo: found.repo, place: found.place });
-    print(before === undefined ? `Added ${name}. Start the app with npm start, if it isn't running.` : before.name === name ? `${name} is already on the list.` : `Changed ${name}.`);
+    print(before === undefined ? `Added ${name}. Start the app with npm start, if it isn't running.` : `${before.name === name ? `${name} is already on the list.` : `Changed ${name}.`}${store.isArchived(before.id) ? AWAY : ""}`);
     return true;
   } finally {
     await door.stop();
