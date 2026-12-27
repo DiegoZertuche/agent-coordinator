@@ -25,6 +25,7 @@ Files go to T3 only through the gate, which checks their size and number. Only r
 
 With phones, alerts and coordinators that talk to each other, these must never happen either:
 - Someone in the user's Tailscale network who isn't signed in sees or does anything in the app.
+- A sign-in code lets in a second device, also when the first one has to ask again.
 - An alert leaves the Mac unencrypted, or goes anywhere but to a known push service (Apple, Google, Mozilla, Microsoft).
 - A message from another coordinator counts as the user's OK, or is shown as the user's words.
 - A worker, or a project that isn't on the list, writes to a coordinator through the app.
