@@ -9,6 +9,8 @@ export async function proxy(port: () => number | null) {
     is: "on" as "on" | "off" | "asleep" | "down",
     /** Passes requests to this path on, and loses the answer. */
     lose: null as string | null,
+    /** Passes requests to this path on, and keeps the answer for longer than any page waits. */
+    late: null as string | null,
     /** Answers requests to this path with an error. */
     fail: null as string | null,
   };
@@ -22,7 +24,9 @@ export async function proxy(port: () => number | null) {
     open.add(res);
     res.on("close", () => { open.delete(res); on.destroy(); });
     const lost = state.lose !== null && req.url!.includes(state.lose);
+    const late = state.late !== null && req.url!.includes(state.late);
     const on = request({ host: "127.0.0.1", port: port()!, method: req.method, path: req.url, headers: { ...req.headers, "x-forwarded-host": req.headers.host, "x-forwarded-proto": "https", "x-forwarded-for": "100.64.0.2" } }, (answer) => {
+      if (late) return void answer.resume();
       if (lost) return void answer.resume().on("end", () => req.socket.destroy());
       res.writeHead(answer.statusCode!, answer.headers);
       answer.on("data", (chunk) => { if (state.is === "on") res.write(chunk); }).on("end", () => res.end()).on("error", () => res.destroy());

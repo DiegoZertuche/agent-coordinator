@@ -135,6 +135,59 @@ test("five wrong guesses end the code, and without one there's nothing to guess"
   assert.equal((await signin("phone", { digits })).status, 401);
 });
 
+/** What a page makes for itself before it asks, and sends along with the code. */
+const token = () => randomBytes(32).toString("hex");
+
+for (const [door, what] of [["phone", "code"], ["phone", "digits"], ["mac", "code"]] as const) test(`${door}, ${what}: asked again with its own token, a page has its answer again, and nobody else has it`, async (t) => {
+  const { web, store, ask, signin } = await setup(t), shown = door === "phone" ? web.phoneCode()! : { link: web.signInLink(), digits: "" };
+  const given = what === "digits" ? { digits: shown.digits } : { code: new URL(shown.link).hash.slice(1) }, mine = token(), list = () => store.devices.list().map(({ id }) => id);
+  const others = async () => { for (const other of [{}, { token: token() }]) assert.equal((await signin(door, { ...given, ...other })).status, 401); };
+  assert.equal((await signin(door, { ...given, token: mine })).json.token, mine);
+  const [me, ...rest] = list();
+  assert.deepEqual(rest, []);
+  await others();
+  assert.deepEqual([(await signin(door, { code: "", token: mine })).status, (await signin(door, { code: "", token: token() })).status], [200, 401], "a page that was loaded again has only its token left");
+  const twice = await Promise.all([signin(door, { ...given, token: mine }), signin(door, { ...given, token: mine })]);
+  assert.deepEqual(twice.map(({ status, json }) => [status, json?.token]), [[200, mine], [200, mine]]);
+  await others();
+  assert.equal((await ask(door, "/api/devices", { headers: { "x-page-token": mine } })).status, 200);
+  assert.deepEqual([list(), web.codes.came], [[me], door === "phone" ? 1 : 0]);
+});
+
+test("a try that comes again counts no wrong guess, and wrong digits still do", async (t) => {
+  const { web, signin, store } = await setup(t), mine = token(), first = web.phoneCode()!.digits;
+  assert.equal((await signin("phone", { digits: first, token: mine })).status, 200);
+  const { digits } = web.phoneCode()!;
+  for (let i = 0; i < 6; i++) assert.equal((await signin("phone", { digits: first, token: mine })).status, 200);
+  assert.equal(web.codes.open(Date.now()), true, "the next code is still good");
+  assert.equal((await signin("phone", { digits, token: mine })).status, 200);
+  assert.equal(store.devices.list().length, 1, "and the same page stays one device");
+  assert.equal((await signin("phone", { digits, token: token() })).status, 401, "and that code is used up");
+  const last = web.phoneCode()!.digits, wrong = last.replace(/^./, (first) => String((Number(first) + 1) % 10)), other = token();
+  for (let i = 0; i < 5; i++) assert.equal((await signin("phone", { digits: wrong, token: other })).status, 401);
+  assert.equal((await signin("phone", { digits: last, token: other })).status, 401);
+});
+
+test("a page that was signed out, or whose code ended before it was used, doesn't get in by asking again", async (t) => {
+  const { web, signin, store, time } = await setup(t), mine = token(), { digits } = web.phoneCode()!;
+  assert.equal((await signin("phone", { digits, token: mine })).status, 200);
+  store.devices.out(store.devices.list()[0].id);
+  assert.equal((await signin("phone", { digits, token: mine })).status, 401);
+  const late = web.phoneCode()!;
+  time.shift = 10 * 60_000;
+  assert.equal((await signin("phone", { digits: late.digits, token: mine })).status, 401);
+  assert.deepEqual(store.devices.list(), []);
+});
+
+test("a token of the other door, or one that a page wouldn't make, gets nobody in, and uses no code up", async (t) => {
+  const { web, signin, store } = await setup(t), { digits } = web.phoneCode()!, own = token();
+  assert.equal((await signin("mac", { code: new URL(web.signInLink()).hash.slice(1), token: own })).status, 200);
+  assert.equal((await signin("phone", { code: "used-or-made-up", token: own })).status, 401);
+  for (const bad of ["", "short", "g".repeat(64), "a".repeat(63), "a".repeat(65), null, 1, ["a".repeat(64)], {}]) assert.equal((await signin("phone", { digits, token: bad })).status, 400, JSON.stringify(bad));
+  assert.equal(store.devices.list().length, 1);
+  assert.equal((await signin("phone", { digits, token: token() })).status, 200);
+});
+
 test("without an address there's no code for a phone", async (t) => {
   const { web, at } = await setup(t);
   at.now = null;

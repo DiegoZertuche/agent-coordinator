@@ -121,6 +121,113 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     assert.ok(between.asked.length > 0);
   });
 
+  /** What can happen to the answer to a sign-in that the app has taken. */
+  const LOST = { "comes too late": "late", "gets lost": "lose" } as const;
+  /** The page has waited for as long as it waits, first for 6 seconds and then for 10. */
+  const waited = (page: Page) => page.clock.fastForward(10_000);
+
+  for (const [what, how] of Object.entries(LOST)) for (const from of ["the link", "the cookie"]) test(`an answer that ${what}: with ${from}, the app on the home screen gets in by itself, and nobody else with that code`, async (t) => {
+    const { page, web, store, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), other = await contextOf(page), { link } = web.phoneCode()!, phones = () => store.devices.list().filter(({ door }) => door === "phone");
+    t.after(() => Promise.all([context.close(), other.close()]));
+    if (from === "the cookie") {
+      const safari = await iPhone(context, false);
+      await safari.goto(link);
+      await safari.getByRole("heading").waitFor();
+      await safari.close();
+    }
+    const app = await iPhone(context, true), stranger = await iPhone(other, true);
+    await app.clock.install();
+    between.state[how] = "/signin";
+    await app.goto(from === "the link" ? link : `${between.address.origin}/`);
+    await until("the app has let it in", () => phones().length > 0);
+    between.state[how] = null;
+    await stranger.goto(link);
+    await stranger.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();
+    if (how === "late") await waited(app);
+    await app.locator(".project").waitFor();
+    await stranger.goto("about:blank");
+    await stranger.goto(link);
+    await stranger.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();
+    assert.deepEqual([phones().length, web.codes.came], [1, 1]);
+    assert.deepEqual([await context.cookies(), app.url()], [[], `${between.address.origin}/`]);
+    assert.deepEqual(await app.evaluate(() => Object.keys(localStorage).filter((key) => key !== "project")), ["token"], "what it asked with is its token now, and nothing else is left");
+  });
+
+  for (const [what, how] of Object.entries(LOST)) test(`an answer that ${what}: the same digits work again, and only on that phone`, async (t) => {
+    const { page, web, store, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), other = await contextOf(page), { digits } = web.phoneCode()!, phones = () => store.devices.list().filter(({ door }) => door === "phone");
+    t.after(() => Promise.all([context.close(), other.close()]));
+    const app = await iPhone(context, true), stranger = await iPhone(other, true);
+    // Its 20 seconds pass when the test says so.
+    await app.addInitScript(() => { const all: AbortController[] = []; AbortSignal.timeout = () => { const one = new AbortController(); all.push(one); return one.signal; }; (window as any).waited = () => { for (const one of all) one.abort(); }; });
+    for (const one of [app, stranger]) { await one.goto(`${between.address.origin}/`); await one.getByRole("textbox").fill(digits); }
+    between.state[how] = "/signin";
+    await button(app, "Continue").click();
+    await until("the app has let it in", () => phones().length > 0);
+    if (how === "late") await app.evaluate(() => (window as any).waited());
+    await app.getByRole("alert").getByText("Can’t reach your Mac. Try again.").waitFor();
+    between.state[how] = null; // only now, because Chrome may repeat a request whose connection was lost
+    await button(stranger, "Continue").click();
+    await stranger.getByRole("alert").getByText("That code didn’t work.").waitFor();
+    await button(app, "Continue").click();
+    await app.locator(".project").waitFor();
+    await button(stranger, "Continue").click();
+    await stranger.getByRole("alert").getByText("That code didn’t work.").waitFor();
+    assert.deepEqual([phones().length, web.codes.came], [1, 1]);
+  });
+
+  for (const [what, by] of [["opened again with its link", "link"], ["loaded again without it", "/"], ["loaded again after its digits were typed", "digits"]]) test(`a page that was closed before its answer came gets in when it's ${what}, as the same phone`, async (t) => {
+    const { page, web, store, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), { link, digits } = web.phoneCode()!, start = `${between.address.origin}/`, phones = () => store.devices.list().filter(({ door }) => door === "phone").length;
+    t.after(() => context.close());
+    const first = await iPhone(context, true);
+    between.state.late = "/signin";
+    await first.goto(by === "digits" ? start : link);
+    if (by === "digits") {
+      await first.getByRole("textbox").fill(digits);
+      await button(first, "Continue").click();
+    }
+    await until("the app has let it in", () => phones() > 0);
+    await first.close();
+    between.state.late = null;
+    const again = await iPhone(context, true);
+    await again.goto(by === "link" ? link : start);
+    await again.locator(".project").waitFor();
+    assert.deepEqual([phones(), web.codes.came], [1, 1]);
+  });
+
+  test("a phone whose code was wrong is asked for one again after a reload, also when it was signed out before its answer came", async (t) => {
+    const { page, web, store, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), app = await iPhone(context, true), { link } = web.phoneCode()!, asks = app.getByRole("heading", { name: "Type the code from your Mac" });
+    t.after(() => context.close());
+    await app.goto(`${between.address.origin}/#made-up`);
+    await asks.waitFor();
+    await app.reload();
+    await asks.waitFor();
+    between.state.late = "/signin";
+    await app.goto("about:blank");
+    await app.goto(link);
+    const phone = () => store.devices.list().find(({ door }) => door === "phone");
+    await until("the app has let it in", phone);
+    store.devices.out(phone()!.id);
+    between.state.late = null;
+    await app.reload();
+    await asks.waitFor();
+    assert.equal(phone(), undefined);
+  });
+
+  test("a code that something on the way answered for the app isn't used up", async (t) => {
+    const { page, web, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), app = await iPhone(context, true);
+    t.after(() => context.close());
+    between.state.fail = "/signin";
+    await app.goto(web.phoneCode()!.link);
+    await app.getByRole("heading", { name: "Can’t reach your Mac" }).waitFor();
+    between.state.fail = null;
+    await app.locator(".project").waitFor();
+  });
+
   test("a phone signed out on the Mac shows nothing of a chat any more, and asks for the digits", async (t) => {
     const { page, web } = await open(t, chat(), { reach: on });
     const context = await contextOf(page), app = await iPhone(context, true);

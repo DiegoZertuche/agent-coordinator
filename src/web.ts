@@ -351,15 +351,20 @@ export class Web {
     res.writeHead(200, { "content-type": FILES[path] }).end(body);
   }
 
-  /** A page that is signed in already, and says so with its token, stays the same device. */
+  /**
+   * A page that is signed in already, and says so with its token, stays the same device. The token it will have, it makes itself and sends along with
+   * the code. So if the answer gets lost, it asks again and is known by that token. Anyone else with that code comes too late.
+   */
   async #signIn(door: Door, req: IncomingMessage, res: ServerResponse) {
-    const { code, digits } = await readBody(req), before = req.headers["x-page-token"];
-    const open = this.codes.open(this.#now()), right = this.codes.take(door, { code, digits }, this.#now());
+    // A page that a phone kept from an older version sends none.
+    const { code, digits, token = randomBytes(32).toString("hex") } = await readBody(req), before = req.headers["x-page-token"], agent = req.headers["user-agent"] ?? "";
+    if (typeof token !== "string" || !/^[\da-f]{64}$/.test(token)) throw new Failure(400, "bad token");
+    const mine = hash(token), again = this.#store.devices.use(mine, door, agent, this.#now()) !== null;
+    const open = this.codes.open(this.#now()), right = this.codes.take(door, { code, digits }, this.#now(), !again);
     // Too many wrong guesses end a code that the Mac may still show.
     if (!right && open && !this.codes.open(this.#now())) this.onDevices();
-    if (!right) throw new Failure(401, "this code has been used or is too old");
-    const token = randomBytes(32).toString("base64url");
-    this.#store.devices.add(hash(token), door, req.headers["user-agent"] ?? "", this.#now(), typeof before === "string" ? hash(before) : undefined);
+    if (!right && !again) throw new Failure(401, "this code has been used or is too old");
+    if (right) this.#store.devices.add(mine, door, agent, this.#now(), again ? mine : typeof before === "string" ? hash(before) : undefined);
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token }));
   }
 

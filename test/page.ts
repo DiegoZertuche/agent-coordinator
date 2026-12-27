@@ -50,13 +50,8 @@ export async function atOnce(page: Page, work: () => Promise<unknown>) {
   await page.evaluate(() => { delete (performance as { now?: unknown }).now; });
 }
 
-/**
- * A page gives up on an answer that takes too long: after 20 seconds, and when it signs in after 6 or 10, and then its code is used up. A slow
- * computer can need longer, and so can a test that holds the answer back, so here it waits. The live feed of a page that's signed in stays as it is.
- */
+/** A page gives up on an answer that takes longer than 20 seconds. A slow computer can need longer, and so can a test that holds the answer back, so here it waits. */
 export const unhurried = (context: BrowserContext) => context.addInitScript((limit) => {
-  const later = window.setTimeout;
-  window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => later(run, (ms === 6_000 || ms === 10_000) && location.protocol !== "about:" && !localStorage.token ? limit : ms, ...rest)) as typeof setTimeout;
   const { timeout } = AbortSignal;
   AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 20_000 ? limit : ms);
 }, LIMIT);

@@ -319,6 +319,7 @@ The server sees every linked thread live, so it tells the coordinator about thes
 - Chat text comes from agents and sometimes from the web, so the page treats it as text and loads nothing from outside.
 - The page can't give any thread full access. A new coordinator's mode is fixed to `auto` in `src/gate.ts`, and no request from the page has a field for it.
 - **A sign-in link** carries its code after the `#`, so it's in no log, and the code leaves the address bar once it's used. A sign-in ends 30 days after its last use.
+- **A lost answer costs no code.** Before a page asks, it makes the token it will have, 32 random bytes, and sends it along with the code or the digits. The app takes the code once and lets that token in. If the answer comes too late or never, the page asks again with the same token, and the app knows it: same device, no wrong guess, also after the page was loaded again or the app restarted. Anyone else with the used code would need that token too, and it's never shown and in no address. The page keeps it in its own storage until it's in, and then it's the page's sign-in. The app keeps only its hash, like that of every sign-in. A device that was signed out doesn't get back in this way.
 
 ### Two doors
 

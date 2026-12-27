@@ -24,8 +24,8 @@ export class Codes {
     return { code, digits, ends };
   }
 
-  /** True once per code, whichever of its two forms is used. */
-  take(door: Door, { code, digits }: { code?: unknown; digits?: unknown }, now: number): boolean {
+  /** True once per code, whichever of its two forms is used. Wrong digits count unless they're no `guess`: a page that's in already asks again because its answer got lost. */
+  take(door: Door, { code, digits }: { code?: unknown; digits?: unknown }, now: number, guess = true): boolean {
     this.#open = this.#open.filter((entry) => entry.ends > now);
     const mine = this.#open.filter((entry) => entry.door === door);
     const typed = typeof digits === "string" ? digits.replace(/\s/g, "") : "";
@@ -34,7 +34,7 @@ export class Codes {
       this.#open = this.#open.filter((entry) => entry !== found);
       if (door === "phone") this.came++;
     }
-    else if (typed !== "") for (const entry of mine) if (++entry.wrong >= TRIES) this.#open = this.#open.filter((other) => other !== entry);
+    else if (typed !== "" && guess) for (const entry of mine) if (++entry.wrong >= TRIES) this.#open = this.#open.filter((other) => other !== entry);
     return found !== undefined;
   }
 

@@ -69,6 +69,52 @@ describe("the page", { concurrency: 4 }, () => {
     assert.equal(page.url(), `${base}/`);
   });
 
+  for (const how of ["comes too late", "gets lost"]) test(`signing in on the Mac: an answer that ${how} does no harm, also in a page that was in and is used meanwhile`, async (t) => {
+    const { page, web, store, box, sent } = await open(t, { mine: new Thread().ask("One").says("Two.").end() }, { before: (page) => page.clock.install() });
+    const [{ id }] = store.devices.list();
+    let tries = 0;
+    /** The app takes the first try, and its answer never comes. The second one waits until the page has been used. */
+    let go = () => {};
+    const used = new Promise<void>((resolve) => { go = resolve; });
+    await page.route("**/api/signin", async (route) => {
+      if (++tries === 1) {
+        await route.fetch();
+        if (how === "gets lost") await route.abort();
+      } else {
+        await used;
+        await route.continue().catch(() => {}); // the page may have given it up
+      }
+    });
+    await page.evaluate((hash) => { location.hash = hash; }, new URL(web.signInLink()).hash);
+    await until("the app has taken it", () => tries === 1);
+    if (how === "comes too late") {
+      await until("the app knows another token", () => page.evaluate(async () => (await fetch("/api/devices", { headers: { "x-page-token": localStorage.token } })).status === 401));
+      await page.clock.fastForward(6_000);
+    }
+    await until("it tries again", () => tries > 1);
+    await box.fill("Still me");
+    await page.locator("#send").click();
+    await until("that wasn't taken", () => page.locator("#note, #line").filter({ hasText: /Not sent|connected|signed in/ }).first().isVisible());
+    go();
+    await until("it's in again", () => page.evaluate(async () => (await fetch("/api/devices", { headers: { "x-page-token": localStorage.token } })).status === 200));
+    await until("and says nothing more about it", async () => !/signed in|connected/.test((await page.locator("#line").textContent())!));
+    assert.deepEqual(store.devices.list().map((device) => device.id), [id]);
+    assert.deepEqual([await box.inputValue(), sent().length], ["Still me", 0], "what couldn't be sent is still in the box");
+  });
+
+  test("signing in on the Mac: a page that was in, and is loaded again before its answer came, is still in", async (t) => {
+    const { page, web, store } = await open(t, { mine: new Thread().ask("One").says("Two.").end() });
+    const [{ id }] = store.devices.list(), before = await page.evaluate(() => localStorage.token);
+    let taken = false;
+    await page.route("**/api/signin", async (route) => { await route.fetch(); taken = true; }, { times: 1 });
+    await page.evaluate((hash) => { location.hash = hash; }, new URL(web.signInLink()).hash);
+    await until("the app has taken it", () => taken);
+    await page.reload();
+    await page.locator(".project").first().waitFor();
+    assert.notEqual(await page.evaluate(() => localStorage.token), before);
+    assert.deepEqual(store.devices.list().map((device) => device.id), [id]);
+  });
+
   test("opens at the first unread message", async (t) => {
     const thread = new Thread();
     for (let i = 1; i <= 20; i++) thread.ask(`Question ${i}?`).says(`Answer ${i}.\n\n${words(3)}`).end();

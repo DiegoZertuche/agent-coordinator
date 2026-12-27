@@ -133,20 +133,27 @@ function arrival() {
   }
   codes = [code, ...codes.filter((other) => other !== code)];
 }
+/**
+ * The page makes the token it will have and sends it along. If the answer gets lost, the app has let that token in and answers it again,
+ * and the code is no use to anyone else. It's kept until the page is in, because a phone may end the app before that.
+ */
 async function signIn(given, signal) {
-  const { token } = await (await call('/api/signin', given, signal)).json();
+  const coming = localStorage.getItem('coming') ?? [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem('coming', coming);
+  const { token } = await (await call('/api/signin', { ...given, token: coming }, signal)).json();
   S.token = token;
   S.signedOut = false;
   localStorage.setItem('token', token);
+  localStorage.removeItem('coming');
 }
-/** Tries the codes, one after the other. One that's used up changes nothing. Without an answer they stay for the next try. */
+/** Tries the codes, one after the other. One that's used up changes nothing. Without the app's own answer they stay for the next try. */
 async function enter(signal) {
   while (codes.length) {
     try {
       await signIn({ code: codes[0] }, signal);
       codes = [];
     } catch (error) {
-      if (error.status === undefined) throw error;
+      if (error.status !== 401) throw error;
       codes.shift();
     }
   }
@@ -161,8 +168,8 @@ function signedOut() {
     const cleared = attach.clear();
     if (S.live) return void cleared.then(() => location.reload());
     S.token = null;
-    if (codes.length) return void listen();
   }
+  if (codes.length) return void listen(); // it's still coming in, and the app may know only its new token by now
   S.signedOut = true;
   draw();
 }
@@ -1233,6 +1240,7 @@ if (isPhone() && history.state?.view) Object.assign(S, history.state);
 text.value = '';
 if (FAR && !BROWSER) navigator.serviceWorker?.register('/sw.js').catch(() => {}); // without it, only a start without the Mac doesn't work
 arrival();
+if (localStorage.getItem('coming')) codes.push(''); // it was loaded again before its answer came, and the app may know its token without a code
 if (BROWSER) draw();
 listen();
 attach.tidy(() => new Set(Object.keys(localStorage).filter((key) => key.startsWith('draft:')).flatMap((key) => (JSON.parse(localStorage.getItem(key)).files ?? []).map((file) => file.id))));

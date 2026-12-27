@@ -2,6 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { request } from "node:http";
 import { add, pair, phone, remove, start } from "../src/main.ts";
 import { Store } from "../src/store.ts";
@@ -12,7 +13,7 @@ import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
 import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
-import { until } from "./until.ts";
+import { pause, until } from "./until.ts";
 
 /** A fake `t3` command that notes how it was called, and a T3 that accepts its code. */
 async function setup(t: TestContext) {
@@ -262,4 +263,32 @@ test("the app brings its address back with the start, and a phone signed out by 
   const ask = () => new Promise<number>((resolve, reject) => { request({ host: "127.0.0.1", port: config.phonePort, path: "/", headers: { host: "my-mac.example.ts.net:8444" } }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject).end(); });
   await until("the port answers", async () => (await ask().catch(() => 0)) === 200);
   assert.deepEqual(stand.changes(), []);
+});
+
+for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first one ends the app at once" : "one Ctrl+C that arrives twice, as with npm start, ends the app cleanly", async (t) => {
+  const { t3, config } = await setup(t), base = join(config.dir, ".."), asked = join(base, "asked"), go = join(base, "go");
+  // Stopping waits for a command that runs, and this one runs until the test says so.
+  const tailscale = join(base, "tailscale");
+  writeFileSync(tailscale, `#!/bin/sh\ntouch '${asked}'\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\nexit 1\n`, { mode: 0o755 });
+  const store = new Store(config.dir);
+  store.set("httpsPort", "8444");
+  store.devices.add("one", "phone", "iPhone", Date.now());
+  store.close();
+  const env = { PATH: "/usr/bin:/bin", HOME: base, T3CODE_HOME: join(base, "t3-home"), COORDINATOR_DIR: config.dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: "0", COORDINATOR_PHONE_PORT: "0", COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_COMMAND: config.t3Command,
+    COORDINATOR_TAILSCALE: tailscale, COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(base, "agents"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_PUSHES: "off" };
+  const app = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "../src/main.ts"), "start"], { env, stdio: ["pipe", "pipe", "inherit"] });
+  t.after(() => { writeFileSync(go, ""); app.kill("SIGKILL"); });
+  const ended = new Promise<number | null>((resolve) => app.once("exit", resolve));
+  let out = "";
+  app.stdout.on("data", (chunk) => { out += chunk; });
+  app.stdin.end("yes\n");
+  await until("it runs, and so does the command", () => out.includes("Press Ctrl+C") && existsSync(asked));
+  app.kill("SIGINT");
+  if (later) {
+    await until("it's stopping", () => !existsSync(join(config.dir, "app.sock")));
+    await pause(600);
+  } else await pause(5); // or macOS makes one of them
+  app.kill("SIGINT");
+  if (!later) writeFileSync(go, "");
+  assert.equal(await ended, later ? 1 : 0);
 });

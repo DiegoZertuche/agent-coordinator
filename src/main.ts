@@ -265,6 +265,9 @@ function instead([command = "start", ...rest]: string[]): { text: string; code: 
   return unknown === undefined ? null : { text: `The app doesn't know "${unknown}", so it did nothing.\n${COMMANDS}`, code: 1 };
 }
 
+/** With npm start one Ctrl+C arrives twice: from the terminal, and a few milliseconds later from npm, which passes it on. */
+const SAME_PRESS = 500;
+
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   const other = instead(process.argv.slice(2));
   if (other) {
@@ -311,11 +314,14 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
     const app = await start(config, background ? { print: (text) => log.line(text), open: () => {}, ask: async () => "no" } : io, { background });
     if (app) {
       io.print("The app is running. Press Ctrl+C to stop it.");
-      let stopping = false;
+      let stopping: number | null = null;
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
         process.on(signal, () => {
-          if (stopping) process.exit(1);
-          stopping = true;
+          if (stopping !== null) {
+            if (performance.now() - stopping > SAME_PRESS) process.exit(1);
+            return;
+          }
+          stopping = performance.now();
           void app.stop().finally(() => {
             if (background) clearStarts(config.dir);
             process.exit(0);
