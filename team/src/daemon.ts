@@ -100,6 +100,7 @@ async function local(role: string, cmd: string, args: any): Promise<string | und
   if (cmd === "connect") return engine.connect ? await engine.connect(`http://127.0.0.1:${(server.address() as any).port}/connected`) : "there is nothing to connect here";
   if (cmd === "board") return messages.signIn?.() ?? "your message service has its own sign-in";
   if (cmd === "down") {
+    team.isMe(args?.of);
     const end = async () => { store.log("you", "down"); setTimeout(stop, 50); return "the team is stopping. Agents that are working finish their turn on their own"; };
     return typeof args?.once === "string" && args.once ? team.once(args.once, end) : end();
   }

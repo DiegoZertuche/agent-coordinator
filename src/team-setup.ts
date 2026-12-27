@@ -186,7 +186,7 @@ export class TeamSetups {
   async #say({ id, goal }: TeamSetup) {
     const { teams, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()) } = this.#o;
     for (const wait of [500, 1000, 2000, 4000, null]) {
-      const reply = await teams.call(id, "goal", { text: goal, after: 0, once: `setup:${id}` });
+      const reply = await teams.call(id, "goal", { text: goal, after: 0, of: teams.of(id).team?.self || undefined, reads: true, once: `setup:${id}` });
       if (reply.is === "done") return;
       if (reply.is === "refused") throw new Problem(reply.why === SESSION ? SESSION : reply.gone ? "This team already has another goal, so yours wasn’t sent." : "The team didn’t take the goal.");
       if (wait === null || this.#stopped) throw new Problem(reply.is === "down" ? "The team stopped before it got the goal." : "The team runs, but it didn’t answer when it was given the goal.");

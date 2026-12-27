@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TAKES } from "../src/core/commands.ts";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
 import { runs } from "../src/runs.ts";
@@ -94,9 +95,11 @@ test("a team that is started again while the last one still ends waits for it", 
 });
 test("a stop with an ID counts once, also when the team runs again by then", { timeout: 60_000 }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up");
-  const down = async () => (await fetch(`http://127.0.0.1:${readFileSync(join(p.dir, "port"), "utf8")}/rpc`, { method: "POST", headers: { "x-agent-team": "1" }, body: JSON.stringify({ key: readFileSync(join(p.dir, "person.key"), "utf8").trim(), cmd: "down", args: { once: "tap-1" } }) })).status;
-  assert.equal(await down(), 200); await p.until("it has ended", async () => (await p.pids()).length === 0); await p.team("up");
-  assert.equal(await down(), 200); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up");
+  const down = async (args: object = {}) => (await fetch(`http://127.0.0.1:${readFileSync(join(p.dir, "port"), "utf8")}/rpc`, { method: "POST", headers: { "x-agent-team": "1" }, body: JSON.stringify({ key: readFileSync(join(p.dir, "person.key"), "utf8").trim(), cmd: "down", args: { once: "tap-1", ...args } }) })).status;
+  const s = p.kept(), of = s.get("self"); s.close();
+  assert.equal(await down({ once: "tap-0", of: "0123456789abcdef" }), 409, "it was for a team that was started over since"); assert.equal(await down({ once: "tap-0", of: null }), 409); await new Promise((r) => setTimeout(r, 300)); assert.equal(await runs(p.dir), "up"); assert.ok(TAKES.includes("down"));
+  assert.equal(await down({ of }), 200); await p.until("it has ended", async () => (await p.pids()).length === 0); await p.team("up");
+  assert.equal(await down({ of }), 200); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up");
 });
 test("an agent cannot start a team again that its person stopped, and hears what to do", { timeout: 60_000 }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own)); await p.team("down");

@@ -175,7 +175,7 @@ article { display: flex; flex-direction: column; gap: 30px; } article h1 { font-
   #view > * { max-width: 640px; } #lists > * { max-width: 640px; margin-inline: auto; } #line { width: 100%; max-width: 680px; margin-inline: auto; } #box { max-width: 664px; width: calc(100% - 24px - var(--sl) - var(--sr)); margin-inline: auto; } }
 @media (max-width: 374px) { .answers .btn { padding-inline: 6px !important; font-size: 14px; } .need .ask { padding-inline: 15px !important; } }
 .keys { --sb: 0px; }
-:is(.wide, .mid) #app:has(#down:not([hidden])) #note { bottom: 104px; }
+:is(.wide, .mid) #app:has(#down:not([hidden])) #note { bottom: 120px; } #app:has(#down:not([hidden])):has(#box:not([hidden])) #note { bottom: calc(196px + var(--sb)); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* ---- instructions ---- */

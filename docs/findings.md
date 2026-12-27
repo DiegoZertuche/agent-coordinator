@@ -267,6 +267,15 @@ Pairing once is enough for more than an hour, both with the app running and with
 
 Not tested: days or weeks without the app.
 
+### The access that teams share
+
+A tap on the page gets it from a throwaway T3 0.1.18, without T3's own page (`test/live/connect.ts`):
+
+- `t3 auth pairing create` makes a code that works once. T3 lets it live for one second at least. The check uses the same 20 seconds as the app, and no code was left afterwards.
+- The access has the two permissions that `team connect` asks for, `orchestration:read` and `orchestration:operate`, and ends after 30 days. T3 can't limit it to some of its projects.
+- After an early renewal, only the new access is in T3's list. After Disconnect, T3 answered the old key with 401.
+- With this access T3 refuses to start a thread with full access. `auto` is the most that agents get.
+
 ### Other things worth knowing
 
 - **Stop holds the queue.** The app stops a turn as T3's own button does, and messages behind it wait. Without the hold, T3 would also throw away the reports of delegated workers.

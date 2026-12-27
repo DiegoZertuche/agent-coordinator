@@ -11,7 +11,7 @@ import { allowPrs } from "./pr.ts";
 import { git, home, project, settings } from "./project.ts";
 import { runs } from "./runs.ts";
 import { engineOf, look, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
-import { inSession, prepare, start } from "./start.ts";
+import { end, inSession, prepare, start } from "./start.ts";
 import { join } from "node:path";
 
 /** Does for another program on this computer what the person may do with a team that need not run: set one up, start it, and change its settings. That program answers
@@ -19,16 +19,18 @@ import { join } from "node:path";
  *    {"do":"look","folder":"/a/folder"}                                   what a team in this folder would mean. Changes nothing
  *    {"do":"setup","folder":"/a/folder"}                                  makes it a repo if it is none, and commits the team's two files
  *    {"do":"start","repo":"/a/repo"}                                      starts the team, and is done when it takes calls
+ *    {"do":"stop","repo":"/a/repo"}                                       stops one whose program is too old to be told so, without a key. Any other gets `down`
  *    {"do":"limit","repo":"/a/repo","name":"max_working","value":20}
  *    {"do":"model","repo":"/a/repo","role":"engineer","model":"…","effort":"low"}    without a model, the choice is taken back
  *    {"do":"may","repo":"/a/repo","models":["…"]}                         what the coordinator can choose from. null: anything
  *    {"do":"prs","repo":"/a/repo","on":true}
  *    {"do":"github","repo":"/a/repo"}                                     whether pull requests can work from this computer
  *    {"do":"connect"}, {"do":"disconnect"}                                the access to T3 that all teams share
+ *  With "of", what is about one repo is only done if the team there still is that one, as `show.ts` names it in "self". Empty: it has no name yet.
  *  The answer has "ok", or "no" with a word for why. "said" is for a log or for whoever wants to know more. It never has a key in it.
  *  An agent's session can use none of this but "look", as with the command. */
 
-type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "refused" | "failed";
+type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed";
 class Not extends Error { no: No; more: object; constructor(no: No, said = "", more: object = {}) { super(said); this.no = no; this.more = more; } }
 
 const works = (bin: string, ...a: string[]) => { try { execFileSync(bin, a, { stdio: "ignore", timeout: 20_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "ETIMEDOUT"; } };
@@ -57,12 +59,14 @@ async function seen(folder: string) {
 const nameSet = () => { try { return ["user.name", "user.email"].every((k) => git("/", "config", k).trim()); } catch { return false; } };
 
 /** Before anything of a team is changed or started. */
-function mine(repo: unknown): string {
+function mine({ repo, of }: { repo: unknown; of?: unknown }): string {
   if (typeof repo !== "string" || !existsSync(repo)) throw new Not("gone", "this folder is not there any more");
   try { onlyOurs(repo); } catch (e) { throw new Not("other", (e as Error).message); }
   if (!ready(repo) && !existsSync(join(repo, ".team/config.json"))) throw new Not("not-set-up");
+  if (of !== undefined && of !== nameOf(repo)) throw new Not("over", "another team is in this folder now");
   return repo;
 }
+const nameOf = (repo: string) => kept(repo, (s) => s.get("self")) ?? "";
 const refused = <T>(f: () => T): T => { try { return f(); } catch (e) { throw new Not("refused", (e as Error).message); } };
 
 async function act(q: any): Promise<object> {
@@ -78,22 +82,23 @@ async function act(q: any): Promise<object> {
     placeCommand(); const { repo, dir } = project(s.repo); return { repo, place: dir.split("/").at(-1) };
   }
   if (q.do === "start") {
-    const repo = mine(q.repo), needs = missing(repo); if (needs.length) throw new Not("missing", "", { what: needs });
+    const repo = mine(q), needs = missing(repo); if (needs.length) throw new Not("missing", "", { what: needs });
     if (engineOf(repo) === "t3" && !t3Named()) throw new Not("no-t3");
     if (!ready(repo)) throw new Not("not-set-up"); // the rules are not in what agents would get
     placeCommand();
     const [said] = await prepare(repo); if (said && /could not add/.test(said)) throw new Not("t3", said);
     return { already: !(await start(repo)) };
   }
-  if (q.do === "limit") { const repo = mine(q.repo); return { said: refused(() => setLimit(repo, String(q.name), String(q.value))) }; }
-  if (q.do === "prs") { allowPrs(mine(q.repo), q.on === true); return github(q.repo); }
-  if (q.do === "github") return github(mine(q.repo));
+  if (q.do === "stop") return { already: !(await end(project(mine(q)).dir)) };
+  if (q.do === "limit") { const repo = mine(q); return { said: refused(() => setLimit(repo, String(q.name), String(q.value))) }; }
+  if (q.do === "prs") { allowPrs(mine(q), q.on === true); return github(q.repo); }
+  if (q.do === "github") return github(mine(q));
   if (q.do === "model") {
-    const repo = mine(q.repo), all = known(repo);
+    const repo = mine(q), all = known(repo);
     refused(() => setWish(repo, String(q.role), q.model == null ? undefined : chosen(all, q.model, q.effort ?? undefined, (why) => { throw new Error(why); }))); return {};
   }
   if (q.do === "may") {
-    const repo = mine(q.repo), all = known(repo);
+    const repo = mine(q), all = known(repo);
     refused(() => setMay(repo, q.models === null ? null : q.models.map((m: unknown) => chosen(all, m, undefined, (why) => { throw new Error(why); }).model))); return {};
   }
   if (q.do === "connect" || q.do === "disconnect") {
@@ -104,7 +109,9 @@ async function act(q: any): Promise<object> {
   throw new Not("refused", "there is no such thing to do");
 }
 /** The models that the engine had when this team last ran. */
-function known(repo: string) { const file = join(project(repo).dir, "team.db"); if (!existsSync(file)) return []; const s = new Store(file, true); try { return JSON.parse(s.get("engine-models") ?? "[]"); } finally { s.close(); } }
+const known = (repo: string) => JSON.parse(kept(repo, (s) => s.get("engine-models")) ?? "[]");
+/** Something that the team of this repo wrote down. Null if there was none yet. */
+function kept<T>(repo: string, what: (s: Store) => T): T | null { const file = join(project(repo).dir, "team.db"); if (!existsSync(file)) return null; const s = new Store(file, true); try { return what(s); } finally { s.close(); } }
 const github = (repo: string) => ({ remote: !!git(repo, "remote").trim(), gh: !works("gh", "--version") ? "missing" : works("gh", "auth", "token") ? "ready" : "signed-out" });
 
 let answer: object;

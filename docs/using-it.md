@@ -21,7 +21,9 @@
 
 ## Start a project
 
-Tap **New project**, type a name and what it's for, and tap Create. The app makes the project's folder with a local git repo (or uses the one you name, as it is), its project in T3, and a coordinator with a folder of its own in `~/Coordinators/`. Then the coordinator says hello. If a step fails, the page says which one. Try again goes on from there, and nothing is made twice.
+Tap **New project** and choose who should do it: [a team](#your-teams), or just a coordinator.
+
+For a coordinator, type a name and what it's for, and tap Create. The app makes the project's folder with a local git repo (or uses the one you name, as it is), its project in T3, and a coordinator with a folder of its own in `~/Coordinators/`. Then the coordinator says hello. If a step fails, the page says which one. Try again goes on from there, and nothing is made twice.
 
 T3 lists two entries for it: the project, where the work happens, and "<name> (coordinator)", where its coordinator runs.
 
@@ -59,26 +61,49 @@ npm run instructions -- --name <name> --for "<what the project is for>"
 
 ## Your teams
 
-A team of agents that you started with [agent-team](../team/README.md) can be on the page too:
+A team is a coordinator with agents of its own for each kind of work. It's run by [agent-team](../team/README.md), which is part of this app.
 
-```sh
-npm run add -- --name <name> --team <the folder of its repo>
-```
+**To make one,** tap **New project → A team**, type a name and what should be done, and choose a new folder or one you have. The page says what goes into the folder before you tap Create:
 
-It then stands in the list with three robots, and has a room under **Office**. Its page shows the goal, the briefs, the agents, and what it needs from you, such as a plan or a question. All of it changes by itself.
+- One commit with two files, `.claude/settings.json` and `.team/config.json`. They're the team's settings and safety rules. A folder without git becomes a git repo first.
+- Your own files stay as they are, and nothing is put online. Agents get only what's committed, so the page tells you if some of your changes aren't.
+- If something is missing on your Mac or in the way in that folder, the page says what to do.
+
+The team's coordinator then looks at the folder and comes back with a plan. If a step fails or the Mac turns off in between, the app goes on from there, and nothing is made twice.
+
+It needs [openboard](https://github.com/ozten/openboard), where the agents talk to each other, and T3's own command.
+
+A team stands in the list with three robots, and has a room under **Office**. Its page shows the goal, the briefs, the agents, and what it needs from you, such as a plan or a question. All of it changes by itself.
 
 - **Talk to it.** Write to its coordinator in the chat, or open any agent and write to that one. The answers show there too. An agent in the middle of something reads your message at its next step, and "Waiting to be read" stands below it until then.
 - **Give it a goal.** The first message of a new team is its goal. When a goal is met, tap **Set the next goal**.
 - **Approve a plan with its button.** Undo is there for a few seconds. Nothing you write approves a plan, not even "yes". **Ask for changes** sends your words back, and a new plan comes.
 - **Answer a question** with one tap if it came with answers, or in your own words.
 
-To start or stop a team, use agent-team's own command, as before. That command, its board and its office still do all the rest too, and the team works the same while the app is closed.
+**Team settings** are at the top of a team's page, or on the phone under **…**:
 
-Only teams you add are shown. `npm run remove -- --name <name>` takes one off the list and leaves the team alone.
+- **Stop** a team with one tap. Whoever is in the middle of something finishes that, and nothing new starts. Undo or **Start again** lets it go on where it was. A team doesn't stop when the app does.
+- **Pause** lets everyone rest while the team stays on.
+- **T3.** Without an access of their own, T3 lists every agent of your teams and alerts you each time one pauses. **Connect to T3** changes that for all your teams at once. The page says what they can do with it. It ends after 30 days, and the app reminds you a week before.
+- **Upper limits:** how many agents work at once, how many there are, and for how long. The coordinator never goes above them.
+- **Models:** the coordinator picks one for each kind of work. If you pick one, yours counts. You can also choose which ones it may pick.
+- **Pull requests** are off until you turn them on.
+
+Only you can change these, start or stop a team, or approve a plan. No agent can.
+
+A team that you started with agent-team's own command can come on the page too: make a project with its folder, or run this:
+
+```sh
+npm run add -- --name <name> --team <the folder of its repo>
+```
+
+That command, its board and its office still work as before. Only teams you make here or add are shown. `npm run remove -- --name <name>` takes one off the list and leaves the team and its files alone.
 
 - **"Can't be read":** what the team keeps is broken, or was written by another version of agent-team. The app tries again by itself.
 - **"Can't be found":** what the team keeps is gone, for example because it was deleted.
-- **"Stopped by itself":** the team's program ended without being told to. Start it again in its repo, with the command that the page shows.
+- **"Stopped by itself":** the team's program ended without being told to. Tap **Start again**.
+- **"It can't hear you yet":** the team's program is from before an update. It works, but takes no messages. **Start again** stops it and starts the new one.
+- **"This app was started by an agent":** then it can't start or change a team for you. Start the app in your own terminal.
 - **If your teams are kept in a folder of your own,** start the app and run `add` with the same `AGENT_TEAM_HOME`.
 
 ## Coordinators can ask each other
@@ -159,7 +184,7 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, the projects' tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
 
-Of a team, it keeps only its name, its robot and where it is. The rest is read from the team while you look, and never stored.
+Of a team, it keeps only its name, its robot and where it is, and while it's being made its goal. The rest is read from the team while you look, and never stored.
 
 The files you send go straight on to T3, which keeps them with the chat. The app never writes them to its folder. One that you uploaded but never sent is deleted by T3 after a day.
 
@@ -171,7 +196,7 @@ A project taken off the list keeps its tasks on file. They come back when you ad
 
 The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests, keep T3 quiet about it and settle it once its task is done, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
 
-Outside that folder, the app writes only a few files in coordinators' folders: the ones it made, and the ones you gave it with `npm run instructions`. With autostart on, there's also one file in `~/Library/LaunchAgents/`. In a project's folder it writes nothing, except the new git repo when it makes the folder.
+Outside that folder, the app writes only a few files in coordinators' folders: the ones it made, and the ones you gave it with `npm run instructions`. With autostart on, there's also one file in `~/Library/LaunchAgents/`. In a project's folder it writes nothing, except the new git repo when it makes the folder. For a team, agent-team puts its two files there and commits them.
 
 ## Take it off your Mac
 

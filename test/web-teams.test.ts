@@ -106,19 +106,21 @@ test("a signed-in page can make, start, stop and set a team, and nobody else can
   assert.deepEqual([stand.acts, stand.calls], [[], []]);
   for (const does of ["start", "stop", "pause", "set", "github", "off"]) assert.equal((await post(`teams/${stand.make(`other-${does}`).place}/${does}`))[0], 404);
 
-  assert.deepEqual(await post(`teams/${id}/stop`), [204, ""]);
+  assert.deepEqual(await post(`teams/${id}/stop`, { of: made.self }), [204, ""]);
   await until("it's stopped", () => is() === "stopped");
   assert.deepEqual([teams.get(id).state, /team-next|npm/.test(teams.get(id).line)], ["Stopped", false]);
   stand.says.start = { no: "missing", what: ["openboard"] };
-  await post(`teams/${id}/start`);
+  await post(`teams/${id}/start`, { of: made.self });
   await until("it says why", () => /Openboard isn’t installed/.test(teams.get(id).power.problem ?? ""));
-  await post(`teams/${id}/start`);
+  await post(`teams/${id}/start`, { of: made.self });
   await until("it runs", () => is() === "up" && teams.get(id).power.problem === null);
-  await post(`teams/${id}/pause`);
+  await post(`teams/${id}/pause`, { of: made.self });
   await until("it's paused", () => teams.get(id).power.paused);
-  assert.deepEqual(await post(`teams/${id}/set`, { limit: "max_working", value: 9 }), [204, ""]);
+  assert.deepEqual(await post(`teams/${id}/set`, { of: made.self, limit: "max_working", value: 9 }), [204, ""]);
   await until("the limit is there", () => teams.get(id).set.limits.max_working === 9);
-  assert.equal((await post(`teams/${id}/set`, { limit: "max_working", value: 100_000 }))[0], 400);
+  assert.equal((await post(`teams/${id}/set`, { of: made.self, limit: "max_working", value: 100_000 }))[0], 400);
+  for (const does of ["start", "stop", "pause", "resume", "set"]) for (const other of [undefined, "0123456789abcdef"]) assert.match((await post(`teams/${id}/${does}`, { of: other, prs: true }))[1].error ?? "", /started over/, does);
+  assert.equal(is(), "up");
   assert.deepEqual(await post(`teams/${id}/github`), [200, { remote: true, gh: "ready" }]);
   assert.equal((await post(`teams/${id}/off`))[0], 409, "it's still there, so it isn't taken off by a page that's behind");
 

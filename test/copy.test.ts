@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { LABEL } from "../src/autostart.ts";
 import { config } from "../src/config.ts";
 import { COPY, names } from "../src/copy.ts";
-import { COPY as TEAMS } from "../team/src/copy.ts";
+import { COPY as TEAMS, FOLDER } from "../team/src/copy.ts";
 import { temp } from "./temp.ts";
 import { LIMIT } from "./until.ts";
 
@@ -17,13 +17,13 @@ const skip = COPY === "" && "this is the real one";
 test("without a name of its own it's the real app, with everything where it always was", () => {
   const { dir, homes, port, phonePort, t3Url } = config({}, "");
   assert.deepEqual([dir, homes, port, phonePort, t3Url], [join(homedir(), ".coordinator"), join(homedir(), "Coordinators"), 4747, 4748, "http://127.0.0.1:3773"]);
-  const { label, httpsPort, inT3, app } = names("");
-  assert.deepEqual([label, httpsPort, inT3, app], ["app.coordinator-ui", 8444, "Coordinator", "Coordinators"]);
+  const { label, httpsPort, inT3, app, teams } = names("");
+  assert.deepEqual([label, httpsPort, inT3, app, teams], ["app.coordinator-ui", 8444, "Coordinator", "Coordinators", ".agent-team"]);
 });
 
 test("a copy has nothing in common with the real app", () => {
   const real = { ...names(""), ...config({}, "") }, copy = { ...names("next"), ...config({}, "next") };
-  for (const what of ["dir", "homes", "port", "phonePort", "t3Url", "label", "inT3", "app"] as const) assert.notEqual(copy[what], real[what], what);
+  for (const what of ["dir", "homes", "port", "phonePort", "t3Url", "label", "inT3", "app", "teams"] as const) assert.notEqual(copy[what], real[what], what);
   // A phone shows only about the first 10 letters below an icon.
   assert.notEqual(copy.app.slice(0, 8), real.app.slice(0, 8));
   // The app takes the first free one of 17, and the office of the real teams starts at 4870.
@@ -35,6 +35,7 @@ test("a copy has nothing in common with the real app", () => {
 
 test("the app and the teams in this repo are the same copy, and start with the Mac under that name", () => {
   assert.equal(TEAMS, COPY);
+  assert.equal(names().teams, FOLDER, "where the app says a team’s log is");
   assert.equal(LABEL, names().label);
   // The page tells the user to run this, so it has to be this copy's command.
   const { bin } = JSON.parse(readFileSync(new URL("../team/package.json", import.meta.url), "utf8"));

@@ -124,7 +124,7 @@ const coord = quoted(writeStarter(join(dir, "data")));
 const messages = new Messages(store);
 /** Brings a second window in as a phone. The demo never touches Tailscale. */
 const between = await proxy(() => web.phonePort);
-const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home, act, t3Home: stand.t3Home,
+const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home, act, t3Home: stand.t3Home, agentSession: false, // its teams are made up, so an agent can try it too
   post: async () => new Response(null, { status: 201 }) }); // no alert leaves the demo
 await web.listen();
 await web.openPhone();

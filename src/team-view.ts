@@ -25,7 +25,7 @@ export type ShownAgent = { id: string; name: string; role: "coordinator" | "veri
 /** `by` is whose choice counts for a kind of work, and `else` what it would be without the user's. A model's name is only for the page to send back. */
 export type ShownSet = { limits: Record<string, number>; fits: number; prs: boolean; models: { name: string; label: string; efforts: string[]; usual: string | null; old: boolean }[]; roles: { role: string; name: string; by: "you" | "coordinator" | "usual" | null; on: { model: string; effort?: string } | null; else: { model: string; effort?: string } | null }[]; may: string[] | null; broken: boolean };
 export type ShownTeam = {
-  id: string; name: string; seat: number; mood: "needs" | "working" | "resting" | "paused" | "met" | "stopped" | "unsure"; state: string;
+  id: string; name: string; seat: number; /** Which team it is, for whatever is done to it. */ self: string; mood: "needs" | "working" | "resting" | "paused" | "met" | "stopped" | "unsure"; state: string;
   /** Nobody is there, or nobody knows. */
   off: boolean; /** It isn't there any more. */ gone: boolean; /** Its program is from before this version, so it can't be told anything. */ old: boolean; goal: string | null; line: string; trouble: string[]; asks: ShownAsk[]; settled: ShownTap[]; /** Agents that can't go on although nothing asks about it. */ restarts: ShownAsk[];
   /** Whether it runs, and why the last start or stop didn't work. */
@@ -129,7 +129,7 @@ export class TeamView {
     const briefs = team?.briefs.map((brief) => this.#brief(brief, crew)) ?? [];
     const restarts: ShownAsk[] = team ? stuckOf(team).filter((agent) => !taken.includes(`r-${agent}`)).map((agent) => ({ ...blank, id: `r-${agent}`, kind: "other", q: `${nameOf(agent)} can’t go on`, short: "", picks: ["Start it again"], agent, note: notes.get(`r-${agent}`) ?? "" })) : [];
     return {
-      id, name, seat, mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
+      id, name, seat, self: team?.self ?? "", mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
       power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
       agents: team ? this.#agents(id, team, { off, sure, up, asks: up && asks.length > 0, met }) : [],

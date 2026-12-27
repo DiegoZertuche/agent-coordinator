@@ -4,13 +4,14 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Problem } from "./board.ts";
 import { NotAllowed } from "./gate.ts";
-import { whyNot } from "./team-words.ts";
+import { OVER, whyNot } from "./team-words.ts";
 import { SESSION, type Access, type Acted, type Teams } from "./teams.ts";
 
 /** `doing` is what's under way. `problem` is why the last start or stop didn't work. */
 export type Care = { doing: "starting" | "stopping" | null; problem: string | null };
 export type T3Now = Access & { doing: "connecting" | "disconnecting" | null; problem: string | null };
-type Power = { want: "up" | "down"; runs: boolean; problem: string | null };
+/** `of` is the team that the last tap was for. */
+type Power = { want: "up" | "down"; of: string; runs: boolean; problem: string | null };
 
 /** The upper limits that can be set on the page, and the least and most of each. */
 export const LIMITS: Record<string, [least: number, most: number]> = { max_working: [1, 200], max_agents: [5, 600], hours_per_goal: [1, 1000], review_attempts: [1, 100], replies_without_you: [1, 1000], steps_per_look: [1, 100] };
@@ -43,12 +44,18 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     return power ? { doing: power.runs ? (power.want === "up" ? "starting" : "stopping") : null, problem: power.runs ? null : power.problem } : NONE;
   }
 
-  /** Is done when the last tap is. */
-  turn(teamId: string, want: "up" | "down") {
-    this.#teams.of(teamId); // only one on the list
+  /** Only a team on the list, and only if it's still the one that was on the screen. One that's started over in the same folder is another. */
+  #is(teamId: string, of: unknown): string {
+    if (of !== (this.#teams.of(teamId).team?.self ?? "")) throw new Problem(OVER);
+    return of as string;
+  }
+
+  /** Is done when the last tap is. `of` is the team that was on the screen. */
+  turn(teamId: string, want: "up" | "down", of: unknown) {
+    const team = this.#is(teamId, of);
     let power = this.#power.get(teamId);
-    if (!power) this.#power.set(teamId, (power = { want, runs: false, problem: null }));
-    [power.want, power.problem] = [want, null];
+    if (!power) this.#power.set(teamId, (power = { want, of: team, runs: false, problem: null }));
+    [power.want, power.of, power.problem] = [want, team, null];
     if (!power.runs) void this.#go(teamId, power);
     this.emit("change");
   }
@@ -57,7 +64,9 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     try {
       for (let did = null; did !== power.want && !this.#stopped; ) {
         did = power.want;
-        const problem = await (did === "up" ? this.#start(teamId) : this.#end(teamId));
+        const problem = await (did === "up" ? this.#start(teamId, power.of) : this.#end(teamId, power.of));
+        // One that never ran, or only an older program, gets its name when it starts.
+        if (did === "up" && !problem && power.of === "") power.of = this.#teams.of(teamId).team?.self ?? "";
         if (power.want === did) power.problem = problem;
       }
     } catch (error) {
@@ -67,32 +76,37 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     power.runs = false;
     this.emit("change");
   }
-  async #start(teamId: string): Promise<string | null> {
-    const done = await this.#teams.act(teamId, { do: "start" });
+  async #start(teamId: string, of: string): Promise<string | null> {
+    const done = await this.#teams.act(teamId, { do: "start", of });
     return done.no ? whyNot(done, "The team didn’t start.", { place: this.#teams.placeOf(teamId), home: this.#home }) : null;
   }
-  async #end(teamId: string): Promise<string | null> {
-    const once = `stop:${randomUUID()}`;
-    for (const until = Date.now() + this.#patience; ; await wait(500)) {
-      const reply = await this.#teams.call(teamId, "down", { once });
+  async #end(teamId: string, of: string): Promise<string | null> {
+    const once = `stop:${randomUUID()}`, until = Date.now() + this.#patience;
+    do {
+      const reply = await this.#teams.call(teamId, "down", { once, of });
       if (reply.is === "done" || reply.is === "down") return null;
-      if (reply.is === "refused") return reply.why === SESSION ? SESSION : "The team didn’t take it, so it still runs.";
-      if (this.#stopped || Date.now() > until) return "The team doesn’t answer, so it may still be running. Try again in a moment.";
-    }
+      if (reply.is === "refused") return reply.why === SESSION ? SESSION : reply.gone ? OVER : "The team didn’t take it, so it still runs.";
+      if (reply.is === "old") {
+        const done = await this.#teams.act(teamId, { do: "stop", of });
+        return done.no ? whyNot(done, "The team didn’t stop.", { place: this.#teams.placeOf(teamId), home: this.#home }) : null;
+      }
+      await wait(500);
+    } while (!this.#stopped && Date.now() <= until); // a computer that slept meanwhile doesn't stop a team hours later
+    return "The team doesn’t answer, so it may still be running. Try again in a moment.";
   }
 
   /** Lets everyone rest, or go on. */
-  async pause(teamId: string, on: boolean) {
-    const once = `pause:${randomUUID()}`;
-    let reply = await this.#teams.call(teamId, on ? "pause" : "resume", { once });
-    if (reply.is === "unknown") reply = await this.#teams.call(teamId, on ? "pause" : "resume", { once });
+  async pause(teamId: string, on: boolean, of: unknown) {
+    const args = { once: `pause:${randomUUID()}`, of: this.#is(teamId, of) };
+    let reply = await this.#teams.call(teamId, on ? "pause" : "resume", args);
+    if (reply.is === "unknown") reply = await this.#teams.call(teamId, on ? "pause" : "resume", args);
     if (reply.is === "done") return;
-    throw new Problem(reply.is === "down" ? "The team isn’t running." : reply.is === "refused" ? (reply.why === SESSION ? SESSION : "The team didn’t take it.") : "The team doesn’t answer right now. Try again in a moment.");
+    throw new Problem(reply.is === "down" ? "The team isn’t running." : reply.is === "refused" ? (reply.why === SESSION ? SESSION : reply.gone ? OVER : "The team didn’t take it.") : reply.is === "old" ? "The team can’t hear you yet. Start it again first." : "The team doesn’t answer right now. Try again in a moment.");
   }
 
   /** Changes one thing that the user can set. Throws what to say if it didn't work. */
-  async set(teamId: string, what: { limit?: unknown; value?: unknown; role?: unknown; model?: unknown; effort?: unknown; models?: unknown; prs?: unknown }): Promise<void> {
-    const act = this.#checked(what);
+  async set(teamId: string, what: { limit?: unknown; value?: unknown; role?: unknown; model?: unknown; effort?: unknown; models?: unknown; prs?: unknown; of?: unknown }): Promise<void> {
+    const act = { ...this.#checked(what), of: this.#is(teamId, what.of) };
     const done = await this.#next(teamId, () => this.#teams.act(teamId, act));
     if (done.no) throw new Problem(done.no === "refused" ? "The team’s settings don’t take that." : whyNot(done, "That didn’t work."));
   }

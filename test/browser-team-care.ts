@@ -169,6 +169,28 @@ for (const size of SIZES) test(`a team stops with one tap, Undo starts it, and a
   assert.equal(made.Lab.keeps.get("goal"), "Measure it.");
 });
 
+for (const size of SIZES) test(`what says that a team is stopped covers nothing, and goes once it runs again (${size})`, async (t) => {
+  const app = await lab(t, { size }), { page, stand } = app, bar = page.locator("#down"), note = page.locator("#note", { hasText: "Lab is stopped." });
+  await app.row("Lab").click();
+  const stop = async () => {
+    if (isPhone(size)) { await page.locator("#headdots").click(); await page.locator("#menu [data-power=stop]").click(); }
+    else { await page.locator("#toset").click(); await button(app.view, "Stop the team").click(); await up(app); }
+    await note.waitFor();
+    await bar.waitFor();
+  };
+  const covered = () => page.evaluate(() => { const [note, ...under] = ["#note", "#down", "#box"].map((what) => document.querySelector(what)!.getBoundingClientRect()); return under.some((box) => box.height > 0 && note.bottom > box.top); });
+  await stop();
+  assert.equal(await covered(), false);
+  await button(bar, "Start again").click();
+  await app.box.waitFor();
+  await note.waitFor({ state: "hidden" });
+  await app.box.fill("Half a thought");
+  await stop();
+  assert.deepEqual([await app.box.isVisible(), await covered()], [true, false], "what was typed stays, and nothing lies over it");
+  await stand.act({ do: "start", repo: app.made.Lab.repo });
+  await note.waitFor({ state: "hidden" });
+});
+
 test("two windows and two taps are one stop and one start, and both show it", async (t) => {
   const app = await lab(t), other = await app.context.newPage();
   await other.goto(app.base);
@@ -196,6 +218,17 @@ test("a team that doesn’t start, or was stopped by nobody, says so, and can be
   await button(view, "Start again").click();
   await view.getByRole("heading", { name: "Running" }).waitFor();
   assert.equal(await view.locator(".wrong").count(), 0);
+});
+
+test("a team that can’t hear yet is stopped or started again from its settings, and nothing else is offered", async (t) => {
+  const app = await lab(t), { stand, view } = app;
+  await app.settings();
+  stand.old = true;
+  await view.locator(".hint", { hasText: "it can’t hear you yet" }).waitFor();
+  assert.deepEqual(await view.locator("[data-power]").allTextContents(), ["Start again", "Stop the team"]);
+  await button(view, "Start again").click();
+  await button(view, "Pause").waitFor();
+  assert.deepEqual([app.does("stop").length, app.does("start").length, stand.calls], [1, 1, []]);
 });
 
 test("a pause goes to the team, and Go on ends it", async (t) => {

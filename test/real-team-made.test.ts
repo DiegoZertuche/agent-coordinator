@@ -50,7 +50,7 @@ async function world(t: TestContext) {
   };
   let app = await begin();
   t.after(async () => {
-    if (store.teams().length) { app.teamCare.turn(store.teams()[0].id, "down"); await until("nothing of the team runs", () => daemons(store.teams()[0].repo).length === 0).catch(() => {}); }
+    if (store.teams().length) { app.teamCare.turn(store.teams()[0].id, "down", app.shown().self); await until("nothing of the team runs", () => daemons(store.teams()[0].repo).length === 0).catch(() => {}); }
     await app.close();
     store.close();
     for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name];
@@ -87,11 +87,11 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     assert.equal(git(folder, "status", "--porcelain"), kind === "existing" ? "?? mine.md" : "");
     assert.equal(git(folder, "remote"), "");
     const { repo } = store.teams()[0], path = `teams/${id}`, stop = async () => {
-      assert.equal((await app.post(`${path}/stop`)).status, 204);
+      assert.equal((await app.post(`${path}/stop`, { of: app.shown().self })).status, 204);
       await until("it's stopped", () => app.shown().power.is === "stopped");
       await until("nothing of it runs", () => daemons(repo).length === 0);
     }, start = async () => {
-      await Promise.all([app.post(`${path}/start`), app.post(`${path}/start`)]);
+      await Promise.all([app.post(`${path}/start`, { of: app.shown().self }), app.post(`${path}/start`, { of: app.shown().self })]);
       await until("it runs", () => app.shown().power.is === "up", LONG);
       assert.equal(daemons(repo).length, 1);
     };

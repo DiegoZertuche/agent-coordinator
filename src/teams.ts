@@ -49,10 +49,11 @@ export type Access = { is: "on" | "ended" | "none" | "no-t3"; until: number | nu
 export type Seen = { there: boolean; missing: string[]; t3: boolean; name?: boolean; inside?: string | null; repo?: string; part?: boolean; git?: boolean; begun?: boolean; branch?: string | null; adds?: string[]; open?: number;
   no?: { why: string; what?: string[] } | null; place?: string | null; team?: { goal: string | null; goal_id: number; state: string } | null; run?: Run };
 /** What the small program that acts can be asked. */
-export type Act = { do: "look" | "setup"; folder: string } | { do: "start" | "github"; repo: string } | { do: "limit"; repo: string; name: string; value: number }
-  | { do: "model"; repo: string; role: string; model?: string; effort?: string } | { do: "may"; repo: string; models: string[] | null } | { do: "prs"; repo: string; on: boolean } | { do: "connect" | "disconnect" };
-/** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `lost`: it ended without a word, or took too long. */
-export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "refused" | "failed" | "lost";
+export type Act = { do: "look" | "setup"; folder: string } | (ForOne & { repo: string }) | { do: "connect" | "disconnect" };
+/** About one team. `of` is the team that was on the screen, and nothing is done to one that was started over in the same folder since. `stop` is for a program that's too old to be told. */
+export type ForOne = { of?: string } & ({ do: "start" | "stop" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean });
+/** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `over`: another team is in that folder now. `lost`: it ended without a word, or took too long. */
+export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed" | "lost";
 export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: { why: string; what?: string[] }; access?: Access; repo?: string; place?: string; remote?: boolean; gh?: "ready" | "missing" | "signed-out" };
 export type Looked = { no: No; what?: string[]; said?: string } | ({ ok: true } & Seen);
 /** `read` is when the agent got it, or null while it waits. `once` is the ID the call came with, `about` what it answers, and `unmerged` the branches of the result before it, if those aren't merged. */
@@ -67,7 +68,7 @@ export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "ref
 /** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it. */
 export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean };
 /** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
-const NEEDS = ["once", "of", "at", "yes", "after", "reads"];
+const NEEDS = ["once", "of", "at", "yes", "after", "reads", "down"];
 const isOld = (run: Run | undefined, takes: string[] = []) => run === "up" && !NEEDS.every((word) => takes.includes(word));
 
 const PROGRAM = fileURLToPath(new URL("../team/src/show.ts", import.meta.url));
@@ -174,14 +175,19 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** Makes a folder ready for a team, and says which team it is. It's on nobody's list by that. */
   setUp = (folder: string): Promise<Acted> => this.#o.act({ do: "setup", folder }) as Promise<Acted>;
 
-  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. */
-  async act(id: string, what: { do: "start" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean }): Promise<Acted> {
+  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. One that runs an older program is stopped first when it's started. */
+  async act(id: string, what: ForOne): Promise<Acted> {
     const { repo, place } = this.#find(id);
     let at: { place?: string };
     try { at = await this.#reader.ask({ ask: "which", folder: repo }, this.#o.patience); } catch { return { no: "lost" }; }
     if (at.place !== place) return { no: "gone" }; // something else is in that folder now
     this.#find(id);
-    const done = (await this.#o.act({ ...what, repo } as Act)) as Acted;
+    if (what.do === "start") {
+      await this.refresh(id);
+      const ended = this.of(id).old ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
+      if (ended?.no) return ended;
+    }
+    const done = (await this.#o.act({ ...what, repo })) as Acted;
     if (what.do !== "github") await this.refresh(id).catch(() => {});
     return done;
   }

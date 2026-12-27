@@ -378,11 +378,11 @@ export class Web {
     undo: async (teamId, { id }) => {
       if (typeof id !== "string" || !this.#teamAnswers.undo(teamId, id)) throw new Failure(410, "already sent");
     },
-    /** Its program is started or stopped after this answer. How that goes is in the live feed, for every window. */
-    start: async (teamId) => this.#teamCare.turn(teamId, "up"),
-    stop: async (teamId) => this.#teamCare.turn(teamId, "down"),
-    pause: async (teamId) => this.#teamCare.pause(teamId, true),
-    resume: async (teamId) => this.#teamCare.pause(teamId, false),
+    /** Its program is started or stopped after this answer. How that goes is in the live feed, for every window. `of` is the team that was on the page. */
+    start: async (teamId, { of }) => this.#teamCare.turn(teamId, "up", of),
+    stop: async (teamId, { of }) => this.#teamCare.turn(teamId, "down", of),
+    pause: async (teamId, { of }) => this.#teamCare.pause(teamId, true, of),
+    resume: async (teamId, { of }) => this.#teamCare.pause(teamId, false, of),
     set: async (teamId, what) => this.#teamCare.set(teamId, what),
     /** Only one that isn't there any more. */
     off: async (teamId) => {

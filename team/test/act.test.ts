@@ -70,6 +70,26 @@ test("a team is started, goes on by itself, and a second start changes nothing",
   assert.equal((await c.shown({ ask: "where", place })).run, "up"); const [pid] = await c.pids(); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true }); assert.deepEqual(await c.pids(), [pid]);
   const seen = await c.act({ do: "look", folder: c.at }); assert.deepEqual([seen.run, seen.team], ["up", { goal: null, goal_id: 0, state: "none" }]);
 });
+test("what was meant for a team that was started over in the same folder does nothing", { timeout: 60_000 }, async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), file = join(c.at, ".team/config.json"), was = readFileSync(file, "utf8");
+  const all = (of: unknown) => [{ do: "start" }, { do: "stop" }, { do: "limit", name: "max_working", value: 9 }, { do: "prs", on: true }, { do: "may", models: null }, { do: "model", role: "engineer" }].map((q) => ({ ...q, repo: c.at, of }));
+  assert.equal((await c.act({ do: "start", repo: c.at, of: "" })).ok, true, "one that never ran has no name yet"); const { team: { self } } = await c.shown({ ask: "team", place }), [pid] = await c.pids();
+  for (const q of [...all("0123456789abcdef"), ...all(""), ...all(5)]) assert.equal((await c.act(q)).no, "over", q.do);
+  assert.deepEqual([await c.pids(), readFileSync(file, "utf8")], [[pid], was]); assert.equal((await c.act({ do: "limit", repo: c.at, name: "max_working", value: 9, of: self })).ok, true); assert.ok(existsSync(dir));
+});
+test("a program from before it said which team it is is stopped without getting a key", { timeout: 60_000 }, async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place); await c.act({ do: "start", repo: c.at }); await c.act({ do: "stop", repo: c.at });
+  assert.deepEqual([await c.pids(), (await c.shown({ ask: "where", place })).run], [[], "stopped"], "one from now can be stopped like this too"); assert.equal((await c.act({ do: "stop", repo: c.at })).ok, true, "there is nothing to stop");
+  // It keeps the team's own file open, answers as it always did, and writes down whatever it gets.
+  const old = (name: string, db: string) => { const file = c.put(join(c.home, `${name}.ts`), `import { createServer } from "node:http"; import { DatabaseSync } from "node:sqlite"; import { appendFileSync, writeFileSync, rmSync } from "node:fs";
+const db = globalThis.db = new DatabaseSync(${JSON.stringify(db)}); db.exec("create table if not exists x(a)"); process.on("SIGTERM", () => { rmSync(${JSON.stringify(join(dir, "port"))}, { force: true }); setTimeout(() => process.exit(0), 300); });
+createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)).on("end", () => { appendFileSync(${JSON.stringify(join(c.home, "got"))}, s); r.writeHead(403).end('{"error":"not allowed"}'); }); }).listen(0, "127.0.0.1", function () { writeFileSync(${JSON.stringify(join(dir, "port"))}, String(this.address().port)); });`); const p = spawn(process.execPath, ["--no-warnings", file], { stdio: "ignore" }); t.after(() => p.kill("SIGKILL")); return p; };
+  const until = async (what: string, f: () => unknown) => { for (let i = 0; i < 400; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error(`never: ${what}`); }, isUp = () => until("it is up", async () => (await c.shown({ ask: "where", place })).run === "up");
+  const mine = old("mine", join(dir, "team.db")); await isUp(); assert.equal((await c.act({ do: "stop", repo: c.at }, { CLAUDECODE: "1" })).no, "session"); assert.equal(mine.exitCode, null);
+  assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false }); assert.notEqual(mine.exitCode ?? (await new Promise((ok) => mine.once("exit", (code) => ok(code)))), null); assert.equal((await c.shown({ ask: "where", place })).run, "stopped");
+  // Another program got the port that this team had.
+  const other = old("other", join(c.home, "other.db")); await isUp(); const r = await c.act({ do: "stop", repo: c.at }); assert.deepEqual([r.no, other.exitCode], ["failed", null], JSON.stringify(r)); assert.equal(existsSync(join(c.home, "got")) ? readFileSync(join(c.home, "got"), "utf8") : "", "");
+});
 test("a start that cannot work says why", { timeout: 60_000 }, async (t) => {
   const c = computer(t); c.repo(); assert.equal((await c.act({ do: "start", repo: c.at })).no, "not-set-up"); assert.equal((await c.act({ do: "start", repo: join(c.home, "nowhere") })).no, "gone");
   c.recorded(); await c.act({ do: "setup", folder: c.at }); c.put(join(c.home, "messages.ts"), "export default () => ({ setup: async () => { throw new Error('the board is broken'); }, close: async () => {} });\n");
@@ -79,7 +99,7 @@ test("a start that cannot work says why", { timeout: 60_000 }, async (t) => {
 });
 test("inside an agent's session it only looks", async (t) => {
   const c = computer(t); c.repo(); c.recorded(); await c.act({ do: "setup", folder: c.at }); const file = readFileSync(join(c.at, ".team/config.json"), "utf8");
-  for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const q of [{ do: "setup", folder: c.at }, { do: "start", repo: c.at }, { do: "limit", repo: c.at, name: "max_working", value: 9 }, { do: "prs", repo: c.at, on: true }, { do: "model", repo: c.at, role: "engineer", model: "x" }, { do: "may", repo: c.at, models: [] }, { do: "connect" }, { do: "disconnect" }]) assert.equal((await c.act(q, env)).no, "session", q.do);
+  for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const q of [{ do: "setup", folder: c.at }, { do: "start", repo: c.at }, { do: "stop", repo: c.at }, { do: "limit", repo: c.at, name: "max_working", value: 9 }, { do: "prs", repo: c.at, on: true }, { do: "model", repo: c.at, role: "engineer", model: "x" }, { do: "may", repo: c.at, models: [] }, { do: "connect" }, { do: "disconnect" }]) assert.equal((await c.act(q, env)).no, "session", q.do);
   assert.equal(readFileSync(join(c.at, ".team/config.json"), "utf8"), file); assert.deepEqual(await c.pids(), []); assert.equal((await c.act({ do: "look", folder: c.at }, { CLAUDECODE: "1" })).ok, true);
 });
 test("limits, models and pull requests are changed where the team reads them, and show with who chose what", { timeout: 60_000 }, async (t) => {

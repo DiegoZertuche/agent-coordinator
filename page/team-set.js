@@ -31,15 +31,18 @@ const step = (d) => `<svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><p
 const broken = '<p class="wrong" role="alert" data-k="broken">The team’s settings file, .team/config.json, has a mistake in it, so nothing can be changed here. The team goes on with what it had.</p>';
 const head = (title, text = '') => `<header><h1 tabindex="-1">${title}</h1>${text ? `<p>${text}</p>` : ''}</header>`;
 
+/** Whether one tap starts it: it's stopped, or its program is from an earlier version and has to be started again. */
+export const canStart = ({ old, power: { is } }) => is === 'stopped' || (old && is === 'up');
+
 /** `kept` are the changes on their way, and `hub` is what GitHub needs, once that's known. */
 const SCREENS = {
   settings(t, { t3, kept }) {
-    const { is, paused, problem } = t.power, up = is === 'up', off = is === 'stopped', set = t.set, waits = (what) => (kept.has(`${t.id} ${what}`) ? 'disabled' : ''), mine = set?.roles.filter(({ by }) => by === 'you').length;
+    const { is, paused, problem } = t.power, up = is === 'up', deaf = up && t.old, set = t.set, waits = (what) => (kept.has(`${t.id} ${what}`) ? 'disabled' : ''), mine = set?.roles.filter(({ by }) => by === 'you').length;
     const now = { stopped: 'Stopped', starting: 'Starting', stopping: 'Stopping', unsure: t.state }[is] ?? (paused ? 'Paused' : 'Running');
-    const hint = { stopped: 'Nothing is lost. The team goes on where it was.', starting: 'That can take a minute.', stopping: 'It writes down where everyone was.', unsure: t.line }[is] ?? (paused ? 'Everyone rests until you let them go on.' : 'The team goes on when this app is closed. If you stop it, whoever is in the middle of something finishes that first.');
+    const hint = { stopped: 'Nothing is lost. The team goes on where it was.', starting: 'That can take a minute.', stopping: 'It writes down where everyone was.', unsure: t.line }[is] ?? (deaf ? t.line : paused ? 'Everyone rests until you let them go on.' : 'The team goes on when this app is closed. If you stop it, whoever is in the middle of something finishes that first.');
     return `<article class="set" data-k="settings">${head('Team settings')}<section data-k="power"><div role="status"><h2>${esc(now)}</h2></div><p class="hint">${esc(hint)}</p>${problem ? `<p class="wrong" role="alert">${esc(problem)}</p>` : ''}<div class="answers">${
-      off ? '<button class="btn" data-power="start" data-k="start">Start again</button>' : ''}${
-      up ? `${paused ? `<button class="btn" data-power="resume" data-k="pause" ${waits('pause')}>Go on</button>` : `<button class="btn second" data-power="pause" data-k="pause" ${waits('pause')}>Pause</button>`}<button class="btn second" data-power="stop" data-k="stop">Stop the team</button>` : ''}</div></section>
+      canStart(t) ? '<button class="btn" data-power="start" data-k="start">Start again</button>' : ''}${
+      up ? `${deaf ? '' : paused ? `<button class="btn" data-power="resume" data-k="pause" ${waits('pause')}>Go on</button>` : `<button class="btn second" data-power="pause" data-k="pause" ${waits('pause')}>Pause</button>`}<button class="btn second" data-power="stop" data-k="stop">Stop the team</button>` : ''}</div></section>
       <ul class="links" data-k="links">${row('set-t3', 'T3', !t3 ? 'Looking…' : t3.doing ? 'One moment…' : t3.is === 'on' ? (t3Tells(t3) ? `Ends ${inDays(t3)}` : 'Connected') : t3.is === 'ended' ? 'The access has ended' : 'Not connected', t3Tells(t3) ? 'red' : '')}${
       set ? `${row('set-limits', 'Upper limits', `${set.limits.max_working} at work, ${set.limits.hours_per_goal} hours a goal`)}${row('set-models', 'Models', mine ? `${mine} picked by you` : 'Picked by the coordinator')}${row('set-prs', 'Pull requests', set.prs ? 'On' : 'Off')}` : ''}</ul></article>`;
   },
@@ -97,7 +100,7 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
   /** What pull requests need, for the team whose page is open. */
   let hub = null, asked = null;
   /** The team that this page stopped, for Undo once it's done. */
-  let stopping = null;
+  let stopping = null, offered = null;
   const says = (error) => note(error.status === 400 && error.says ? error.says : error.status === 404 || error.status === 410 ? 'This has changed. Look at it again.' : 'That didn’t work. Try again.', 6000);
 
   /** Who waits until the page has heard what a change did. The answer to a tap can be here before that, and nothing should jump back meanwhile. */
@@ -115,7 +118,7 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
     if (kept.has(key)) return;
     kept.set(key, true);
     draw();
-    try { await act(t.id, 'set', body); await shown(); } catch (error) { says(error); }
+    try { await act(t.id, 'set', { ...body, of: t.self }); await shown(); } catch (error) { says(error); }
     kept.delete(key);
     draw();
   }
@@ -126,7 +129,7 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(async () => {
       const value = kept.get(key);
-      try { await act(t.id, 'set', { limit: name, value }); await heard(t.id, (now) => now.set?.limits[name] === value); } catch (error) { says(error); if (kept.get(key) !== value) return; }
+      try { await act(t.id, 'set', { limit: name, value, of: t.self }); await heard(t.id, (now) => now.set?.limits[name] === value); } catch (error) { says(error); if (kept.get(key) !== value) return; }
       if (kept.get(key) !== value) return; // more taps came meanwhile
       kept.delete(key);
       draw();
@@ -137,7 +140,7 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
     if (does === 'stop') stopping = t.id;
     const key = `${t.id} pause`, pauses = does === 'pause' || does === 'resume', shown = changes(t);
     if (pauses) { if (kept.has(key)) return; kept.set(key, true); draw(); }
-    try { await act(t.id, does); if (pauses) await shown(); } catch (error) { if (does === 'stop') stopping = null; says(error); }
+    try { await act(t.id, does, { of: t.self }); if (pauses) await shown(); } catch (error) { if (does === 'stop') stopping = null; says(error); }
     if (pauses) { kept.delete(key); draw(); }
   }
   return {
@@ -153,10 +156,11 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
     /** With each news. What this page stopped can be taken back as soon as it's stopped. */
     news() {
       for (const look of [...waiting]) look();
+      if (offered && S.teams.get(offered.id)?.power.is !== 'stopped') { offered.end(); offered = null; }
       const t = stopping && S.teams.get(stopping);
       if (!t || t.power.is === 'stopping' || t.power.is === 'up' && !t.power.problem) return;
       stopping = null;
-      if (t.power.is === 'stopped') offer(`${t.name} is stopped.`, () => act(t.id, 'start'));
+      if (t.power.is === 'stopped') offered = { id: t.id, end: offer(`${t.name} is stopped.`, () => act(t.id, 'start', { of: t.self })) };
       else if (t.power.problem) note(t.power.problem, 8000);
     },
     power,

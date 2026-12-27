@@ -187,6 +187,7 @@ export class StandTeams {
     const folder = "folder" in what ? what.folder : "repo" in what ? what.repo : null;
     if (folder !== null && !`${folder}/`.startsWith(`${this.#dir}/`)) return { no: "failed" };
     const of = (repo: string) => this.all.find((team) => team.repo === repo);
+    if ("of" in what && what.of !== undefined && what.of !== (of(what.repo)?.keeps.get("self") ?? "")) return { no: "over" };
     try {
       if (what.do === "look") {
         const more = { missing: [], t3: true };
@@ -207,6 +208,10 @@ export class StandTeams {
         else team.keeps.log("you", "up");
         team.up();
         this.onStart(team, isNew);
+      }
+      if (what.do === "stop") {
+        of(what.repo)!.stop();
+        this.old = false; // whatever starts next is this version's
       }
       if (what.do === "limit") setLimit(what.repo, what.name, String(what.value));
       if (what.do === "model") setWish(what.repo, what.role, what.model === undefined ? undefined : { model: what.model, ...(what.effort && { effort: what.effort }) });
@@ -247,6 +252,7 @@ export class StandTeams {
         this.calls.push({ place: team.place, cmd, args });
         try {
           if (cmd === "down") {
+            team.team.isMe(args.of);
             team.stop().keeps.log("you", "down");
             this.onCall(team, cmd, args);
             return void (cut ? res.destroy() : say(200, { text: "the team is stopping" }));

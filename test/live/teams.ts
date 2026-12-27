@@ -38,7 +38,7 @@ const main = async () => {
   await until("the first turns to end", () => W.ended(threads.coordinator).length === 1 && W.ended(threads["engineer-2"]).length === 1);
 
   const entry = store.addTeam({ name: "Lab", repo: team.repo, place: team.place });
-  app = parts({ store, connect: () => connect({ t3Url: t3.url, dir }), port: 0, dir, homes: join(base, "homes"), user: base, coord: "coord", teamHome: stand.home, teamEvery: 100, talkEvery: 50, noteWait: 3_600_000 });
+  app = parts({ store, connect: () => connect({ t3Url: t3.url, dir }), port: 0, dir, homes: join(base, "homes"), user: base, coord: "coord", teamHome: stand.home, agentSession: false, teamEvery: 100, talkEvery: 50, noteWait: 3_600_000 });
   await app.web.listen();
   app.start();
   const leave = app.teams.watch(), { talks, teams } = app, was = stop;

@@ -2,7 +2,7 @@
 
 A page on the user's own computer for talking to the coordinator of each project. It shows the same conversation as T3 Code. [README.md](README.md) says how to use it.
 
-**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code. The app looks at teams by running `team/src/show.ts`, and speaks to one as the user through the team's own program. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
+**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code. The app looks at teams by running `team/src/show.ts`, makes, starts and sets them by running `team/src/act.ts`, and speaks to one as the user through the team's own program. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
 
 Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins when two good things conflict, [docs/SECURITY.md](docs/SECURITY.md) for what must never happen, and [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel. [docs/how-it-works.md](docs/how-it-works.md) has the whole design and the decisions behind it.
 
@@ -10,8 +10,8 @@ Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins w
 
 1. Both apps in this repo, side by side, kept apart from the real ones.
 2. See your teams in the app.
-3. Talk to them and approve plans. This is where it stands now.
-4. Start and manage them from the page.
+3. Talk to them and approve plans.
+4. Start and manage them from the page. This is where it stands now.
 5. Joined alerts, and a small real team.
 
 How to read these pages where they leave a question open:
@@ -21,7 +21,7 @@ How to read these pages where they leave a question open:
 - **The app's office shows only teams made or added in it.** agent-team's own office still shows all of them.
 - **Robots may move a little where they are.** In the app's office, nobody walks around or gets coffee just for show.
 - **Green is both "working" and a goal that's met.** The tick and the words tell them apart.
-- **Still open:** whether a goal that's met sends an alert. Ask before step 5. Connecting a team without the terminal is part of step 4.
+- **Still open:** whether a goal that's met sends an alert. Ask before step 5.
 
 ## This copy is kept apart from the real ones
 
@@ -64,11 +64,13 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 - **An agent of a team can only be read in T3.** The gate checks with every item that it's an agent of a team on the list, and that its thread sits in the team's T3 project. What the user writes to it goes through `src/teams.ts`.
 - **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It's the only file that opens `person.key`, the key that speaks as the user to a team. It reads the key for one call and keeps it out of the page, logs and errors.
 - **Only a button approves something of a team.** `src/team-answers.ts` says so with each answer, and the user's own words always go as words. Every message, answer and goal carries an ID, so the team takes it once. What the page shows of a team is put together in `src/team-view.ts`.
+- **Only a tap on a signed-in page makes, starts, stops or sets a team, or connects teams to T3.** `src/team-setup.ts` makes them, and `src/team-care.ts` does the rest. Each tap carries which team it's for (`self`), and does nothing to one that was started over since. A new part of a call goes into `TAKES` in `team/src/core/commands.ts` and `NEEDS` in `src/teams.ts`.
+- **`team/src/act.ts` refuses in an agent's session,** as the command does. Don't get around that. Tests act as the user on made-up data only.
 - **The key for T3 stays in `src/device.ts` and its file.** Never in a log, an error or anything the page gets.
 - **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. Once all its tasks are done, the app may also settle it, only while T3 shows nothing open or running there. No message, stop or other change, and only while T3 says it sits in the project.
 - **What the user answers goes only to what was on their screen.** A tap carries the ID of the exact card, and is sent once.
 - **Only the user's tap changes the instructions.** `src/instructions.ts` is reached from a signed-in page and nowhere else. `coord` can only suggest, and a file changed outside is put back and shown.
-- **Outside its own folder the app writes only through `src/home.ts`:** seven fixed names in a coordinator's folder it made or was given, never through a link. `src/setup.ts` makes a project's new folder and touches no existing one. `src/autostart.ts` may write its one file in `~/Library/LaunchAgents`.
+- **Outside its own folder the app writes only through `src/home.ts`:** seven fixed names in a coordinator's folder it made or was given, never through a link. `src/setup.ts` makes a project's new folder and touches no existing one. `src/team-setup.ts` makes a team's new folder, and agent-team puts its two files into a team's folder and commits only those, once the user has read that on the page. `src/autostart.ts` may write its one file in `~/Library/LaunchAgents`.
 - **What the app says to a coordinator by itself is a note,** sent with T3's `t3 thread send`, so it never looks like the user. `src/notes.ts` sends all of them, one at a time and only while the coordinator rests. Something new to say is another source for it.
 - **Coordinators talk only to coordinators on the list.** `coord tell` speaks as the project whose thread or own folder it runs in, never as another. On the page "From …" hangs on the ID T3 gave the message, never on its text.
 - **What a coordinator is told is in `texts/`.** These are the user's words, so don't reword them without their OK.

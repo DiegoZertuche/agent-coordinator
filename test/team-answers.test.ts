@@ -148,12 +148,12 @@ test("an answer on its way waits while the team is stopped, and arrives once aft
 });
 
 test("an answer that waits for a stopped team can be taken back, and another one given", async (t) => {
-  const { made, id, run, pass, calls, briefs } = await setup(t), ask = made.plan(PLAN), { answers, sees, teams } = await run();
+  const { made, id, run, pass, calls, briefs, waits } = await setup(t), ask = made.plan(PLAN), { answers, sees, teams } = await run();
   await sees(ask);
   answers.tap(id, made.card(ask), 0);
   made.stop();
   pass();
-  await until("it's stopped", () => teams.of(id).run === "stopped");
+  await until("it waits for the team, also if it was on its way just then", () => teams.of(id).run === "stopped" && waits(answers)[0]?.[1] === "held");
   assert.equal(answers.undo(id, answers.of(id)[0].id), true);
   assert.equal(answers.tap(id, made.card(ask), 0), "down", "a new one needs a team that runs");
   made.up();

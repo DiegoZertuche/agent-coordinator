@@ -37,7 +37,8 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
  Mac browser ─┐                      ┌─ T3 Code: chats, threads, live state
               ├─ the app's server ───┼─ the app's own data: projects, tasks,
  phone ───────┘   (on the Mac)       │   questions, decisions, which teams
- (Tailscale)            ▲            └─ team/src/show.ts, which reads teams
+ (Tailscale)            ▲            └─ team/src/show.ts, which reads teams,
+                                        and team/src/act.ts, which starts them
                         │
              `coord` command, used by the coordinators
 ```
@@ -64,7 +65,8 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
 | `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, the user's calls, and from a team to what the page shows |
 | `src/team-answers.ts`, `src/talks.ts`, `src/team-chat.ts` | The user's taps on a team's cards, with Undo, and the conversations with its agents |
-| `page/teams.js`, `page/office.js`, `page/order.js` | A team's pages, the office, and the order of the list on a computer |
+| `src/team-setup.ts`, `src/team-care.ts`, `src/team-words.ts`, with `team/src/act.ts` | Making a team, starting, stopping and pausing it, its settings, the teams' access to T3, and what went wrong in plain words |
+| `page/teams.js`, `page/team-new.js`, `page/team-set.js`, `page/office.js`, `page/order.js` | A team's pages, New project with a team, Team settings, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
 | `src/alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, a quiet T3, and settling the threads of done tasks |
 | `src/autostart.ts`, `src/running.ts`, `src/build.ts`, `src/log.ts`, `src/starter.ts`, `src/command.ts` | Starting with the Mac, asking the app that runs, its version, its log, the small start scripts, and finding other programs |
@@ -226,7 +228,7 @@ What the app tells a coordinator by itself never looks like the user. Only what 
 
 ## Teams
 
-A project has either a coordinator or a team of [agent-team](../team/README.md). The app shows teams, and the user can talk to them and answer them. Starting and managing them is a step of its own.
+A project has either a coordinator or a team of [agent-team](../team/README.md). The app makes teams, shows them, starts and stops them, and the user can talk to them and answer them.
 
 ```text
  page ◄── src/web.ts ◄── src/team-view.ts ◄── src/teams.ts ◄─ lines of JSON ─► team/src/show.ts ─► a team's files
@@ -239,9 +241,13 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
  page ◄── src/team-chat.ts ◄── src/talks.ts ◄── src/gate.ts ◄── the agent's thread in T3 ◄─────┘
           puts what the user wrote              only reads
           between the agent's answers
+
+ page ──► src/web.ts ──► src/team-setup.ts ──► src/teams.ts ─ one line of JSON ─► team/src/act.ts ─► a folder, git,
+                         src/team-care.ts       checks the                        ends after each     a team's program,
+                         make, start, settings  list                              one                 its settings, T3
 ```
 
-- **`npm run add -- --name <name> --team <folder>`** puts a team on the list that was started with agent-team, and changes nothing about it. `remove` takes it off. A folder without a team is refused.
+- **`npm run add -- --name <name> --team <folder>`** puts a team on the list that was started with agent-team, and changes nothing about it. New project does the same for a folder that has one. `remove` takes it off. A folder without a team is refused.
 - **What the app keeps of a team** is one row in the table `teams`: an ID of the app's own, its name, its repo, its `place` and its robot. The place is the name of the team's folder where agent-team keeps all of them. Everything else is read from the team each time.
 - **One door.** Everything about a team goes through `src/teams.ts`, by the app's own ID. It looks that ID up in the list each time, and refuses a team that isn't there with the same error as `src/gate.ts`. The page never gets the place or the repo.
 - **agent-team reads its own files.** The app doesn't know how a team keeps its state, so it runs a small program of agent-team's and asks it. That program takes a place, never a path, opens the database only to read, and gives everything from one moment. It gets no more of the app's environment than it needs, and ends with the app.
@@ -270,12 +276,43 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
 - **A call that fails changes nothing.** Whatever a command changes, the team writes down in one step, together with the call's ID. If something goes wrong before that, none of it is there, a branch that was made on the way is gone again, and one that work was brought into is back where it was. What others hear of it on the board comes afterwards, and can't fail it any more. One thing can stay: work in a branch that someone has open, because their files wouldn't go back with it. Then the team says that the work is in already, and the same call again writes down the rest.
 - **When a tap doesn't get there,** the page says so after three tries, and the app goes on with the same ID. If the team answers that it couldn't do it, the app stops after three tries. The card comes back and says why.
 - **A tap that waited while the app was away** goes out if it's less than a minute late. Later the user may have moved on, so it isn't sent. The card comes back and says so. The same goes for one that was on its way when the app ended or the Mac fell asleep, but the app first looks whether the team has it, by its ID. If so, it counts. While nobody can say, the app keeps looking and sends nothing.
-- **A team's program from an earlier version** doesn't know all of this, and could read "ok" under "Ask for changes" as a yes. So a program says what it understands in a call, and the app sends nothing to one that lacks a part. The page says how to start the team again.
+- **A team's program from an earlier version** doesn't know all of this, and could read "ok" under "Ask for changes" as a yes. So a program says what it understands in a call, and the app sends nothing to one that lacks a part. The page offers to start the team again.
 - **Nothing goes twice.** Every message, answer and goal has an ID of its own. The team gives the same answer to the same ID again. So after a lost connection the app just asks again. Two taps, two windows and a restart of either side end up as one.
-- **A team that's stopped** takes nothing. Words stay in the box, and a tap says that nothing was sent.
+- **A team that's stopped** takes nothing new. Words stay in the box, and its cards say that they can be answered once it runs again. A tap that was on its way when the team stopped waits, and the page says so. If the team may have it already, the app looks by its ID first. Once the team runs, Undo has its 5 seconds again, and then it goes out, but only if that very question is still open and it's still the same team. If the app was off or the Mac slept for more than a minute meanwhile, it isn't sent, as above.
 - **Short answers.** A coordinator can send two to four along with a question: `team ask "Save both recipes?" --answer "Both" --answer "Only the first"`. They become buttons. A question without any is answered in words.
 - **What else a team asks,** each with its button: work the user checks, an agent that failed, working hours that are over, a thread on the board that rests, and a limit that was reached. An agent that waits in its own session gets a link to T3.
 - **Without T3** all of this works. The chat keeps what it had, and says that new answers don't show until T3 is back.
+
+### Making a team
+
+New project asks who should do it: just a coordinator, or a team. Each way has its own code, and a project never changes from one to the other.
+
+- **First a look.** Whenever the folder changes, the app asks `team/src/act.ts` what a team there would mean. That changes nothing. The page then says it in plain words: which files are added and committed on which branch, which of the user's changes aren't committed, or what's in the way. All of it gets a mark, and Create sends that mark along. If something about the folder changed since, nothing is made, and the page shows the new state.
+- **What goes into the folder:** one commit, "Set up the agent team", with `.claude/settings.json` (the hooks and deny rules) and `.team/config.json`. Nothing else is in it, whatever was staged. The repo's own hooks and signing don't run for it. A new folder, or one without git, first becomes a repo. Nothing is pushed, and no remote is added.
+- **What's refused, each with a line that says what to do:** the home folder or one above it, a folder with other repos in it, a new folder inside a repo, one that belongs to another copy of agent-team, a file of the team's two with changes that aren't committed or with a mistake in it, one that git ignores, git in the middle of a merge, no branch, and no name in git. Also a folder where a project already works, whichever path leads there.
+- **A folder inside a repo** means the whole repo, and the page says so. **A folder with a team already** only puts that team on the list.
+- **Three steps:** the folder, the safety rules, and the coordinator with the goal. They're written down in the table `teamSetups`, and each can be repeated. So after a crash the app goes on where it was. The goal has one ID, so the team takes it once. A step that failed waits for "Try again" or "Take it off the list". The second one leaves the folder and the team as they are.
+
+### Starting, stopping and settings
+
+- **Whose tap.** Only a signed-in page can do any of this. `coord`, a chat and a coordinator have no way there. `team/src/act.ts` refuses all but the look inside an agent's session, as the `team` command does. If the app itself was started from one, the page says so, and nothing is worked around.
+- **For exactly that team.** Each tap names the team that was on the screen. If another one was started over in the same folder since, nothing happens, and the page says so. The app checks it, and so does the team's program or `act.ts`.
+- **Start** runs the team's program on its own, so it goes on when the app ends. However many start it, one stays. If it doesn't start, the page says why, and where the team's log is. The log's own text isn't shown, because agents' words can be in it.
+- **Stop** goes out at once, and Undo starts the team again. The last tap counts, from any window. The team starts nothing new, but ends what it's in the middle of: a message on its way, work being handed in, a session being made. Agents that work finish their turn. If the team doesn't answer, the app asks again with the same ID for 30 seconds and then says that it may still be running. A stop is never kept for later.
+- **Nothing is lost.** What agents hand in while the team is off waits in their branches. Messages, a plan and questions stand in the team's file. An agent whose session was being made at that moment gets a new one. The time a team is off doesn't count toward the hours of its goal.
+- **An older program,** one that doesn't say which team it is, never gets a call or a key. `act.ts` finds the program that listens on the team's port and also has that team's file open, and ends it as Ctrl+C would. "Start again" does that first.
+- **Pause** is a call to the team, as `team pause` is.
+- **Upper limits, models and pull requests** are written into `.team/config.json` with agent-team's own code, also while the team is off. A running team reads them within seconds. The file stays uncommitted, as with the command. For models the page tells apart the user's pick, the coordinator's and the usual one. Pull requests are off until the user allows them, and the page says what GitHub's command still needs.
+
+### The teams' access to T3
+
+All teams share one access to T3, apart from the app's own. With it they settle and archive their agents' threads, so T3 lists only coordinators.
+
+- **One tap on a signed-in page starts it,** and nothing else. The page first says what teams can then do, that it lasts 30 days, and how to end it. T3's command makes a code that works once and for 20 seconds. `act.ts` reads it from that command's output and sends it to that T3. It's never in the arguments of a program, a file, a log, an error or the page. Code and access carry the two rights that `team connect` asks for, to read and to run threads.
+- **`team connect` stays as it is,** with a yes on T3's own page. Both give the same access. To go back to T3's page, only `connectT3` in `team/src/connectors/engine/t3-access.ts` has to change.
+- **It isn't renewed by itself.** From 7 days before the end, the list and the settings say so, and "Connect again" gets a new one and ends the old one.
+- **Disconnect** is done once T3 itself refuses the old access.
+- **If it breaks off halfway,** the file `t3-connecting.json` is still there. The page says that T3 may still have an access nobody uses, and the next Connect or Disconnect ends it, along with a code that wasn't used.
 
 **The office** draws only what the team keeps. Whoever works sits at a desk, whoever rests is in the lounge, whoever checks something is at the review table, whoever asks a colleague stands beside the desks, and a coordinator with something for the user stands at the user's desk. Someone walks only when that changes. With less motion asked for, they're just there.
 
@@ -436,7 +473,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 - **The parts, `coord` and the server:** `npm test`.
 - **The page:** `npm run test:browser` clicks through it in Chrome against a stand-in for T3, at the seven sizes in `test/look.ts`.
-- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. It's skipped without `openboard`. `test/live/teams.ts` reads agents' conversations from a throwaway T3.
+- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. `test/real-team-made.test.ts` makes a team from the app in a new and an existing folder, stops it while a plan waits and again in the middle of work, and lets it finish. Both are skipped without `openboard`. `test/live/teams.ts` reads agents' conversations from a throwaway T3, and `test/live/connect.ts` gives teams their access to one and takes it back.
 - **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
 - **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
 - **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.
@@ -459,9 +496,12 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - "From Juniper" in the chat
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
 
-From [the mockup with teams](../mockup/index.html):
+From [the mockup with teams](../mockup/index.html), with pictures in [`look/screens/`](look/screens/) too:
 
-- **Not there yet, so left out:** Team settings, Start and Stop, and connecting T3. The page of a stopped team names the command that starts it.
+- **A team's folder** can be typed under "Another folder", because the list shows only folders beside the last project's. Below it stands what a team there would mean.
+- **Connecting to T3** has no yes in T3 itself, so it works from the phone. The page says beforehand what it allows. When the access is about to end, the list has a line about it.
+- **Team settings** say why a start or stop didn't work, have three more limits behind "More limits", and say how many can be at work at once when the limits don't fit together.
+- **A team whose files are gone** can be taken off the list on its page.
 - **An answer in one's own words** goes at once, as every message does. In the mockup it has Undo.
 - **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan".
 - **One line at the end of the chat** says how far the team is.
@@ -469,7 +509,7 @@ From [the mockup with teams](../mockup/index.html):
 - **More to answer,** because it happens: work the user checks, an agent that failed, hours that are over, a resting thread, a limit, and a session that waits in T3.
 - **"Waiting to be read"** under a message, until the agent has it.
 - **A tap that isn't through yet** says so in place of its card. One that wasn't sent says why on the card.
-- **A team whose program is from an earlier version** can't be answered, and its page says how to start it again.
+- **A team whose program is from an earlier version** can't be answered, and its page has "Start again".
 - **A stopped team has no message box,** unless something typed for it is still there.
 - **No pictures or files for teams,** because agent-team can't pass them on.
 - **The whole plan** also has each brief's own words and files, behind "All of it", and the branches and models below.

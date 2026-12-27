@@ -9,7 +9,7 @@ import { cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
-import { aboveOf, t3Line, t3Tells, teamSettings } from './team-set.js';
+import { aboveOf, canStart, t3Line, t3Tells, teamSettings } from './team-set.js';
 import { TABS, agentHTML, agentOf, briefHTML, briefOf, deaf, endHTML, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing } from './teams.js';
 
 /** This page was opened on a phone, through Tailscale. */
@@ -467,7 +467,7 @@ function draw(changed = new Set()) {
   // A team that's stopped hears nobody. What was typed for it stays to be seen.
   $('#box').hidden = t ? !on || (deaf(t) && !draftOf(key).text) : !p || p.refused || !talk;
   $('#down').hidden = !down;
-  if (down) morph($('#down'), `<span role="status">${{ up: 'The team can’t hear you yet.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${t.old || t.power.is === 'stopped' ? '' : 'disabled'}>Start again</button>`);
+  if (down) morph($('#down'), `<span role="status">${{ up: 'The team can’t hear you yet.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${canStart(t) ? '' : 'disabled'}>Start again</button>`);
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
   $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || backTo();
   $('#toroom').hidden = $('#toset').hidden = isPhone() || !t || room || bare;
@@ -1260,7 +1260,7 @@ function menu(button) {
   if (opens) {
     button.after(m);
     const t = button.id === 'headdots' ? team() : undefined, up = t && !['stopped', 'stopping', 'unsure'].includes(t.power.is);
-    for (const el of m.children) el.hidden = 'ofTeam' in el.dataset ? !t || (el.dataset.power === 'stop' && !up) || (el.dataset.power === 'start' && t.power.is !== 'stopped') : Boolean(t);
+    for (const el of m.children) el.hidden = 'ofTeam' in el.dataset ? !t || (el.dataset.power === 'stop' && !up) || (el.dataset.power === 'start' && !canStart(t)) : Boolean(t);
     if (!t) m.querySelector('[data-go=add]').hidden = FAR;
     $('#open-t3').hidden = !t3Now() || (isPhone() && button.id !== 'headdots');
     [...m.children].find((el) => !el.hidden).focus({ preventScroll: true });
@@ -1280,7 +1280,7 @@ function unnote() {
   if ($('#note').contains(document.activeElement)) middle.focus({ preventScroll: true });
   $('#note').hidden = true;
 }
-/** Says what was done, with a button that takes it back. */
+/** Says what was done, with a button that takes it back. Gives a way to end that, for when it was taken back elsewhere. */
 function offer(message, takeBack, label = 'Undo') {
   note('', 8000);
   const button = make('<button type="button"></button>');
@@ -1295,6 +1295,7 @@ function offer(message, takeBack, label = 'Undo') {
   };
   $('#note').append(make(`<span>${esc(message)}</span>`), button);
   $('#note').classList.add('takes');
+  return () => { if (button.isConnected) unnote(); };
 }
 
 office((id) => S.teams.get(id));

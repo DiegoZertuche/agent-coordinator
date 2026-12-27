@@ -8,7 +8,7 @@ These rules keep honest agents from making mistakes. They are not a wall. All ag
 
 ## What the team keeps, and what it can reach
 
-- `team connect` gives the team a key that can start, message and archive threads in your T3. It lasts 30 days, is shared by all your projects on this computer, and is kept in `~/.agent-team/t3-access.json`, which only your user can read. Delete that file to end it here.
+- `team connect`, or the page of an app that acts for you, gives the team a key that can start, message and archive threads in your T3. It lasts 30 days, is shared by all your projects on this computer, and is kept in `~/.agent-team/t3-access.json`, which only your user can read. Delete that file to end it here.
 - Checkers read the session files that Claude Code writes on this computer. With an engine that does not run Claude Code here, the team works without them.
 - After `team connect`, an agent that rests is marked as settled in T3, and one whose work is over is archived. It comes back by itself when it is needed. The team never deletes a thread, a worktree or a branch, so do that yourself when you are done. The branches that agents work in all start with `team/`, and `team branches` lists the ones with finished work.
 - If the repo has a remote and T3 is set to start new worktrees from it, T3 contacts the remote each time an agent starts, and the start fails when it cannot be reached. The agents still begin at your local commits.

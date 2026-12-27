@@ -7,7 +7,7 @@ export type Run = "up" | "starting" | "stopped" | "crashed" | "quiet";
 
 const START = 60_000;
 export const readIn = (file: string) => { try { return readFileSync(file, "utf8").trim(); } catch { return null; } };
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
+export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
 /** Whether a program is starting a team right now. It writes its process ID down, and says that again while it waits for the one before it to end. */
 export function isStarting(dir: string): boolean {
   const file = join(dir, "starting"), pid = Number(readIn(file));

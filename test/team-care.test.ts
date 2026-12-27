@@ -14,133 +14,190 @@ import { pause, until } from "./until.ts";
 // Starting, stopping, pausing and what the user sets, against made-up teams.
 async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), store = new Store(join(dir, "data"));
-  const teams = new Teams({ store, home: stand.home, t3Home: stand.t3Home, act: stand.act, every: 20, patience: 1500, ...options }), care = new TeamCare({ teams, home: stand.home, patience: 300 });
+  const teams = new Teams({ store, home: stand.home, t3Home: stand.t3Home, act: stand.act, every: 20, patience: 1500, ...options }), care = new TeamCare({ teams, home: stand.home, patience: 1500 });
   const leave = teams.watch();
   t.after(async () => { care.stop(); leave(); await teams.stop(); await stand.close(); store.close(); });
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }] }), id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
   await until("it's read", () => teams.of(id).run === "up");
   const did = () => stand.acts.map((what) => what.do), cmds = () => stand.calls.map(({ cmd }) => cmd), still = () => until("it's through", () => care.of(id).doing === null);
   const settings = () => JSON.parse(readFileSync(join(made.repo, ".team/config.json"), "utf8"));
-  return { dir, stand, store, teams, care, made, id, did, cmds, still, settings };
+  return { dir, stand, store, teams, care, made, id, self: made.self, did, cmds, still, settings };
 }
 
 test("a team is stopped with one tap and started with one, whatever the number of taps", async (t) => {
-  const { care, teams, id, cmds, did, still } = await setup(t);
-  for (let i = 0; i < 3; i++) care.turn(id, "down");
+  const { care, teams, id, cmds, did, still, self } = await setup(t);
+  for (let i = 0; i < 3; i++) care.turn(id, "down", self);
   assert.deepEqual(care.of(id), { doing: "stopping", problem: null });
   await still();
   assert.deepEqual([teams.of(id).run, cmds(), care.of(id).problem], ["stopped", ["down"], null]);
-  for (let i = 0; i < 3; i++) care.turn(id, "up");
+  for (let i = 0; i < 3; i++) care.turn(id, "up", self);
   assert.equal(care.of(id).doing, "starting");
   await still();
   assert.deepEqual([teams.of(id).run, did(), care.of(id).problem], ["up", ["start"], null]);
 });
 
 test("the last tap counts: Undo right after a stop, and a stop during a slow start", async (t) => {
-  const { stand, care, teams, id, still } = await setup(t);
-  care.turn(id, "down");
-  care.turn(id, "up");
+  const { stand, care, teams, id, still, self } = await setup(t);
+  care.turn(id, "down", self);
+  care.turn(id, "up", self);
   await still();
   assert.equal(teams.of(id).run, "up");
-  care.turn(id, "down");
+  care.turn(id, "down", self);
   await still();
   stand.slow.start = 150;
-  care.turn(id, "up");
+  care.turn(id, "up", self);
   await until("it's starting", () => stand.acts.filter((what) => what.do === "start").length === 2);
-  care.turn(id, "down");
+  care.turn(id, "down", self);
   assert.equal(care.of(id).doing, "stopping");
   await still();
   assert.equal(teams.of(id).run, "stopped");
 });
 
 test("a start that doesn't work says why in plain words, and never in the team's own", async (t) => {
-  const { stand, care, made, id, still } = await setup(t);
+  const { stand, care, made, id, still, self } = await setup(t);
   made.stop();
   for (const [said, words] of [
     [{ no: "session" }, /started by an agent.*npm start/s], [{ no: "missing", what: ["openboard"] }, /Openboard isn’t installed.*install\.sh/s], [{ no: "missing", what: ["git", "t3"] }, /Git isn’t.*T3’s own command/s], [{ no: "no-t3" }, /COORDINATOR_T3_HOME/],
     [{ no: "t3", said: "SECRET" }, /Open T3 Code/], [{ no: "other", said: "SECRET" }, /another copy/], [{ no: "gone" }, /isn’t there any more/], [{ no: "not-set-up" }, /safety rules/], [{ no: "failed", said: "it did not start:\nSECRET" }, /didn’t start\. What it said last is in .*daemon\.log\.$/], [{ no: "lost" }, /didn’t start/],
   ] as const) {
     stand.says.start = said as any;
-    care.turn(id, "up");
+    care.turn(id, "up", self);
     await still();
     assert.match(care.of(id).problem!, words);
     assert.doesNotMatch(care.of(id).problem!, /SECRET/);
   }
-  care.turn(id, "up");
+  care.turn(id, "up", self);
   assert.equal(care.of(id).problem, null, "a new try");
   await still();
   assert.equal(care.of(id).problem, null);
 });
 
 test("a team that doesn't answer a stop isn't said to be stopped, and a lost answer is no problem", async (t) => {
-  const { stand, care, teams, id, still, cmds } = await setup(t, { patience: 200 });
+  const { stand, care, teams, id, still, cmds, self } = await setup(t, { patience: 200 });
   stand.silent = true;
-  care.turn(id, "down");
+  care.turn(id, "down", self);
   await still();
   assert.match(care.of(id).problem!, /may still be running/);
   stand.silent = false;
   stand.cut = ["after"];
-  care.turn(id, "down");
+  care.turn(id, "down", self);
   await still();
   assert.deepEqual([care.of(id).problem, teams.of(id).run, cmds()], [null, "stopped", ["down"]]);
 });
 
 test("only a team on the list can be started, stopped or changed", async (t) => {
-  const { stand, store, care, teams, id, did } = await setup(t), other = stand.make("other", {});
+  const { stand, store, care, teams, id, did, self } = await setup(t), other = stand.make("other", {});
   for (const wrong of [other.place, "nothing"]) {
-    assert.throws(() => care.turn(wrong, "down"), NotAllowed);
-    await assert.rejects(care.pause(wrong, true), NotAllowed);
-    await assert.rejects(care.set(wrong, { prs: true }), NotAllowed);
+    assert.throws(() => care.turn(wrong, "down", self), NotAllowed);
+    await assert.rejects(care.pause(wrong, true, self), NotAllowed);
+    await assert.rejects(care.set(wrong, { of: self, prs: true }), NotAllowed);
     await assert.rejects(care.github(wrong), NotAllowed);
   }
   // Two teams whose folders have the same name are two teams.
   const twin = store.addTeam({ name: "Twin", repo: other.repo, place: "trail-00000000" }).id;
   assert.equal((await teams.act(twin, { do: "start" })).no, "gone", "what's in that folder isn't the one on the list");
   store.removeTeam("Trail Map");
-  assert.throws(() => care.turn(id, "down"), NotAllowed);
+  assert.throws(() => care.turn(id, "down", self), NotAllowed);
   assert.deepEqual([did(), stand.calls], [[], []]);
 });
 
 test("a pause goes to the team, and a team that's stopped can't take one", async (t) => {
-  const { care, teams, made, id, cmds } = await setup(t);
-  await care.pause(id, true);
+  const { care, teams, made, id, cmds, self } = await setup(t);
+  await care.pause(id, true, self);
   assert.equal(teams.of(id).team!.paused, true);
-  await care.pause(id, false);
+  await care.pause(id, false, self);
   assert.deepEqual([teams.of(id).team!.paused, cmds()], [false, ["pause", "resume"]]);
   made.stop();
-  await assert.rejects(care.pause(id, true), /isn’t running/);
+  await assert.rejects(care.pause(id, true, self), /isn’t running/);
+});
+
+test("a tap that was meant for a team that's started over since then does nothing to the new one", async (t) => {
+  const { stand, care, teams, made, id, self, still, did, settings } = await setup(t);
+  made.startOver();
+  // The app hasn't heard of it yet, so the team itself has to say so.
+  const { is } = await teams.call(id, "down", { once: "early", of: self });
+  assert.equal(is, "refused");
+  care.stop();
+  await until("the app knows", () => teams.of(id).team?.self === made.self);
+  for (const other of [self, "", undefined, 5]) {
+    for (const want of ["up", "down"] as const) assert.throws(() => care.turn(id, want, other), /started over/);
+    await assert.rejects(care.pause(id, true, other), /started over/);
+    await assert.rejects(care.set(id, { of: other, limit: "max_working", value: 9 }), /started over/);
+  }
+  assert.equal((await teams.act(id, { do: "limit", name: "max_working", value: 9, of: self })).no, "over");
+  await still();
+  assert.deepEqual([teams.of(id).run, teams.of(id).team!.paused, settings(), did().filter((what) => what !== "limit"), stand.calls.length], ["up", false, {}, [], 1]);
+});
+
+test("a team whose program is from an earlier version is stopped without a call, and started again with one tap", async (t) => {
+  const { stand, care, teams, id, self, still, did } = await setup(t);
+  stand.old = true;
+  await until("the app knows", () => teams.of(id).old);
+  await assert.rejects(care.pause(id, true, self), /Start it again first/);
+  care.turn(id, "down", self);
+  await still();
+  assert.deepEqual([care.of(id).problem, teams.of(id).run, did()], [null, "stopped", ["stop"]]);
+  care.turn(id, "up", self);
+  await still();
+  stand.old = true;
+  await until("the app knows", () => teams.of(id).old);
+  care.turn(id, "up", self);
+  assert.equal(care.of(id).doing, "starting");
+  await still();
+  assert.deepEqual([care.of(id).problem, teams.of(id).run, teams.of(id).old, did(), stand.calls], [null, "up", false, ["stop", "start", "stop", "start"], []], "and nobody got its key");
+  stand.old = true;
+  stand.says.stop = { no: "failed", said: "SECRET" };
+  await until("the app knows", () => teams.of(id).old);
+  care.turn(id, "up", self);
+  await still();
+  assert.match(care.of(id).problem!, /didn’t start.*daemon\.log/);
+  assert.equal(did().at(-1), "stop", "a second one isn't started beside it");
+});
+
+test("a stop that nobody answered isn't sent again once the computer was asleep", async (t) => {
+  const { stand, care, teams, id, self, still, cmds } = await setup(t, { patience: 200 }), { now } = Date, call = teams.call.bind(teams);
+  let shift = 0, tried = 0;
+  teams.call = async (...what) => { const reply = await call(...what); tried++; return reply; };
+  t.mock.method(Date, "now", () => now() + shift);
+  stand.silent = true;
+  care.turn(id, "down", self);
+  await until("it got no answer", () => tried === 1);
+  shift = 3_600_000;
+  stand.silent = false;
+  await still();
+  assert.deepEqual([care.of(id).problem !== null, cmds()], [true, []]);
 });
 
 test("limits, models and pull requests are set one after the other, also while the team is stopped", async (t) => {
-  const { care, teams, made, id, settings } = await setup(t);
-  await Promise.all([care.set(id, { limit: "max_working", value: 7 }), care.set(id, { limit: "hours_per_goal", value: 12 }), care.set(id, { prs: true })]);
+  const { care, teams, made, id, settings, self } = await setup(t);
+  await Promise.all([care.set(id, { of: self, limit: "max_working", value: 7 }), care.set(id, { of: self, limit: "hours_per_goal", value: 12 }), care.set(id, { of: self, prs: true })]);
   assert.deepEqual([settings().limits, settings().pull_requests], [{ max_working: 7, hours_per_goal: 12 }, true]);
   const set = () => teams.of(id).team!.set!;
   assert.deepEqual([set().limits.max_working, set().limits.hours_per_goal, set().prs], [7, 12, true]);
   made.stop();
-  await care.set(id, { role: "engineer", model: "claude-sonnet-5-6", effort: "low" });
-  await care.set(id, { models: ["claude-opus-5-6"] });
+  await care.set(id, { of: self, role: "engineer", model: "claude-sonnet-5-6", effort: "low" });
+  await care.set(id, { of: self, models: ["claude-opus-5-6"] });
   const role = (name: string) => set().models.roles.find((one) => one.role === name)!;
   assert.deepEqual([role("engineer").by, role("engineer").on, set().models.may], ["you", { model: "claude-sonnet-5-6", effort: "low" }, ["claude-opus-5-6"]]);
-  await care.set(id, { role: "engineer", model: null });
-  await care.set(id, { models: null });
+  await care.set(id, { of: self, role: "engineer", model: null });
+  await care.set(id, { of: self, models: null });
   assert.deepEqual([role("engineer").by, set().models.may], [null, null]);
 });
 
 test("nothing else can be set, and a limit has to be a whole number in its range", async (t) => {
-  const { care, id, did } = await setup(t);
+  const { care, id, did, self } = await setup(t);
   for (const wrong of [{}, { limit: "memory_notes", value: 5 }, { limit: "toString", value: 5 }, { limit: "max_working", value: 0 }, { limit: "max_working", value: 1.5 }, { limit: "max_working", value: "9" }, { limit: "max_agents", value: 4 }, { limit: "hours_per_goal", value: 1e9 }, { role: "engineer" }, { role: "engineer", model: 5 }, { models: [] }, { models: [5] }, { prs: "yes" }])
-    await assert.rejects(care.set(id, wrong as any), Problem, JSON.stringify(wrong));
+    await assert.rejects(care.set(id, { of: self, ...wrong } as any), Problem, JSON.stringify(wrong));
   assert.deepEqual(did(), []);
 });
 
 test("settings that someone broke by hand are said to be broken, and don't hide the team", async (t) => {
-  const { care, teams, made, id } = await setup(t);
-  await care.set(id, { prs: true });
+  const { care, teams, made, id, self } = await setup(t);
+  await care.set(id, { of: self, prs: true });
   writeFileSync(join(made.repo, ".team/config.json"), '{ "limits": { "max_working": "many" } }');
   await until("it's seen", () => teams.of(id).team!.set?.problem);
   assert.equal(teams.of(id).run, "up");
-  await assert.rejects(care.set(id, { limit: "hours_per_goal", value: 5 }), Problem);
+  await assert.rejects(care.set(id, { of: self, limit: "hours_per_goal", value: 5 }), Problem);
 });
 
 test("teams are connected to T3 once at a time, and the page is told when that ends", async (t) => {
@@ -170,12 +227,12 @@ test("teams are connected to T3 once at a time, and the page is told when that e
 });
 
 test("an app that an agent started does nothing to a team", async (t) => {
-  const { stand, care, id, still } = await setup(t, { session: true });
+  const { stand, care, id, still, self } = await setup(t, { session: true });
   stand.says.start = { no: "session" };
-  care.turn(id, "down");
+  care.turn(id, "down", self);
   await still();
   assert.match(care.of(id).problem!, /started by an agent/);
-  await assert.rejects(care.pause(id, true), /started by an agent/);
+  await assert.rejects(care.pause(id, true, self), /started by an agent/);
   await pause(20);
   assert.deepEqual(stand.calls, []);
 });

@@ -448,7 +448,7 @@ for (const size of SIZES) test(`a team whose program is from an earlier version 
   await app.box.fill("Wait for me.");
   stand.old = true;
   await view.getByText("You can answer once the team was started again.").waitFor();
-  await view.locator(".end", { hasText: "run team-next down in its folder, and then team-next up. Nothing is lost." }).waitFor();
+  await view.locator(".end", { hasText: "Start it again, and it can. Nothing is lost." }).waitFor();
   assert.equal(await button(view, "Small").count(), 0);
   await page.locator("#send").click();
   await page.locator("#line", { hasText: "The team has to be started again first, so nothing was sent. Your words are still here." }).waitFor();
@@ -461,6 +461,11 @@ for (const size of SIZES) test(`a team whose program is from an earlier version 
   assert.equal(await button(view, "Set the next goal").count(), 0);
   assert.equal(await app.box.isVisible(), false);
   assert.deepEqual(stand.calls, []);
-  stand.old = false;
+  // One tap stops the old program and starts this version's.
+  const bar = page.locator("#down");
+  await bar.getByText("The team can’t hear you yet.").waitFor();
+  assert.deepEqual(await sideways(page), []);
+  await button(bar, "Start again").click();
   await button(view, "Set the next goal").waitFor();
+  assert.deepEqual([stand.acts.map(({ do: what }) => what), stand.calls, await bar.isVisible()], [["stop", "start"], [], false]);
 });
