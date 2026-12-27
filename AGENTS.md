@@ -41,9 +41,13 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 | T3 | the one that runs | none, until someone names one |
 
 - **Never touch the real ones:** their folders above, `~/.t3`, or T3 on port 3773.
-- **T3 is named by its data folder,** with `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams. Name only a throwaway one, as `test/live/` does. Naming the real T3 is something only the user does, in step 5.
+- **T3 is named by its data folder,** with `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams. Name only a throwaway one, as `test/live/` does. Naming the real T3 is something only the user does, in step 5. For teams, this and `AGENT_TEAM_HOME` have to be full paths.
 - **Something new that both could share,** such as a file, a port or a name, gets its own name in `copy.ts`, and a line in `test/copy.test.ts` or `team/test/copy.test.ts`.
-- **To turn it back** when the merged app replaces the real one: set `COPY` to `""` in both files, take `-next` out of `name` and `bin` in `team/package.json`, and run `npm install`. The tests say if one was forgotten.
+- **To turn it back** when the merged app replaces the real one:
+  1. **First take down what this copy left running,** while it still has its own names. The user does this: `npm run autostart -- off` and `npm run phone -- off`, then `team-next office --phone off`, `team-next office stop`, `team-next down` in each repo with a team, and `npm uninstall -g agent-team-next`. Without the global command, it's `team/bin/team` in this folder. If this is skipped, its autostart stays behind and starts on the real app's ports, and `autostart -- off` then takes away the real app's instead.
+  2. Set `COPY` to `""` in both files, and take `-next` out of `name` and `bin` in `team/package.json`. The tests say if one was forgotten.
+  3. Run `npm install`. The tests don't notice if this was forgotten.
+  4. A repo that this copy set up keeps its hooks, in `.claude/settings.json`, and the real `team` refuses it until they're taken out.
 
 ## Run and test
 
