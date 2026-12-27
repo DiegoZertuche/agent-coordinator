@@ -17,7 +17,7 @@ const { check, note, end } = report(), MB = 1024 * 1024;
 const base = ownFolder(), hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const flag = join(base, "go");
 const fake = await model(base, ({ last }) => (last.includes("RESULT") ? "Done." : last.includes("WORK") ? { tool: "Bash", input: { command: `while [ ! -e '${flag}' ]; do sleep 0.05; done`, description: "Work" } } : "Fine."));
-const { t3, home, dir, finish, start, stopApp, stop, said, keyless, coord, ...app } = await set(join(base, "files"), 3783, 4767, fake), browser = await chromium.launch({ channel: "chrome" });
+const { t3, home, dir, finish, start, stopApp, stop, said, keyless, coord, ...app } = await set(join(base, "files"), 3778, 4771, fake), browser = await chromium.launch({ channel: "chrome" });
 let owner = app.owner, W = app.W, line: Awaited<ReturnType<typeof cable>> | undefined;
 try {
   const project = await newProject(t3, "juniper"), thread = await newThread(owner, project, "Juniper (coordinator)", { runtimeMode: "full-access" });

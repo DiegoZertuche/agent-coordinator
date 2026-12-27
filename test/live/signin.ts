@@ -14,7 +14,7 @@ const clock = (ms: number) => new Date(ms).toISOString().slice(11, 19);
 
 /** Both T3 and the app are off for longer than the token lasts. */
 async function off() {
-  const t3 = await throwaway(join(base, "off"), 3797), dir = join(base, "off", "app");
+  const t3 = await throwaway(join(base, "off"), 3766), dir = join(base, "off", "app");
   try {
     await t3.start();
     await t3.pair(dir);
@@ -37,7 +37,7 @@ async function off() {
 
 /** The app stays connected past the end of its first token, is then signed out in T3, and pairs again. */
 async function open() {
-  const t3 = await throwaway(join(base, "open"), 3798), dir = join(base, "open", "app");
+  const t3 = await throwaway(join(base, "open"), 3767), dir = join(base, "open", "app");
   let link: Link | undefined;
   try {
     await t3.start();

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { TeamView } from "../src/team-view.ts";
+import { endAll } from "./left.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
@@ -48,6 +49,7 @@ export async function world(t: TestContext, engine: string, { alerts = false, pa
     await run("down").catch(() => {});
     await close();
     store.close();
+    await endAll(home);
   });
 
   git("init", "-qb", "main");

@@ -39,7 +39,7 @@ async function server(name: string, port: number) {
 const said = (work: Promise<unknown>) => work.then(() => "taken", (error) => String(error?.message ?? error).slice(0, 220));
 
 const main = async () => {
-  const { t3, version, connection, W } = await server("server", 3781), project = await newProject(t3, "settle");
+  const { t3, version, connection, W } = await server("server", 3768), project = await newProject(t3, "settle");
   note(`T3 ${version}`);
   const thread = async (title: string, more = {}) => { const id = await newThread(connection, project, title, more); await W.watch(id); return id; };
   const listed = async (id: string): Promise<any> => (await connection.t3.threads(true)).find((one) => one.id === id);
@@ -162,7 +162,7 @@ const main = async () => {
 
 /** Files that nobody committed, in a worktree T3 made room for. Once with T3's own settings, once with "remove when settled" on. */
 const worktrees = async () => {
-  const one = await server("trees", 3786), { t3 } = one;
+  const one = await server("trees", 3769), { t3 } = one;
   const project = await newProject(t3, "trees"), folder = join(t3.work, "trees");
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@example.com", ...args], { cwd }).toString();
   git(folder, "init", "-q", "-b", "main");

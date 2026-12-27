@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { names } from "../src/copy.ts";
@@ -28,6 +28,12 @@ test("a live check never uses a port of the real T3, the real app or this copy",
   }
   delete process.env.PORTS_UP;
   assert.equal(portOf(3799), 3799);
+});
+
+test("no two live checks use the same port, so they can run side by side", () => {
+  const folder = join(import.meta.dirname, "live"), used = readdirSync(folder).filter((name) => name.endsWith(".ts") && name !== "throwaway.ts").flatMap((name) => [...readFileSync(join(folder, name), "utf8").matchAll(/\b[345]7\d\d\b/g)].map(([port]) => [port, name]));
+  assert.ok(used.length > 25);
+  assert.deepEqual(used.filter(([port], i) => used.findIndex(([other]) => other === port) !== i), []);
 });
 
 test("a move is tried again while T3 still saves a checkpoint", async () => {

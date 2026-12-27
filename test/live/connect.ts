@@ -14,7 +14,7 @@ import { newProject, newThread, ownFolder, report, sleep, throwaway, until } fro
 
 process.env.TEAM_AS_PERSON = "1"; // agent-team's own way for a test to act as the person, on made-up data
 const base = ownFolder(), { note, check, end } = report(), DAY = 86_400_000;
-const t3 = await throwaway(join(base, "server"), 3789), dir = join(base, "app"), stand = await new StandTeams(base).listen(), store = new Store(dir);
+const t3 = await throwaway(join(base, "server"), 3776), dir = join(base, "app"), stand = await new StandTeams(base).listen(), store = new Store(dir);
 const file = join(stand.home, "t3-access.json"), half = join(stand.home, "t3-connecting.json"), read = () => JSON.parse(readFileSync(file, "utf8"));
 Object.assign(process.env, { AGENT_TEAM_HOME: stand.home, AGENT_TEAM_T3_HOME: t3.data });
 let app: ReturnType<typeof parts> | undefined, stop = () => {};
@@ -91,7 +91,7 @@ const main = async () => {
   // The same T3 at another port: the same data, and another address.
   const kept = read().token as string;
   await t3.stop();
-  const moved = await throwaway(join(base, "server"), 3787);
+  const moved = await throwaway(join(base, "server"), 3777);
   await moved.start();
   // T3 answers a moment before it writes down where it is.
   let elsewhere = "";

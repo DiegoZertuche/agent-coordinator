@@ -7,7 +7,7 @@ import { newProject, newThread, ownFolder, report, sleep, throwaway, until, word
 
 const base = ownFolder(), [only] = words;
 const { note, check, end } = report();
-const t3 = await throwaway(join(base, "server"), 3795);
+const t3 = await throwaway(join(base, "server"), 3780);
 let connection: Awaited<ReturnType<typeof connect>> | undefined;
 try {
   await t3.start();

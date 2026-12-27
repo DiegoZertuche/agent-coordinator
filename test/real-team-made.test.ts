@@ -10,6 +10,7 @@ import { Store } from "../src/store.ts";
 import { acts, type Acted } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { endAll } from "./left.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { pause, until } from "./until.ts";
@@ -53,6 +54,7 @@ async function world(t: TestContext) {
     if (store.teams().length) { app.teamCare.turn(store.teams()[0].id, "down", app.shown().self); await until("nothing of the team runs", () => daemons(store.teams()[0].repo).length === 0).catch(() => {}); }
     await app.close();
     store.close();
+    await endAll(home);
     for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name];
     Object.assign(process.env, before);
   });
