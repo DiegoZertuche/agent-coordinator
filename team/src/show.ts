@@ -18,6 +18,7 @@ import { readIn, stateOf } from "./runs.ts";
  *    {"id":2,"ask":"team","place":"demo-0123abcd"}     what that team keeps now, and how its program is
  *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, the port its program takes calls on, and what a call can say to it, for whoever speaks for the person. With "once", also whether the team has the call with that ID
  *    {"id":4,"ask":"access"}                           whether the person gave teams access to T3, and until when
+ *    {"id":5,"ask":"board","place":"demo-0123abcd"}    the threads on its board, the newest first, each with how it begins. With "thread", the latest that was said in that one. With "once", the one that holds what the person wrote with that ID. "most" says how many of them
  *  With "repo", the repo of that team, "team" says too what the person set for it. With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on.
  *  A program that tells the person itself what is in "alerts" says so to the team with the call `told`: {"for":180,"ids":[3],"phone":true}. Until then the team's own notifications wait for it. */
 
@@ -54,9 +55,9 @@ async function team({ place, since, repo }: { place: unknown; since?: unknown; r
     s.db.exec("begin"); // all of it from one moment
     const seen = look(s), ids = new Set(seen.tasks.map((t) => t.id)), open = new Map(s.all("select * from asks where answer is null").map((a) => [a.id as number, a]));
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
-    const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, topics = s.one("select count(distinct thread) n from posts")!.n as number;
+    const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, { topics, board } = s.one("select count(distinct thread) topics, count(*) board from posts") as { topics: number; board: number };
     const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
-    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
+    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, board, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
 /** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. stopped, started: the whole team, and not its first start. passed, sent-back: they looked at a piece of work. */
@@ -90,6 +91,36 @@ function talks(s: Store) {
 }
 export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>["team"];
 
+/** `by`: who wrote it, "you" for the person and "runner" for the team's own program. `once`: the ID it came with, when the person wrote it from another program. */
+export type Post = { id: string; by: string; text: string; at: number; once: string | null };
+/** `of`: how many threads there are. `more`: how many posts came after the first one. */
+export type Threads = { of: number; threads: (Post & { more: number })[] };
+/** `first`: how it begins. `older`: how many posts come before these. */
+export type Thread = { id: string; first: Post; older: number; posts: Post[] };
+const PART = 50, PARTS = 300, BEGINS = 1000;
+/** What was said on the board, as the team has read it there. That also works while the board is off. */
+async function board({ place, thread, once, most }: { place: unknown; thread?: unknown; once?: unknown; most?: unknown }, reading: () => void) {
+  const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null, file = dir && join(dir, "team.db"), none = { problem: "gone" as Problem };
+  if (!file || !existsSync(file)) return none;
+  const now = await stateOf(dir), n = Math.min(PARTS, Math.max(1, Math.floor(Number(most)) || PART));
+  reading();
+  let s: Store; try { s = new Store(file, true); } catch (e) { return { problem: (/earlier version/.test((e as Error).message) ? "version" : "unreadable") as Problem }; }
+  try {
+    s.db.exec("begin");
+    const came = new Map(s.all("select json_extract(data,'$.id') id, json_extract(data,'$.once') once from log where actor='you' and kind='post' and json_extract(data,'$.once') is not null order by id desc").map((l) => [l.id as string, l.once as string]));
+    const post = (p: Record<string, any>, max = Infinity): Post => ({ id: p.id, by: p.author, text: p.text.length > max ? `${p.text.slice(0, max)}…` : p.text, at: p.at, once: came.get(p.id) ?? null });
+    if (thread === undefined && once === undefined) {
+      const rows = s.all("select p.*, n.n from (select min(rowid) first, count(*) n from posts group by thread) n join posts p on p.rowid=n.first order by p.rowid desc limit ?", n);
+      return { ...now, board: { of: s.one("select count(distinct thread) n from posts")!.n, threads: rows.map((p) => ({ ...post(p, BEGINS), id: p.thread, more: p.n - 1 })) } as Threads };
+    }
+    const mine = typeof once === "string" ? [...came].findLast(([, o]) => o === once)?.[0] : undefined, id = mine ? s.one("select thread from posts where id=?", mine)?.thread : thread;
+    const first = typeof id === "string" && s.one("select * from posts where thread=? order by rowid limit 1", id); if (!first) return none;
+    const posts: Post[] = []; let room = MOST / 2;
+    for (const p of s.all("select * from posts where thread=? order by rowid desc limit ?", id, n)) { const one = post(p); if ((room -= JSON.stringify(one).length) < 0 && posts.length) break; posts.unshift(one); }
+    return { ...now, thread: { id, first: post(first, BEGINS), older: s.one("select count(*) n from posts where thread=?", id)!.n - posts.length, posts } as Thread };
+  } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
+}
+
 async function where({ place, once }: { place: unknown; once?: unknown }) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null;
   if (!dir || !existsSync(join(dir, "team.db"))) return { problem: "gone" as Problem };
@@ -110,7 +141,7 @@ function which(folder: unknown) {
 
 const say = (id: number, what: object) => process.stdout.write(`${JSON.stringify({ id, ...what })}\n`);
 async function answer(q: any): Promise<object> {
-  try { return q.ask === "team" ? await team(q, () => say(q.id, { now: "reading" })) : q.ask === "where" ? await where(q) : q.ask === "which" ? which(q.folder) : q.ask === "access" ? { access: t3Access() } : { problem: "unknown" }; }
+  try { return q.ask === "team" ? await team(q, () => say(q.id, { now: "reading" })) : q.ask === "board" ? await board(q, () => say(q.id, { now: "reading" })) : q.ask === "where" ? await where(q) : q.ask === "which" ? which(q.folder) : q.ask === "access" ? { access: t3Access() } : { problem: "unknown" }; }
   catch { return { problem: "unreadable" }; }
 }
 const lines = createInterface({ input: process.stdin });

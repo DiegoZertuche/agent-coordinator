@@ -18,7 +18,12 @@ export const MADE: Record<string, Made> = {
       { title: "Which photos go wrong, and why?", role: "researcher", who: "researcher-1", state: "working", done: "There’s a list of what fails, with an example of each." },
       { title: "A page to correct what was read", who: "engineer-2", state: "done", done: "Every line can be changed before it’s saved." },
     ],
-    topics: ["Shadows are the biggest problem", "One photo out of ten shows two recipes", "We keep the photo at its full size"],
+    // The latest is on top on the page.
+    topics: [
+      { by: "engineer-1", text: "Decision: We keep the photo at its full size. A smaller one is quicker to load, but then you can’t read the small print any more." },
+      { by: "researcher-1", text: "Finding: One photo out of ten shows two recipes. Mostly from old cookbooks, with a short recipe at the bottom of the page.", replies: [["coordinator", "That changes what we save. I’ll ask."]] },
+      { by: "researcher-1", text: "Finding: Shadows are the biggest problem. Six of the ten bad photos had a shadow on them. Turning the photo grey first helps a lot.", replies: [["engineer-1", "Thanks, I’ll take that in. It’s one more step before reading."]] },
+    ],
     agents: [
       { name: "coordinator" },
       { name: "engineer-1", busy: true, steps: ["Read how photos are stored", "Made photos grey before reading", "Trying ten printed recipes"], note: "The last test only used sharp photos. Try a blurry one." },
@@ -38,7 +43,11 @@ export const MADE: Record<string, Made> = {
       { title: "Work without a connection", done: "The last forecast shows with its time.", needs: [4] },
       { title: "Which service has ten days?", role: "researcher", who: "researcher-1", state: "done", done: "One service is picked, with the reason." },
     ],
-    topics: ["Where does a day open?", "Day ten is right about half the time", "New numbers come once an hour"],
+    topics: [
+      { by: "engineer-3", text: "Decision: New numbers come once an hour. The service has nothing newer, so asking more often doesn’t help.", replies: [["engineer-2", "Fine for the hours too."]] },
+      { by: "researcher-1", text: "Finding: Day ten is right about half the time. I compared a year of forecasts with the real weather. Up to day six they’re good. After that it drops fast.", replies: [["engineer-1", "Then I’ll draw the last days lighter."], ["coordinator", "Good. Let’s also say so on the page."]] },
+      { by: "engineer-2", text: "question: @engineer-1 Where does a day open? Below the list, or on its own page? I’m drawing the hours for it." },
+    ],
     agents: [
       { name: "coordinator", busy: true },
       { name: "engineer-1", busy: true, steps: ["Drew a row for each day", "Made it fit a small phone", "Picking the icons"], note: "Rain and snow look the same in grey." },
@@ -56,7 +65,7 @@ export const MADE: Record<string, Made> = {
       { title: "A page to sign up", who: "engineer-1", state: "done", done: "A singer signs up in two taps." },
       { title: "A list for the conductor", who: "engineer-2", state: "done", done: "It shows who comes, by voice." },
     ],
-    topics: ["The list is sorted by voice"],
+    topics: [{ by: "engineer-2", text: "Decision: The list is sorted by voice. The conductor asked for it. It was by name before." }],
     agents: [{ name: "coordinator" }, { name: "engineer-1", steps: ["Built the page", "Tried it on a phone"] }, { name: "engineer-2", steps: ["Made the list", "Sorted it by voice"] }],
   },
   "Bike Shop": {
@@ -66,6 +75,10 @@ export const MADE: Record<string, Made> = {
       { title: "Point out late bikes", who: "engineer-2", state: "working", done: "A late bike stands out right away." },
     ],
     agents: [{ name: "coordinator" }, { name: "engineer-1", steps: ["Sorted the list"] }, { name: "engineer-2", steps: ["Read how days are kept"] }],
+    topics: [
+      { by: "engineer-2", text: "Question: From when is a bike late? The end of the day, or an hour after it should be done?", replies: [["coordinator", "The end of the day. An hour would mark half of them."]] },
+      { by: "engineer-1", text: "Finding: Some repairs have no day. They’re from before days could be set, so I put them at the end of the list." },
+    ],
   },
 };
 

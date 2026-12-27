@@ -33,7 +33,7 @@ export class Runner {
   private async round() {
     this.busy = true;
     try {
-      await this.guard("board", () => { this.team.endRests(); return this.readBoard(); });
+      await this.guard("board", () => { this.team.endRests(); return this.team.readBoard(); });
       const st = new Map<string, SessionStatus>();
       if (!this.over && !this.team.store.get("paused") && this.broken().length < 2) await this.guard("dispatch", async () => { const joined = this.team.dispatch(); if (joined.length) this.team.onJoined(joined); });
       if (!this.broken().length) this.team.store.set("broke-told", null);
@@ -61,16 +61,6 @@ export class Runner {
     if (s.get("goal_state") !== "active" || s.get("paused") || Date.now() - Number(s.get("started")) < h * 3600_000) return;
     s.set("paused", "hours"); s.log("runner", "pause", { hours: h });
     await this.team.askPerson("runner", `the team has worked on this goal for ${h} hours, which is the limit. I paused it. Run \`team resume\` to give it another ${h}.`, "hours");
-  }
-
-  private async readBoard() {
-    const s = this.team.store, r = await this.team.messages.since(s.get("bookmark"));
-    // One bad post must not block the ones after it, so each is handled on its own.
-    for (const p of r.posts) {
-      try { await this.team.handlePost(p); }
-      catch (e) { s.log("runner", "error", { what: "post " + p.id, message: String((e as Error).message) }); }
-    }
-    s.set("bookmark", r.bookmark);
   }
 
   private setAgent(a: Agent, f: Partial<Agent>) {

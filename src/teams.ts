@@ -24,9 +24,9 @@ export type Work = { id: number; title: string; role: string; state: string; hol
 export type Planned = { key: string; role: string; title: string; body?: string; done: string; files?: string[]; needs?: string[]; verify?: boolean; reviewer?: string; branch?: string };
 /** What agent-team says about a team. All text in it was written by agents. */
 export type TeamState = {
-  goal: string | null; goal_state: string; paused: boolean; branch: string; asks: { id: number; /** When it was asked. Its number alone could be another one's, if the team was started over. */ at: number; who: string; kind: string; about: string; text: string; answers: string[] }[];
+  goal: string | null; goal_state: string; paused: boolean; branch: string; asks: { id: number; /** When it was asked. Its number alone could be another one's, if the team was started over. */ at: number; /** Where it stands on the board. */ thread?: string | null; who: string; kind: string; about: string; text: string; answers: string[] }[];
   done: number; total: number; report: string; agents: Member[]; briefs: Work[]; plan: { roles?: { name: string; text: string }[]; briefs: Planned[] } | null;
-  notes: { id: number; by: string; to: string; text: string }[]; topics: number; problems: string[];
+  notes: { id: number; by: string; to: string; text: string }[]; topics: number; /** How many posts the team's board has. It goes up when there's something new to read there. */ board?: number; problems: string[];
   /** Which team it is. One that's started over in the same folder is another one. Empty if its program is from before that was said. */
   self: string;
   /** Goes up with each goal. 0 before the first. */
@@ -62,20 +62,29 @@ export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: 
 export type Looked = { no: No; what?: string[]; said?: string } | ({ ok: true } & Seen);
 /** `read` is when the agent got it, or null while it waits. `once` is the ID the call came with, `about` what it answers, and `unmerged` the branches of the result before it, if those aren't merged. */
 export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back" | "stopped" | "started"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
-/** What the user can say to a team. */
-export type Cmd = "tell" | "answer" | "goal" | "retry" | "pause" | "resume" | "down";
+/** Something on a team's board, as the team has read it there. `by` is "you" for the user and "runner" for the team's own program, and `once` the ID it came with from this app. */
+export type Post = { id: string; by: string; text: string; at: number; once: string | null };
+/** The newest threads of the board, each with how it begins and how much came after that. `of` is how many there are. */
+export type Threads = { of: number; threads: (Post & { more: number })[] };
+/** The latest of one thread, how it begins, and how much was said before these. */
+export type Thread = { id: string; first: Post; older: number; posts: Post[] };
+/** What the user can say to a team. `write` puts it on the team's board. */
+export type Cmd = "write" | "tell" | "answer" | "goal" | "retry" | "pause" | "resume" | "down";
 /**
  * How a call ended. `down`: the team isn't running, so it got nothing. `old`: neither did one whose program doesn't understand all of a call.
  * `refused`: `gone` if it was dealt with elsewhere. `failed`: the team couldn't do it, and nothing changed, unless it says `stays`. `unknown`: it may have it, so only the same call may go again.
  */
 export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string; stays?: true } | { is: "unknown" };
 /** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it.
- * `since` is when one that crashed was started, and `shares` whether its program can leave it to this app to tell the user. */
-export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean };
+ * `since` is when one that crashed was started, and `shares` whether its program can leave it to this app to tell the user.
+ * `writes`: whether the user can write on its board from here. */
+export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean; writes?: boolean };
 /** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
 const NEEDS = ["once", "of", "at", "yes", "after", "reads", "down"];
 /** This part is no more than a comfort, so a team without it is told everything else. */
 const shares = (takes: string[] = []) => takes.includes("told");
+/** A team from before this can be told everything else too. Its own board would take a message for an answer, so nothing goes there another way. */
+const writes = (takes: string[] = []) => takes.includes("board");
 const isOld = (run: Run | undefined, takes: string[] = []) => run === "up" && !NEEDS.every((word) => takes.includes(word));
 
 const PROGRAM = fileURLToPath(new URL("../team/src/show.ts", import.meta.url));
@@ -143,8 +152,8 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** Its folder's name among what agent-team keeps. */
   placeOf(id: string): string { return this.#find(id).place; }
   of(id: string): Known {
-    const { run, problem, team, old, since, shares } = this.#known.get(this.#find(id).id) ?? fresh();
-    return { run, problem, team, old, since, shares };
+    const { run, problem, team, old, since, shares, writes } = this.#known.get(this.#find(id).id) ?? fresh();
+    return { run, problem, team, old, since, shares, writes };
   }
 
   /** Teams are read only while someone looks: a page, or the app itself for its alerts, which can take its time. Gives a way to stop looking. */
@@ -189,7 +198,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** Makes a folder ready for a team, and says which team it is. It's on nobody's list by that. */
   setUp = (folder: string, told: Told): Promise<Acted> => this.#o.act({ do: "setup", folder, ...told }) as Promise<Acted>;
 
-  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. One that runs an older program is stopped first when it's started. */
+  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. One that runs an older program is stopped first when it's started, also if all it can't do is take what's for its board. */
   async act(id: string, what: ForOne): Promise<Acted> {
     const { repo, place } = this.#find(id);
     let at: { place?: string };
@@ -198,7 +207,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     this.#find(id);
     if (what.do === "start") {
       await this.refresh(id);
-      const ended = this.of(id).old ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
+      const { old, run, writes } = this.of(id), ended = old || (run === "up" && !writes) ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
       if (ended?.no) return ended;
     }
     const done = (await this.#o.act({ ...what, repo })) as Acted;
@@ -223,7 +232,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
       await this.refresh(id);
       return { is: "down" };
     }
-    if (isOld(where.run, where.takes)) return { is: "old" };
+    if (isOld(where.run, where.takes) || (cmd === "write" && where.run === "up" && !writes(where.takes))) return { is: "old" };
     if (where.run !== "up" || !where.port || !where.dir) return { is: "unknown" };
     const reply = await this.#post(id, where.dir, where.port, JSON.stringify([cmd, args]));
     if (reply.is !== "unknown") await this.refresh(id);
@@ -244,6 +253,21 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     } catch (error) {
       if (error instanceof NotAllowed) throw error;
       return false;
+    }
+  }
+
+  /** What's on the team's board: its threads, or with `thread` or `once` a single one. It's read only when someone asks, also while the team is stopped. */
+  async board(id: string, which: { most: number }): Promise<Threads | Why>;
+  async board(id: string, which: { thread: string; most: number } | { once: string }): Promise<Thread | Why>;
+  async board(id: string, which: { thread?: string; once?: string; most?: number }): Promise<Threads | Thread | Why> {
+    const { place } = this.#find(id);
+    try {
+      const { board, thread, problem } = await this.#reader.ask({ ask: "board", place, ...which }, this.#o.patience);
+      this.#find(id);
+      return board ?? thread ?? (PROBLEMS.has(problem) ? problem : "unreadable");
+    } catch (error) {
+      if (error instanceof NotAllowed) throw error;
+      return "unreadable";
     }
   }
 
@@ -323,6 +347,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
         entry.old = isOld(run, takes);
         entry.since = since ?? null;
         entry.shares = run === "up" && shares(takes);
+        if (run !== "quiet") entry.writes = run === "up" && writes(takes); // one that's only busy can still do what it could
         if (!same) [entry.team, entry.stamp] = [team, stamp];
       }
     } catch (error) {
@@ -332,11 +357,11 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     }
     entry.failed = entry.problem ? entry.failed + 1 : 0;
     entry.next = entry.problem ? performance.now() + Math.min(SELDOM, this.#o.every * 2 ** Math.min(entry.failed, 10)) : 0;
-    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp, entry.since, entry.shares]);
+    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp, entry.since, entry.shares, entry.writes]);
     if (entry.said !== before || entry.problem !== had) this.emit("change");
   }
 }
-const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
+const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, writes: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
 
 export type Homes = { home?: string; t3Home?: string | null };
 /** Where teams and their T3 are, as agent-team wants to know it. */

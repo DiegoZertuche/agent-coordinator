@@ -52,7 +52,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 ## Run and test
 
 - `npm run demo` starts the app with made-up projects, tasks and a `coord` command. `npm start` is the real start, so only the user runs it.
-- `npm test` runs the fast tests of the app and of the teams, and the teams' type check, in about 35 seconds. `npm run test:app` and `npm test --workspace team` run one side alone. `npm run test:browser` tests the app's page and takes about 60. It needs Chrome, and the teams' tests skip some without Chrome or `openboard`.
+- `npm test` runs the fast tests of the app and of the teams, and the teams' type check, in about 35 seconds. `npm run test:app` and `npm test --workspace team` run one side alone. `npm run test:browser` tests the app's page and takes about 100. It needs Chrome, and the teams' tests skip some without Chrome or `openboard`.
 - `test/live/` holds checks against a throwaway T3. [docs/findings.md](docs/findings.md) has what they showed.
 - `docs/look/` has the approved mockups and screens. `node docs/pictures/make.ts` makes the pictures in the README again, after a change to how the page looks.
 
@@ -64,6 +64,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 - **An agent of a team can only be read in T3.** The gate checks with every item that it's an agent of a team on the list, and that its thread sits in the team's T3 project. What the user writes to it goes through `src/teams.ts`.
 - **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It's the only file that opens `person.key`, the key that speaks as the user to a team. It reads the key for one call and keeps it out of the page, logs and errors.
 - **Only a button approves something of a team.** `src/team-answers.ts` says so with each answer, and the user's own words always go as words. Every message, answer and goal carries an ID, so the team takes it once. What the page shows of a team is put together in `src/team-view.ts`.
+- **Nothing written on a team's board in the app approves or answers anything,** whatever it says. The team knows by the call's ID that it came from here (`write` in `team/src/core/team.ts`). On Openboard's own page an "approve" still counts. The page reads a board only while it's on the screen (`page/wall.js`).
 - **Only a tap on a signed-in page makes, starts, stops or sets a team, or connects teams to T3.** `src/team-setup.ts` makes them, and `src/team-care.ts` does the rest. Each tap carries which team it's for (`self`), and does nothing to one that was started over since. A new part of a call goes into `TAKES` in `team/src/core/commands.ts` and `NEEDS` in `src/teams.ts`.
 - **Either the app or agent-team tells the user, never neither.** `src/team-alerts.ts` tells each team for a few minutes at a time that the app does. An alert is named to the team only once a device took it or the user saw it. Whatever isn't named, agent-team says by itself. A new kind of alert needs its place on both sides, and a test in `test/team-alerts.test.ts`.
 - **The app never snoozes, settles or tidies a team's threads in T3.** agent-team does that.

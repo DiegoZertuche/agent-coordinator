@@ -5,12 +5,13 @@ import { DOTS, arrow, baseOf, homeHTML, inT3, mark, options, panelHTML, tabsHTML
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
-import { cast, paint, solo, still as calmly } from './robots.js';
+import { agent as small, cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
 import { aboveOf, canStart, t3Line, t3Tells, teamSettings } from './team-set.js';
 import { TABS, agentHTML, agentOf, briefHTML, briefOf, deaf, endHTML, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing } from './teams.js';
+import { BOARD, boardHTML, isWall, tooOld, topicHTML, waitsHTML, wall as onWall } from './wall.js';
 
 /** This page was opened on a phone, through Tailscale. */
 const { door, build: BUILD } = document.documentElement.dataset, FAR = door === 'phone';
@@ -34,7 +35,7 @@ const S = {
   pid: localStorage.getItem('project'),
   main: 'projects', // or office
   inRoom: false, // the office shows the room of the open team, on a computer
-  view: 'home', // a team has chat (with its coordinator), list, room (on a phone), agent and brief. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
+  view: 'home', // a team has chat (with its coordinator), list, room (on a phone), agent, brief, and its board with a topic for one thread there. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
   open: null, // the open task or thread
   trail: [], // the way back
   doc: null, // the page of instructions that is open
@@ -64,7 +65,7 @@ const talkWith = (t, agent) => S.talks.get(`${t.id}/${agent}`) ?? { id: `${t.id}
 /** The conversation on the screen: a coordinator's, or one with an agent of a team. */
 function talkNow() {
   const t = team(), view = viewNow();
-  return !t ? here() : view === 'chat' ? talkWith(t, leadOf(t)?.id ?? 'coordinator') : view === 'agent' && agentOf(t, S.open) ? talkWith(t, S.open) : undefined;
+  return !t ? here() : isWall(view) ? wall.of(t, view === 'topic' ? S.open : null) : view === 'chat' ? talkWith(t, leadOf(t)?.id ?? 'coordinator') : view === 'agent' && agentOf(t, S.open) ? talkWith(t, S.open) : undefined;
 }
 /** What the box writes for. Each has a draft of its own, so words for one thing never go out as another. */
 function boxNow() {
@@ -73,7 +74,7 @@ function boxNow() {
   return S.words?.on === talk.id ? `${talk.id}#${S.words.about}` : plainBox(t, talk);
 }
 /** What it writes for when nothing else was picked: a message, or the first goal of a team that has none. */
-const plainBox = (t, { id, agent }) => (t.goal === null && agentOf(t, agent)?.role !== 'worker' ? `${id}#goal:${t.goalId}` : id);
+const plainBox = (t, { id, agent, wall }) => (!wall && t.goal === null && agentOf(t, agent)?.role !== 'worker' ? `${id}#goal:${t.goalId}` : id);
 const aboutOf = (key) => key.split('#')[1] ?? null;
 function viewNow() {
   // Before a phone is in: how to put this on the home screen, the digits to type, or that the Mac can't be reached.
@@ -84,7 +85,7 @@ function viewNow() {
   if (isPhone() ? S.view === 'office' : S.main === 'office' && !(S.inRoom && team())) return 'office';
   if (S.setups.has(S.pid) && !(isPhone() && S.view === 'home')) return 'setup';
   if (here()?.refused === 'unread' && S.view === 'list') return 'chat'; // it has no tasks to list, and says why
-  if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief', 'set'].includes(S.view)) return 'chat';
+  if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief', 'set', 'board', 'topic'].includes(S.view)) return 'chat';
   if (!isPhone() && S.live && S.projects.size + S.setups.size + S.teams.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
   return !isPhone() && ['home', 'office', 'list', 'room'].includes(S.view) ? 'chat' : S.view;
 }
@@ -95,7 +96,7 @@ const mainNow = () => (!isPhone() && isBare(viewNow()) ? 'projects' : S.main);
 const inRoom = () => !isPhone() && mainNow() === 'office' && S.inRoom && Boolean(team());
 /** Screens of their own, beside those of a project. */
 const PAGES = ['new', 'devices', 'add'], TITLES = { new: 'New project', devices: 'Devices and alerts', add: 'Add a phone' }, OUTSIDE = ['steps', 'digits', 'away'];
-const crewOf = (t, id) => (S.view === 'set' ? { id } : S.view === 'agent' ? agentOf(t, id) : S.view === 'brief' ? briefOf(t, id) : undefined);
+const crewOf = (t, id) => (S.view === 'set' || S.view === 'board' ? { id } : S.view === 'topic' ? (wall.of(t, id).gone ? undefined : { id }) : S.view === 'agent' ? agentOf(t, id) : S.view === 'brief' ? briefOf(t, id) : undefined);
 const itemOf = (p, id) => p && [...p.tasks, ...p.threads].find((entry) => entry.id === id);
 /** The server puts its own words before the ID a message was sent with. */
 const arrived = (p, id) => Boolean(id) && p.order.some((shown) => shown.endsWith(id));
@@ -127,6 +128,7 @@ function fit() {
       Object.assign(S, { view: office ? 'office' : 'home', inRoom: false, open: null, trail: [] });
       if (inside) visit({ view: 'chat' });
       else history.replaceState(stateNow(), '');
+      if (view === 'topic' && inside) visit({ view: 'board', open: 'board' });
       if (open && inside) visit({ view: team() ? view : kindOf(open), open });
       if (PAGES.includes(view)) visit({ view });
       if (inRules(view)) for (const next of way.slice(0, way.indexOf(view) + 1)) visit({ view: next });
@@ -339,6 +341,7 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
   S.teams = new Map(teamList.filter((id) => known.has(id)).map((id) => [id, known.get(id)]));
   for (const id of S.talks.keys()) if (!talkList.includes(id)) S.talks.delete(id);
+  wall.forget();
   const changed = new Set();
   for (const [all, { items, order, ...about }] of [...projects.map((one) => [S.projects, one]), ...talks.map((one) => [S.talks, one])]) {
     const p = all.get(about.id) ?? { items: new Map(), order: [] };
@@ -392,6 +395,7 @@ function lineNow() {
   const t = team(), talk = t && ['chat', 'agent'].includes(viewNow()) ? talkNow() : undefined, key = boxNow();
   if (S.failed.has(key) && (t || status === 'connected') && (!isPhone() || talking())) return S.failed.get(key);
   if (t && key && draftOf(key).back && (!isPhone() || talking())) return GONE;
+  if (t && isWall(viewNow())) return talkNow().problem ? 'The board can’t be read right now. Trying again.' : ''; // T3 has nothing to do with it
   if (status !== 'connected') {
     return `${{
       offline: 'T3 isn’t running. Trying again.',
@@ -404,7 +408,7 @@ function lineNow() {
   return versionNote ? `T3 is ${versionNote} now. This page was made for ${builtFor}.` : '';
 }
 
-const talking = () => ['chat', 'task', 'thread', 'agent', 'brief'].includes(viewNow());
+const talking = () => ['chat', 'task', 'thread', 'agent', 'brief', 'board', 'topic'].includes(viewNow());
 /** The project that was being set up opens by itself. */
 function opened() {
   Object.assign(S, { view: 'chat', tab: 'tasks', main: isPhone() ? S.main : 'projects' });
@@ -428,7 +432,7 @@ function draw(changed = new Set()) {
   gear.leave();
   if (view === 'home') S.place = null;
   Object.assign(app.dataset, { view, main, room: room ? 'on' : 'off', side: side ? 'on' : 'off', down: t?.off && !bare ? 'yes' : 'no' });
-  const down = t && on && (t.old || ['stopped', 'starting', 'stopping'].includes(t.power.is));
+  const onBoard = isWall(view) && Boolean(t), down = t && on && (t.old || (onBoard && tooOld(t)) || ['stopped', 'starting', 'stopping'].includes(t.power.is));
 
   // the list
   const calls = all.filter((p) => p.mood === 'needs'), called = teams.filter(needy), quiet = !(calls.length || called.length || making.length || rules.told());
@@ -468,11 +472,11 @@ function draw(changed = new Set()) {
   $('#head').hidden = (!p && !t && !bare) || outside;
   const key = boxNow(), about = t && key ? aboutOf(key) : null;
   // A team that's stopped hears nobody. What was typed for it stays to be seen.
-  $('#box').hidden = t ? !on || (deaf(t) && !draftOf(key).text) : !p || p.refused || !talk;
+  $('#box').hidden = t ? !on || ((deaf(t) || (onBoard && !t.board.writes)) && !draftOf(key).text) : !p || p.refused || !talk;
   $('#down').hidden = !down;
-  if (down) morph($('#down'), `<span role="status">${{ up: 'The team can’t hear you yet.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${canStart(t) ? '' : 'disabled'}>Start again</button>`);
+  if (down) morph($('#down'), `<span role="status">${{ up: t.old ? 'The team can’t hear you yet.' : 'To write here, start the team again. Its program is from an earlier version.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${canStart(t) || tooOld(t) ? '' : 'disabled'}>Start again</button>`);
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
-  $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || backTo();
+  $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || (view === 'topic' ? 'All threads' : backTo());
   $('#toroom').hidden = $('#toset').hidden = isPhone() || !t || room || bare;
   $('#toggle').hidden = isPhone() || side || p?.refused === 'unread' || !(p ?? t) || room || bare || view === 'set';
   $('#toggle span').textContent = t ? 'Briefs' : 'Tasks';
@@ -491,16 +495,17 @@ function draw(changed = new Set()) {
     else if (t) fill($('#about'), '');
     else $('#about').was = undefined, $('#about').textContent = item && p ? `About ${item.title}` : '';
   });
-  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : view === 'set' ? 'Settings' : 'Coordinator') : (p ?? t)?.name ?? '';
-  fill($('#host'), !bare ? t ? (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
+  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : onBoard ? 'The board' : view === 'set' ? 'Settings' : 'Coordinator') : (p ?? t)?.name ?? '';
+  fill($('#host'), !bare ? t ? onBoard && room ? BOARD : (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
   if (p || on) {
     if (text.dataset.p !== key) {
       text.dataset.p = key;
       text.value = draftOf(key).text;
     }
     const who = t && view === 'agent' ? item.name : t && room ? 'the coordinator' : (p ?? t).name;
-    text.placeholder = about ? wordsFor(t, about).place : `Message ${who}`;
-    text.setAttribute('aria-label', about ? wordsFor(t, about).title : t && view === 'agent' ? `Message ${who}` : `Message the ${(p ?? t).name} coordinator`);
+    const write = view === 'board' ? 'Write on the board' : view === 'topic' ? 'Reply on the board' : null;
+    text.placeholder = write ?? (about ? wordsFor(t, about).place : `Message ${who}`);
+    text.setAttribute('aria-label', write ?? (about ? wordsFor(t, about).title : t && view === 'agent' ? `Message ${who}` : `Message the ${(p ?? t).name} coordinator`));
     text.readOnly = S.sending.has(key);
     $('#box').classList.toggle('sending', S.sending.has(key));
     $('#box').classList.toggle('plain', Boolean(t));
@@ -547,7 +552,7 @@ function draw(changed = new Set()) {
     if (p && $('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
   }
 
-  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent'].includes(view) ? {} : middle).scrollTop = S.goTop;
+  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic'].includes(view) ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
   keepFocus(focused);
   paint();
@@ -631,7 +636,12 @@ function drawTeam(t, view, item, changed) {
     }
     return;
   }
-  if (!['brief', 'room', 'set'].includes(view)) {
+  if (isWall(view)) wall.look(t, talkNow());
+  if (view === 'topic') {
+    const topic = talkNow();
+    return drawChat(topic, changed, { t, kind: 'board', top: () => topicHTML(topic), end: () => waitsHTML(t, topic) });
+  }
+  if (!['brief', 'room', 'set', 'board'].includes(view)) {
     // On a phone its lists and the home stand in place of this.
     leaveChat();
     S.item = null;
@@ -641,12 +651,12 @@ function drawTeam(t, view, item, changed) {
   if (fresh) {
     leaveChat();
     S.item = key;
-    article = view === 'room' ? middle : make(view === 'set' ? '<div class="enter"></div>' : '<article class="task enter"></article>');
+    article = view === 'room' ? middle : make(view === 'set' ? '<div class="enter"></div>' : `<article class="${view === 'board' ? 'board' : 'task'} enter"></article>`);
     article.was = null;
     middle.replaceChildren(...(view === 'room' ? [] : [article]));
     middle.scrollTop = 0;
   }
-  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : view === 'set' ? settings.html(t, S.open, S.unfold) : briefHTML(t, item));
+  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : view === 'set' ? settings.html(t, S.open, S.unfold) : view === 'board' ? boardHTML(talkNow()) : briefHTML(t, item));
   fresh || view === 'room' ? change() : still(middle, PARTS, change);
 }
 const leadOf = (t) => t.agents.find((agent) => agent.role === 'coordinator');
@@ -680,7 +690,7 @@ const unfolded = new Map();
 
 /** A conversation whose beginning nobody has seen yet, because it was still coming when its page opened. */
 let landing = null;
-/** `crew` is for one with an agent of a team: the team, what stands above the conversation, and what stands at its end. */
+/** `crew` is for one with an agent of a team or on its board: the team, what stands above the conversation, and what stands at its end. */
 function drawChat(p, changed, crew) {
   const fresh = S.shown !== p.id;
   if (fresh) {
@@ -691,7 +701,7 @@ function drawChat(p, changed, crew) {
     log.replaceChildren(tail);
     desk = undefined;
     tail.was = null;
-    article = crew?.top ? make('<article class="thread enter"></article>') : null;
+    article = crew?.top ? make(`<article class="${crew.kind ?? 'thread'} enter"></article>`) : null;
     log.classList.toggle('under-page', article !== null);
     middle.replaceChildren(...(article ? [article] : []), log);
     middle.scrollTop = 0;
@@ -699,6 +709,8 @@ function drawChat(p, changed, crew) {
     room = middle.clientHeight;
   }
   const lands = !fresh && landing === p.id && p.order.length > 0 && middle.scrollTop === 0, following = !fresh && (atEnd() || lands);
+  // A thread on the board opens with what it's about, however much was said since. One that isn't all there opens at its end.
+  const opens = p.wall && (fresh || lands) && !p.hasOlder;
   if (p.order.length) landing = null;
   // A reply can take the page to its beginning if it's new at the end, or if its beginning is on the screen.
   const last = p.order.findLastIndex((id) => rows.has(id)), begins = last >= 0 && topOf(rows.get(p.order[last])) >= 0;
@@ -745,11 +757,12 @@ function drawChat(p, changed, crew) {
     const place = S.place?.pid === p.id && rows.get(S.place.id);
     const unread = p.order.length === 1 ? p.order.find(isHello) : p.seenAt && p.order.find((id) => p.items.get(id).who === 'them' && p.items.get(id).at > p.seenAt);
     if (place) middle.scrollTop += topOf(place) - S.place.top;
-    else middle.scrollTop = unread ? startOf(rows.get(unread)) : article && !p.order.length ? 0 : theEnd();
+    else middle.scrollTop = unread ? startOf(rows.get(unread)) : opens || (article && !p.order.length) ? 0 : theEnd();
     S.place = null;
   } else if (following || arrived(p, S.toEnd)) {
     // A reply longer than the screen stays at its beginning.
     update();
+    if (opens && !arrived(p, S.toEnd)) return;
     const reply = arrived(p, S.toEnd) || lands ? null : p.order.find((id, i) => leads(id, i) || isHello(id));
     middle.scrollTop = reply ? Math.min(middle.scrollHeight, startOf(rows.get(reply))) : theEnd();
     if (arrived(p, S.toEnd)) S.toEnd = null;
@@ -774,6 +787,11 @@ function drawItem(p, el, item, fresh) {
 
   el.rich ??= el.appendChild(make('<div class="rich"></div>'));
   if (was?.html !== item.html) blocks(p, el, item);
+  // Several agents talk on the board, so each message says whose it is.
+  if (item.name) {
+    if (!el.by) el.prepend(el.by = make('<div class="by"></div>'));
+    fill(el.by, `${item.seat === undefined ? '' : item.seat < 0 ? solo(team()?.seat ?? 0) : small(item.seat)}<b>${esc(item.name)}</b>`);
+  }
   if (item.earlier && !el.fold) {
     el.fold = make('<button class="fold">Earlier in this reply</button>');
     el.prepend(el.fold);
@@ -883,10 +901,11 @@ function inPlace(change) {
 let loading = false;
 async function older() {
   const p = talkNow();
-  if (loading || S.shown !== p?.id || !p.hasOlder || S.live?.status !== 'connected') return;
+  if (loading || S.shown !== p?.id || !p.hasOlder || (S.live?.status !== 'connected' && !p.wall)) return;
   loading = true;
   try {
-    await (p.team ? act(p.team, 'older', { agent: p.agent }) : act(p.id, 'older'));
+    if (p.wall) await wall.more(p);
+    else await (p.team ? act(p.team, 'older', { agent: p.agent }) : act(p.id, 'older'));
     await wait(100); // the messages come over the live stream
   } catch {
     await wait(3000);
@@ -1066,16 +1085,29 @@ async function say(key) {
   S.sending.add(key);
   S.toEnd = draft.id;
   draw();
+  const [, onBoard, thread = null] = /^(board)(?::(.*))?$/.exec(agent) ?? [];
+  let made = null;
   try {
-    await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about });
+    if (onBoard) {
+      made = (await (await act(pid, 'post', { id: draft.id, thread, text: draft.text.trim() })).json()).thread;
+      await wall.now(wall.of(S.teams.get(pid), thread)).catch(() => {});
+    } else await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about });
     S.sending.delete(key);
     wrote(key, draft);
   } catch ({ status, says }) {
     S.sending.delete(key);
-    if (draftOf(key).id === draft.id) failed(key, status === 410 ? GONE : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
+    if (draftOf(key).id === draft.id) failed(key, status === 410 ? (onBoard ? 'This isn’t there any more, so nothing was sent. Your words are still here.' : GONE) : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
       : says === 'stopped' ? 'The team isn’t running, so nothing was sent. Your words are still here.' : says === 'old' ? 'The team has to be started again first, so nothing was sent. Your words are still here.' : status === 409 ? 'The team didn’t take it. Your words are still here.' : NOT_SENT);
   }
   if (S.teams.has(pid)) endWords(S.teams.get(pid));
+  // What starts a thread goes on in it, if the user is still there.
+  if (onBoard && thread === null && made !== null && S.pid === pid && viewNow() === 'board') {
+    const typing = document.activeElement === text;
+    S.toEnd = null;
+    openItem(made, pid, 'topic');
+    if (typing) text.focus({ preventScroll: true });
+    return;
+  }
   draw();
 }
 function send() {
@@ -1303,6 +1335,7 @@ function offer(message, takeBack, label = 'Undo') {
 
 office((id) => S.teams.get(id));
 const settings = teamSettings({ act, call, draw: () => draw(), note, offer, S });
+const wall = onWall({ call, draw: (changed) => draw(changed), settle: (one) => settleTalk(one), teams: () => S.teams });
 const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
 const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
@@ -1423,6 +1456,7 @@ document.addEventListener('click', (e) => {
   else if (rules.click(b) || gear.click(b)) return;
   else if (d.go) openPage(d.go);
   else if (b.id === 'back') back();
+  else if (b.id === 'tochat' && viewNow() === 'topic') openItem('board', S.pid, 'board');
   else if (b.id === 'tochat') S.view === 'set' && aboveOf(S.open) ? back() : toChat();
   else if (viewNow() === 'new' && maker.click(b, middle)) return;
   else if (d.t3Of) openItem('set-t3', d.t3Of, 'set');
@@ -1438,6 +1472,9 @@ document.addEventListener('click', (e) => {
   else if (d.main) pickMain(d.main);
   else if (d.roomOf) enterRoom(d.roomOf);
   else if ('leave' in d) leaveRoom();
+  else if ('board' in d) viewNow() !== 'board' ? openItem('board', S.pid, 'board') : isPhone() || toChat();
+  else if (d.topic) openItem(d.topic, S.pid, 'topic');
+  else if ('olderThreads' in d) wall.more(talkNow());
   else if (d.agent) openAgent(d.agent);
   else if (d.brief) S.open === d.brief ? toChat() : openItem(d.brief, S.pid, 'brief');
   else if (d.tab) pickTab(d.tab);

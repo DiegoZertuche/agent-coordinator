@@ -65,6 +65,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
 | `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, the user's calls, and from a team to what the page shows |
 | `src/team-answers.ts`, `src/talks.ts`, `src/team-chat.ts` | The user's taps on a team's cards, with Undo, and the conversations with its agents |
+| `src/team-board.ts`, `page/wall.js` | A team's board: its threads, one of them, and what the user writes there |
 | `src/team-setup.ts`, `src/team-care.ts`, `src/team-words.ts`, with `team/src/act.ts` | Making a team, starting, stopping and pausing it, its settings, the teams' access to T3, and what went wrong in plain words |
 | `page/teams.js`, `page/team-new.js`, `page/team-set.js`, `page/office.js`, `page/order.js` | A team's pages, New project with a team, Team settings, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
@@ -272,7 +273,7 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
 ### Answering a team
 
 - **A tap** is written down and held for 5 seconds, so Undo can take it back. Then it goes to the team once. Only while Undo is there does the page say "You approved the plan". After that it's on its way, and once the team has it, that stands in the chat. Words of one's own go at once, as a message does.
-- **Only the button approves.** The app says with each answer whether it's a yes. The words "ok" or "yes" under "Ask for changes" are changes, and in the chat they're a message. agent-team's own command, board and office still read them as a yes to a plan.
+- **Only the button approves.** The app says with each answer whether it's a yes. The words "ok" or "yes" under "Ask for changes" are changes, and in the chat they're a message. agent-team's own command and office and Openboard's page still read them as a yes to a plan.
 - **A plan that can't be shown can't be approved.** agent-team refuses a plan with a part of the wrong kind, such as a list where text belongs, and tells the coordinator which. For one from before that, the card says that it can't be shown, and has only "Ask for changes".
 - **It counts for one card.** The tap names the plan or question by its number and the moment it was asked, and the team by an ID that it got when it was set up. So a team that was started over in the same folder, and counts from 1 again, never takes an answer that was meant for the one before. If the question was answered elsewhere or replaced, the team refuses it, and the page says that nothing was sent. While a new plan is on its way to the board, the one before can't be approved any more, because both can hold the same work.
 - **A call that fails changes nothing.** Whatever a command changes, the team writes down in one step, together with the call's ID. If something goes wrong before that, none of it is there, a branch that was made on the way is gone again, and one that work was brought into is back where it was. What others hear of it on the board comes afterwards, and can't fail it any more. One thing can stay: work in a branch that someone has open, because their files wouldn't go back with it. Then the team says that the work is in already, and the same call again writes down the rest.
@@ -284,6 +285,26 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
 - **Short answers.** A coordinator can send two to four along with a question: `team ask "Save both recipes?" --answer "Both" --answer "Only the first"`. They become buttons. A question without any is answered in words.
 - **What else a team asks,** each with its button: work the user checks, an agent that failed, working hours that are over, a thread on the board that rests, and a limit that was reached. An agent that waits in its own session gets a link to T3.
 - **Without T3** all of this works. The chat keeps what it had, and says that new answers don't show until T3 is back.
+
+### The team's board
+
+The board on the wall of a team's room opens what its agents say to each other. It's the same board that agent-team's own command and Openboard's page show, and the app keeps no copy.
+
+```text
+ page ◄── src/team-board.ts ◄── src/teams.ts ◄─ one line of JSON ─ team/src/show.ts ◄── the team's files
+          titles, safe HTML                     only while it's on the screen
+
+ page ──► src/web.ts ──► src/teams.ts ── "write", with person.key ──► the team's own program ──► Openboard
+          with an ID                                                  notes the ID first          as the user
+```
+
+- **Reading** works on what the team itself has read from the board. So it works while the team is stopped, and needs no sign-in to Openboard. The page asks only while the board is on the screen, and only if the live data says that there are more posts than it has. It gets 50 threads or posts at a time, and 300 at most.
+- **Writing** goes through the team's program, which posts on Openboard as the user. Every post has an ID, and Openboard takes the same ID once. So a double tap, a lost connection or a restart in between ends up as one post.
+- **It approves and answers nothing,** whatever it says. Before a post goes out, the team notes that it comes from the app, and it knows it by that when it reads the board, also after a crash. On Openboard's own page, "approve" in a plan's thread still approves it, and an answer there still counts. In the app, a thread where something waits says that writing there approves nothing. agent-team's own words there, such as 'Reply "approve" in this thread', are left out.
+- **Who hears it:** the agents it names with @, else whoever began the thread, else the coordinator. They're told that it approves nothing if something waits. Before the first goal nobody is at work, so it waits for the coordinator until there is one. A thread that rests goes on resting, and its card has the button for that.
+- **A title** is the first sentence of a thread's first post. Words that agents begin a post with, such as "Finding:" or "Done:", become "Finding from Researcher 1" or "Result from Engineer 2".
+- **A program from an earlier version** would take a post for an answer, so it gets none. The board can be read, and its page offers to start the team again. Everything else about that team works as before.
+- **No alerts** come from posts. What needs the user still comes as a card.
 
 ### Making a team
 
@@ -526,7 +547,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 - **The parts, `coord` and the server:** `npm test`.
 - **The page:** `npm run test:browser` clicks through it in Chrome against a stand-in for T3, at the seven sizes in `test/look.ts`.
-- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. `test/real-team-alerts.test.ts` checks with such a team who tells the user: with the page closed, T3 away, the app closed, killed and back, and a phone and a Mac at once. `test/real-team-made.test.ts` makes a team from the app in a new and an existing folder, stops it while a plan waits and again in the middle of work, and lets it finish. Both are skipped without `openboard`. `test/live/teams.ts` reads agents' conversations from a throwaway T3, and `test/live/connect.ts` gives teams their access to one and takes it back.
+- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. `test/real-team-alerts.test.ts` checks with such a team who tells the user: with the page closed, T3 away, the app closed, killed and back, and a phone and a Mac at once. `test/real-team-made.test.ts` makes a team from the app in a new and an existing folder, stops it while a plan waits and again in the middle of work, and lets it finish. Both are skipped without `openboard`. `test/real-team-board.test.ts` writes in the app and on Openboard's own page, and sees both in both. It's skipped too. `test/live/teams.ts` reads agents' conversations from a throwaway T3, and `test/live/connect.ts` gives teams their access to one and takes it back.
 - **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
 - **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
 - **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.
@@ -567,5 +588,7 @@ From [the mockup with teams](../mockup/index.html), with pictures in [`look/scre
 - **No pictures or files for teams,** because agent-team can't pass them on.
 - **The whole plan** also has each brief's own words and files, behind "All of it", and the branches and models below.
 - **A brief** also shows its own words and who checks it.
-- **The board in the office** shows how many threads it has, and isn't a button.
+- **The board on the floor of the office** shows how many threads it has. The way to it is the board in the team's own room.
+- **A thread on the board** says above its title who began it, and doesn't repeat the title below it. A long one opens at its end.
+- **More on the board,** because it happens: "Older threads", a line where something waits for the user, and "Start again" for a team that's stopped or whose program is from an earlier version. Its box has no paperclip, as with all of a team's.
 - **More states,** because they happen: "Can't be read", "Can't be found", "Doesn't answer", "Stopped by itself", "Paused", "Starting" and "No goal yet".

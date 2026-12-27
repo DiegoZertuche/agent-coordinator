@@ -32,6 +32,7 @@ standin.folders = store.projects().flatMap((project) => [{ id: project.t3Project
 
 /** Teams as agent-team keeps them. A small server takes calls with agent-team's own rules, and made-up words answer. One of them is at work, and one can't be read. */
 const stand = await new StandTeams(dir).listen(), teams = madeTeams(stand);
+for (const team of Object.values(teams)) if (team.keeps.one("select 1 from asks")) team.asksOnBoard();
 teams["Night Bus"] = stand.make("Night Bus", { goal: "Tell people when the last bus leaves." });
 const life = new TeamLife(stand, standin);
 for (const [name, team] of Object.entries(teams)) {

@@ -27,8 +27,9 @@ import type { Talks } from "./talks.ts";
 import { askOf, type TeamAnswers } from "./team-answers.ts";
 import type { TeamCare } from "./team-care.ts";
 import { Changed, type TeamSetups } from "./team-setup.ts";
+import type { TeamBoard } from "./team-board.ts";
 import type { TeamView } from "./team-view.ts";
-import type { Known, Teams } from "./teams.ts";
+import type { Known, Reply, Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
 import type { View } from "./view.ts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT as ONLY_FILES } from "../vendor/t3-client/client.js";
@@ -49,6 +50,7 @@ const FILES: Record<string, string> = {
   "/robots.js": "text/javascript; charset=utf-8",
   "/board.js": "text/javascript; charset=utf-8",
   "/teams.js": "text/javascript; charset=utf-8",
+  "/wall.js": "text/javascript; charset=utf-8",
   "/office.js": "text/javascript; charset=utf-8",
   "/order.js": "text/javascript; charset=utf-8",
   "/rules.js": "text/javascript; charset=utf-8",
@@ -115,6 +117,7 @@ export class Web {
   #teamCare: TeamCare;
   #teams: Teams;
   #teamView: TeamView;
+  #teamBoard: TeamBoard;
   #teamAnswers: TeamAnswers;
   #talks: Talks;
   #screen: Screen;
@@ -142,7 +145,7 @@ export class Web {
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, instructions, setups, teamSetups, teams, teamCare, teamView, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
@@ -152,6 +155,7 @@ export class Web {
     this.#teams = teams;
     this.#teamCare = teamCare;
     this.#teamView = teamView;
+    this.#teamBoard = teamBoard;
     this.#teamAnswers = teamAnswers;
     this.#talks = talks;
     this.#push = push;
@@ -279,6 +283,8 @@ export class Web {
     const [, teamId, does] = /^\/api\/teams\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (teamId !== undefined) {
       if (req.method === "POST" && does === "github" && this.#store.teams().some((team) => team.id === teamId)) return json(res, await this.#teamCare.github(teamId));
+      const board = (does === "board" && req.method === "GET") || (does === "post" && req.method === "POST");
+      if (board && this.#store.teams().some((team) => team.id === teamId)) return json(res, does === "board" ? await this.#boardOf(teamId, new URLSearchParams(query)) : await this.#write(teamId, await readBody(req)));
       if (req.method !== "POST" || !Object.hasOwn(this.#teamActions, does) || !this.#store.teams().some((team) => team.id === teamId)) throw new Failure(404, "not found");
       await this.#teamActions[does](teamId, await readBody(req));
       return void res.writeHead(204).end();
@@ -355,6 +361,24 @@ export class Web {
     },
   };
 
+  /** A team's board, or one thread of it. It's read when a page shows it, and not before. */
+  async #boardOf(teamId: string, query: URLSearchParams): Promise<object> {
+    const thread = query.get("thread"), most = Math.min(300, Math.max(1, Math.floor(Number(query.get("most"))) || 50));
+    if (thread !== null && !isShort(thread)) throw new Failure(400, "bad thread");
+    const said = await (thread === null ? this.#teams.board(teamId, { most }) : this.#teams.board(teamId, { thread, most }));
+    if (typeof said === "string") throw said === "gone" ? new Failure(410, "not there any more") : new Failure(502, "can't be read");
+    return "threads" in said ? this.#teamBoard.threads(said) : this.#teamBoard.thread(said);
+  }
+  /** What the user wrote on a team's board, in a thread or as a new one. It goes there as theirs and never approves anything, whatever it says. Gives the thread it's in, if that can be told. */
+  async #write(teamId: string, { id, thread = null, text }: any): Promise<{ thread: string | null }> {
+    if (!isId(id) || (thread !== null && !isShort(thread)) || typeof text !== "string" || text.trim() === "") throw new Failure(400, "bad message");
+    if (text.length > TEAM_LIMIT) throw new Failure(413, "too long");
+    taken(await this.#teams.call(teamId, "write", { text, ...(thread !== null && { thread }), of: this.#teams.of(teamId).team?.self, once: id }));
+    if (thread !== null) return { thread };
+    const made = await this.#teams.board(teamId, { once: id });
+    return { thread: typeof made === "string" ? null : made.id };
+  }
+
   #teamActions: Record<string, (teamId: string, body: any) => Promise<void>> = {
     /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after and the team that has it. It never approves anything, whatever it says. */
     say: async (teamId, { id, agent, text, about = null }) => {
@@ -365,10 +389,7 @@ export class Web {
       const reply = await (ask ? this.#teams.call(teamId, "answer", { ...ask, text, yes: false, of, reads: true, once: id })
         : goal !== undefined ? this.#teams.call(teamId, "goal", { text, after: Number(goal), of: self, reads: true, once: id })
         : this.#teams.call(teamId, "tell", { agent, text, of, reads: true, once: id }));
-      if (reply.is === "down") throw new Failure(409, "stopped");
-      if (reply.is === "old") throw new Failure(409, "old");
-      if (reply.is === "unknown" || reply.is === "failed") throw new Failure(502, "the team didn't take it");
-      if (reply.is === "refused") throw reply.gone ? new Failure(410, "dealt with elsewhere") : new Failure(409, "refused");
+      taken(reply);
     },
     answer: async (teamId, { card, pick }) => {
       if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
@@ -688,6 +709,13 @@ const shut = (server: Server) => new Promise((resolve) => {
 });
 /** "on", "off", or why phones can't get here. */
 const reachOf = ({ reach, port }: PhoneDoor) => { const now = reach(); return { reach: now.state === "trouble" ? now.why : now.state, port }; };
+/** Says why a team didn't take what the user said. */
+function taken(reply: Reply) {
+  if (reply.is === "down") throw new Failure(409, "stopped");
+  if (reply.is === "old") throw new Failure(409, "old");
+  if (reply.is === "unknown" || reply.is === "failed") throw new Failure(502, "the team didn't take it");
+  if (reply.is === "refused") throw reply.gone ? new Failure(410, "dealt with elsewhere") : new Failure(409, "refused");
+}
 const isShort = (text: unknown): text is string => typeof text === "string" && text.length <= 100;
 const isId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{8,64}$/.test(id);
 

@@ -20,7 +20,7 @@ async function setup(t: TestContext, options: Partial<ConstructorParameters<type
 
 test("a team is read while someone looks, and what changes in it is news", async (t) => {
   const { stand, door, add } = await setup(t), made = stand.make("trail", { goal: "Work without signal." }), id = add(made, "Trail Map");
-  assert.deepEqual(door.of(id), { run: null, problem: null, team: null, old: false, since: null, shares: false }, "nothing is said about it before it was read");
+  assert.deepEqual(door.of(id), { run: null, problem: null, team: null, old: false, since: null, shares: false, writes: false }, "nothing is said about it before it was read");
   const leave = door.watch();
   await until("it's read", () => door.of(id).team?.goal === "Work without signal.");
   assert.equal(door.of(id).run, "up");

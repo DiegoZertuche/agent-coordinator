@@ -22,7 +22,9 @@ import type { Act, Acted, Looked } from "../src/teams.ts";
 export type Brief = { title: string; role?: string; who?: string; state?: "ready" | "working" | "blocked" | "review" | "done"; done: string; body?: string; reviewer?: string; verify?: boolean; needs?: number[]; files?: string[]; note?: string; evidence?: string };
 export type Agent = { name: string; busy?: boolean; state?: string; steps?: string[]; watches?: string; note?: string };
 export type Plan = { roles?: { name: string; text: string }[]; briefs: { key: string; role: string; title: string; done: string; body?: string; files: string[]; needs?: string[]; verify?: boolean; reviewer?: "you"; branch?: string }[] };
-export type Made = { goal?: string | null; state?: "none" | "active" | "finished"; report?: string; briefs?: Brief[]; agents?: Agent[]; topics?: string[]; plan?: Plan; question?: string; answers?: string[];
+/** A thread on its board: its first post, and what was said to that. Only words are a thread that Engineer 1 began. */
+export type Topic = string | { by: string; text: string; replies?: [by: string, text: string][] };
+export type Made = { goal?: string | null; state?: "none" | "active" | "finished"; report?: string; briefs?: Brief[]; agents?: Agent[]; topics?: Topic[]; plan?: Plan; question?: string; answers?: string[];
   /** When its goal was set. Without it, nobody knows. */
   begun?: number;
   /** What its agents' threads in T3 are called, with the agent's name after it. */
@@ -54,6 +56,8 @@ export class StandTeam {
   readonly keeps: Keeps;
   /** What takes a call, with agent-team's own rules. */
   readonly team: Team;
+  /** Where its agents and the user write to each other. */
+  readonly board = new FakeMessages();
   /** What its person's calls have to come with. */
   readonly key: string;
   #port: () => number;
@@ -71,9 +75,9 @@ export class StandTeam {
     writeFileSync(join(this.dir, "person.key"), this.key, { mode: 0o600 });
     this.keeps = new Keeps(join(this.dir, "team.db"));
     this.keeps.set("engine-models", JSON.stringify(MODELS));
-    const board = new FakeMessages();
-    for (const name of ["runner", "coordinator"]) board.members.add(name);
-    this.team = new Team(this.keeps, board, DEFAULT_LIMITS, noCode as unknown as Code);
+    for (const name of ["runner", "coordinator"]) this.board.members.add(name);
+    this.keeps.set("bookmark", "0");
+    this.team = new Team(this.keeps, this.board, DEFAULT_LIMITS, noCode as unknown as Code);
     this.team.setPersonKey(this.key);
     this.#port = port;
   }
@@ -93,7 +97,11 @@ export class StandTeam {
       if (report !== undefined) first(begun && begun + 50 * 60_000, "report", { text: report });
       for (const agent of agents) this.agent(agent);
       for (const brief of briefs) this.brief(brief);
-      for (const text of topics) this.post("engineer-1", text);
+      for (const topic of topics) {
+        if (typeof topic === "string") { this.post("engineer-1", topic); continue; }
+        const thread = this.post(topic.by, topic.text);
+        for (const [by, text] of topic.replies ?? []) this.post(by, text, thread);
+      }
     });
     if (plan) this.plan(plan);
     if (question !== undefined) this.ask(question, "question", "coordinator", answers);
@@ -121,8 +129,20 @@ export class StandTeam {
       title, [body, `Done when: ${done}`].filter(Boolean).join("\n\n"), state, role, "coordinator", who ?? null, reviewer ?? null, verify ? 1 : 0, JSON.stringify(needs), JSON.stringify(files), note, evidence).lastInsertRowid);
   }
   move(id: number, state: string, who?: string) { this.keeps.run("update tasks set state=?, holder=coalesce(?,holder) where id=?", state, who ?? null, id); }
-  post(by: string, text: string) { const n = this.keeps.one("select count(*) n from posts")!.n + 1; this.keeps.run("insert into posts values(?,?,?,?,?)", `p${n}`, `t${n}`, by, text, Date.now()); }
-  ask(text: string, kind = "question", agent = "coordinator", answers: string[] = []): number { return Number(this.keeps.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, "t1", kind, Date.now(), JSON.stringify(answers)).lastInsertRowid); }
+  /** What waits for the user stands on the board too, each in a thread of its own, as a real team does it. */
+  asksOnBoard() { for (const { id, agent, text } of this.keeps.all("select * from asks where answer is null")) this.keeps.run("update asks set thread=? where id=?", this.post(agent, `question: @you ${text}`), id); }
+  /** What its agents say on the board, in a thread of its own or in one that's there. The team has read it by now. Gives the thread. */
+  post(by: string, text: string, to?: string): string {
+    this.board.members.add(by);
+    const { id, thread } = this.board.put(by, by === "you", text, to);
+    this.keeps.run("insert into posts values(?,?,?,?,?)", id, thread, by, text, Date.now());
+    this.keeps.run("insert or ignore into threads(id) values(?)", thread);
+    this.keeps.set("bookmark", String(this.board.posts.length));
+    return thread;
+  }
+  /** What the user writes on the board's own page, which isn't this app's. */
+  async signedIn(text: string, thread?: string) { this.board.person(text, thread); await this.team.readBoard(); }
+  ask(text: string, kind = "question", agent = "coordinator", answers: string[] = [], thread = "t1"): number { return Number(this.keeps.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, thread, kind, Date.now(), JSON.stringify(answers)).lastInsertRowid); }
   plan(plan: Plan, models?: string) { this.keeps.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null"); this.keeps.set("plan", JSON.stringify(plan)); return this.ask(planText(plan, models), "plan"); }
   /** It gets everything that waits for it, as at its next step. Gives what that was. */
   hears(name: string): string[] {

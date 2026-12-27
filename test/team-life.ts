@@ -87,8 +87,18 @@ export class TeamLife {
   }
   stop() { for (const timer of this.#timers) clearTimeout(timer); }
 
+  /** Whoever it's about reads what the user wrote on the board, and answers there. */
+  #onBoard(team: StandTeam) {
+    const { keeps, board } = team, { thread, id, text } = board.posts.findLast((post) => post.person)!, root = board.posts.find((post) => post.id === thread)!, isAgent = (name: string) => keeps.agents().some((agent) => agent.name === name);
+    const who = /@([a-z][\w-]*)/.exec(text)?.[1] ?? "", agent = isAgent(who) ? who : isAgent(root.author) ? root.author : "coordinator", wait = keeps.get(`activity:${agent}`) === "busy" ? this.#pace.busy : this.#pace.reads;
+    const waits = keeps.one("select 1 from asks where answer is null") && /\b(approve|approved|yes|go ahead|ok|okay)\b/i.test(text);
+    this.#later(wait, () => this.reads(team, agent));
+    this.#later(wait + this.#pace.says, () => { team.post(agent, waits ? "A message here doesn’t count as your yes. What waits for you is still there, with the coordinator." : id === thread ? "I’ve read it, and everyone at work sees it at their next step." : "Thanks, that helps. I’ll go with that.", thread); });
+  }
+
   #called(team: StandTeam, cmd: string, args: any) {
     if (this.#pace.says === Infinity) return;
+    if (cmd === "write") return this.#onBoard(team);
     const lead = "coordinator", agent = cmd === "tell" || cmd === "retry" ? String(args.agent) : lead, busy = team.keeps.get(`activity:${agent}`) === "busy", { reads, busy: later, says } = this.#pace, wait = busy ? later : reads;
     const { keeps } = team, plan = keeps.one("select id from asks where kind='plan' and answer is null"), asks = keeps.one("select id from asks where answer is null"), answered = cmd === "answer" ? keeps.one("select kind, text from asks where id=?", args.id) : undefined;
     const then = (text: string, more = () => {}) => {

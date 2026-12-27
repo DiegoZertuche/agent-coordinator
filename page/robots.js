@@ -100,6 +100,8 @@ export const cast = (scene, seat, mood, step) => `<canvas class="cast ${scene}" 
 
 /** One coordinator, or the first five in a row, standing next to a text that's for them. */
 export const solo = (seat) => `<canvas class="cast solo" data-scene="solo" data-seat="${seat}" aria-hidden="true"></canvas>`;
+/** An agent without a headset, small, next to its name. */
+export const agent = (seat) => `<canvas class="cast worker" data-scene="worker" data-seat="${seat}" aria-hidden="true"></canvas>`;
 export const crowd = (seats) => `<canvas class="cast crowd n${Math.min(seats.length, 5)}" data-scene="crowd" data-seats="${seats.slice(0, 5)}" aria-hidden="true"></canvas>`;
 
 /** What else is drawn with each picture. */

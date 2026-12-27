@@ -15,8 +15,8 @@ export function officeHTML({ desks, teams, phone }) {
     callers.length ? `<div class="queue" data-k="queue">${callers.map(caller).join('')}</div>` : '<p class="nobody" data-k="nobody">Nobody needs you</p>'}${desks.length ? `<div class="desks" data-k="desks">${desks.map(seat).join('')}</div>` : ''}</section>
     <div class="rooms" data-k="rooms">${teams.map(room).join('')}<button class="room free" data-new data-k="new-room">${mark('add')}<span>New project</span></button></div></div>`;
 }
-/** Inside a room. `on` is whoever's page is open beside it. */
-export const hallHTML = (t, plan, on) => `<div class="hall ${t.off ? 'off' : ''}" data-k="hall" data-live>${plan === 'tall' ? `<div class="hallsign" data-k="sign">${stateHTML(t)}${t.goal ? `<p>${esc(t.goal)}</p>` : ''}</div>` : ''}<canvas class="floor" data-room="${esc(t.id)}" data-plan="${plan}" data-inside="1" data-chosen="${esc(on ?? '')}" data-live data-k="floor" aria-hidden="true"></canvas>${
+/** Inside a room. The board on its wall opens. `on` is whoever's page is open beside it. */
+export const hallHTML = (t, plan, on) => `<div class="hall ${t.off ? 'off' : ''}" data-k="hall" data-live>${plan === 'tall' ? `<div class="hallsign" data-k="sign">${stateHTML(t)}${t.goal ? `<p>${esc(t.goal)}</p>` : ''}</div>` : ''}<canvas class="floor" data-room="${esc(t.id)}" data-plan="${plan}" data-inside="1" data-chosen="${esc(on ?? '')}" data-live data-k="floor" aria-hidden="true"></canvas><button class="spot" data-board data-k="w-board" data-live aria-label="The board"></button>${
   t.agents.map((a) => `<button class="who" data-agent="${esc(a.id)}" data-k="w-${esc(a.id)}" data-live ${on === a.id ? 'aria-current="true"' : ''}><b>${esc(a.name)}</b><small class="quiet">${esc(a.words)}</small></button>`).join('')}</div>`;
 export const insideHTML = (t, on) => `<div class="inside" data-k="inside" data-live><header><button class="icon" data-leave data-k="leave" aria-label="Back to the office"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg></button><div><span class="name">${esc(t.name)}</span><span class="st ${t.mood}">${t.mood === 'resting' ? '' : mark(t.mood)}<span class="t">${esc(t.state)}${t.goal ? `<span class="quiet">. ${esc(t.goal)}</span>` : ''}</span></span></div><button class="flat-btn" data-set="settings" data-k="settings">Team settings</button></header>${hallHTML(t, 'wide', on)}</div>`;
 
@@ -119,6 +119,8 @@ function room(c, now, shown) {
     const [tx, ty] = P.table; oval(tx, ty, 28, 17); ctx.fillStyle = C.desk; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = C.k; ctx.stroke(); if (t.briefs.some((b) => b.state === 'review')) box(tx - 5, ty - 9, 10, 12, .5, C.paper, C.k, 1); label('REVIEW', tx, ty + 30, 'center');
     at(...P.you, () => { if (inside) yourDesk(now); else { box(-13, -22, 26, 30, 7, C.chair); box(-40, 14, 80, 22, 5, C.desk); box(-12, 9, 24, 12, 2.5, C.k, null); box(-36, 20, 24, 11, 2, C.accent, null); ctx.fillStyle = '#fff'; ctx.font = '700 7.5px "Bricolage Grotesque", sans-serif'; ctx.fillText('YOU', -31.5, 28.4); } });
   }
+  const spot = inside && c.parentElement.querySelector('.spot');
+  if (spot) { const [x, y, w] = P.board; Object.assign(spot.style, { width: `${(w + 8) * k}px`, height: `${Math.max(44, 44 * k)}px`, transform: `translate(${ox + (x - 4) * k}px, ${oy + (y - 4) * k}px)` }); }
   // everyone, and their desks. Who stands further back is drawn first
   const dt = Math.min(.06, (now - lastDraw) / 1000), things = [], lead = t.agents.find((a) => a.role === 'coordinator'), seats = [...(lead ? [{ a: lead, at: P.lead }] : []), ...desks], key = `${plan} ${inside} ${t.id}`;
   const was = walks.get(key), here = was && now - was.at < 2000 ? was.who : null, who = new Map();

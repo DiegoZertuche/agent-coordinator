@@ -5,7 +5,7 @@
 ## Briefs, the board and the branch
 
 - **A brief starts a job.** It says what is needed, why, how anyone can tell it is finished, and which files may change. How to do it is up to whoever gets it. Everyone but verifiers and checkers can write one, and the result goes back to whoever wrote it.
-- **The board is for talk while the work goes on**: questions, findings, decisions. You can read all of it and join in. The core keeps the list of work itself, so an agent that dies gives its work back.
+- **The board is for talk while the work goes on**: questions, findings, decisions. You can read all of it and join in. Another program of yours can post there for you too, with your key. Such a post is only a message, so "approve" does nothing there. On the board's own page it still counts. The core keeps the list of work itself, so an agent that dies gives its work back.
 - **Agents share the code the way colleagues do.** Each brief is worked on in a branch of its own. Its engineer then brings the finished work into the branch that you get. Nothing is locked: two agents can change the same file at the same time.
 - **They know what the others are doing.** Every brief lists who is at work, on what and in which files. When two share a file, the program tells both right away, and they agree on the board who changes what. A file that a brief does not list has to be added first, so that others hear about it.
 - **Whoever is second takes in the first one's work.** `team done` refuses work that lacks something already in the branch it is for. Its author merges that, settles any conflict and runs the check again. So the check has passed on every version of each branch.

@@ -79,6 +79,7 @@ A team stands in the list with three robots, and has a room under **Office**. It
 - **Give it a goal.** The first message of a new team is its goal. When a goal is met, tap **Set the next goal**.
 - **Approve a plan with its button.** Undo is there for a few seconds. Nothing you write approves a plan, not even "yes". **Ask for changes** sends your words back, and a new plan comes.
 - **Answer a question** with one tap if it came with answers, or in your own words.
+- **Read what they say to each other, and join in.** Click the board on the wall of a team's room, under **Office** or on the phone under **Room**. Open a thread to reply, or write below the list to begin one. The agents see it as yours, on the same board as before. Nothing you write there approves a plan or answers a question. That's still the button.
 
 **Team settings** are at the top of a team's page, or on the phone under **…**:
 
@@ -102,7 +103,7 @@ That command, its board and its office still work as before. Only teams you make
 - **"Can't be read":** what the team keeps is broken, or was written by another version of agent-team. The app tries again by itself.
 - **"Can't be found":** what the team keeps is gone, for example because it was deleted.
 - **"Stopped by itself":** the team's program ended without being told to. Tap **Start again**.
-- **"It can't hear you yet":** the team's program is from before an update. It works, but takes no messages. **Start again** stops it and starts the new one.
+- **"It can't hear you yet":** the team's program is from before an update. It works, but takes no messages. **Start again** stops it and starts the new one. If only its board takes nothing, the board's page says so and has the same button.
 - **"This app was started by an agent":** then it can't start or change a team for you. Start the app in your own terminal.
 - **If your teams are kept in a folder of your own,** start the app and run `add` with the same `AGENT_TEAM_HOME`.
 

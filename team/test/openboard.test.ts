@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,37 @@ test("the real Openboard: names, threads, mentions, bookmarks, a person, and a r
 
     await b.close!(); b = make(); await b.setup(["runner", "ada", "ben", "cy"]); // same board, one more agent
     await b.post("cy", "late but here"); assert.deepEqual((await b.since(two.bookmark)).posts.map((x) => x.author), ["cy"]);
+  } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("it posts as the person for a program of theirs: once for each key, also after a restart, and in parts when it's long", { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} });
+  let b = make();
+  try {
+    await b.setup(["runner", "ada"]); const start = (await b.since(null)).bookmark, link = await b.signIn!(), p = await b.post("ada", "two date formats, @you");
+    await b.since(start); const [one] = await b.say!("Which two, @ada? And what does @you mean", "key-1", p.thread), [two] = await b.say!("A thread of its own", "key-2");
+    assert.deepEqual([one.author, one.person, one.thread, one.text, one.mentions], ["you", true, p.thread, "Which two, @ada? And what does @you mean", ["ada", "you"]]); assert.equal(two.thread, two.id);
+    assert.deepEqual((await b.say!("Which two, @ada? And what does @you mean", "key-1", p.thread)).map((x) => x.id), [one.id]);
+    const all = await b.since(start); assert.deepEqual(all.posts.map((x) => [x.id, x.author, x.person, x.thread]), [[p.id, "ada", false, p.thread], [one.id, "you", true, p.thread], [two.id, "you", true, two.id]]);
+    await (await signInAsPerson(link))("from the board's own page", "team/demo", p.thread); // a link they got before that still works
+    assert.deepEqual((await b.since(all.bookmark)).posts.map((x) => [x.author, x.text]), [["you", "from the board's own page"]]);
+
+    const from = (await b.since(all.bookmark)).bookmark; await b.close!(); b = make(); await b.setup(["runner", "ada"]);
+    assert.deepEqual((await b.say!("A thread of its own", "key-2")).map((x) => x.id), [two.id]); assert.deepEqual((await b.since(from)).posts, []);
+    const list = Array.from({ length: 700 }, (_, i) => `- line ${i} of something long`).join("\n"), parts = await b.say!(list, "key-3");
+    assert.ok(parts.length > 1 && parts.every((x) => x.thread === parts[0].id && x.person)); assert.deepEqual(parts.map((x) => x.text).join("\n").match(/- line .*/g), list.split("\n"));
+    assert.deepEqual((await b.say!(list, "key-3")).map((x) => x.id), parts.map((x) => x.id)); assert.deepEqual((await b.since(from)).posts.map((x) => x.id), parts.map((x) => x.id));
+    await assert.rejects(b.say!("hello", "key-4", "nowhere"), (e: Error) => !/obw1_|cookie|csrf/i.test(e.message));
+  } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
+});
+test("its login for that is kept nowhere, and it makes a new one when the board doesn't know it any more", { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} });
+  try {
+    await b.setup(["runner"]); await b.say!("one", "key-1");
+    const texts = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? texts(join(d, f.name)) : f.isFile() && !f.name.startsWith("tls-") ? [readFileSync(join(d, f.name), "latin1")] : []));
+    assert.ok(texts(dir).every((s) => !/obw1_[\w-]{8}/.test(s)), "no link that signs in as the person");
+    execFileSync("openboard", ["admin", "revoke", `you@${"demo"}.local`, "--data-dir", join(dir, "board")], { stdio: "ignore" });
+    const [two] = await b.say!("two", "key-2"); assert.equal(two.text, "two");
   } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -132,3 +132,31 @@ test("it says whether a team has a call with this ID, also one that leaves no wo
   x.store.run("drop table once"); const dir = s.keep("old-0123abcd", x.store), db = new Store(join(dir, "team.db")); db.run("drop table once"); db.close(); assert.equal((await s.ask({ ask: "where", place: "old-0123abcd", once: "seen" })).has, false);
   writeFileSync(join(dir, "team.db"), "rubbish"); assert.equal((await s.ask({ ask: "where", place: "old-0123abcd", once: "seen" })).problem, "unreadable");
 });
+
+// ---- the board ----
+
+test("it shows the board: every thread with how it begins and how much was said, the newest first", async (t) => {
+  const x = await running(), s = shown(t); const one = await x.t.messages.post("engineer-1", `The old files use two formats\n\n${"x".repeat(5000)}`), two = await x.t.messages.post("runner", "your person told engineer-1: use tabs");
+  await x.t.messages.post("engineer-2", "I found a third", one.thread); await x.runner.tick(); await command(x.t, you, "write", { once: "my-1", text: "Use one" }); await command(x.t, you, "write", { once: "my-2", text: "Which third?", thread: one.thread });
+  const dir = s.keep("demo-0123abcd", x.store), mine = x.board.posts.find((p) => p.text === "Use one")!;
+  const { board, run } = await s.ask({ ask: "board", place: "demo-0123abcd" }); assert.equal(run, "stopped", "also while the team is stopped"); assert.ok(dir);
+  assert.deepEqual(board.threads.map((p: any) => [p.id, p.by, p.more, p.once]), [[mine.id, "you", 0, "my-1"], [two.id, "runner", 0, null], [one.id, "engineer-1", 2, null]]);
+  assert.ok(board.threads[2].text.startsWith("The old files use two formats\n") && board.threads[2].text.length < 2000, "only how it begins"); assert.equal(typeof board.threads[0].at, "number"); assert.equal(board.of, 3);
+  assert.equal((await s.team("demo-0123abcd")).team.board, 5); // whoever shows it reads it again when this changes
+});
+test("it shows one thread, the latest of it when it's long, and the one that something the person wrote is in", async (t) => {
+  const x = await running(), s = shown(t); const one = await x.t.messages.post("engineer-1", "a"); await x.runner.tick(); await command(x.t, you, "write", { once: "my-1", text: "b", thread: one.thread }); await command(x.t, you, "write", { once: "my-2", text: "c" });
+  s.keep("demo-0123abcd", x.store); const ask = (q: object) => s.ask({ ask: "board", place: "demo-0123abcd", ...q });
+  const { thread } = await ask({ thread: one.thread }); assert.deepEqual([thread.id, thread.older, thread.posts.map((p: any) => [p.by, p.text, p.once])], [one.thread, 0, [["engineer-1", "a", null], ["you", "b", "my-1"]]]);
+  assert.deepEqual((await ask({ once: "my-1" })).thread.id, one.thread); assert.deepEqual((await ask({ once: "my-2" })).thread.posts.map((p: any) => p.text), ["c"]);
+  for (const q of [{ thread: "nowhere" }, { once: "nothing" }, { thread: 7 }]) assert.deepEqual((await ask(q)).problem, "gone", JSON.stringify(q));
+  assert.equal((await s.ask({ ask: "board", place: "../../etc" })).problem, "gone"); assert.equal((await s.ask({ ask: "board", place: "none-0123abcd" })).problem, "gone");
+});
+test("a board with hundreds of posts comes in parts", async (t) => {
+  const x = await running(), s = shown(t), put = x.store.db.prepare("insert into posts values(?,?,?,?,?)"); for (let i = 1; i <= 600; i++) put.run(`t${i}`, `t${i}`, "engineer-1", `thread ${i}`, i);
+  for (let i = 1; i <= 700; i++) put.run(`p${i}`, "t1", "engineer-2", `${i} ${"y".repeat(9000)}`, 1000 + i);
+  s.keep("demo-0123abcd", x.store); const ask = (q = {}) => s.ask({ ask: "board", place: "demo-0123abcd", ...q });
+  const { board } = await ask(); assert.equal(board.of, 600); assert.equal(board.threads.length, 50); assert.equal(board.threads[0].id, "t600"); assert.equal((await ask({ most: 100 })).board.threads.length, 100);
+  const { thread } = await ask({ thread: "t1" }); assert.equal(thread.posts.length, 50); assert.equal(thread.older, 651); assert.ok(thread.posts[49].text.startsWith("700 ")); assert.equal(thread.first.text, "thread 1");
+  assert.equal((await ask({ thread: "t1", most: 100 })).thread.posts.length, 100); assert.equal((await ask({ thread: "t1", most: 1e9 })).thread.posts.length < 300, true, "never more than fit in one answer");
+});

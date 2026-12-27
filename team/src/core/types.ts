@@ -20,6 +20,8 @@ export interface Messages {
   read(thread?: string): Promise<Post[]>;
   /** Posts after a bookmark, oldest first. `null` means "from now": no posts, just a bookmark. */
   since(bookmark: string | null): Promise<{ posts: Post[]; bookmark: string }>;
+  /** Post as the person, for a program they use instead of signing in themselves. The same `key` posts once, however often it comes. One that is too long gives several posts. */
+  say?(text: string, key: string, thread?: string): Promise<Post[]>;
   /** A way for the person to sign in and take part. */
   signIn?(): Promise<string>;
   close?(): Promise<void>;

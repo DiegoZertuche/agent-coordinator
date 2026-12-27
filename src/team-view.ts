@@ -33,6 +33,7 @@ export type ShownTeam = {
   /** What the user set for it. Null if that can't be told. */
   set: ShownSet | null;
   /** The goal on the screen, so that the next one can't replace another, or go to a team that was started over. */ goalId: string; briefs: ShownBrief[]; agents: ShownAgent[]; topics: number;
+  /** How many posts its board has, whether the user can write there, and in which threads something waits for them. */ board: { posts: number; writes: boolean; waits: string[] };
 };
 
 type ShownItem = { of: TalkItem; json: string };
@@ -47,12 +48,14 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const job = (role: string) => capital(role.replaceAll("-", " "));
 const ended = (text: string) => (/[.!?…:]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 /** "engineer-1" as a name. A team's first verifier has no number, because there's often only that one. */
-function nameOf(name: string): string {
+export function nameOf(name: string): string {
   const [, role, n] = /^(.+?)-(\d+)$/.exec(name) ?? [, name, ""];
   return role === "verifier" && n === "1" ? "Verifier" : `${job(role!)}${n && ` ${n}`}`;
 }
+/** What agent-team asks the user, without the ways to answer that don't work in the app: its commands, and a word on the board. */
+export const inApp = (text: string) => text.replace(/ Post here to let them go on now\.$/, "").replace(/ (?:Run `team resume` to give it another ([\d.]+)\.|`team retry [\w-]+` starts a new one\.)/, (_, hours) => (hours ? ` If they go on, they have another ${hours}.` : "")).replace(/When that is fixed, run `team retry [\w-]+`\./, "When that is fixed, start it again here.").replace(/(?:^| )Reply "approve"(?: in this thread)?, or say what to change\./, "").replace(/\b(?:t3code:\/\/threads|t3-thread:\/\/v2)\/([\w.:-]+)\/([\w.:-]+)/g, "[open it in T3](t3-thread://v2/$1/$2)").trim();
 /** Always the same face for the same name, and different ones for numbers that follow each other. */
-const faceOf = (name: string) => { const n = Number(/-(\d+)/.exec(name)?.[1] ?? 0); return ([...name.replace(/\d/g, "")].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) + n * 4) % FACES; };
+export const faceOf = (name: string) => { const n = Number(/-(\d+)/.exec(name)?.[1] ?? 0); return ([...name.replace(/\d/g, "")].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) + n * 4) % FACES; };
 
 const PLACES = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 function after(needs: number[]): string {
@@ -72,11 +75,11 @@ export class TeamView {
   }
 
   /** The same object as long as nothing changed. */
-  of(entry: TeamEntry, { run, problem, team, old }: Known, taps: TeamTap[] = [], care: Care = { doing: null, problem: null }): ShownTeam {
+  of(entry: TeamEntry, { run, problem, team, old, writes = false }: Known, taps: TeamTap[] = [], care: Care = { doing: null, problem: null }): ShownTeam {
     const settled = settledOf(taps, run === "stopped" || run === "crashed" || run === "starting"), taken = taps.filter(({ state }) => ["held", "sending", "sent"].includes(state)).map(({ target }) => target), notes = new Map(taps.flatMap(({ target, state, why }) => (state === "dropped" ? [[target, why ?? ""]] : [])));
-    const of = [entry.name, entry.seat, run, old, problem, team, this.#environment(), JSON.stringify([settled, taken, [...notes], care])], last = this.#made.get(entry.id);
+    const of = [entry.name, entry.seat, run, old, writes, problem, team, this.#environment(), JSON.stringify([settled, taken, [...notes], care])], last = this.#made.get(entry.id);
     if (last && last.of.every((value, i) => value === of[i])) return last.shown;
-    const shown = this.#make(entry, { run, problem, team, old }, settled, taken, notes, care);
+    const shown = this.#make(entry, { run, problem, team, old, writes }, settled, taken, notes, care);
     this.#made.set(entry.id, { of, shown });
     return shown;
   }
@@ -104,7 +107,7 @@ export class TeamView {
 
   #html(text: string) { return render(text, { environmentId: this.#environment(), noPictures: true }).html; }
 
-  #make({ id, name, seat }: TeamEntry, { run, problem, team, old }: Known, settled: ShownTap[], taken: string[], notes: Map<string, string>, care: Care): ShownTeam {
+  #make({ id, name, seat }: TeamEntry, { run, problem, team, old, writes }: Known, settled: ShownTap[], taken: string[], notes: Map<string, string>, care: Care): ShownTeam {
     const off = problem !== null || run === null || run === "stopped" || run === "crashed", sure = problem === null && run !== null, up = run === "up" || run === "quiet";
     const asks = team?.asks.filter((ask) => !taken.includes(cardOf(ask))).map((ask) => ({ ...this.#ask(ask, team), note: notes.get(cardOf(ask)) ?? "" })) ?? [], met = team?.goal_state === "finished", crew = team?.agents ?? [], lead = crew.find((agent) => agent.role === "coordinator");
     const busy = crew.filter((agent) => agent.role !== "coordinator" && agent.role !== "checker" && isAtWork(agent)).length, leads = lead?.doing === "working";
@@ -132,6 +135,7 @@ export class TeamView {
       id, name, seat, self: team?.self ?? "", mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
       power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
+      board: { posts: team?.board ?? 0, writes: writes === true, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => thread ?? []))] },
       agents: team ? this.#agents(id, team, { off, sure, up, asks: up && asks.length > 0, met }) : [],
     };
   }
@@ -141,7 +145,7 @@ export class TeamView {
     const how = { ...blank, picks: hidden ? [] : choicesOf(ask).map(({ label }) => label), words: wordsFor(ask), agent, t3: session === null || this.#environment() === "" ? null : `t3code://threads/${this.#environment()}/${encodeURIComponent(session)}` };
     if (kind === "plan" && plan) return { ...how, id: cardOf(ask), kind: "plan", q: "Here’s the plan. Shall we start?", short: "I have a plan. Shall we start?", plan: this.#plan(plan, text) };
     // How to answer in the team's own way doesn't belong here, and a thread in T3 gets a link.
-    const said = text.replace(/ (?:Run `team resume` to give it another ([\d.]+)\.|`team retry [\w-]+` starts a new one\.)/, (_, hours) => (hours ? ` If they go on, they have another ${hours}.` : "")).replace(/When that is fixed, run `team retry [\w-]+`\./, "When that is fixed, start it again here.").replace(/(?: |^here is the plan\. )Reply "approve"(?: in this thread)?, or say what to change\./, "").replace(/\b(?:t3code:\/\/threads|t3-thread:\/\/v2)\/([\w.:-]+)\/([\w.:-]+)/g, "[open it in T3](t3-thread://v2/$1/$2)").trim();
+    const said = inApp(text.replace(/^here is the plan\. (?=Reply "approve")/, ""));
     if (hidden) return { ...how, id: cardOf(ask), kind: "plan", q: "This plan can’t be shown, so it can’t start. Ask for changes, and the coordinator writes it again.", short: "My plan can’t be shown. Ask me to write it again.", html: this.#html(said) };
     const heading = headingOf(kind, about, nameOf(about.split(":")[1] ?? who));
     if (heading) return { ...how, id: cardOf(ask), kind: kind === "plan" ? "plan" : "other", q: heading, short: heading, html: this.#html(said) };

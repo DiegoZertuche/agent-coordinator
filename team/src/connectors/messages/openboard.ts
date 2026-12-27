@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomInt, X509Certificate } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:https";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { connect } from "node:tls";
@@ -8,6 +9,8 @@ import type { Messages, Post } from "../../core/types.ts";
 import type { Context } from "../index.ts";
 
 const LONGEST = 10_000; // characters that the board takes in one message
+const MORE = "\n\n_(more in this thread)_";
+type Login = { cookie: string; csrf: string };
 
 /** Messages on a private Openboard that belongs to this project and runs while the team runs.
  *  Every agent has its own login, so the board itself records who said what. */
@@ -85,10 +88,39 @@ export default function openboard(ctx: Context): Messages {
     process.kill(pid); for (let i = 0; i < 50 && runs(); i++) await new Promise((r) => setTimeout(r, 100));
   }
 
-  async function invitePerson(ttl: string) {
-    const out = await run(["invite", person, "--ttl", ttl, "--data-dir", data]);
+  /** `ttl`: how long the link works. `stays`: how long whoever used it is signed in, when that is not as long as usual. */
+  async function invitePerson(ttl: string, stays?: string) {
+    const out = await run(["invite", person, "--ttl", ttl, ...(stays ? ["--token-ttl", stays] : []), "--data-dir", data]);
     await run(["admin", "grant", "team/", person, "read,post,create", "--data-dir", data]);
     return out;
+  }
+
+  /** What the board's own page does, for the person. The board shows the certificate that it made for itself, and no other one counts. */
+  const web = (path: string, body: object, headers: Record<string, string> = {}) => new Promise<{ status: number; json: any; cookie: string }>((ok, bad) => {
+    const port = Number(readFileSync(join(ctx.dir, "board-port"), "utf8")), late = "the board did not answer in time";
+    const r = request({ host: "127.0.0.1", port, path, method: "POST", ca: readFileSync(join(data, "tls-cert.pem")), agent: false, timeout: 20_000,
+      headers: { "content-type": "application/json", origin: `https://127.0.0.1:${port}`, ...headers } }, (res) => {
+      let s = ""; res.setEncoding("utf8"); res.on("data", (d) => { s += d; }); res.on("error", bad);
+      res.on("end", () => ok({ status: res.statusCode!, json: safeJson(s), cookie: (res.headers["set-cookie"] ?? []).map((c) => c.split(";")[0]).join("; ") }));
+    });
+    r.once("timeout", () => r.destroy(new Error(late))); r.once("error", bad); r.end(JSON.stringify(body));
+  });
+  /** The person's login for what they write from another program. It's only in memory, and a new one is made when it's needed. */
+  let login: Promise<Login> | undefined;
+  const as = ({ cookie, csrf }: Login) => ({ cookie, "x-openboard-csrf": csrf });
+  async function signInHere(): Promise<Login> {
+    const code = (await invitePerson("1m", "1d")).match(/https:\S+#(\S+)/)?.[1]; if (!code) throw new Error("the board gave no sign-in link");
+    const r = await web("/v1/web/login", { code }); if (r.status !== 200 || !r.json?.csrf_token) throw new Error(`the board did not let your person in (${r.status})`);
+    return { cookie: r.cookie, csrf: r.json.csrf_token };
+  }
+  async function asPerson(body: object) {
+    for (let again = false; ; again = true) {
+      const mine = (login ??= signInHere()); let l: Login; try { l = await mine; } catch (e) { if (login === mine) login = undefined; throw e; }
+      const r = await web("/v1/boards/general/messages", body, as(l));
+      if (r.status < 300 && r.json?.message) return r.json.message;
+      if (r.status !== 401 || again) throw new Error(`the board did not take it: ${r.json?.error?.message ?? r.status}`);
+      login = undefined; // it ran out, or the person took it away
+    }
   }
 
   return {
@@ -109,7 +141,7 @@ export default function openboard(ctx: Context): Messages {
     },
     async post(agent, text, thread) {
       const say = async (s: string, to?: string) => JSON.parse(await run([...(to ? ["reply", to] : ["post", channel]), "-", "--json"], agent, s)).message;
-      const [head, ...rest] = split(outgoing(text), LONGEST, "\n\n_(more in this thread)_"), m = await say(head, thread);
+      const [head, ...rest] = split(outgoing(text), LONGEST, MORE), m = await say(head, thread);
       for (const s of rest) await say(s, m.thread_id);
       return { id: m.id, thread: m.thread_id };
     },
@@ -127,12 +159,21 @@ export default function openboard(ctx: Context): Messages {
         if (r.message) posts.push(toPost(r.message));
       }
     },
+    async say(text, key, thread) {
+      const posts: Post[] = [];
+      for (const [i, part] of split(outgoing(text), LONGEST, MORE).entries()) {
+        const to = thread ?? posts[0]?.thread;
+        posts.push(toPost(await asPerson({ ...(to ? { thread_id: to } : { channel }), text: part, idempotency_key: i ? `${key}-${i}` : key })));
+      }
+      return posts;
+    },
     async signIn() {
       const out = await invitePerson("1h");
       return `${out.match(/https:\S+#\S+/)?.[0]}\n\nThis link works once, for an hour. Your browser will warn about the certificate, because the board runs on this computer and signs its own.\nThe conversation is in the channel ${channel}.`;
     },
     async close() {
-      const s = server; if (!s) return;
+      const s = server, l = await login?.catch(() => undefined); login = undefined; if (!s) return;
+      if (l) await web("/v1/logout", {}, as(l)).catch(() => {});
       await new Promise<void>((r) => { s.once("exit", () => r()); s.kill(); });
     },
   };
