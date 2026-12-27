@@ -36,7 +36,7 @@ export const USES: Record<string, Use> = {
   },
   checked: {
     form: "checked <thread ID or link>",
-    what: "Says that you've checked a thread's work and it's right. The app then settles the thread in T3, so it no longer lists it, once nothing is open there. Its task stays as it is, for the user to approve. This is about one thread, so say it for each. If the thread gets more work, check that too and say it again.",
+    what: "Says that you've checked a thread's work and it's right. The app then settles the thread in T3 as soon as nothing is open there, so T3 stops listing it. Its task stays as it is until you change it. Say it for each thread, and again once you've checked more work.",
     example: "checked mcp:launch:8dcb",
     options: {},
   },
