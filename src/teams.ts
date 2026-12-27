@@ -35,6 +35,8 @@ export type TeamState = {
   said: Said[]; reports: { id: number; at: number; text: string }[];
   /** Each agent's own thread in T3, and since when it's at work there. */
   talks: Record<string, { session: string; since: number }>;
+  /** What the team has for the user, until it's dealt with. `told` is who said it: `here` agent-team itself, `there` a program such as this app, `off` nobody, null nobody yet. `due` is until when agent-team leaves it to this app. Not there if its program is from before that. */
+  alerts?: { id: number; at: number; about: string; told: "here" | "there" | "off" | null; due: number; text?: string }[];
   /** What the user set for the team, and what its coordinator picked. Null if its folder isn't there any more. */
   set?: Settings | null;
 };
@@ -67,10 +69,13 @@ export type Cmd = "tell" | "answer" | "goal" | "retry" | "pause" | "resume" | "d
  * `refused`: `gone` if it was dealt with elsewhere. `failed`: the team couldn't do it, and nothing changed, unless it says `stays`. `unknown`: it may have it, so only the same call may go again.
  */
 export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string; stays?: true } | { is: "unknown" };
-/** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it. */
-export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean };
+/** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it.
+ * `since` is when one that crashed was started, and `shares` whether its program can leave it to this app to tell the user. */
+export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean };
 /** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
 const NEEDS = ["once", "of", "at", "yes", "after", "reads", "down"];
+/** This part is no more than a comfort, so a team without it is told everything else. */
+const shares = (takes: string[] = []) => takes.includes("told");
 const isOld = (run: Run | undefined, takes: string[] = []) => run === "up" && !NEEDS.every((word) => takes.includes(word));
 
 const PROGRAM = fileURLToPath(new URL("../team/src/show.ts", import.meta.url));
@@ -79,6 +84,8 @@ const ACTS = fileURLToPath(new URL("../team/src/act.ts", import.meta.url));
 const TAKES = 240_000;
 /** Someone can also connect teams or end their access outside of this app. */
 const T3_EVERY = 15_000;
+/** So many times longer between two looks while only alerts are waited for. */
+const CALM = 5;
 const PROBLEMS = new Set<string>(["gone", "version", "long", "unreadable"]);
 /** A team that couldn't be read is tried again less and less often, up to this. */
 const SELDOM = 60_000;
@@ -87,7 +94,7 @@ type Where = { place: string; repo: string };
 /** As `team` itself tells it. An agent's session has the user's files at hand, so it could take the user's place by accident. */
 const inSession = () => Boolean(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
 export const SESSION = "This app was started by an agent, so it can’t do anything for you in a team. Stop it, and start it yourself in Terminal: npm start";
-type Entry = Known & { stamp: string | undefined; said: string; asking: Promise<void> | null; next: number; failed: number };
+type Entry = Required<Known> & { stamp: string | undefined; said: string; asking: Promise<void> | null; next: number; failed: number };
 /** The program ended or was ended. `mine` says whether that was because of this question. */
 class Broken extends Error {
   mine: boolean;
@@ -116,7 +123,8 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   #o: Required<Pick<Options, "store" | "every" | "patience" | "act" | "session">>;
   #reader: Reader;
   #known = new Map<string, Entry>();
-  #watching = 0;
+  /** Who looks right now, and how often each wants to. */
+  #lookers = new Set<{ every: number }>();
   #timer: NodeJS.Timeout | undefined;
 
   constructor({ store, home, every = 1_000, patience = 10_000, program = PROGRAM, t3Home, act, session }: Options) {
@@ -135,23 +143,27 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** Its folder's name among what agent-team keeps. */
   placeOf(id: string): string { return this.#find(id).place; }
   of(id: string): Known {
-    const { run, problem, team, old } = this.#known.get(this.#find(id).id) ?? fresh();
-    return { run, problem, team, old };
+    const { run, problem, team, old, since, shares } = this.#known.get(this.#find(id).id) ?? fresh();
+    return { run, problem, team, old, since, shares };
   }
 
-  /** Teams are read only while someone looks. Gives a way to stop looking. */
-  watch(): () => void {
-    let looks = true;
-    if (++this.#watching === 1) {
-      this.#timer = setInterval(() => this.#look(), this.#o.every).unref();
-      for (const entry of this.#known.values()) entry.next = 0;
-      this.#look();
-    }
-    return () => {
-      if (!looks) return;
-      looks = false;
-      if (--this.#watching === 0) clearInterval(this.#timer);
-    };
+  /** Teams are read only while someone looks: a page, or the app itself for its alerts, which can take its time. Gives a way to stop looking. */
+  watch({ calmly = false } = {}): () => void {
+    const looker = { every: this.#o.every * (calmly ? CALM : 1) };
+    this.#lookers.add(looker);
+    this.#pace();
+    return () => { if (this.#lookers.delete(looker)) this.#pace(); };
+  }
+  #every = 0;
+  #pace() {
+    const every = this.#lookers.size ? Math.min(...[...this.#lookers].map((one) => one.every)) : 0, sooner = every > 0 && (this.#every === 0 || every < this.#every);
+    if (every === this.#every) return;
+    clearInterval(this.#timer);
+    this.#every = every;
+    if (every > 0) this.#timer = setInterval(() => this.#look(), every).unref();
+    if (!sooner) return;
+    for (const entry of this.#known.values()) entry.next = 0;
+    this.#look();
   }
 
   /** The team of a folder that someone wants to add, or null if git knows of nothing there. Says only where it is. */
@@ -218,6 +230,23 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     return reply;
   }
 
+  /**
+   * Tells a team that this app tells the user what it has for them, for so many seconds from now, and which of that they know by now. Then its own notifications
+   * wait. Nothing is asked again: the time runs out by itself, and it speaks up. `of` is the team that this is about. False if it didn't take it.
+   */
+  async told(id: string, args: { of: string; for: number; ids: number[]; phone: boolean }): Promise<boolean> {
+    const { place } = this.#find(id);
+    if (this.#o.session) return false;
+    try {
+      const where = await this.#reader.ask({ ask: "where", place }, this.#o.patience);
+      if (where.problem !== undefined || where.run !== "up" || !shares(where.takes) || !where.port || !where.dir) return false;
+      return (await this.#post(id, where.dir, where.port, JSON.stringify(["told", args]))).is === "done";
+    } catch (error) {
+      if (error instanceof NotAllowed) throw error;
+      return false;
+    }
+  }
+
   /** Whether the team has the call with this ID. Null while nobody can say: it may still be taking it. */
   async has(id: string, once: string): Promise<boolean | null> {
     const { place } = this.#find(id);
@@ -254,7 +283,8 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   }
 
   async stop() {
-    this.#watching = 0;
+    this.#lookers.clear();
+    this.#every = 0;
     clearInterval(this.#timer);
     await this.#reader.stop();
   }
@@ -285,12 +315,14 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     this.emit("asked", place);
     const before = entry.said, had = entry.problem;
     try {
-      const { run, takes, team, stamp, same, problem } = await this.#reader.ask({ ask: "team", place, repo, since: entry.stamp }, this.#o.patience);
+      const { run, takes, team, stamp, same, problem, since } = await this.#reader.ask({ ask: "team", place, repo, since: entry.stamp }, this.#o.patience);
       entry.problem = problem === undefined ? null : PROBLEMS.has(problem) ? problem : "unreadable";
       if (entry.problem) entry.stamp = undefined;
       else {
         entry.run = run;
         entry.old = isOld(run, takes);
+        entry.since = since ?? null;
+        entry.shares = run === "up" && shares(takes);
         if (!same) [entry.team, entry.stamp] = [team, stamp];
       }
     } catch (error) {
@@ -300,11 +332,11 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     }
     entry.failed = entry.problem ? entry.failed + 1 : 0;
     entry.next = entry.problem ? performance.now() + Math.min(SELDOM, this.#o.every * 2 ** Math.min(entry.failed, 10)) : 0;
-    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp]);
+    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp, entry.since, entry.shares]);
     if (entry.said !== before || entry.problem !== had) this.emit("change");
   }
 }
-const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
+const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
 
 export type Homes = { home?: string; t3Home?: string | null };
 /** Where teams and their T3 are, as agent-team wants to know it. */

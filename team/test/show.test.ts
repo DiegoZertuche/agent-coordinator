@@ -47,7 +47,8 @@ test("it shows a team as the office does, with what a brief says and the plan as
 });
 test("it shows what the person has to hear of, and who told them", async (t) => {
   const x = await running(), s = shown(t); await x.t.ask(lead, "one?"); await command(x.t, you, "told", { for: 180 }); await x.t.ask(lead, "two?"); await x.t.ask(lead, "three?"); await command(x.t, you, "told", { for: 180, ids: [2] }); x.t.notice("nothing you have to do");
-  s.keep("demo-0123abcd", x.store); assert.deepEqual((await s.team("demo-0123abcd")).team.alerts, [{ id: 1, about: "ask:1", told: "off" }, { id: 2, about: "ask:2", told: "there" }, { id: 3, about: "ask:3", told: null }, { id: 4, about: "notice", told: null }]);
+  s.keep("demo-0123abcd", x.store); const all = (await s.team("demo-0123abcd")).team.alerts, rows = x.store.all("select at, due from alerts order by id");
+  assert.deepEqual(all, [{ id: 1, about: "ask:1", told: "off" }, { id: 2, about: "ask:2", told: "there" }, { id: 3, about: "ask:3", told: null }, { id: 4, about: "notice", told: null, text: x.store.one("select text from alerts where id=4")!.text }].map((a, i) => ({ ...a, at: rows[i].at, due: rows[i].due })), "with until when the team waits for the other program, and the words of a notice, which nothing else has");
   await x.t.answer(you, 1, "yes"); await x.t.report(lead, "It works."); s.keep("more-0123abcd", x.store); const { alerts, reports } = (await s.team("more-0123abcd")).team; assert.deepEqual(alerts.map((a: any) => a.about), ["ask:2", "ask:3", "notice", `report:${reports.at(-1).id}`]);
   const old = new Store(join(s.keep("old-0123abcd", x.store), "team.db")); old.run("drop table alerts"); old.close(); assert.deepEqual((await s.team("old-0123abcd")).team.alerts, []);
 });

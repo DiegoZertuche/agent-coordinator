@@ -1,8 +1,10 @@
 // Decides what's worth an alert, and sends it once to each device that has alerts on. Each reason has a key that's used once.
+import type { DeviceRow } from "./devices.ts";
 import type { Link } from "./link.ts";
 import { topicOf, type Push } from "./push.ts";
 import { titleOf } from "./render.ts";
 import type { Project, Store } from "./store.ts";
+import type { TeamAlerts } from "./team-alerts.ts";
 import type { View } from "./view.ts";
 
 const SECOND = 1000, HOUR = 3600 * SECOND, DAY = 24 * HOUR;
@@ -22,8 +24,8 @@ const START = "start";
 const IN_PROJECT = new Set(["chat", "list", "task", "thread"]);
 
 type Kind = "card" | "failed" | "reply";
-type Row = { id: number; projectId: string; key: string; kind: Kind; body: string; at: number; state: "waiting" | "sent" | "seen" | "over" };
-type Reason = {
+export type Row = { id: number; projectId: string; key: string; kind: Kind; body: string; at: number; state: "waiting" | "sent" | "seen" | "over" };
+export type Reason = {
   kind: Kind; body: string;
   /** What a tap opens in the project. */
   open: string;
@@ -31,13 +33,34 @@ type Reason = {
   since: number; thread: number | null;
   /** Not worth one of its own, because a question came with it. */
   quiet?: true;
+  /** For what agent-team can say too. It has said it on the Mac, or may do so at any moment, or nobody has yet, so it's news also when this app has only just begun to look. */
+  onMac?: true; later?: true; news?: true;
+};
+/** Whoever may need the user: a project's coordinator, a team, or what all teams share. */
+export type Subject = {
+  id: string; name: string;
+  /** Whose page a tap opens, if it's not its own. */
+  opens?: string;
+  /** Whether it can be told right now what it needs. If not, all stays as it is. */
+  ready: boolean;
+  reasons: () => Map<string, Reason>;
+  /** Those that only step aside for now. */
+  aside?: () => Set<string>;
+  /** Whether the same one is news again after it was over. */
+  again?: (key: string) => boolean;
+  /** Whether a reason that isn't there any more has ended, or nobody can say. */
+  isGone: (key: string) => boolean;
+  /** Whether a page shows it, and whether the user has seen it somewhere else. */
+  shows: (kind: Kind, page: { view: string; project: string | null }) => boolean;
+  isSeen: (row: Row, reason: Reason) => boolean;
 };
 /** What a page shows. `project` is the one that's open. */
 export type Here = { page: string; view: string; project: string | null; active: boolean };
-type Options = { store: Store; link: Link; view: View; push: Push; now?: () => number; wait?: number; every?: number };
+type Options = { store: Store; link: Link; view: View; push: Push; teams?: TeamAlerts; now?: () => number; wait?: number; every?: number };
 
 export class Alerts {
-  #o: Required<Options>;
+  #o: Required<Omit<Options, "teams">> & Pick<Options, "teams">;
+  #leave: (() => void) | null = null;
   #pages = new Map<string, { deviceId: string; view: string; project: string | null; until: number }>();
   #sending = new Map<string, Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
@@ -52,13 +75,18 @@ export class Alerts {
     this.#timer = setInterval(() => void this.look(), this.#o.every).unref();
     this.#o.link.on("change", this.#changed);
     this.#o.store.board.on("change", this.#changed);
+    this.#o.teams?.on(this.#changed);
   }
   async stop() {
     clearInterval(this.#timer);
     clearTimeout(this.#soon);
     this.#o.link.off("change", this.#changed);
     this.#o.store.board.off("change", this.#changed);
+    this.#o.teams?.off(this.#changed);
+    this.#leave?.();
+    this.#leave = null;
     await Promise.allSettled(this.#sending.values());
+    await this.#o.teams?.idle();
   }
   #changed = () => { this.#soon ??= setTimeout(() => { this.#soon = undefined; void this.look(); }, 100); };
 
@@ -88,7 +116,8 @@ export class Alerts {
   open(deviceId: string): string[] {
     const rows: Row[] = this.#all("SELECT alerts.* FROM alerts JOIN deliveries ON alertId = alerts.id WHERE deviceId = ? AND alerts.state = 'sent' ORDER BY alerts.id", deviceId);
     // A question that steps aside doesn't need the user right now.
-    return rows.filter(({ projectId, key }) => ![...this.#o.view.aside(projectId)].some((one) => key === `q${one}`)).map((row) => topicOf(topic(row)));
+    const aside = new Map(this.#subjects().map((one) => [one.id, one.aside?.()]));
+    return rows.filter(({ projectId, key }) => !aside.get(projectId)?.has(key)).map((row) => topicOf(topic(row)));
   }
 
   /** Looks at what has changed, and sends what is due. Done once that is sent, or couldn't be. If the database is locked, the next look does it. */
@@ -96,48 +125,89 @@ export class Alerts {
     return this.#look().catch(() => {});
   }
   async #look() {
-    const { store, link, push, now } = this.#o, devices = store.devices.list(now()).filter(({ id }) => push.has(id)).map(({ id }) => id);
+    const { store, push, teams, now } = this.#o, devices = store.devices.list(now()).filter(({ id }) => push.has(id));
+    // Without a page teams are only read while someone could get an alert.
+    if (devices.length > 0) this.#leave ??= teams?.watch() ?? null;
+    else this.#leave = this.#leave?.() ?? null;
     if (devices.length === 0) this.#off();
-    // What T3 can't confirm right now stays as it is.
-    else for (const project of store.projects()) if (link.ready(project.id, null)) this.#decide(project, devices);
+    else {
+      const subjects = this.#subjects();
+      this.#drop(subjects);
+      // What can't be confirmed right now stays as it is.
+      for (const one of subjects) if (one.ready) this.#decide(one, devices);
+    }
     this.#deliver();
+    const tell = () => teams?.tell(this.#known);
+    await tell();
     await Promise.all(this.#sending.values());
+    await tell();
   }
 
-  /** Nobody has alerts on. What comes up until someone does is old then. */
+  #subjects(): Subject[] {
+    const { store, teams } = this.#o;
+    return [...store.projects().map((project) => this.#project(project)), ...(teams?.subjects() ?? [])];
+  }
+
+  /** Nobody has alerts on. What comes up until someone does is old then, unless nobody at all has said it. */
   #off() {
     if (this.#all("SELECT 1 FROM alerts WHERE key = ? OR state IN ('waiting', 'sent') LIMIT 1", START).length === 0) return;
     this.#write(() => {
-      this.#run("DELETE FROM alerts WHERE key = ?", START);
-      this.#run("UPDATE alerts SET state = 'over' WHERE state IN ('waiting', 'sent')");
+      this.#run("DELETE FROM alerts WHERE key = ? OR state = 'waiting' OR (state = 'sent' AND id NOT IN (SELECT alertId FROM deliveries WHERE state = 'sent'))", START);
+      this.#run("DELETE FROM deliveries WHERE alertId NOT IN (SELECT id FROM alerts)");
+      this.#run("UPDATE alerts SET state = 'over' WHERE state = 'sent'");
     });
   }
 
-  #decide(project: Project, devices: string[]) {
-    const { now, wait } = this.#o, { id } = project, at = now(), reasons = this.#reasons(project);
+  /** What was sent about one that isn't on the list any more is taken away. */
+  #drop(subjects: Subject[]) {
+    const left = this.#all("SELECT DISTINCT projectId FROM alerts WHERE state IN ('waiting', 'sent')").filter(({ projectId }) => !subjects.some(({ id }) => id === projectId));
+    if (left.length > 0) this.#write(() => { for (const { projectId } of left) this.#run("UPDATE alerts SET state = 'over' WHERE projectId = ? AND state IN ('waiting', 'sent')", projectId); });
+  }
+
+  /** What the user has heard of from here, or has seen or dealt with. */
+  #known = (id: string): Set<string> => new Set(this.#all("SELECT key FROM alerts WHERE projectId = ? AND (state IN ('seen', 'over') OR (state = 'sent' AND id IN (SELECT alertId FROM deliveries WHERE state = 'sent')))", id).map(({ key }) => key));
+
+  #decide(subject: Subject, devices: DeviceRow[]) {
+    const { now, wait } = this.#o, { id } = subject, at = now(), reasons = subject.reasons();
     const rows = new Map(this.#all("SELECT * FROM alerts WHERE projectId = ?", id).map((row: Row) => [row.key, row])), start = rows.get(START)?.at;
     const add = (key: string, kind: Kind, body: string, state: Row["state"]) => this.#run("INSERT INTO alerts (projectId, key, kind, body, at, state) VALUES (?, ?, ?, ?, ?, ?)", id, key, kind, body, at, state);
-    const work: (() => void)[] = [], aside = this.#o.view.aside(id);
+    const forget = (row: Row) => { this.#run("DELETE FROM deliveries WHERE alertId = ?", row.id); this.#run("DELETE FROM alerts WHERE id = ?", row.id); };
+    const work: (() => void)[] = [], aside = subject.aside?.() ?? new Set<string>();
     if (start === undefined) work.push(() => add(START, "reply", "", "over"));
-    for (const [key, { kind, body, since, quiet }] of reasons) {
-      if (rows.has(key) || (kind !== "card" && (at - since > OLD || since <= (start ?? at)))) continue;
-      work.push(() => add(key, kind, body, start === undefined || quiet ? "over" : "waiting"));
+    for (const [key, { kind, body, since, quiet, news }] of reasons) {
+      if (rows.has(key) || (kind !== "card" && (at - since > OLD || (since <= (start ?? at) && !news)))) continue;
+      work.push(() => add(key, kind, body, (start === undefined && !news) || quiet ? "over" : "waiting"));
     }
     for (const row of rows.values()) {
       const reason = reasons.get(row.key), move = (state: Row["state"]) => work.push(() => this.#run("UPDATE alerts SET state = ? WHERE id = ?", state, row.id));
       const isOld = at - row.at > KEPT && row.kind !== "card" && row.key !== START;
-      if (!isOld && (row.state === "waiting" || row.state === "sent")) {
+      if (!reason && subject.again?.(row.key)) work.push(() => forget(row));
+      else if (!isOld && (row.state === "waiting" || row.state === "sent")) {
         // A question that only steps aside for now still alerts once it's back, where its alert hasn't got to yet.
-        if (!reason) { if (this.#isGone(id, row.key) && !([...aside].some((one) => row.key === `q${one}`) && this.#isDue(row))) move("over"); }
-        else if (this.#isSeen(id, row, reason)) move("seen");
+        if (!reason) { if (subject.isGone(row.key) && !(aside.has(row.key) && this.#isDue(row))) move("over"); }
+        else if (this.#isSeen(subject, row, reason)) move("seen");
         else if (row.state === "waiting" && row.kind !== "card" && at - reason.since > OLD) move("over");
-        else if (row.state === "waiting" && at - row.at >= wait) {
+        else if (row.state === "waiting" && at - row.at >= wait && !reason.later) {
           move("sent");
-          work.push(() => { for (const device of devices) this.#run("INSERT OR IGNORE INTO deliveries (alertId, deviceId, state, nextAt) VALUES (?, ?, 'waiting', ?)", row.id, device, at); });
+          work.push(() => { for (const { id: device, door } of devices) if (!reason.onMac || door !== "mac") this.#run("INSERT OR IGNORE INTO deliveries (alertId, deviceId, state, nextAt) VALUES (?, ?, 'waiting', ?)", row.id, device, at); });
         }
-      } else if ((!reason || row.kind !== "card") && row.key !== START && at - row.at > KEPT) work.push(() => { this.#run("DELETE FROM deliveries WHERE alertId = ?", row.id); this.#run("DELETE FROM alerts WHERE id = ?", row.id); });
+      } else if ((!reason || row.kind !== "card") && row.key !== START && at - row.at > KEPT) work.push(() => forget(row));
     }
     if (work.length > 0) this.#write(() => { for (const one of work) one(); });
+  }
+
+  /** A project with just a coordinator. */
+  #project(project: Project): Subject {
+    const { link, view } = this.#o, { id, name } = project;
+    return {
+      id, name, ready: link.ready(id, null), reasons: () => this.#reasons(project), aside: () => new Set([...view.aside(id)].map((one) => `q${one}`)), isGone: (key) => this.#isGone(id, key),
+      shows: (kind, page) => page.project === id && (kind === "card" ? IN_PROJECT.has(page.view) : page.view === "chat"),
+      isSeen: (row, { kind, since, thread }) => {
+        const seenAt = link.seenAt(id, thread), after = kind === "card" && thread !== null ? row.at : Math.min(row.at, since);
+        if (seenAt >= after && !(thread === null && this.#isOwn(id, seenAt))) return true;
+        return kind !== "card" && link.chat(id).items.some((item) => item.who === "me" && Date.parse(item.at) > since);
+      },
+    };
   }
 
   /** Everything in a project that the user should hear about, by key. */
@@ -182,30 +252,31 @@ export class Alerts {
     return !link.belongs(projectId, linkId) || link.ready(projectId, linkId) || link.worker(projectId, linkId)?.state === "done";
   }
 
-  #isSeen(projectId: string, row: Row, { kind, since, thread }: Reason): boolean {
-    const { store, link, now } = this.#o, doors = new Map(store.devices.list(now()).map(({ id, door }) => [id, door]));
+  #isSeen(subject: Subject, row: Row, reason: Reason): boolean {
+    const { store, now } = this.#o, { kind } = reason, doors = new Map(store.devices.list(now()).map(({ id, door }) => [id, door]));
     for (const { deviceId, view, project, until } of this.#pages.values()) {
       if (until <= now() || !doors.has(deviceId)) continue;
-      if (kind === "card" ? doors.get(deviceId) === "mac" || view === "home" || (project === projectId && IN_PROJECT.has(view)) : project === projectId && view === "chat") return true;
+      if ((kind === "card" && (doors.get(deviceId) === "mac" || view === "home")) || subject.shows(kind, { view, project })) return true;
     }
-    const seenAt = link.seenAt(projectId, thread), after = kind === "card" && thread !== null ? row.at : Math.min(row.at, since);
-    if (seenAt >= after && !(thread === null && this.#isOwn(projectId, seenAt))) return true;
-    return kind !== "card" && link.chat(projectId).items.some((item) => item.who === "me" && Date.parse(item.at) > since);
+    return subject.isSeen(row, reason);
   }
 
   #deliver() {
-    const { store, link, push, now } = this.#o, at = now();
+    const { store, push, now } = this.#o, at = now(), subjects = this.#subjects(), macs = new Set(store.devices.list(at).filter(({ door }) => door === "mac").map(({ id }) => id));
     const due: (Row & { alertId: number; deviceId: string; tries: number })[] = this.#all(
       "SELECT alerts.*, alertId, deviceId, tries FROM deliveries JOIN alerts ON alerts.id = alertId WHERE deliveries.state = 'waiting' AND (nextAt <= ? OR alerts.state <> 'sent') ORDER BY alertId", at);
     for (const row of due) {
-      const key = `${row.alertId} ${row.deviceId}`, project = store.projects().find(({ id }) => id === row.projectId);
+      const key = `${row.alertId} ${row.deviceId}`, subject = subjects.find(({ id }) => id === row.projectId);
       const end = (state: "sent" | "failed") => this.#write(() => this.#run("UPDATE deliveries SET state = ? WHERE alertId = ? AND deviceId = ?", state, row.alertId, row.deviceId));
       if (this.#sending.has(key)) continue;
-      if (!project || row.state !== "sent") { end("failed"); continue; }
-      const reason = link.ready(project.id, null) ? this.#reasons(project).get(row.key) : undefined;
+      if (!subject || row.state !== "sent") { end("failed"); continue; }
+      const reason = subject.ready ? subject.reasons().get(row.key) : undefined;
       if (!reason) continue;
+      // Agent-team has said it there meanwhile, or is about to.
+      if (macs.has(row.deviceId) && reason.onMac) { end("failed"); continue; }
+      if (macs.has(row.deviceId) && reason.later) continue;
       if (reason.kind !== "card" && at - reason.since > OLD) { end("failed"); continue; }
-      this.#sending.set(key, push.send(row.deviceId, { topic: topic(row), title: project.name, body: row.body, open: `#open=${encodeURIComponent(project.id)}.${encodeURIComponent(reason.open)}` }).then((how) => {
+      this.#sending.set(key, push.send(row.deviceId, { topic: topic(row), title: subject.name, body: row.body, open: `#open=${encodeURIComponent(subject.opens ?? subject.id)}.${encodeURIComponent(reason.open)}` }).then((how) => {
         const wait = AGAIN[row.tries] ?? (row.kind === "card" && now() - row.at < TRIED ? PACE : null);
         if (how !== "later" || wait === null) end(how === "sent" ? "sent" : "failed");
         else this.#write(() => this.#run("UPDATE deliveries SET tries = tries + 1, nextAt = ? WHERE alertId = ? AND deviceId = ?", now() + wait, row.alertId, row.deviceId));

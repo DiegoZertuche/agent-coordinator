@@ -76,10 +76,11 @@ export class StandTeam {
     this.team.setPersonKey(this.key);
     this.#port = port;
   }
-  up() { writeFileSync(join(this.dir, "port"), String(this.#port())); return this; }
-  stop() { rmSync(join(this.dir, "port"), { force: true }); return this; }
+  up() { writeFileSync(join(this.dir, "port"), String(this.#port())); this.runs = true; return this; }
+  stop() { rmSync(join(this.dir, "port"), { force: true }); this.runs = false; return this; }
+  runs = false;
   /** Its program is gone, and what it wrote down about itself is still there. */
-  crash() { writeFileSync(join(this.dir, "port"), "1"); return this; }
+  crash() { writeFileSync(join(this.dir, "port"), "1"); this.runs = false; return this; }
 
   fill({ sessions = this.#sessions, begun, answers = [], goal = null, state = goal === null ? "none" : "active", report, briefs = [], agents = [], topics = [], plan, question, run = "up" }: Made) {
     const s = this.keeps, first = <T>(at: number | undefined, kind: string, data: object) => { s.log(kind === "goal" ? "you" : "coordinator", kind, data); if (at) s.run("update log set at=? where id=(select max(id) from log)", at); };
@@ -134,17 +135,17 @@ export class StandTeam {
   get self() { return this.keeps.get("self")!; }
   /** What it kept is deleted, and it's set up again in the same folder. So all its numbers begin again. */
   startOver() {
-    this.keeps.tx(() => { for (const all of ["wakes", "asks", "log", "tasks", "once", "sqlite_sequence"]) this.keeps.run(`delete from ${all}`); });
+    this.keeps.tx(() => { for (const all of ["wakes", "asks", "alerts", "log", "tasks", "once", "sqlite_sequence"]) this.keeps.run(`delete from ${all}`); });
     this.keeps.set("plan", null);
     this.keeps.set("self", createHash("sha256").update(this.self).digest("hex").slice(0, 16));
   }
   answered(id: number) { this.keeps.run("update asks set answer='yes' where id=?", id); }
-  close() { if (!this.#spoiled) this.keeps.close(); }
-  #spoiled = false;
+  close() { if (!this.spoiled) this.keeps.close(); }
+  spoiled = false;
   /** What it keeps can't be read any more. */
   spoil() {
     this.keeps.close();
-    this.#spoiled = true;
+    this.spoiled = true;
     for (const end of ["-wal", "-shm"]) rmSync(join(this.dir, `team.db${end}`), { force: true });
     writeFileSync(join(this.dir, "team.db"), "This is no database. ".repeat(400));
   }
@@ -237,6 +238,9 @@ export class StandTeams {
     if (days === null) rmSync(file, { force: true });
     else writeFileSync(file, JSON.stringify({ origin, client: "stand-in", token: "THE-KEY-OF-TEAMS-FOR-T3", until: Date.now() + days * 86_400_000 }));
   }
+
+  /** Whether a team's program would be there to do anything by itself. */
+  runs = (team: StandTeam) => team.runs && !team.spoiled;
 
   constructor(dir: string) {
     this.#dir = realpathSync(dir);

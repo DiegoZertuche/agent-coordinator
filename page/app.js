@@ -370,13 +370,14 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   bell.arrived();
   attach.pump();
 }
-/** Goes to what an alert is about: its card, or the page of instructions that was changed. If that's settled, the chat is where it was. */
+/** Goes to what an alert is about: its card, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was. */
 function lead() {
   if (!wanted) return;
   const { project, card } = wanted;
   wanted = null;
-  if (!S.projects.has(project) && !S.setups.has(project)) return;
-  if (S.pid !== project || !['chat', 'setup'].includes(S.view)) openProject(project);
+  if (![S.projects, S.setups, S.teams].some((all) => all.has(project))) return;
+  if (card === 't3' && S.teams.has(project)) return openItem('set-t3', project, 'set');
+  if (S.pid !== project || !['chat', 'setup'].includes(viewNow())) openProject(project);
   if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
   const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);
   if (found) middle.scrollTop = startOf(found);
@@ -1305,7 +1306,7 @@ const maker = newProject({ call, starts: () => S.folder, made: openSetup, note }
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
 const bell = alerts({
   FAR, call, draw: () => { if (S.view === 'devices') draw(); }, note,
-  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: S.projects.has(S.pid) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null } : null; },
+  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null } : null; },
 });
 /** "Devices and alerts" and "Add a phone". */
 const gear = devices({ bell, S, FAR, middle, call, draw: () => draw(), note, left, added: () => openPage('devices') });

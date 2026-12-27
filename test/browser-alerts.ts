@@ -6,7 +6,9 @@ import { names } from "../src/copy.ts";
 import { SIZES, sideways } from "./look.ts";
 import { button, open, pause, picture, until } from "./page.ts";
 import { homes, team } from "./samples.ts";
+import { MADE } from "./made-teams.ts";
 import { standPush } from "./stand-push.ts";
+import type { StandTeam } from "./stand-teams.ts";
 import { Thread } from "./threads.ts";
 
 const chats = () => ({ one: new Thread().ask("One").says("The first one.").end(), two: new Thread().ask("Two").says("The second one.").end() });
@@ -324,6 +326,52 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await loaded;
     await until("the new page is there", async () => (await page.evaluate(() => document.documentElement.dataset.build).catch(() => null)) === "another");
     await until("it's where it was", async () => (await page.locator("#where").textContent()) === "Postcard");
+  });
+
+  for (const [from, away] of [["home", true], ["a project", true], ["a project", false], ["the office", false], ["its room", false], ["an agent", true]] as const) test(`a tap on a team's alert goes to its card: from ${from}, ${away ? "phone" : "Mac"}`, async (t) => {
+    const made: Record<string, StandTeam> = {}, { page, service, hide, deliver, tapped, shown, view } = await start(t, chats(), { away, size: away ? "short" : "wide", teams: (stand) => Object.assign(made, { "Trail Map": stand.make("trail", MADE["Weather Desk"]) }) });
+    await turnOn(page);
+    if (away) await page.locator("#back").click();
+    if (from === "a project") await page.locator("[data-project=two]").first().click();
+    if (from === "an agent" || from === "its room") await page.locator(".project", { hasText: "Trail Map" }).click();
+    if (from === "an agent") { await page.getByRole("tab", { name: "Room" }).click(); await view.locator("[data-agent]").nth(1).click(); }
+    if (from === "the office" || from === "its room") await page.getByRole("tab", { name: "Office" }).click();
+    await hide(true);
+    await made["Trail Map"].team.ask({ name: "coordinator", role: "coordinator" }, BODY, ["The old one", "The new one"]);
+    await until("the alert", () => service.shown.length === 2);
+    assert.deepEqual(await deliver(service.data[1]), ["Trail Map", BODY]);
+    await hide(false);
+    assert.deepEqual(await tapped(BODY), []);
+    const card = page.locator("#view .ask", { hasText: BODY });
+    await until("the card is on the screen", async () => (await card.count()) === 1 && card.evaluate((el) => { const { top, bottom, height } = el.getBoundingClientRect(), view = document.querySelector("#view")!.getBoundingClientRect(); return height > 0 && top >= view.top - 1 && bottom <= view.bottom + 1; }));
+    await until("the alert is gone", async () => !(await shown()).some((one) => one.body === BODY));
+  });
+
+  test("while a team's page is in use nothing is sent about it, and on a phone another one doesn't count", async (t) => {
+    const made: Record<string, StandTeam> = {}, { page, service, looking, store } = await start(t, chats(), { away: true, teams: (stand) => Object.assign(made, { "Trail Map": stand.make("trail", MADE["Weather Desk"]) }) }), [{ id }] = store.teams();
+    const asks = (text: string) => made["Trail Map"].team.ask({ name: "coordinator", role: "coordinator" }, text);
+    await turnOn(page);
+    await page.locator("#back").click();
+    await page.locator(".project", { hasText: "Trail Map" }).click();
+    await until("the server knows that someone looks", () => [...looking.values()].some(({ view, project }) => view === "chat" && project === id));
+    await asks("Seen at once?");
+    await page.locator("#view .ask", { hasText: "Seen at once?" }).waitFor();
+    await pause(1600);
+    assert.equal(service.shown.length, 1);
+    await page.locator("#back").click();
+    await page.locator("[data-project=two]").first().click();
+    await until("the server knows where they went", () => [...looking.values()].some(({ project }) => project === "two"));
+    await asks("Seen elsewhere?");
+    await until("the alert", () => service.shown.length === 2);
+    assert.deepEqual([service.shown[1].title, service.shown[1].body], ["Trail Map", "Seen elsewhere?"]);
+  });
+
+  test("the alert about the teams' access to T3 leads to where it's renewed", async (t) => {
+    const { page, app, store } = await start(t, {}, { away: true, teams: (stand) => { stand.t3(5); return { "Trail Map": stand.make("trail", MADE["Weather Desk"]) }; } }), [{ id }] = store.teams();
+    await until("it's known", () => app.teams.t3?.is === "on");
+    await page.evaluate((id) => { navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { lead: `#open=${id}.t3` } })); }, id);
+    await page.getByRole("button", { name: "Connect again" }).last().waitFor();
+    await page.getByRole("heading", { name: "T3", exact: true }).waitFor();
   });
 
   test("a tap with the page closed opens it at the card", async (t) => {
