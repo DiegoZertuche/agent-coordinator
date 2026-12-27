@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { TAKES } from "../src/core/commands.ts";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
-import { runs } from "../src/runs.ts";
+import { runs, stateOf } from "../src/runs.ts";
+import { end } from "../src/start.ts";
 import { e1, lead, running, team, wakes, you } from "./helpers.ts";
 
 const B = (title: string, more: object = {}) => ({ to: "engineer", title, done: "it works", files: [`${title}.ts`], ...more });
@@ -133,4 +134,37 @@ const made = new FakeMessages(), post = made.post.bind(made); made.post = async 
 test("a start that comes to nothing says why, and leaves nothing running", { timeout: 60_000 }, async (t) => {
   const p = place(t); await p.team("setup"); writeFileSync(join(p.home, "messages.ts"), "export default () => ({ setup: async () => { throw new Error('the board is broken'); }, close: async () => {} });\n");
   await assert.rejects(p.team("up"), /did not start:\n[^]*the board is broken/); assert.deepEqual(await p.pids(), []); assert.equal(await runs(p.dir), "stopped");
+});
+/** How each of these ways to end leaves the team: only its person's own stop counts as one. */
+const kills = async (p: ReturnType<typeof place>, signal: NodeJS.Signals) => { for (const pid of await p.pids()) process.kill(Number(pid), signal); await p.until("it has ended", async () => (await p.pids()).length === 0); };
+test("a team that the system ends, as when the computer restarts, was not stopped by its person, and goes on where it was", { timeout: 90_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); await p.until("its coordinator is there", () => { const s = p.kept(); try { return s.agent("coordinator")?.session; } finally { s.close(); } });
+  let last = 0; for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"] as const) {
+    await kills(p, signal); const { run, since } = await stateOf(p.dir); assert.equal(run, "crashed", signal); assert.ok(since! > last, "each end is one of its own"); last = since!;
+    await assert.rejects(p.team("status"), /stopped without being told to/, signal);
+    assert.match(await p.team("up"), /running/); assert.equal(await runs(p.dir), "up"); const s = p.kept(); try { assert.deepEqual([s.get("goal"), s.agents().filter((a) => a.name === "coordinator" && a.session).length], ["g", 1]); } finally { s.close(); }
+  }
+  await p.team("down"); await p.until("it has ended", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "stopped"); await assert.rejects(p.team("status"), /not running here/);
+});
+test("a team that its person stopped stays stopped, also if its program is killed before it is through", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
+  await p.team("down"); assert.equal(await runs(p.dir), "stopped", "from the moment that it says so"); assert.equal((await p.pids()).length, 1); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "stopped");
+  // One that is ended without a call, as one that is too old for one, was stopped by its person too.
+  await p.team("up"); assert.equal(await end(p.dir), true); assert.equal(await runs(p.dir), "stopped");
+});
+test("a system that ends a team in the middle of something leaves the next start to wait for it", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
+  process.kill(Number((await p.pids())[0]), "SIGTERM"); await p.until("it takes no more calls", () => !existsSync(join(p.dir, "port"))); assert.equal(await runs(p.dir), "crashed"); const up = p.team("up"); await p.until("the next one waits", async () => (await p.pids()).length === 2 && (await runs(p.dir)) === "starting");
+  writeFileSync(`${slow}-go`, ""); assert.match(await up, /running/); assert.deepEqual([(await p.pids()).length, await runs(p.dir)], [1, "up"]);
+});
+test("a start that comes to nothing is no end by itself, unless whoever started it is gone too", { timeout: 90_000 }, async (t) => {
+  const p = place(t), board = join(p.home, "messages.ts"), works = readFileSync(board, "utf8"), slow = join(p.home, "asked"); await p.team("setup");
+  const hangs = `import { writeFileSync } from "node:fs";\nexport default () => ({ setup: () => { writeFileSync(${JSON.stringify(slow)}, ""); return new Promise((r) => setTimeout(r, 60_000)); }, close: async () => {} });\n`;
+  for (const said of ["throw new Error('the board is broken')", "process.exit(3)", "process.kill(process.pid, 'SIGKILL')"]) { writeFileSync(board, `export default () => ({ setup: async () => { ${said}; }, close: async () => {} });\n`); await assert.rejects(p.team("up"), /did not start/); assert.equal(await runs(p.dir), "stopped", said); }
+  // The computer shuts down while it starts, so nobody is left who could say that it did not.
+  writeFileSync(board, hangs); const up = p.team("up").catch(() => {}); await p.until("it is in the middle of its start", () => existsSync(slow)); assert.equal(await runs(p.dir), "starting");
+  const starter = await new Promise<string[]>((ok) => execFile("pgrep", ["-f", `${join(import.meta.dirname, "../src/cli.ts")} up`], (_e, o) => ok(o.trim().split("\n").filter(Boolean)))), daemon = Number((await p.pids())[0]);
+  const mine = await new Promise<number>((ok) => execFile("ps", ["-o", "ppid=", "-p", String(daemon)], (_e, o) => ok(Number(o)))); assert.ok(starter.includes(String(mine)), `${mine} of ${starter}`);
+  process.kill(mine, "SIGKILL"); process.kill(daemon, "SIGTERM"); await up; await p.until("both are gone", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "crashed");
+  writeFileSync(board, works); assert.match(await p.team("up"), /running/); assert.equal(await runs(p.dir), "up");
 });

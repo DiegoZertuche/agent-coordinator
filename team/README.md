@@ -89,6 +89,8 @@ The coordinator asks its questions and brings you a plan. Approve it in the offi
 
 Run `team up` in your own terminal. If you start a new team from inside an agent's session, it stops when that session does. Nothing is lost if that happens: run it again. A team that has run before can't be started from there, so no agent starts one that you stopped.
 
+When your computer restarts, its teams stop too. The office and `team status` say which one stopped without you, and `team up` goes on where it was.
+
 </details>
 
 ### What to put in a goal

@@ -6,6 +6,7 @@ import { gzipSync } from "node:zlib";
 import { call } from "../client.ts";
 import { Store } from "../core/store.ts";
 import { home } from "../project.ts";
+import { isOn, isStarting, readIn } from "../runs.ts";
 import { look, type Look } from "./look.ts";
 
 export type Room = Look & { id: string; name: string; up: boolean };
@@ -22,11 +23,11 @@ const LINK_LASTS = 5 * 60_000;
 
 const projects = () => join(home(), "projects");
 /** Every team on this computer that was not stopped by its person. */
-const teams = () => (existsSync(projects()) ? readdirSync(projects()).filter((id) => existsSync(join(projects(), id, "port"))).sort() : []);
+const teams = () => (existsSync(projects()) ? readdirSync(projects()).filter((id) => isOn(join(projects(), id)) && !(readIn(join(projects(), id, "port")) === null && isStarting(join(projects(), id)))).sort() : []);
 
 async function room(id: string): Promise<Room> {
   const dir = join(projects(), id), name = id.replace(/-[0-9a-f]{8}$/, "");
-  const up = await fetch(`http://127.0.0.1:${readFileSync(join(dir, "port"), "utf8")}/`, { signal: AbortSignal.timeout(1000) }).then((r) => { void r.body?.cancel(); return true; }, (e) => e.name === "TimeoutError"); // busy is not gone
+  const up = await fetch(`http://127.0.0.1:${readIn(join(dir, "port")) ?? "none"}/`, { signal: AbortSignal.timeout(1000) }).then((r) => { void r.body?.cancel(); return true; }, (e) => e.name === "TimeoutError"); // busy is not gone
   try { const s = new Store(join(dir, "team.db"), true); try { return { id, name, up, ...look(s) }; } finally { s.close(); } }
   catch (e) { return { id, name, up, goal: null, goal_state: "none", paused: false, branch: "", asks: [], posts: [], done: 0, total: 0, report: "", agents: [], tasks: [], notes: [], problems: [`What this team keeps could not be read: ${(e as Error).message}`] }; }
 }

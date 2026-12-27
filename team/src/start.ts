@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadEngine } from "./connectors/index.ts";
 import { config, gitEnv, home, project } from "./project.ts";
-import { alive, programOf, readIn, runs } from "./runs.ts";
+import { alive, onFile, programOf, readIn, runs } from "./runs.ts";
 
 /** Why it cannot be done here: an agent's session has the person's files at hand, so it could take the person's place by accident. */
 export const inSession = () => !!(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
@@ -31,6 +31,7 @@ export async function start(repo: string): Promise<boolean> {
     break;
   }
   if (ended === undefined) try { process.kill(child.pid!, "SIGKILL"); } catch {}
+  if (readIn(onFile(dir)) === String(child.pid)) rmSync(onFile(dir), { force: true }); // whoever started it hears that it did not, so it is off
   const said = readFileSync(log).subarray(from).toString("utf8").trim().split("\n").slice(-8).join("\n");
   throw new Error(`it did not start:\n${said || (ended === undefined ? "it took too long" : "it said nothing about why")}\n(${log})`);
 }
@@ -40,7 +41,7 @@ export async function end(dir: string): Promise<boolean> {
   const now = await runs(dir), port = readIn(join(dir, "port")); if (now !== "up" && now !== "quiet") return false;
   const it = await programOf(dir, port!);
   if (!it) throw new Error("the program that runs this team was not found");
-  process.kill(it, "SIGTERM");
+  rmSync(onFile(dir), { force: true }); process.kill(it, "SIGTERM");
   for (const last = Date.now() + LONGEST; Date.now() < last; await wait(100)) if (!alive(it)) return true;
   throw new Error("it was told to stop, and still runs");
 }

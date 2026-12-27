@@ -17,7 +17,7 @@ import { setWish, wishesOf } from "./models.ts";
 import { playbook } from "./playbook.ts";
 import { mayOpenPrs } from "./pr.ts";
 import { config, git, home, project, settings } from "./project.ts";
-import { isStarting } from "./runs.ts";
+import { isStarting, onFile } from "./runs.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const { repo, name, dir } = project(process.argv[2] ?? process.cwd());
@@ -35,7 +35,7 @@ for (let end = Date.now() + 120_000, tries = 0; ; await new Promise((r) => setTi
   if (Date.now() > end) { console.error("the one that ran before does not end"); process.exit(1); }
   says(); // the last one still ends what it was in the middle of
 }
-rmSync(portFile, { force: true }); says();
+writeFileSync(onFile(dir), String(process.pid), { mode: 0o600 }); rmSync(portFile, { force: true }); says();
 
 const ctx = (kind: "messages" | "engine") => {
   const d = join(dir, kind); mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -102,7 +102,8 @@ async function local(role: string, cmd: string, args: any): Promise<string | und
   if (cmd === "board") return messages.signIn?.() ?? "your message service has its own sign-in";
   if (cmd === "down") {
     team.isMe(args?.of);
-    const end = async () => { store.log("you", "down"); setTimeout(stop, 50); return "the team is stopping. Agents that are working finish their turn on their own"; };
+    // From here on it is off, whatever still happens to this program.
+    const end = async () => { store.log("you", "down"); rmSync(onFile(dir), { force: true }); rmSync(portFile, { force: true }); setTimeout(stop, 50); return "the team is stopping. Agents that are working finish their turn on their own"; };
     return typeof args?.once === "string" && args.once ? team.once(args.once, end) : end();
   }
   const s = store.agent(String(args.agent))?.session;
@@ -150,5 +151,6 @@ async function stop() {
   store.set("alive", String(Date.now()));
   await messages.close?.().catch(() => {}); process.exit(0);
 }
+// Not from its person: the system asks for it when the computer restarts or they log out.
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
 while (!stopping) { team.breathe(); await readSettings(); await runner.tick(); await new Promise((r) => setTimeout(r, cfg.tick_ms)); }

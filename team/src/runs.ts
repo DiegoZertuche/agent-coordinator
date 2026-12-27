@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { asking } from "./greeting.ts";
@@ -10,6 +10,10 @@ export type Run = "up" | "starting" | "stopped" | "crashed" | "quiet";
 const START = 60_000;
 export const readIn = (file: string) => { try { return readFileSync(file, "utf8").trim(); } catch { return null; } };
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
+/** There from a team's start until its person stops it, with the process ID of its program. Any other end leaves it, also one that the system asks for when the computer shuts down. */
+export const onFile = (dir: string) => join(dir, "on");
+/** Whether its person wants the team to run. One from before there was such a file has only its port, which a program that was told to stop takes along. */
+export const isOn = (dir: string) => existsSync(onFile(dir)) || existsSync(join(dir, "port"));
 /** Whether a program is starting a team right now. It writes its process ID down, and says that again while it waits for the one before it to end. */
 export function isStarting(dir: string): boolean {
   const file = join(dir, "starting"), pid = Number(readIn(file));
@@ -42,6 +46,8 @@ export async function stateOf(dir: string): Promise<{ run: Run; takes?: string[]
     } catch (e) { if ((e as Error).name === "TimeoutError" && (holds(dir) || (await programOf(dir, port, 3000)) !== undefined)) return { run: "quiet" }; } // busy is not gone. But the port of one that crashed can be another program's by now
   }
   if (isStarting(dir)) return { run: "starting" };
-  return port === null ? { run: "stopped" } : { run: "crashed", since: Math.round(statSync(join(dir, "port"), { throwIfNoEntry: false })?.mtimeMs ?? 0) };
+  if (!isOn(dir)) return { run: "stopped" };
+  const from = [onFile(dir), join(dir, "port")].map((f) => statSync(f, { throwIfNoEntry: false })?.mtimeMs).find((at) => at !== undefined);
+  return from === undefined ? { run: "stopped" } : { run: "crashed", since: Math.round(from) };
 }
 export const runs = async (dir: string): Promise<Run> => (await stateOf(dir)).run;

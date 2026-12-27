@@ -26,6 +26,9 @@ async function open(t: { after(f: () => void): void }) {
 test("a room for each team that runs or has died, and none for a team that was stopped", async (t) => {
   const o = await open(t), { rooms } = await o.post("/state"); assert.deepEqual(rooms.map((r: any) => [r.id, r.name, r.up, r.goal]), [["dead-00000000", "dead", false, "ship it"], ["demo-app-12ab34cd", "demo-app", true, "ship it"]]);
   writeFileSync(join(o.home, "projects/dead-00000000/team.db"), "not a database"); const again = (await o.post("/state")).rooms; assert.equal(again.length, 2); assert.match(again[0].problems[0], /could not be read/); assert.deepEqual(again[0].agents, []);
+  // The system ended this one, so it left no port. While it starts again it is not dead.
+  const dir = join(o.home, "projects/asleep-11111111"), ids = async () => (await o.post("/state")).rooms.map((r: any) => [r.id, r.up]); writeFileSync(join(dir, "on"), "1"); assert.deepEqual((await ids())[0], ["asleep-11111111", false]); assert.match((await o.post("/do", { room: "asleep-11111111", cmd: "pause" })).error, /team up/);
+  writeFileSync(join(dir, "starting"), String(process.pid)); assert.equal((await ids()).length, 2);
   rmSync(join(o.home, "projects/dead-00000000/team.db")); await o.post("/state"); assert.equal(existsSync(join(o.home, "projects/dead-00000000/team.db")), false); // looking leaves nothing behind
 });
 test("what the person clicks goes to the right team, with the person's key, and nothing else does", async (t) => {
