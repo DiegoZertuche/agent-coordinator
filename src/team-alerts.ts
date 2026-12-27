@@ -67,7 +67,7 @@ export class TeamAlerts {
     const { store, teams, teamCare, teamView } = this.#o, { id, name } = entry, known = teams.of(id), care = teamCare.of(id), { team, run } = known, isRead = known.problem === null && run !== null && team !== null;
     const broke = setup ? setup.problem !== null : care.problem !== null;
     return {
-      id, name, ready: isRead || broke, again: isFailed, isGone: (key) => isRead || isFailed(key),
+      id, name, ready: isRead || broke, again: isFailed, isGone: (key) => isFailed(key) || (isRead && !(run === "quiet" && isCrash(key))), // quiet can also be a program that has its port since it ended
       shows: (kind, page) => page.project === id && (kind === "card" ? IN_TEAM.has(page.view) : page.view === "chat"),
       // Whoever has gone on with the team since then has read it.
       isSeen: (_row, { kind, since }) => kind !== "card" && Boolean(team?.said.some((one) => ["goal", "tell", "answer", "changes"].includes(one.kind) && one.at > since)),
@@ -76,7 +76,7 @@ export class TeamAlerts {
         if (broke) all.set(...failed(setup?.step ?? (run === "up" || run === "quiet" ? "stop" : "coordinator")));
         if (!isRead) return all;
         const now = this.#o.now(), taps = store.teamTaps(id), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "", back?: number) => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, back, ...this.#saidBy(told) });
-        if (run === "crashed" && !setup && !broke && !care.doing) card(`x${(known.since ?? 0).toString(36)}`, "The team stopped by itself. Nothing is lost.", undefined);
+        if (run === "crashed" && !setup && !broke && !care.doing) card(crashKey(known.since), "The team stopped by itself. Nothing is lost.", undefined);
         for (const ask of teamView.of(entry, known, taps, care).asks) {
           const of = team.asks.find((one) => cardOf(one) === ask.id), told = team.alerts?.find(({ about }) => about === `ask:${of?.id}`), back = taps.find(({ target, state }) => target === ask.id && state === "dropped")?.endedAt ?? undefined;
           // Whoever told the user did so before they answered.
@@ -144,6 +144,7 @@ export class TeamAlerts {
 }
 
 const isFailed = (key: string) => key === FAILED;
+const crashKey = (since: number | null) => `x${(since ?? 0).toString(36)}`, isCrash = (key: string) => key.startsWith("x");
 /** What broke off is on the page, where there's room for how to go on. */
 function failed(step: TeamSetup["step"] | "stop"): [string, Reason] {
   const body = step === "stop" ? "The team didn’t stop, so it may still be running." : step === "coordinator" ? "The team didn’t start." : "The team couldn’t be made.";

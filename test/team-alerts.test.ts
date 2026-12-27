@@ -177,9 +177,22 @@ test("a team that's only slow has not stopped by itself, and one whose port anot
   made.crash();
   writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
   writeFileSync(join(made.dir, "port"), String(port).trim());
-  for (let looks = 0; looks < 10 && teams.of(id).run !== "crashed"; looks++) await pass(10 * SECOND); // a busy computer may take a while to say whose port it is, and until then the team counts as slow
-  await pass(10 * SECOND);
+  for (let looks = 0; looks < 10 && texts().length === 0; looks++) await pass(10 * SECOND, 10 * SECOND); // a busy computer may take a while to say whose port it is, and until then the team counts as slow
   assert.deepEqual([teams.of(id).run, texts()], ["crashed", [["phone", "Trail Map", "The team stopped by itself. Nothing is lost."]]]);
+});
+
+for (const from of ["waits", "is on its way"]) test(`an alert that a team stopped by itself still goes out if nobody can tell for a moment how the team is, while it ${from}`, async (t) => {
+  const { made, pass, texts, teams, id, service, alerts } = await setup(t), as = async (run: "quiet" | "crashed") => { const { of } = teams; teams.of = (one) => ({ ...of.call(teams, one), run }); await alerts.look(); teams.of = of; };
+  if (from === "is on its way") service.answer = () => 503;
+  made.crash();
+  await pass(from === "waits" ? 0 : WAIT);
+  assert.deepEqual([teams.of(id).run, texts()], ["crashed", []]);
+  await as("quiet");
+  service.answer = () => 201;
+  await pass(MINUTE);
+  await as("quiet");
+  await pass(HOUR, MINUTE);
+  assert.deepEqual(texts(), [["phone", "Trail Map", "The team stopped by itself. Nothing is lost."]]);
 });
 
 test("a start that failed, and the next one that fails is news again", async (t) => {
