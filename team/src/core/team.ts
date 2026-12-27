@@ -316,10 +316,12 @@ export class Team {
   }
   /** Post on the board. `told` are agents that hear about it in another way, so they need no headline. */
   async say(who: string, text: string, told: string[] = []) {
-    const p = await this.messages.post(who, text);
-    this.store.set("told:" + p.id, told.join() || null);
-    return p;
+    const said = this.messages.post(who, text).then((p) => { this.store.set("told:" + p.id, told.join() || null); return p; });
+    this.sayings.add(said);
+    try { return await said; } finally { this.sayings.delete(said); }
   }
+  /** Posts of its own on their way. They can be read there before their answer is here. */
+  private sayings = new Set<Promise<unknown>>();
   /** What the person writes on the board from another program. It stands there as theirs, and it approves and answers nothing: the board's connector tells such a post from one on the board's own page. */
   async write(by: Actor, text: string, thread?: string) {
     if (by.role !== "person") refuse("only your person can do this. Use `team post`");
@@ -358,6 +360,7 @@ export class Team {
   readBoard(): Promise<void> {
     return this.alone(async () => {
       const s = this.store, r = await this.messages.since(s.get("bookmark"));
+      await Promise.allSettled(this.sayings); // until then nobody knows who hears of them another way
       // One bad post must not block the ones after it, so each is handled on its own.
       for (const p of r.posts) {
         try { await this.handlePost(p); }

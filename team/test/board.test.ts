@@ -115,3 +115,10 @@ test("an agent that the person wrote to from outside its session is told how an 
   const x = await running(); await x.t.tell(you, "engineer-1", "why tabs?"); const { thread, text } = x.board.posts.at(-1)!; assert.equal(text, "your person told engineer-1: why tabs?");
   const heard = wakes(x, "engineer-1").at(-1)!; assert.match(heard, /^From your person:\nwhy tabs\?\n\n\(/); assert.ok(heard.includes(`team post "…" --thread ${thread}`), heard); await command(x.t, e1, "post", { text: "so that it lines up", thread }); assert.equal(x.board.posts.at(-1)!.thread, thread);
 });
+test("what the person tells an agent reaches it once, also when the runner reads the board before the team knows that its own post is there", async () => {
+  const x = await running(); for (let i = 0; i < 4; i++) await x.runner.tick();
+  const post = x.board.post.bind(x.board), before = boxes(x, "coordinator").length; let read: Promise<void> | undefined;
+  x.board.post = async (...a) => { const p = await post(...a); read ??= x.runner.tick(); await new Promise((ok) => setTimeout(ok, 50)); return p; }; // it's there, and its answer takes a while
+  await x.t.tell(you, "coordinator", "Use one date format"); await read; for (let i = 0; i < 4; i++) await x.runner.tick();
+  assert.equal([...boxes(x, "coordinator").slice(before), ...wakes(x, "coordinator")].join("\n").match(/Use one date format/g)?.length, 1); assert.deepEqual(x.store.all("select key from kv where key like 'told:%'"), []);
+});
