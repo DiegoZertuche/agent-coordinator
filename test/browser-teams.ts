@@ -314,14 +314,13 @@ test("only teams on the list, and no coordinator: the page works, and New projec
   await view.getByText("The goal is met").waitFor();
 });
 
-test("the app is told what's on the screen without a team's ID, so no alert is held back for it", async (t) => {
+test("the app is told which team is on the screen, so that nothing about it alerts meanwhile, and none in the office", async (t) => {
   const told: { view: string; project: string | null }[] = [];
   const { page, row, ids } = await start(t, { before: async (page) => { page.on("request", (request) => { if (request.url().endsWith("/api/here")) told.push(request.postDataJSON()); }); } });
   await row("Weather Desk").click();
+  await until("it's told about the team", () => told.some(({ view, project }) => view === "chat" && project === ids["Weather Desk"]));
   await page.getByRole("tab", { name: "Office" }).click();
-  await pause(300);
-  assert.ok(told.length > 0);
-  assert.equal(told.some(({ project }) => Object.values(ids).includes(project!)), false);
+  await until("and about the office", () => told.at(-1)!.view === "office");
   assert.ok(told.filter(({ view }) => view === "office").every(({ project }) => project === null));
 });
 

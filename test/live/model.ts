@@ -8,16 +8,17 @@ import { join } from "node:path";
 type Part = { type: "text"; text: string } | { type: "tool_use"; name: string; input: object };
 /** `last` is the newest thing said to the model, and `all` everything it was sent. */
 export type Asked = { last: string; all: string };
+type Answer = string | { tool: string; input: object } | { error: string };
 
-export async function model(base: string, answer: (asked: Asked) => string | { tool: string; input: object } | { error: string }) {
+export async function model(base: string, answer: (asked: Asked) => Answer | Promise<Answer>) {
   const asked: Asked[] = [];
   const server = createServer((req, res) => {
     let text = "";
-    req.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
+    req.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", async () => {
       if (!req.url!.startsWith("/v1/messages") || req.url!.includes("count_tokens")) return void res.writeHead(200, { "content-type": "application/json" }).end('{"input_tokens":1}');
       const body = JSON.parse(text), content = body.messages.findLast((message: any) => message.role === "user").content;
       const last = typeof content === "string" ? content : content.map((part: any) => part.text ?? (part.type === "tool_result" ? `RESULT ${JSON.stringify(part.content)}` : "")).join("\n");
-      const one = { last, all: text }, said = answer(one);
+      const one = { last, all: text }, said = await answer(one);
       asked.push(one);
       if (typeof said === "object" && "error" in said) return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: said.error } }));
       const part: Part = typeof said === "string" ? { type: "text", text: said } : { type: "tool_use", name: said.tool, input: said.input };
