@@ -12,6 +12,8 @@ type Listed = {
   tasks: Task[]; links: Linked[]; questions: Question[]; suggestions: Suggested[];
   /** Files someone changed by hand, whose text the coordinator hasn't dealt with yet. */
   kept: { id: number; name: string; file: string }[];
+  /** What the user wrote to its threads in the app. */
+  written?: { threadId: string; text: string; at: number }[];
 };
 
 const text = (name: string) => readFileSync(new URL(`../texts/${name}.md`, import.meta.url), "utf8");
@@ -91,8 +93,12 @@ const NOTICE = "<!-- The app writes this from what `coord` stores. A change by h
 const flat = (said: string) => said.replace(/\s*\n\s*/g, " ");
 const sentence = (said: string) => flat(said).replace(/([^.!?…:])$/, "$1.");
 
+/** How much a coordinator gets of what the user wrote to its threads. T3 has all of it. */
+export const WROTE = 5;
+export const clip = (text: string) => (text.length <= 200 ? text : `${text.slice(0, 200).trimEnd()}…`);
+
 /** What the coordinator would otherwise have to remember. Loaded again after each compaction. */
-export function statusText(facts: Facts, { tasks, links, questions, suggestions, kept }: Listed): string {
+export function statusText(facts: Facts, { tasks, links, questions, suggestions, kept, written = [] }: Listed): string {
   const open = questions.filter((question) => question.state === "open"), active = tasks.filter((task) => task.state !== "done");
   const about = (task: Task) => {
     const state = open.some((question) => question.taskId === task.id) ? "needs the user" : STATES[task.state], next = task.steps[task.stepsDone];
@@ -108,6 +114,7 @@ export function statusText(facts: Facts, { tasks, links, questions, suggestions,
 - **Your command:** \`${facts.coord}\`. Run it alone and it explains itself.`,
     ...part("Waiting for the user", open.map((question) => `- q${question.id}, on t${question.taskId}: ${lineOf(question)}`)),
     ...part("Open tasks", active.length ? active.map(about) : ["None yet."]),
+    ...part("What the user wrote to your threads", written.slice(-WROTE).map((one) => `- \`${one.threadId}\`, ${day(one.at)}: ${clip(flat(one.text))}`)),
     ...part("Suggested changes", latest(suggestions).map((one) => `- s${one.id}, for ${titleOf(one.page, facts.name)}: ${one.question} ${ENDED[one.state]}`)),
   ].join("\n\n")}\n`;
 }

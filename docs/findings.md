@@ -2,6 +2,16 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## Writing to a linked thread
+
+Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/write-thread.ts`), with the real Claude Code and a stand-in for the model.
+
+- **T3 takes the message as the user's own.** A resting thread starts a turn for it and answers.
+- **A thread that works gets it in the running turn,** and no second turn starts.
+- **A settled thread comes back** into T3's list with the message.
+- **With T3's answer lost and the app killed,** the same message sent again was there once, with one turn.
+- **A thread that waits for a permission** got nothing from the app and went on waiting. An archived one, and one that had moved to another T3 project, got nothing either.
+
 ## What T3 still says about a team
 
 Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/team-alerts.ts`): agent-team's real program with its agents in T3, and a stand-in for the model. "Rings" means that T3 doesn't count the turn's end as silent, by its own rule. No phone was there to hear it.

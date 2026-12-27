@@ -1,7 +1,7 @@
 // The page. The server sends what changed, and each message is updated in place, so nothing being read or selected moves.
 import { $, anchor, esc, fill, make, morph } from './dom.js';
 import { alerts } from './alerts.js';
-import { DOTS, arrow, baseOf, firstOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waitingHTML } from './board.js';
+import { DOTS, arrow, baseOf, firstOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadEndHTML, threadHTML, titleOf, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
@@ -27,8 +27,8 @@ const S = {
   live: null, // { build, status, versionNote, builtFor }
   projects: new Map(),
   teams: new Map(), // the projects that have a team
-  talks: new Map(), // the conversations with their agents, by `<team>/<agent>`
-  words: null, // what the user's own words are for, if they aren't just a message: `{ on, about }`, a conversation and a card there or its next goal
+  talks: new Map(), // the conversations with their agents, by `<team>/<agent>`, and with linked threads, by `<project>:<thread>`
+  words: null, // what the user's own words are for, if they aren't just a message: `{ on, about }`, a conversation and a card there or its next goal. On a thread's page `about` is 'coordinator' while the box writes to that one
   setups: new Map(), // projects that are being made
   making: null, // one the server has taken a moment ago, before the live data shows it
   folder: '', // where the next project's folder goes
@@ -54,6 +54,7 @@ const S = {
   lost: new Set(), // the messages whose files went a second time, because T3 had them no more
   due: new Map(), // the message of a project that goes out as soon as its files are there
   failed: new Map(), // why the last message of a project wasn't sent, or a file not added
+  strayed: null, // the thread that went away while words for it were in the box
   refused: new Set(), // where it's about a file, which a message that arrives doesn't change
   toEnd: null, // a message just sent, which scrolls into view when it arrives
 };
@@ -62,19 +63,25 @@ const here = () => S.projects.get(S.pid);
 const team = () => S.teams.get(S.pid);
 /** The conversation with an agent of a team. It's empty until something is known of it. */
 const talkWith = (t, agent) => S.talks.get(`${t.id}/${agent}`) ?? { id: `${t.id}/${agent}`, team: t.id, agent, loaded: false, items: new Map(), order: [] };
-/** The conversation on the screen: a coordinator's, or one with an agent of a team. */
+/** The conversation with a linked thread, in the same way. */
+const talkTo = (p, thread) => S.talks.get(`${p.id}:${thread}`) ?? { id: `${p.id}:${thread}`, project: p.id, thread, loaded: false, items: new Map(), order: [] };
+/** The conversation on the screen: a coordinator's, one with a thread of its project, or one with an agent of a team. */
 function talkNow() {
-  const t = team(), view = viewNow();
-  return !t ? here() : isWall(view) ? wall.of(t, view === 'topic' ? S.open : null) : view === 'chat' ? talkWith(t, leadOf(t)?.id ?? 'coordinator') : view === 'agent' && agentOf(t, S.open) ? talkWith(t, S.open) : undefined;
+  const t = team(), view = viewNow(), p = here();
+  // Also while the thread is gone for a moment, so that what's typed for it never goes to the coordinator.
+  return !t ? (p && view === 'thread' && S.open !== null ? talkTo(p, S.open) : p) : isWall(view) ? wall.of(t, view === 'topic' ? S.open : null) : view === 'chat' ? talkWith(t, leadOf(t)?.id ?? 'coordinator') : view === 'agent' && agentOf(t, S.open) ? talkWith(t, S.open) : undefined;
 }
 /** What the box writes for. Each has a draft of its own, so words for one thing never go out as another. */
 function boxNow() {
   const talk = talkNow(), t = team();
-  if (!talk || !t) return talk?.id;
+  if (!t) return talk?.thread && S.words?.on === talk.id ? talk.project : talk?.id;
+  if (!talk) return;
   return S.words?.on === talk.id ? `${talk.id}#${S.words.about}` : plainBox(t, talk);
 }
 /** What it writes for when nothing else was picked: a message, or the first goal of a team that has none. */
 const plainBox = (t, { id, agent, wall }) => (!wall && t.goal === null && agentOf(t, agent)?.role !== 'worker' ? `${id}#goal:${t.goalId}` : id);
+/** The box is for the coordinator of the open project. */
+const toCoordinator = () => Boolean(here()) && boxNow() === here().id;
 const aboutOf = (key) => key.split('#')[1] ?? null;
 function viewNow() {
   // Before a phone is in: how to put this on the home screen, the digits to type, or that the Mac can't be reached.
@@ -381,8 +388,10 @@ function lead() {
   wanted = null;
   if (![S.projects, S.setups, S.teams].some((all) => all.has(project))) return;
   if (card === 't3' && S.teams.has(project)) return openItem('set-t3', project, 'set');
+  if (S.pid === project && S.open === card && viewNow() === 'thread') return;
   if (S.pid !== project || !['chat', 'setup'].includes(viewNow())) openProject(project);
   if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
+  if (itemOf(S.projects.get(project), card)) return openItem(card, project);
   const away = S.projects.get(project)?.cards.find((one) => one.id === card && one.away);
   if (away) return openItem(away.task, project);
   const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);
@@ -429,7 +438,7 @@ function draw(changed = new Set()) {
   const focused = document.activeElement?.closest('[data-k]')?.dataset.k, on = !bare && view !== 'office' ? talkNow() : undefined;
   if (S.words && S.words.on !== on?.id) S.words = null;
   // Before anything else changes the page, or what was being read is measured wrong.
-  if (S.shown !== null && (S.shown !== on?.id || (p && view !== 'chat'))) leaveChat();
+  if (S.shown !== null && (S.shown !== on?.id || (p && !['chat', 'thread'].includes(view)))) leaveChat();
   if (!inRules(view)) rules.leave();
   gear.leave();
   if (view === 'home') S.place = null;
@@ -491,10 +500,11 @@ function draw(changed = new Set()) {
   if (t3) $('#open-t3').href = t3;
   hold(() => {
     $('#line').textContent = ((p ?? t) && talk) || PAGES.includes(view) || view === 'setup' ? line : '';
-    const what = S.words ? wordsFor(t, about) : null;
-    $('#about').hidden = t ? !what : !item;
-    $('#about').classList.toggle('mode', Boolean(what));
-    if (what) fill($('#about'), `<span class="t">${esc(what.title)}</span><button type="button" data-unword>Cancel</button>`);
+    const what = t && S.words ? wordsFor(t, about) : null, thread = p && on?.thread;
+    $('#about').hidden = t ? !what : !item && !thread;
+    $('#about').classList.toggle('mode', Boolean(what || thread));
+    if (thread) fill($('#about'), S.words ? `<span class="t">To the coordinator${item ? `, about ${esc(item.title)}` : ''}</span><button type="button" data-unword>Write to the thread</button>` : '<span class="t">To this thread</span><button type="button" data-to-coordinator>Write to the coordinator</button>');
+    else if (what) fill($('#about'), `<span class="t">${esc(what.title)}</span><button type="button" data-unword>Cancel</button>`);
     else if (t) fill($('#about'), '');
     else $('#about').was = undefined, $('#about').textContent = item && p ? `About ${item.title}` : '';
   });
@@ -507,12 +517,12 @@ function draw(changed = new Set()) {
     }
     const who = t && view === 'agent' ? item.name : t && room ? 'the coordinator' : (p ?? t).name;
     const write = view === 'board' ? 'Write on the board' : view === 'topic' ? 'Reply on the board' : null;
-    text.placeholder = write ?? (about ? wordsFor(t, about).place : `Message ${who}`);
-    text.setAttribute('aria-label', write ?? (about ? wordsFor(t, about).title : t && view === 'agent' ? `Message ${who}` : `Message the ${(p ?? t).name} coordinator`));
+    text.placeholder = write ?? (about ? wordsFor(t, about).place : p && key !== p.id ? 'Message this thread' : `Message ${who}`);
+    text.setAttribute('aria-label', write ?? (about ? wordsFor(t, about).title : t && view === 'agent' ? `Message ${who}` : p && key !== p.id ? `Message the thread${item ? ` ${item.title}` : ''}` : `Message the ${(p ?? t).name} coordinator`));
     text.readOnly = S.sending.has(key);
     $('#box').classList.toggle('sending', S.sending.has(key));
-    $('#box').classList.toggle('plain', Boolean(t));
-    if (p) attach.draw(p.id, S.due.has(p.id));
+    $('#box').classList.toggle('plain', key !== p?.id);
+    if (key === p?.id) attach.draw(p.id, S.due.has(p.id));
     else $('#added').hidden = $('#going').hidden = true;
     size();
   }
@@ -531,6 +541,7 @@ function draw(changed = new Set()) {
     else if (setup) showSetup(middle, setup, seat(setup), isPhone());
     else middle.replaceChildren();
   } else if (t) drawTeam(t, view, item, changed);
+  else if (item && view === 'thread') drawThread(p, item, changed);
   else if (item) drawItemPage(p, item);
   else if (S.open === null && view === 'chat' && p?.loaded && !p.refused) drawChat(p, changed);
   else if (S.open === null) {
@@ -555,7 +566,7 @@ function draw(changed = new Set()) {
     if (p && $('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
   }
 
-  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic'].includes(view) ? {} : middle).scrollTop = S.goTop;
+  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic'].includes(view) || (view === 'thread' && on?.order.length) ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
   keepFocus(focused);
   paint();
@@ -592,6 +603,11 @@ function lost() {
     losing = null;
     if (S.open === null || (team() ? crewOf(team(), S.open) : itemOf(here(), S.open))) return;
     if ((S.live?.status !== 'connected' && !team()) || S.cut) return lost();
+    // Words for it stay here until the user leaves by themselves. In the next box they would be for someone else.
+    if (!team() && viewNow() === 'thread' && !toCoordinator() && draftOf(boxNow()).text.trim()) {
+      if (S.strayed !== boxNow()) failed(S.strayed = boxNow(), NO_THREAD), draw();
+      return;
+    }
     Object.assign(S, { view: 'chat', open: null });
     if (isPhone()) history.replaceState(stateNow(), '');
     draw();
@@ -599,19 +615,34 @@ function lost() {
 }
 
 // ---------- a task or a thread ----------
+/** What a thread is about, and under it what the user and the thread said to each other. */
+function drawThread(p, item, changed) {
+  const talk = talkNow(), key = `${p.id} ${item.id}`, mine = arrived(p, S.toEnd);
+  if (S.strayed === talk.id) failed(talk.id, S.strayed = null), $('#line').textContent = lineNow(); // it was only gone for a while
+  drawChat(talk, changed, { top: () => threadHTML(p, item, sentOf, talk), end: () => threadEndHTML(p, item, talk) });
+  // What was just written to the coordinator from here stands above that.
+  if (mine) {
+    S.toEnd = null;
+    [...article.querySelectorAll('.log .msg.me')].at(-1)?.scrollIntoView({ block: 'nearest' });
+  }
+  if (watched !== key && S.live?.status === 'connected') {
+    watched = key;
+    act(p.id, 'open', { thread: item.id }).catch(() => { watched = null; });
+  }
+}
 const PARTS = 'h1, .now, h2, .end, .plan li, .newrole, .planfoot, .metcard, .ask, .settled, .steps li, .answers, section > p, .links li, .msg.me, .rich > *, .btn';
 let article = null, watched = null;
 function drawItemPage(p, item) {
-  const key = `${p.id} ${item.id}`, fresh = S.item !== key, thread = item.task !== undefined;
+  const key = `${p.id} ${item.id}`, fresh = S.item !== key;
   if (fresh) {
     leaveChat();
     S.item = key;
-    article = make(`<article class="${thread ? 'thread' : 'task'} enter"></article>`);
+    article = make(`<article class="task enter"></article>`);
     middle.replaceChildren(article);
   }
   const mine = arrived(p, S.toEnd);
   const change = () => {
-    morph(article, thread ? threadHTML(p, item, sentOf) : taskHTML(p, item, sentOf));
+    morph(article, taskHTML(p, item, sentOf));
     showPictures(p.id, article);
     attach.show(article);
   };
@@ -620,10 +651,6 @@ function drawItemPage(p, item) {
   if (mine) {
     S.toEnd = null;
     article.querySelector('.log .msg.me:last-of-type, .log > :last-child')?.scrollIntoView({ block: 'nearest' });
-  }
-  if (thread && watched !== key && S.live?.status === 'connected') {
-    watched = key;
-    act(p.id, 'open', { thread: item.id }).catch(() => { watched = null; });
   }
 }
 // ---------- a team ----------
@@ -675,9 +702,13 @@ function showPictures(pid, el) {
     show(pid, img.closest('[data-k]')?.dataset.k ?? '', img);
   }
 }
+const ofThread = (id) => /:h\d+$/.test(id);
+/** The page of a thread that nobody has written to is something to read, and stays where it is. */
+const onlyReads = () => rows.size === 0 && ofThread(S.shown);
 /** Remembers what was being read in the chat, for the way back. */
 function leaveChat() {
   if (S.shown === null) return;
+  if (ofThread(S.shown)) return void (S.shown = null); // the coordinator's chat is what the user goes back to
   const first = atEnd() ? null : [...log.children].find((el) => el.item && topOf(el) + el.getBoundingClientRect().height > 0);
   S.place = first ? { pid: S.shown, id: first.item.id, top: topOf(first) } : null;
   S.shown = null;
@@ -693,7 +724,7 @@ const unfolded = new Map();
 
 /** A conversation whose beginning nobody has seen yet, because it was still coming when its page opened. */
 let landing = null;
-/** `crew` is for one with an agent of a team or on its board: the team, what stands above the conversation, and what stands at its end. */
+/** `crew` is for one with an agent of a team, on its board or with a linked thread: the team, what stands above the conversation, and what stands at its end. */
 function drawChat(p, changed, crew) {
   const fresh = S.shown !== p.id;
   if (fresh) {
@@ -711,10 +742,10 @@ function drawChat(p, changed, crew) {
     landing = p.order.length ? null : p.id;
     room = middle.clientHeight;
   }
-  const lands = !fresh && landing === p.id && p.order.length > 0 && middle.scrollTop === 0, following = !fresh && (atEnd() || lands);
+  const lands = !fresh && landing === p.id && p.order.length > 0 && middle.scrollTop === 0, following = !fresh && ((atEnd() && !onlyReads()) || lands);
   // A thread on the board opens with what it's about, however much was said since. One that isn't all there opens at its end.
   const opens = p.wall && (fresh || lands) && !p.hasOlder;
-  if (p.order.length) landing = null;
+  if (p.order.length || (p.thread && p.loaded)) landing = null;
   // A reply can take the page to its beginning if it's new at the end, or if its beginning is on the screen.
   const last = p.order.findLastIndex((id) => rows.has(id)), begins = last >= 0 && topOf(rows.get(p.order[last])) >= 0;
   const leads = (id, i) => last >= 0 && (i > last || (i === last && begins)) && changed.has(id) && p.items.get(id).who === 'them' && !p.items.get(id).earlier;
@@ -724,7 +755,10 @@ function drawChat(p, changed, crew) {
   const theEnd = () => (tall ? startOf(tall) : middle.scrollHeight);
   const reports = p.order.filter((id) => p.items.get(id).who === 'report');
   const update = () => {
-    if (article) morph(article, crew.top());
+    if (article) {
+      morph(article, crew.top());
+      if (p.thread) showPictures(p.project, article), attach.show(article);
+    }
     for (const [id, el] of rows) if (!p.items.has(id)) { el.remove(); rows.delete(id); }
     let next = log.firstElementChild;
     for (const id of p.order) {
@@ -743,7 +777,7 @@ function drawChat(p, changed, crew) {
     const asks = !crew && p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
     const had = new Set([...tail.children].map((el) => el.dataset.slot));
     morph(tail, crew ? crew.end() : waitingHTML(p, inChat(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
-    showPictures(p.id, tail);
+    showPictures(p.project ?? p.id, tail);
     tail.hidden = tail.was === '';
     // The first thing a new coordinator says stands in a bubble. If it says more than a few words, they're text to read.
     const hello = p.order.some(isHello);
@@ -761,7 +795,7 @@ function drawChat(p, changed, crew) {
     const unread = p.order.length === 1 ? p.order.find(isHello) : p.seenAt && p.order.find((id) => p.items.get(id).who === 'them' && p.items.get(id).at > p.seenAt);
     if (place) middle.scrollTop += topOf(place) - S.place.top;
     else middle.scrollTop = unread ? startOf(rows.get(unread)) : opens || (article && !p.order.length) ? 0 : theEnd();
-    S.place = null;
+    if (!p.thread) S.place = null;
   } else if (following || arrived(p, S.toEnd)) {
     // A reply longer than the screen stays at its beginning.
     update();
@@ -781,7 +815,7 @@ function drawItem(p, el, item, fresh) {
   if (item.who === 'from') return drawFrom(el, item);
   const under = [
     item.waiting && `<span>${item.waiting === 'unread' ? 'Waiting to be read' : 'Waiting'}</span>`,
-    item.waiting === 'held' && '<button data-resume>Send now</button>',
+    item.waiting === 'held' && !p.thread && '<button data-resume>Send now</button>',
   ].filter(Boolean).join('');
   if (item.who === 'me') {
     fill(el, `${item.label ? `<span class="quiet for">${esc(item.label)}</span>` : ''}${item.about ? `<button class="quiet about" data-open="${item.about}">${esc(titleOf(p, item.about) ?? '')}</button>` : ''}${sentOf(p, item)}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under ? `<div class="under">${under}</div>` : ''}`);
@@ -836,7 +870,7 @@ function blocks(p, { rich }, { id, html }) {
   for (const node of now.slice(same)) node.remove();
   rich.append(...fresh.slice(same));
   rich.source = source;
-  for (const node of fresh.slice(same)) if (node.nodeType === 1) for (const img of [...(node.matches('img') ? [node] : []), ...node.querySelectorAll('img[data-picture]')]) show(p.id, id, img);
+  for (const node of fresh.slice(same)) if (node.nodeType === 1) for (const img of [...(node.matches('img') ? [node] : []), ...node.querySelectorAll('img[data-picture]')]) show(p.project ?? p.id, id, img);
 }
 
 /** Pictures need the page's token, so they can't be plain addresses. Kept per message, because a later one can show a newer version of the same file. */
@@ -886,7 +920,7 @@ new ResizeObserver(() => {
   if (S.shown !== null && less > 0 && middle.scrollHeight - middle.scrollTop - room - less < 40) middle.scrollTop += less;
 }).observe(middle);
 function inPlace(change) {
-  if (S.shown === null) return S.item === null ? change() : anchor(middle, PARTS, change);
+  if (S.shown === null || onlyReads()) return S.item === null && S.shown === null ? change() : anchor(middle, PARTS, change);
   if (atEnd()) {
     const gap = middle.scrollHeight - middle.scrollTop - middle.clientHeight;
     change();
@@ -939,7 +973,13 @@ function keep(pid, draft) {
   if (draft.text || draft.files?.length || draft.id) localStorage.setItem(`draft:${pid}`, JSON.stringify(draft));
   else localStorage.removeItem(`draft:${pid}`);
 }
-const NOT_SENT = 'Not sent. Your message is still here.';
+const NOT_SENT = 'Not sent. Your message is still here.', NO_THREAD = 'This thread isn’t in the project any more, so nothing was sent. Your words are still here.';
+/** Why a thread got nothing, as the server says it. */
+const REFUSED = {
+  asks: 'This thread waits for an answer. Answer it above first, then send this.',
+  archived: 'This thread is archived in T3. Bring it back there, then send this.',
+  own: 'This is a coordinator’s own thread. Write to it in its chat.',
+};
 /** What the line says about a project's message, or null. */
 function failed(pid, line, refused = false) {
   if (line) S.failed.set(pid, line);
@@ -992,7 +1032,7 @@ function delivered(pid, draft) {
   if (text.dataset.p === pid) text.value = '';
 }
 const attach = attachments({
-  drafts: { of: draftOf, keep }, projects: () => S.projects.keys(), here: () => here()?.id, sending: (pid) => S.sending.has(pid), token: () => S.token, signedOut, edited, hold,
+  drafts: { of: draftOf, keep }, projects: () => S.projects.keys(), here: () => (toCoordinator() ? here().id : undefined), sending: (pid) => S.sending.has(pid), token: () => S.token, signedOut, edited, hold,
   online: () => Boolean(S.token) && !S.cut && S.live?.status === 'connected',
   drop: (pid, file) => act(pid, 'drop', { file }).catch(() => {}), // T3 clears it away by itself after a day
   halt: (pid) => S.due.delete(pid),
@@ -1031,7 +1071,15 @@ function openWords(about, pid) {
   text.focus({ preventScroll: true });
   text.setSelectionRange(text.value.length, text.value.length);
 }
+/** On a thread's page the box writes to the thread, or to the coordinator about it. Only the user turns it. */
+function turnBox(words) {
+  S.words = words;
+  draw();
+  text.focus({ preventScroll: true });
+  text.setSelectionRange(text.value.length, text.value.length);
+}
 function closeWords() {
+  if (!team()) return turnBox(null);
   const slot = S.words?.about;
   S.words = null;
   draw();
@@ -1078,9 +1126,9 @@ function wrote(key, draft) {
   delivered(key, draft);
   if (S.words && key === `${S.words.on}#${S.words.about}`) S.words = null;
 }
-/** Sends the user's words to a team. The same words for the same thing are the same message, so the team takes them once. */
+/** Sends the user's words to a team, or to a linked thread. The same words for the same thing are the same message, so they're taken once. */
 async function say(key) {
-  const [talk, about = null] = key.split('#'), [pid, agent] = talk.split('/');
+  const [talk, about = null] = key.split('#'), thread = ofThread(talk) ? talk.slice(talk.lastIndexOf(':') + 1) : null, [pid, agent] = thread ? [talk.slice(0, talk.lastIndexOf(':'))] : talk.split('/');
   if (draftOf(key).posted) edited(key);
   const { tried = [] } = draftOf(key), now = { text: text.value, about }, before = tried.find((one) => same(one, now)), draft = { ...now, id: before?.id ?? crypto.randomUUID(), posted: true, tried: tried.filter((one) => one !== before) };
   keep(key, draft);
@@ -1088,23 +1136,25 @@ async function say(key) {
   S.sending.add(key);
   S.toEnd = draft.id;
   draw();
-  const [, onBoard, thread = null] = /^(board)(?::(.*))?$/.exec(agent) ?? [];
+  const [, onBoard, topic = null] = /^(board)(?::(.*))?$/.exec(agent ?? '') ?? [];
   let made = null;
   try {
     if (onBoard) {
-      made = (await (await act(pid, 'post', { id: draft.id, thread, text: draft.text.trim() })).json()).thread;
-      await wall.now(wall.of(S.teams.get(pid), thread)).catch(() => {});
-    } else await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about });
+      made = (await (await act(pid, 'post', { id: draft.id, thread: topic, text: draft.text.trim() })).json()).thread;
+      await wall.now(wall.of(S.teams.get(pid), topic)).catch(() => {});
+    } else if (thread) await act(pid, 'write', { id: draft.id, thread, text: draft.text.trim() });
+    else await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about });
     S.sending.delete(key);
     wrote(key, draft);
   } catch ({ status, says }) {
     S.sending.delete(key);
-    if (draftOf(key).id === draft.id) failed(key, status === 410 ? (onBoard ? 'This isn’t there any more, so nothing was sent. Your words are still here.' : GONE) : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
+    if (thread && draftOf(key).id === draft.id) failed(key, status === 404 || status === 410 ? NO_THREAD : status === 413 ? 'Too long for T3. Shorten it, or send it in parts.' : (status === 409 && REFUSED[says]) || NOT_SENT);
+    else if (draftOf(key).id === draft.id) failed(key, status === 410 ? (onBoard ? 'This isn’t there any more, so nothing was sent. Your words are still here.' : GONE) : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
       : says === 'stopped' ? 'The team isn’t running, so nothing was sent. Your words are still here.' : says === 'old' ? 'The team has to be started again first, so nothing was sent. Your words are still here.' : status === 409 ? 'The team didn’t take it. Your words are still here.' : NOT_SENT);
   }
   if (S.teams.has(pid)) endWords(S.teams.get(pid));
   // What starts a thread goes on in it, if the user is still there.
-  if (onBoard && thread === null && made !== null && S.pid === pid && viewNow() === 'board') {
+  if (onBoard && topic === null && made !== null && S.pid === pid && viewNow() === 'board') {
     const typing = document.activeElement === text;
     S.toEnd = null;
     openItem(made, pid, 'topic');
@@ -1114,12 +1164,12 @@ async function say(key) {
   draw();
 }
 function send() {
-  if (team()) {
+  if (team() || !toCoordinator()) {
     const key = boxNow();
     return void (key && key === text.dataset.p && !S.sending.has(key) && text.value.trim() && say(key));
   }
   const p = here();
-  if (!p || S.sending.has(p.id) || !(text.value.trim() || attach.has(p.id))) return;
+  if (!p || text.dataset.p !== p.id || S.sending.has(p.id) || !(text.value.trim() || attach.has(p.id))) return;
   // Files can still join it, so only `post` sees if it's one that was tried before.
   if (draftOf(p.id).posted) edited(p.id);
   const { files, tried } = draftOf(p.id), id = crypto.randomUUID();
@@ -1164,7 +1214,7 @@ function size() {
     text.style.height = 'auto';
     text.style.height = `${Math.min(text.scrollHeight, isPhone() ? 112 : 160)}px`;
   });
-  $('#box').classList.toggle('ready', text.value.trim() !== '' || Boolean(here() && attach.has(here().id)));
+  $('#box').classList.toggle('ready', text.value.trim() !== '' || (toCoordinator() && attach.has(here().id)));
 }
 
 // ---------- moving around ----------
@@ -1350,7 +1400,7 @@ const readable = (view) => [...S.projects.values()].flatMap((p) => p.cards.filte
 )).map((card) => `${p.id} ${card.id}`));
 const bell = alerts({
   FAR, call, draw: () => { if (S.view === 'devices') draw(); }, note,
-  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null, asks: readable(view) } : null; },
+  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null, asks: readable(view), open: view === 'thread' ? S.open : null } : null; },
 });
 /** "Devices and alerts" and "Add a phone". */
 const gear = devices({ bell, S, FAR, middle, call, draw: () => draw(), note, left, added: () => openPage('devices') });
@@ -1492,6 +1542,7 @@ document.addEventListener('click', (e) => {
   else if (d.undo) swap(b, 'undo', { id: d.undo });
   else if (d.words) openWords(d.words, d.of ?? S.pid);
   else if ('unword' in d) closeWords();
+  else if ('toCoordinator' in d) turnBox({ on: talkNow().id, about: 'coordinator' });
   else if (d.start) press(b, 'start', { task: d.start, revision: Number(d.revision) });
   else if ('new' in d) openNew();
   else if (d.again) again(b);
@@ -1518,7 +1569,7 @@ text.addEventListener('input', () => {
   const key = text.dataset.p, { back } = draftOf(key);
   edited(key);
   keep(key, { ...draftOf(key), text: text.value });
-  if (here()) attach.draw(key, false);
+  if (toCoordinator()) attach.draw(key, false);
   if (S.failed.has(key) || back) {
     failed(key, null);
     draw();
@@ -1575,7 +1626,7 @@ addEventListener('storage', (e) => {
     // What's typed here is kept at once, so the draft is always right, also if this tab was too slow for one of its steps.
     const now = draftOf(text.dataset.p).text;
     if (text.value !== now) text.value = now;
-    if (here()) attach.draw(text.dataset.p, S.due.has(text.dataset.p));
+    if (toCoordinator()) attach.draw(text.dataset.p, S.due.has(text.dataset.p));
     else draw();
     size();
   }

@@ -49,7 +49,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 **The data** lives in `~/.coordinator/`, outside every project, so nothing lands in a repo. It's one SQLite file that the server and `coord` both write to, and the server notices the other's changes within half a second.
 
-- **Nothing live is stored:** no copy of a chat, and no thread titles, states or replies. Those always come from T3.
+- **Nothing live is stored:** no copy of a chat, and no thread titles, states or replies. Those always come from T3. What the user writes to a linked thread is noted, because its coordinator has to hear of it.
 - **"Needs you" is never stored** either. A task needs the user while it has an open question, and that's worked out each time.
 - **Numbers such as `q3` are never used again,** also after a removal.
 - **Older code can open newer data.** The database's `user_version` stays 2 as long as tables are only added. So a new part gets a table of its own, and going back to an older version of the app keeps working. `test/upgrade.test.ts` checks both ways.
@@ -61,7 +61,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
 | `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
-| `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts`, `src/left.ts` | Projects, tasks and questions, `coord`, answers on their way, and which questions have left the chat |
+| `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts`, `src/left.ts`, `src/written.ts` | Projects, tasks and questions, `coord`, answers on their way, which questions have left the chat, and what the user wrote to threads |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
 | `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, the user's calls, and from a team to what the page shows |
 | `src/team-answers.ts`, `src/talks.ts`, `src/team-chat.ts` | The user's taps on a team's cards, with Undo, and the conversations with its agents |
@@ -178,7 +178,21 @@ What it was asked, its latest progress, its task, and "Open in T3".
 - **Asked to:** one plain sentence the coordinator writes when it links the thread. T3's own first message is a long brief.
 - **Latest:** the thread's to-do steps if it keeps them in T3, otherwise its latest reply. Never raw commands and file edits. After an error it says "This turn ended with an error."
 - **State:** live from T3, except that a thread shows "needs you" while its task has an open question on the page.
-- **What the app can do there:** read, answer a request, snooze it while it works, and settle it once its tasks are done. No message, no stop, no other change. The message box still goes to the coordinator, with "About …" added, so the user never has to manage workers.
+- **What the app can do there:** read, answer a request, pass on what the user writes, snooze it while it works, and settle it once its tasks are done. No message of its own, no stop, no other change.
+
+### Writing to a thread
+
+The message box on a thread's page writes to that thread. It arrives in T3 as the user's own message.
+
+- **Who it goes to is always written above the box:** "To this thread", with the button "Write to the coordinator". That turns it into "To the coordinator, about …", which works as "About …" does on a task's page. Only the user turns it. Each of the two has a draft of its own, so words for one never go to the other.
+- **If the thread leaves the project while something is typed for it,** the page stays, says so, and keeps the words. Nothing goes to the coordinator in its place.
+- **What was said** stands below the page's other parts, under "You and this thread": every message of the user's to that thread, here or in T3, and what it said from then on in that turn. What its coordinator and other agents wrote there isn't shown. Once there is such a talk, the thread's cards stand at its end, and "Latest" leaves out what the talk already shows. A thread nobody wrote to looks as before. Only what T3 sends of the thread at first is shown, without older turns.
+- **`src/gate.ts` checks again right before it sends:** the thread is linked, T3 says it sits in the project, and it isn't a coordinator's own. A thread that asks something gets nothing, because T3 could take the message as the answer. Neither does an archived one. The page says why, and the words stay in the box.
+- **Once:** each message has an ID that T3 takes only once. If T3's answer gets lost, the message counts as sent as soon as it shows in the thread, also after a restart of the app.
+- **In a thread that works,** T3 puts the message into the running turn. One that's settled comes back into T3's list.
+- **Its coordinator gets no turn for it.** It reads what the user wrote with the next `coord` command it runs, once. `coord` alone and `status.md` have the last five, and `coord --all` has all. So this costs nothing but the few words. If the thread tells the coordinator something afterwards, that starts a turn as always.
+- **The turn that answers the user isn't stuck work,** so the coordinator gets no note that it ended. If it failed, it does.
+- **No pictures or files,** because the app's uploads belong to the coordinator's chat.
 
 ## What a coordinator is told
 
@@ -376,6 +390,7 @@ The app refuses the user's home folder itself and any folder above it, one that'
 | A permission request, of the coordinator or a linked thread | The card's question. Never the command itself |
 | The coordinator's own turn failed | "This turn ended with an error." |
 | The coordinator ended a turn with text, whoever started it | The first 120 characters, unless it is exactly one of the three texts that hide a turn |
+| A linked thread answered what the user wrote to it in the app, or that turn failed | The thread's title and the beginning of its answer. One for each message at most, and nothing for what the thread says later |
 
 T3 0.1.18 can add the end of a thread to a running turn, and then marks the answer that came before. Such an answer counts as a reply of its own, at once. The page goes by the same rules, so the two never disagree.
 
@@ -383,7 +398,7 @@ T3 0.1.18 can add the end of a thread to a running turn, and then marks the answ
 
 - if it was answered or taken back by then
 - if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. A question that has left the chat counts only where the page says that its words can be read. One that another question replaced within 5 seconds still alerts. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
-- if the chat was opened in T3 after it came up
+- if the chat was opened in T3 after it came up. For a thread's answer, only that thread's own page counts, here and in T3
 - for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night. A team's goal that's met still alerts then, if nobody has said it yet
 - for what was already there when alerts are turned on for the first time. What comes up right after that is news, also if its chat or team couldn't be read yet
 
@@ -571,6 +586,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 - On the phone, the red dot is only on the tab where a card is: Chat, or Tasks for a question that has left the chat. In the mockup one question marks two tabs. On a computer the button "Tasks" has it too while the panel is closed.
 - Undo after an answer lasts 5 seconds. In the mockup it stays.
 - A chat opens at the first unread message, not always at the end.
+- The box on a thread's page writes to the thread. In the mockup it writes to the coordinator. The line above it says who it's for, and turns it.
 - Swiping back on the phone goes back one screen.
 - The "Mockup" entries in the "…" menu are gone. On the project list it holds "Add a phone" and "Devices and alerts" instead.
 - **Added since, with pictures in [`look/screens/`](look/screens/):**
@@ -583,6 +599,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - one quiet line on an instructions page while a coordinator can't be told about it, such as "Juniper hasn't heard about this yet."
   - "From Juniper" in the chat
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
+  - "You and this thread" and "You and the coordinator" on a thread's page
 
 From [the mockup with teams](../mockup/index.html), with pictures in [`look/screens/`](look/screens/) too:
 

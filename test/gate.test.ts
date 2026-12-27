@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Linked } from "../src/board.ts";
-import { FilesGone, Gate, NotAllowed, type T3 } from "../src/gate.ts";
+import { FilesGone, Gate, NotAllowed, Unwritable, type T3 } from "../src/gate.ts";
 import type { Project } from "../src/store.ts";
 
 const project: Project = { id: "mine", name: "Mine", t3ProjectId: "p-mine", threadId: "t-mine", threadProjectId: "p-home" };
@@ -117,7 +117,7 @@ test("send, stop, resume and seen are the only commands for a coordinator that's
     { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
   ]);
   const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
-  assert.deepEqual(methods, ["agentHistory", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload"]);
+  assert.deepEqual(methods, ["agentHistory", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload", "write"]);
 });
 
 test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {
@@ -242,6 +242,59 @@ test("an answer is only yes once, no, or the chosen words, with the same ID each
   calls.length = 0;
   for (const bad of ["acceptForSession", "acceptAlways", "cancel"]) await assert.rejects(() => gate.respond("mine", 1, "r", { decision: bad } as any, "12345678"), NotAllowed);
   assert.deepEqual(calls, []);
+});
+
+test("what the user writes to a linked thread goes there as theirs, with the same IDs each time and others than in the coordinator's chat", async () => {
+  const { gate, calls } = linked();
+  void gate.follow("mine", undefined, () => {});
+  calls.length = 0;
+  await gate.write("mine", 1, { id: "12345678", text: "Smaller, please." });
+  await gate.write("mine", 1, { id: "12345678", text: "Smaller, please." });
+  await gate.send("mine", { id: "12345678", text: "Smaller, please." });
+  assert.deepEqual(calls[0], calls[1]);
+  assert.deepEqual(calls[0][1], {
+    type: "message.dispatch", commandId: "coordinator-ui:mine:write:h1:12345678", messageId: "coordinator-ui:mine:message:h1:12345678", threadId: "t-in",
+    createdBy: "user", creationSource: "web", text: "Smaller, please.", attachments: [], deliveryIntent: "auto", dispatchMode: { type: "start_immediately" },
+  });
+  assert.notEqual(calls[2][1].commandId, calls[0][1].commandId);
+  assert.equal(calls[2][1].threadId, "t-mine");
+});
+
+test("only a thread that's linked and that T3 says sits in the project right now can be written to", async () => {
+  const { gate, calls, list, links } = linked(), write = (link: number, project = "mine") => gate.write(project, link, { id: "12345678", text: "x" });
+  for (const id of [2, 3, 4, 5, 99, NaN]) await assert.rejects(() => write(id), NotAllowed, String(id));
+  await assert.rejects(() => write(1, "nope"), NotAllowed);
+  await assert.rejects(() => write(1, "other"), NotAllowed, "a link of another project");
+  await gate.check("mine");
+  list[1].projectId = "p-other";
+  await assert.rejects(() => write(1), NotAllowed, "it moved after the last check");
+  list[1].projectId = "p-mine";
+  links.mine = [];
+  await assert.rejects(() => write(1), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("a link that's taken away while T3 is asked, or a project that's taken off, gets nothing", async () => {
+  const all = linked(), { calls, links } = all, slow = new Gate({ dispatch: async (command: any) => { calls.push(command); }, threads: async () => { links.mine = []; return all.list; } } as any, () => [project], { links: (id) => links[id] ?? [] });
+  await assert.rejects(() => slow.write("mine", 1, { id: "12345678", text: "x" }), NotAllowed);
+  assert.deepEqual(calls, []);
+});
+
+test("nothing is written to a thread that waits for an answer, is archived, or is a coordinator's own", async () => {
+  const { gate, calls, list, links } = linked(), entry: any = list[1], why = (link = 1) => gate.write("mine", link, { id: "12345678", text: "Yes" }).then(() => "sent", (error) => (error instanceof Unwritable ? error.why : error));
+  entry.pendingRuntimeRequest = { id: "r" };
+  assert.equal(await why(), "asks", "T3 would take it as the answer");
+  Object.assign(entry, { pendingRuntimeRequest: null, archivedAt: "2026-12-01T09:00:00.000Z" });
+  assert.equal(await why(), "archived");
+  entry.archivedAt = null;
+  list.push({ ...entry, id: "t-other" });
+  list.at(-1)!.projectId = "p-mine";
+  links.mine.push({ id: 6, taskId: 1, threadId: "t-other", asked: "x", problem: null });
+  assert.equal(await why(6), "own");
+  assert.deepEqual(calls, []);
+  for (const status of ["running", "queued", "failed"]) { entry.status = status; assert.equal(await why(), "sent", status); }
+  entry.settledOverride = "settled";
+  assert.equal(await why(), "sent");
 });
 
 test("the project's folder and its coordinator's come from T3", async () => {

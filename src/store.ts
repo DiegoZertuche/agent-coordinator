@@ -6,6 +6,7 @@ import { Board, CHAT_TABLES, DONE_TABLES, TABLES } from "./board.ts";
 import { DEVICE_TABLES, Devices } from "./devices.ts";
 import { PAGE_TABLES, Pages, seed } from "./pages.ts";
 import type { Cmd } from "./teams.ts";
+import { WRITTEN_TABLES, Written } from "./written.ts";
 
 /** `threadId` is the coordinator's thread. It can sit in another T3 project than the one its workers use. */
 export type Project = { id: string; name: string; t3ProjectId: string; threadId: string; threadProjectId: string };
@@ -46,6 +47,7 @@ export class Store {
   readonly board: Board;
   readonly pages: Pages;
   readonly devices: Devices;
+  readonly written: Written;
   #db: DatabaseSync;
 
   constructor(dir: string) {
@@ -58,6 +60,7 @@ export class Store {
     this.board = new Board(this.#db);
     this.pages = new Pages(this.#db, () => this.board.emit("change"));
     this.devices = new Devices(this.#db);
+    this.written = new Written(this.pages);
   }
 
   /** Brings the file to this version in one step. Another program may be doing the same, so it looks again once it has the file. */
@@ -73,7 +76,7 @@ export class Store {
           CREATE TABLE signins (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT;`);
       }
       if (version() < 2) this.#db.exec(TABLES);
-      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + CHAT_TABLES + TEAM_TABLES + SETUP_TABLES);
+      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + CHAT_TABLES + TEAM_TABLES + SETUP_TABLES + WRITTEN_TABLES);
       seed(this.#db);
       this.#db.exec(`INSERT OR IGNORE INTO known (projectId, threadId) SELECT id, threadId FROM projects; PRAGMA user_version = ${VERSION}; COMMIT;`);
     } catch (error) {

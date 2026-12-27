@@ -1,6 +1,6 @@
 # Security
 
-*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, and those on settled threads, files and teams on 2026-12-26. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
+*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, and those on settled threads, files and teams on 2026-12-26. That the user can write to linked threads was added on 2026-12-27. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
 
 **Who uses it:** one person per copy, on their own Mac and later their phone. Nobody else uses that copy.
 
@@ -37,7 +37,7 @@ With teams, these must never happen either:
 - The key that lets the app speak as the user to a team reaches the page, a log or a repo.
 - A project mixes the two ways of working, or both sides tidy the same T3 threads.
 
-The user can write to any agent in a team. Threads under a project with just a coordinator still can't be messaged.
+The user can write to any agent in a team, and to any thread a coordinator has linked. Only the user can, from a signed-in page. The app never writes a message of its own there.
 
 ## Risks that are fine
 - Everything running as the user on the Mac, all agents included, could read or change the app's files. The app can't prevent that. It does notice a changed instructions file and asks the user about it.
@@ -50,7 +50,7 @@ The user can write to any agent in a team. Threads under a project with just a c
 - An agent running as the user on the Mac could pose as a coordinator, or change the app's data by hand.
 - To tell a coordinator something, the app uses T3's own command, which has full access for about a quarter of a second. It's only used for coordinators on the list.
 - Whoever holds the unlocked phone can do everything the user can, including approving plans and allowing pull requests.
-- The user's word outranks the plan, so a message to one agent can pull it away from what its coordinator asked.
+- The user's word outranks the plan, so a message to one agent or thread can pull it away from what its coordinator asked.
 - A team's safety rules stop honest mistakes, not an agent that sets out to break them, since all agents run as the user.
 - Teams share a T3 key of their own that lasts 30 days, so cutting everything off means ending that access as well as the app's.
 - If an agent changes a coordinator's instructions file, another one could read the changed file until the app puts it back, about three seconds later.

@@ -9,7 +9,7 @@ import { build } from "./build.ts";
 import { Codes, hash } from "./codes.ts";
 import { names } from "./copy.ts";
 import type { Door } from "./devices.ts";
-import { FilesGone, NotAllowed } from "./gate.ts";
+import { FilesGone, NotAllowed, Unwritable, writtenId } from "./gate.ts";
 import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
 import { traceOf } from "./log.ts";
@@ -242,10 +242,10 @@ export class Web {
     if (path === "/api/devices" || path.startsWith("/api/devices/")) return this.#devices(req, res, path, asker);
     if (path === "/api/alerts" && req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ open: this.#alerts.open(device.id) }));
     if (path === "/api/here" && req.method === "POST") {
-      const { page, view, project, active, asks = [] } = await readBody(req);
+      const { page, view, project, active, asks = [], open = null } = await readBody(req);
       if (!Array.isArray(asks) || asks.length > 500 || !asks.every((one) => typeof one === "string" && one.length <= 200)) throw new Failure(400, "bad request");
-      if (!isId(page) || typeof view !== "string" || view.length > 20 || (project !== null && !isShort(project)) || typeof active !== "boolean") throw new Failure(400, "bad request");
-      this.#alerts.here(device.id, { page, view, project, active, asks });
+      if (!isId(page) || typeof view !== "string" || view.length > 20 || (project !== null && !isShort(project)) || (open !== null && !isShort(open)) || typeof active !== "boolean") throw new Failure(400, "bad request");
+      this.#alerts.here(device.id, { page, view, project, active, asks, open });
       return void res.writeHead(204).end();
     }
     if (path.startsWith("/api/alerts/")) return this.#turnAlerts(req, res, path, asker, address.origin);
@@ -345,8 +345,20 @@ export class Web {
       }
       board.startTask(projectId, found.id, revision, this.#now());
     },
-    open: async (projectId, { thread }) => {
-      this.#link.open(projectId, Number(/^h(\d+)$/.exec(String(thread))?.[1] ?? NaN));
+    open: async (projectId, { thread }) => this.#link.open(projectId, linkOf(thread)),
+    /** What the user wrote on a thread's page. It goes there as theirs, and an answer to what the thread asks goes only through its card. */
+    write: async (projectId, { id, thread, text }) => {
+      if (!isId(id) || typeof text !== "string" || text.trim() === "") throw new Failure(400, "bad message");
+      if (text.length > TEXT_LIMIT) throw new Failure(413, "too long");
+      const linkId = linkOf(thread), { written } = this.#store, link = this.#link, messageId = writtenId(projectId, linkId, id), isNew = written.begin({ id: messageId, projectId, linkId, text });
+      try {
+        // T3 may have it already, whatever the thread has asked since.
+        if (!link.has(projectId, linkId, messageId)) await link.write(projectId, linkId, { id, text });
+      } catch (error) {
+        if (isNew && (error instanceof NotAllowed || error instanceof Unwritable)) written.drop(messageId);
+        throw error;
+      }
+      written.arrived(messageId);
     },
     /** Only the turn the page was showing. If another has started since, it goes on. */
     stop: async (projectId, { runId }) => {
@@ -567,9 +579,10 @@ export class Web {
     console.error(`Couldn't show ${what}: ${traceOf(error)}`);
   }
 
-  /** The conversations that the page gets: with each team's coordinator, and with whoever was opened. */
+  /** The conversations that the page gets: with each team's coordinator, with whoever was opened, and with the linked threads that were. */
   #talksNow() {
-    return this.#store.teams().flatMap(({ id }) => {
+    const threads = this.#store.projects().flatMap(({ id }) => { try { return this.#view.talks(id); } catch { return []; } }); // its project says what's wrong
+    return [...threads, ...this.#store.teams().flatMap(({ id }) => {
       let agents: string[] = [];
       try { agents = this.#talks.shown(id); } catch {} // off the list, or its team can't be read, which its page says
       return agents.flatMap((agent) => {
@@ -580,7 +593,7 @@ export class Web {
           return error instanceof NotAllowed ? [] : [{ id: `${id}/${agent}`, team: id, agent, loaded: false, lost: true, replying: false, hasOlder: false, t3: null, items: [] }];
         }
       });
-    });
+    })];
   }
 
   /** One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there. */
@@ -717,6 +730,8 @@ function taken(reply: Reply) {
   if (reply.is === "unknown" || reply.is === "failed") throw new Failure(502, "the team didn't take it");
   if (reply.is === "refused") throw reply.gone ? new Failure(410, "dealt with elsewhere") : new Failure(409, "refused");
 }
+/** The link that the page calls `h7`. */
+const linkOf = (thread: unknown) => Number(/^h(\d+)$/.exec(String(thread))?.[1] ?? NaN);
 const isShort = (text: unknown): text is string => typeof text === "string" && text.length <= 100;
 const isId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{8,64}$/.test(id);
 
@@ -742,6 +757,7 @@ function fail(res: ServerResponse, error: unknown) {
   const [status, message] =
     error instanceof Failure || error instanceof NotTaken ? [error.status, error.message]
     : error instanceof FilesGone ? [409, "the files are gone"]
+    : error instanceof Unwritable ? [409, error.why]
     : error instanceof NotAllowed ? [404, "not found"]
     : error instanceof Changed ? [409, error.message]
     : error instanceof Problem ? [400, error.message]

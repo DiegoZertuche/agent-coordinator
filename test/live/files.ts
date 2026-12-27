@@ -141,6 +141,7 @@ try {
   for (const args of [["add", "Logo", "--working"], ["link", "t1", worker, "--asked", "Draw it."]]) { const { code, text } = await coord(cwd, ...args); if (code !== 0) throw new Error(text); }
   await page.locator("#lists [data-open=t1]").click();
   await page.locator("#view [data-open=h1]").click();
+  await page.getByRole("button", { name: "Write to the coordinator" }).click();
   await slow(0.55 * MB);
   await add({ name: "ink.bin", mimeType: "", buffer: ink });
   await box.fill("ABOUT it");

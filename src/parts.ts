@@ -51,7 +51,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
   const messages = new Messages(store);
   const teams = new Teams({ store, home: teamHome, every: teamEvery, t3Home, act, session: agentSession }), teamCare = new TeamCare({ teams, home: teamHome });
   const link = new Link({
-    connect, delay, tendEvery, now, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), due: (threadId) => board.due(threadId)[0], setups: () => pages.setups(), delivered: (id) => messages.delivered(id), member: memberOf(store, teams),
+    connect, delay, tendEvery, now, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => [...board.active(id), ...store.written.lately(id)], due: (threadId) => board.due(threadId)[0], setups: () => pages.setups(), delivered: (id) => messages.delivered(id), member: memberOf(store, teams),
     onProblem: (linkId, problem) => board.setProblem(linkId, problem), onFolders: (id, roots) => store.setFolders(id, roots),
   });
   const answers = new Answers({ board, link, hold, every }), instructions = new Instructions({ store, hold });
@@ -76,6 +76,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
     link, teams, teamCare, talks, teamAnswers, answers, instructions, files, setups, teamSetups, messages, notes, push, alerts, web, tailscale,
     start() {
       messages.start(link);
+      store.written.start(link);
       left.start();
       link.start();
       answers.start();
@@ -110,6 +111,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
       await settle.stop();
       await link.stop();
       messages.stop(link);
+      store.written.stop(link);
       left.stop();
       await setups.idle();
       await teamSetups.idle();

@@ -57,6 +57,14 @@ const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 export class NotAllowed extends Error {}
 /** T3 has a message's files no more, or this app was started again since. The page still has them. */
 export class FilesGone extends Error {}
+/** Why a linked thread can't get the user's words now: something in it waits for an answer, it's archived in T3, or it's a coordinator's own. */
+export class Unwritable extends Error {
+  why: "asks" | "archived" | "own";
+  constructor(why: Unwritable["why"]) {
+    super(why);
+    this.why = why;
+  }
+}
 
 /** What else the gate goes by. What isn't given isn't there. */
 type Options = {
@@ -78,7 +86,8 @@ const KEPT_FOR = 23 * 3600_000;
 /**
  * The only door to T3. T3's own permission covers every project on this Mac, so this is what keeps the
  * app to the allowed ones. Callers name a project by the app's own ID and never see or pass a thread ID.
- * A linked thread is named by its link. It can be read, its requests answered, T3 kept quiet about it for some minutes, and settled once its tasks are done, and nothing else.
+ * A linked thread is named by its link. It can be read, its requests answered, T3 kept quiet about it for some minutes, and settled once its tasks are done.
+ * What the user writes on its page goes there as theirs, and nothing else does.
  * An agent of a team is named by its team and its name. Its conversation can only be read.
  */
 export class Gate {
@@ -160,6 +169,23 @@ export class Gate {
     }
     // The message has copies of its own.
     for (const { attachment } of kept) void this.#t3.discard(attachment.id).catch(() => {});
+  }
+
+  /**
+   * What the user wrote on a linked thread's page. T3 is asked right before if it still sits in the project, and the same `id` is one message there.
+   * While something in it waits for an answer nothing is sent: T3 would take it as that.
+   */
+  async write(projectId: string, linkId: number, { id, text }: { id: string; text: string }): Promise<void> {
+    this.#link(projectId, linkId);
+    const threads = await this.#t3.threads(true), { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId);
+    if (thread?.projectId !== this.#find(projectId).t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+    if (this.#projects().some((project) => project.threadId === threadId)) throw new Unwritable("own");
+    if (thread.archivedAt != null) throw new Unwritable("archived");
+    if (thread.pendingRuntimeRequest) throw new Unwritable("asks");
+    await this.#t3.dispatch({
+      type: "message.dispatch", commandId: `coordinator-ui:${projectId}:write:h${linkId}:${id}`, messageId: writtenId(projectId, linkId, id), threadId,
+      createdBy: "user", creationSource: "web", text, attachments: [], deliveryIntent: "auto", dispatchMode: { type: "start_immediately" },
+    });
   }
 
   /** Hands T3 a file for the next message. `fileId` is the page's own. */
@@ -459,6 +485,8 @@ export class Gate {
 /** T3 lists the coordinator's own folder as a project too, so its name says which one it is. */
 const coordinatorOf = ({ name }: Setup) => `${name} (coordinator)`;
 const fileKey = (projectId: string, fileId: string) => JSON.stringify([projectId, fileId]);
+/** What T3 calls a message that the user wrote to a linked thread here. The page knows it by its end. */
+export const writtenId = (projectId: string, linkId: number, id: string) => `coordinator-ui:${projectId}:message:h${linkId}:${id}`;
 const keyOf = (projectId: string, link: Linked) => JSON.stringify([projectId, link.id, link.threadId]);
 
 const timeOf = (time: Time | undefined): number => (time == null ? 0 : typeof time === "string" ? Date.parse(time) : time.epochMilliseconds);

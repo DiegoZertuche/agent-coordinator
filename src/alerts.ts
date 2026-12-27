@@ -57,17 +57,17 @@ export type Subject = {
   /** Whether a reason that isn't there any more has ended, or nobody can say. */
   isGone: (key: string) => boolean;
   /** Whether a page shows it, and whether the user has seen it somewhere else. */
-  shows: (kind: Kind, page: { view: string; project: string | null }) => boolean;
+  shows: (kind: Kind, page: { view: string; project: string | null; open: string | null }, reason: Reason) => boolean;
   isSeen: (row: Row, reason: Reason) => boolean;
 };
-/** What a page shows. `project` is the one that's open. `asks` are the questions that aren't in their chat but can be read there right now, as "<project> <question>". */
-export type Here = { page: string; view: string; project: string | null; active: boolean; asks?: string[] };
+/** What a page shows. `project` is the one that's open. `asks` are the questions that aren't in their chat but can be read there right now, as "<project> <question>". `open` is the thread that's open, such as "h7". */
+export type Here = { page: string; view: string; project: string | null; active: boolean; asks?: string[]; open?: string | null };
 type Options = { store: Store; link: Link; view: View; push: Push; teams?: TeamAlerts; now?: () => number; wait?: number; every?: number };
 
 export class Alerts {
   #o: Required<Omit<Options, "teams">> & Pick<Options, "teams">;
   #leave: (() => void) | null = null;
-  #pages = new Map<string, { deviceId: string; view: string; project: string | null; asks: string[]; until: number }>();
+  #pages = new Map<string, { deviceId: string; view: string; project: string | null; asks: string[]; open: string | null; until: number }>();
   /** Whom nothing was known about yet since alerts are on, and from when. What comes up from then on is news. */
   #unread = new Map<string, number>();
   /** What couldn't be made sense of at the last look. Everything else goes on. */
@@ -104,10 +104,10 @@ export class Alerts {
   #changed = () => { this.#soon ??= setTimeout(() => { this.#soon = undefined; void this.look(); }, 100); };
 
   /** What a page shows right now. Each window reports for itself. */
-  here(deviceId: string, { page, view, project, active, asks = [] }: Here) {
+  here(deviceId: string, { page, view, project, active, asks = [], open = null }: Here) {
     const now = this.#o.now(), key = `${deviceId} ${page}`;
     for (const [other, { until }] of this.#pages) if (until <= now) this.#pages.delete(other);
-    if (active) this.#pages.set(key, { deviceId, view, project, asks, until: now + HERE });
+    if (active) this.#pages.set(key, { deviceId, view, project, asks, open, until: now + HERE });
     else this.#pages.delete(key);
     this.#changed();
   }
@@ -242,10 +242,11 @@ export class Alerts {
     const { link, view } = this.#o, { id, name } = project;
     return {
       id, name, ready: link.ready(id, null), reasons: () => this.#reasons(project), aside: () => new Set([...view.aside(id)].map((one) => `q${one}`)), isGone: (key) => this.#isGone(id, key),
-      shows: (kind, page) => page.project === id && (kind === "card" ? IN_PROJECT.has(page.view) : page.view === "chat"),
+      shows: (kind, page, { thread, open }) => page.project === id && (kind === "card" ? IN_PROJECT.has(page.view) : thread === null ? page.view === "chat" : page.view === "thread" && page.open === open),
       isSeen: (row, { kind, since, thread }) => {
         const seenAt = link.seenAt(id, thread), after = kind === "card" && thread !== null ? row.at : Math.min(row.at, since);
         if (seenAt >= after && !(thread === null && this.#isOwn(id, seenAt))) return true;
+        if (kind !== "card" && thread !== null) return link.wroteTo(id, thread) > since;
         return kind !== "card" && link.chat(id).items.some((item) => item.who === "me" && Date.parse(item.at) > since);
       },
     };
@@ -278,6 +279,13 @@ export class Alerts {
       for (const one of asked.cards) if (shown.has(one.id)) card(key(one.requestId), { body: one.question, open: one.id, since, thread });
       if (asked.line !== null) card(key(asked.lineId!), { body: asked.line, open: `line-${thread === null ? "own" : `h${thread}`}`, since, thread });
     }
+    // What a thread answers to the user's own words there. All else that it does is for its coordinator to tell.
+    for (const { id: thread } of board.links(id)) {
+      for (const { key, reply, endedAt, text } of link.answered(id, thread)) {
+        const kind = reply === null ? "failed" : "reply", title = link.worker(id, thread)?.title;
+        if (title !== undefined) all.set(`w${thread}:${key}`, { kind, body: plain(`${title}: ${reply === null ? "This turn ended with an error." : plain(text)}`), open: `h${thread}`, since: endedAt, thread });
+      }
+    }
     for (const { key, reply, startedAt, endedAt, read } of link.ended(id)) {
       if (reply === null) all.set(key, { kind: "failed", body: "This turn ended with an error.", open: "", since: endedAt, thread: null });
       // As it stands on the page, which leaves out the lines of open questions.
@@ -295,7 +303,7 @@ export class Alerts {
   }
   /** Whether a reason that isn't there any more has ended, or T3 just can't say. */
   #isGone(projectId: string, key: string): boolean {
-    const thread = /^r(\d+):/.exec(key)?.[1];
+    const thread = /^[rw](\d+):/.exec(key)?.[1];
     if (thread === undefined) return true;
     const { link } = this.#o, linkId = Number(thread);
     return !link.belongs(projectId, linkId) || link.ready(projectId, linkId) || link.worker(projectId, linkId)?.state === "done";
@@ -303,10 +311,10 @@ export class Alerts {
 
   #isSeen(subject: Subject, row: Row, reason: Reason): boolean {
     const { store, now } = this.#o, { kind } = reason, doors = new Map(store.devices.list(now()).map(({ id, door }) => [id, door]));
-    for (const { deviceId, view, project, asks, until } of this.#pages.values()) {
+    for (const { deviceId, view, project, asks, open, until } of this.#pages.values()) {
       if (until <= now() || !doors.has(deviceId)) continue;
       if (reason.away) { if (asks.includes(`${subject.id} ${row.key}`)) return true; continue; }
-      if ((kind === "card" && (doors.get(deviceId) === "mac" || view === "home")) || subject.shows(kind, { view, project })) return true;
+      if ((kind === "card" && (doors.get(deviceId) === "mac" || view === "home")) || subject.shows(kind, { view, project, open }, reason)) return true;
     }
     return subject.isSeen(row, reason);
   }

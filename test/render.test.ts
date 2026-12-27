@@ -11,14 +11,14 @@ const texts = join(import.meta.dirname, "../texts"), read = (name: string) => re
 test("the fixed part has nothing left to fill in, and no notes", () => {
   const text = fixedText(facts) + startText();
   assert.doesNotMatch(text, /[{}＋]|Draft \d|checklists\//);
-  assert.match(text, /coordinator for \*\*Juniper\*\*: A booking site for a small guesthouse\. I talk only to you/);
+  assert.match(text, /coordinator for \*\*Juniper\*\*: A booking site for a small guesthouse\. I talk to you/);
   assert.match(text, /`\/homes\/juniper`\. You run here[^]*`\/somewhere\/juniper`\. The code is here/);
 });
 
 /** The words that were agreed on. A change to one of these texts needs the owner's OK first, and then its new sum here. */
 const AGREED = {
   "checklists.md": "f815c84412d7c655dd1f7de14b37ad3d63d3f51179eabdd885c4ac79ab864bc9",
-  "coordinator.md": "8fea79338799c0656563e67bd1db3438c373841d1a54682030009943d1432f37",
+  "coordinator.md": "0798abbf58aa92da248d37faebfd3896d6ceb3abb03d747d85b02c1d489a420c",
   "message.md": "fa9928d1b201a8110368355ba46a50446f6bc4bfab726809b597670556a65dea",
   "start.md": "148bb31840e6e3f74f39185407a36a375abfed2af014d5bc8b71f9cda3f3bfa9",
   "ways-of-working.md": "0cc8706652b0c6f1cd0520758d61ff41b0e89edfd269779a6e58f90b7cd8dba2",

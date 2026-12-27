@@ -5,7 +5,7 @@ import { lineOf, Problem, type Question, type State, type Task } from "./board.t
 import { config } from "./config.ts";
 import { Files } from "./files.ts";
 import { Messages, type Message } from "./messages.ts";
-import { day, ENDED, latest, purposeOf, titleOf, type Page } from "./render.ts";
+import { clip as short, day, ENDED, latest, purposeOf, titleOf, type Page } from "./render.ts";
 import { quoted } from "./starter.ts";
 import { Store, type Project } from "./store.ts";
 import { lineFor, picksOf, settled, suggest, withdraw } from "./suggest.ts";
@@ -73,6 +73,8 @@ export const USES: Record<string, Use> = {
 };
 const STATES: Record<string, string> = { todo: "to do", working: "working", done: "done" };
 const LATEST = { answers: 3, done: 5, decisions: 15, messages: 5 };
+/** How much of a long message to a thread comes with the next command. */
+const PART = 1000;
 
 const two = (n: number) => String(n).padStart(2, "0");
 const minute = (at: number) => { const d = new Date(at); return `${day(at)} ${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -88,7 +90,7 @@ export async function run(args: string[], io: Io): Promise<0 | 1> {
     // The app writes the files too, when it runs. What the command did is stored either way.
     const files = new Files({ store, coord: quoted(join(io.dir, "coord")) });
     for (const { projectId } of store.pages.homes()) try { files.writeLists(projectId); } catch {}
-    io.print(said);
+    io.print(said + newsOf(store, io));
     return 0;
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
@@ -98,6 +100,14 @@ export async function run(args: string[], io: Io): Promise<0 | 1> {
   } finally {
     store.close();
   }
+}
+
+/** What the user wrote to the coordinator's threads since it last ran a command. It comes along here, so that nothing has to wake it for that. */
+function newsOf(store: Store, io: Io): string {
+  const own = speaks(store, io), news = own ? store.written.news(own.id) : [];
+  if (news.length === 0) return "";
+  const lines = news.map(({ threadId, at, text }) => `The user wrote to your thread ${threadId} on ${minute(at)}: ${under(text.length <= PART ? text : `${text.slice(0, PART).trimEnd()}… All of it: ${io.name} --all`)}`);
+  return `\n\n${lines.join("\n")}\nThe thread answers them itself. This is only so that you know.`;
 }
 
 async function act(args: string[], store: Store, io: Io): Promise<string> {
@@ -367,7 +377,9 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
   const { board, pages } = store, others = own ? store.projects().filter((other) => other.id !== project.id) : [];
   // What hasn't arrived yet is still on its way to this one, so it can't be read here first.
   const messages = own ? new Messages(store).of(project.id).filter((one) => one.fromId === project.id || one.state === "arrived") : [], said = all ? messages : messages.slice(-LATEST.messages);
-  const clip = (text: string) => (all || text.length <= 200 ? text : `${text.slice(0, 200).trimEnd()}…`);
+  // What the coordinator reads here isn't news to it afterwards.
+  const news = own ? store.written.news(project.id).length : 0, written = store.written.of(project.id), wrote = all ? written : written.slice(-Math.max(LATEST.messages, news));
+  const clip = (text: string) => (all ? text : short(text));
   const state = (one: Message) => ({ arrived: "arrived", waiting: "not there yet", dropped: "not delivered, because one of you was taken off the list" })[one.state];
   const reach: [string, string[]] = ["OTHER PROJECTS", others.length === 0 ? [] : [
     ...others.map((other) => { const what = purposeOf(pages.current("project", other.id)?.body ?? ""); return what ? `${other.name}: ${clip(what)}` : other.name; }),
@@ -408,11 +420,12 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
     ["TASKS", active.map(full)],
     [all ? `DONE (${done.length})` : `DONE (${done.length}, titles only)`, finished.map((task) => (all ? full(task) : `t${task.id}  ${task.title}`))],
     ["DECISIONS", noted.map((decision) => `d${decision.id}  ${day(decision.at)}  ${under(decision.text)}`)],
+    ["THE USER WROTE TO YOUR THREADS", wrote.map((one) => `${one.threadId}, ${minute(one.at)}: ${under(clip(one.text))}`)],
     ["MESSAGES", said.map((one) => (one.fromId === project.id ? `To ${one.toName}, ${minute(one.askedAt)}, ${state(one)}: ` : `From ${one.fromName}, ${minute(one.endedAt!)}: `) + under(clip(one.text)))],
     reach,
   ];
   const rest = (n: number, word: string) => (n > 0 ? [count(n, word)] : []);
-  const older = [...rest(decisions.length - noted.length, "older decision"), ...rest(answered.length - answers.length, "older answer"), ...rest(done.length - finished.length, "finished task"), ...rest(messages.length - said.length, "older message")].join(", ");
+  const older = [...rest(decisions.length - noted.length, "older decision"), ...rest(answered.length - answers.length, "older answer"), ...rest(done.length - finished.length, "finished task"), ...rest(messages.length - said.length, "older message"), ...(written.length > wrote.length ? [`${count(written.length - wrote.length, "older message")} to your threads`] : [])].join(", ");
   const details = all || done.length === 0 ? "" : done.length > finished.length ? " and the details of the others" : `${older && " and "}the details of finished tasks`;
   const hidden = older + details;
   return [intro, ...parts.filter(([, lines]) => lines.length > 0).map(shown), `${hidden && `Not shown: ${hidden}. See everything: ${name} --all\n`}${next}`].join("\n\n");
