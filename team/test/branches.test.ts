@@ -102,7 +102,7 @@ test("two who change the same file for different branches hear that they meet on
 });
 test("the plan says which branches the person gets, and makes them only when they agree", async () => {
   const x = await real(); const { t, r } = x, b = (key: string, more = {}) => ({ key, role: "engineer", title: key, done: "ok", files: [`${key}.txt`], ...more }), plan = (...briefs: object[]) => t.plan(lead, { briefs } as any); try {
-    await noo(() => plan(b("a", { branch: "main" })), /brief a: there is a branch "main"/); await noo(() => plan(b("a", { branch: "x" }), b("b", { branch: "x/y" })), /brief b: .*beside/); await noo(() => plan(b("a", { branch: 3 })), /cannot be the name/);
+    await noo(() => plan(b("a", { branch: "main" })), /brief a: there is a branch "main"/); await noo(() => plan(b("a", { branch: "x" }), b("b", { branch: "x/y" })), /brief b: .*beside/); await noo(() => plan(b("a", { branch: 3 })), /"branch" has to be text/);
     await plan(b("a")); assert.match(x.last(), /Everything goes into one branch, `team\/result`\./); await t.answer(you, 1, "no, two please");
     await plan(b("a", { branch: "login" }), b("b", { branch: "search" }), b("c", { branch: "login", needs: ["a"] }), { ...b("q"), role: "researcher", files: [] }); assert.match(x.last(), /You get 2 branches: `login` \(1 and 3\) and `search` \(2\)\./); assert.equal(r.code.exists("login"), false);
     await plan(b("a", { branch: "login" }), b("b")); assert.match(x.last(), /You get 2 branches: `login` \(1\) and `team\/result` \(2\)\./); assert.equal(r.code.exists("login"), false); assert.match(await t.approve(you), /approved/); assert.equal(r.code.at("login"), r.code.at("HEAD")); assert.deepEqual(x.store.tasks().map((o) => o.target), ["login", ""]);

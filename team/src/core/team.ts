@@ -660,6 +660,7 @@ export class Team {
   /** Ask for work. It becomes a task at once; `dispatch` decides which agent of that role gets it. */
   brief(by: Actor, b: Brief): Task {
     if (!leads(by) && !works(by.role)) refuse("checkers and verifiers do not give work to others");
+    b = given(b); fits(b, "the brief");
     const named = this.store.agent(b.to), role = named?.role ?? b.to, kinds = this.kinds();
     if (!named && /-\d+$/.test(b.to)) refuse(`there is no agent called ${b.to}`);
     if (!kinds.includes(role)) refuse(`a brief goes to one of these roles, or to an agent by its name: ${kinds.join(", ")}${leads(by) ? ". `team role NAME -` makes another one" : ""}`);
@@ -682,7 +683,7 @@ export class Team {
   }
   /** Change a brief that is not finished yet. It keeps its number, whoever has it and what waits for it. */
   edit(by: Actor, id: number, c: Change, reads = false): string {
-    const t = this.get(id); this.mine(by, t);
+    const t = this.get(id); this.mine(by, t); c = given(c); fits(c, "the change");
     if (!OPEN.includes(t.state)) refuse(`task ${id} is already ${t.state}. Write a new brief for what is still needed`);
     if (t.state === "review") refuse(`task ${id} is handed in and being checked, so this comes too late for it. Wait for the result, or cancel it`);
     const was = parts(t.body), now = { title: c.title?.trim() ?? t.title, body: [c.body?.trim() ?? was.body, c.add?.trim()].filter(Boolean).join("\n\n"), done: c.done?.trim() ?? was.done, files: c.files ?? t.files, needs: c.needs ?? t.needs, verify: t.verify || (!!c.verify && t.role !== "verifier") };
@@ -813,6 +814,7 @@ export class Team {
   }
   files(by: Actor, id: number, more: string[]) {
     const t = leads(by) ? this.get(id) : this.held(by, id);
+    fits({ files: more }, "this");
     if (!more.length) refuse("which files? Name them, separated by commas");
     return [`task ${id} may now change ${more.join(", ")}`, ...this.add(by, t, more)].join("\n\n");
   }
@@ -1086,12 +1088,12 @@ export class Team {
   private async propose(by: Actor, p: Plan) {
     if (by.role !== "coordinator") refuse("only the coordinator proposes a plan");
     if (this.store.get("goal_state") !== "active") refuse("there is no goal to plan for");
-    const briefs = p.briefs ?? [], roles = p.roles ?? [], seen = new Set<string>();
+    const wrong = oddIn(p); if (wrong.length) refuse(`the plan cannot be shown like this. Correct it and send all of it again:\n${wrong.map((why) => `- ${why}`).join("\n")}`);
+    const briefs = (p.briefs ?? []).map(given), roles = p.roles ?? [], seen = new Set<string>();
     if (!briefs.length) refuse("the plan has no briefs");
-    if (!Array.isArray(roles)) refuse('"roles" is a list, and each one has a "name" and a "text"');
     const models: Record<Role, Choice | null> = {}, wanted = p.models ?? {};
     if (typeof wanted !== "object" || Array.isArray(wanted)) refuse('"models" names a model for each role, such as { "researcher": "…" }, or { "researcher": { "model": "…", "effort": "…" } }');
-    p = { ...p, roles: roles.map(usable), models };
+    p = { ...p, briefs, roles: roles.map(usable), models };
     for (const [role, c] of Object.entries(wanted)) models[role] = (await (c && typeof c === "object" ? this.choice(by, role, c.model, c.effort, roles.map((r) => r.name)) : this.choice(by, role, c, undefined, roles.map((r) => r.name)))) ?? null;
     const kinds = [...new Set([...this.kinds(), ...roles.map((r) => r.name)])].filter(works), named: string[] = [];
     for (const b of briefs) {
@@ -1128,7 +1130,10 @@ export class Team {
   async approve(by: Actor) {
     if (by.role !== "person") refuse("only your person can approve a plan");
     if (this.planning) refuse("a new plan is on its way to you, so this one does not count now");
-    const p = JSON.parse(this.store.get("plan") ?? refuse("there is no plan waiting for you")) as Plan, c = this.coordinator(), roles = (p.roles ?? []).map((r) => ({ ...r, was: !!this.job(r.name) }));
+    const p = JSON.parse(this.store.get("plan") ?? refuse("there is no plan waiting for you")) as Plan;
+    // One from before each part was checked.
+    if (oddIn(p).length || !p.briefs?.length || p.briefs.some((b) => !b.title || !b.done || !b.files)) refuse("this plan cannot start as it is, because parts of it are missing or cannot be read. Say what to change, and the coordinator writes it again");
+    const c = this.coordinator(), roles = (p.roles ?? []).map((r) => ({ ...r, was: !!this.job(r.name) }));
     this.oneStep(() => {
       for (const r of roles) this.keep(c.name, r);
       for (const [role, on] of Object.entries(p.models ?? {})) this.pickFor(c.name, role, on as Choice | null);
@@ -1305,6 +1310,27 @@ const seeing = (t: Task) => `git diff ${(t.sent_back || t.base).slice(0, 10)} ${
 const written = (body = "", done: string) => [body.trim(), DONE + done.trim()].filter(Boolean).join("\n\n");
 /** The two halves of what `written` made. */
 function parts(text: string) { const at = text.lastIndexOf("\n\n" + DONE); return at < 0 ? { body: "", done: text.slice(DONE.length) } : { body: text.slice(0, at), done: text.slice(at + 2 + DONE.length) }; }
+/** What each part of a brief, a plan or a role has to be. Whoever shows one later relies on it. */
+const BRIEF = { to: "text", title: "text", body: "text", add: "text", done: "text", reviewer: "text", branch: "text", verify: "yes", files: "paths", needs: "numbers" }, PLANNED = { ...BRIEF, key: "text", role: "text", needs: "keys" }, MADE = { name: "text", text: "text" };
+const LISTS: Record<string, [string, string]> = { paths: ['a list of paths, such as ["src/a.ts"]', "string"], keys: ['a list of keys of earlier briefs, such as ["a"]', "string"], numbers: ["a list of numbers of tasks, such as [1]", "number"] };
+const isObject = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
+const kindOf = (v: unknown) => (v === null ? "nothing" : Array.isArray(v) ? "a list" : isObject(v) ? "an object" : typeof v === "string" ? "text" : typeof v === "number" ? "a number" : String(v));
+/** What is not of the right kind, in plain words. Null is the same as left out. */
+function odd(o: Record<string, any>, parts: Record<string, string>): string[] {
+  return Object.entries(parts).flatMap(([name, kind]) => {
+    const v = o[name], [list, each] = LISTS[kind] ?? []; if (v === undefined || v === null) return [];
+    if (list) { const bad = Array.isArray(v) ? v.findIndex((one) => typeof one !== each) : -1; return !Array.isArray(v) ? [`"${name}" has to be ${list}, and this is ${kindOf(v)}`] : bad < 0 ? [] : [`"${name}" has to be ${list}, and there is ${kindOf(v[bad])} in it`]; }
+    return typeof v === (kind === "yes" ? "boolean" : "string") ? [] : [`"${name}" has to be ${kind === "yes" ? "true or false" : "text"}, and this is ${kindOf(v)}`];
+  });
+}
+/** The same for a whole plan, all of it at once, so that it can be corrected in one go. */
+function oddIn(p: unknown): string[] {
+  if (!isObject(p)) return ['a plan is an object with "briefs", and with "roles" and "models" if it needs them'];
+  const all = (list: any[], what: string, name: string, parts: Record<string, string>) => list.flatMap((o, i) => (isObject(o) ? odd(o, parts).map((why) => `${what} ${typeof o[name] === "string" && o[name] ? o[name] : i + 1}: ${why}`) : [`${what} ${i + 1} has to be an object, and this is ${kindOf(o)}`]));
+  return [...(p.briefs == null || Array.isArray(p.briefs) ? all(p.briefs ?? [], "brief", "key", PLANNED) : ['"briefs" has to be a list']), ...(p.roles == null || Array.isArray(p.roles) ? all(p.roles ?? [], "role", "name", MADE) : ['"roles" is a list, and each one has a "name" and a "text"'])];
+}
+const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null)) as T;
+const fits = (o: object, what: string) => { const bad = odd(o, BRIEF); if (bad.length) refuse(`${what} has a part of the wrong kind: ${bad.join(". ")}`); };
 function wellFormed(b: { title: string; done: string; files: string[] }, what: string) {
   if (!b.title?.trim()) refuse(`${what} needs a title`);
   if (!b.done?.trim()) refuse(`${what} must say how someone else can tell it is finished, in "done"`);
@@ -1336,6 +1362,7 @@ function pages(s: string, size: number): string[] {
 function choices(given: unknown): string[] {
   if (given === undefined || (Array.isArray(given) && !given.length)) return [];
   if (!Array.isArray(given) || given.length < 2 || given.length > 4) refuse("give two to four short answers, or none");
+  if ((given as unknown[]).some((a) => !["string", "number"].includes(typeof a))) refuse("the answers to pick from have to be text");
   const l = (given as unknown[]).map((a) => flat(String(a)));
   if (l.some((a) => !a)) refuse("an answer is empty");
   if (l.some((a) => a.length > 60)) refuse("an answer has at most 60 characters. What needs more belongs in the question");

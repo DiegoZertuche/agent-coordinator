@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { as, e1, e2, lead, r1, running, team, v1, wakes, you } from "./helpers.ts";
 import { command } from "../src/core/commands.ts";
+import { Refused } from "../src/core/team.ts";
 import { git } from "../src/project.ts";
 import { repo } from "./repo.ts";
 
@@ -539,4 +540,39 @@ test("with real git, two engineers change the same file, and whoever is second t
     await t.done(e2, 2, "both lines are there"); assert.equal(show("shared.txt") + show("one.txt") + show("two.txt"), "0\none\ntwo\n12"); assert.equal(r.code.has(store.task(2)!.commit_id, two), true);
     assert.equal(git(r.main, "show", "main:shared.txt"), "0\n"); await noo(() => t.report(lead, "done"), /git switch --detach/); git(r.at("coordinator"), "switch", "-q", "--detach", "team/result"); await t.report(lead, "done"); assert.equal(store.get("goal_state"), "finished");
   } finally { r.end(); }
+});
+
+// ---- the kind of thing that each part of a brief or a plan is ----
+
+const ONE = { key: "a", role: "engineer", title: "Draw it", done: "it's drawn", files: ["a.ts"] };
+test("a plan with a part of the wrong kind is refused, and says in plain words what is wrong with each", async () => {
+  const x = await running(), says = async (p: unknown) => { try { await x.t.plan(lead, p as any); return ""; } catch (e) { assert.ok(e instanceof Refused, String((e as Error).stack)); return (e as Error).message; } }, brief = (more: object) => says({ briefs: [{ ...ONE, ...more }] });
+  const all = await says({ briefs: [{ ...ONE, body: ["First this", "then that"] }, { ...ONE, key: "b", files: [{ path: "a.ts" }], verify: "yes" }] });
+  assert.match(all, /brief a: "body" has to be text, and this is a list/); assert.match(all, /brief b: "files" has to be a list of paths, such as \["src\/a\.ts"\], and there is an object in it/); assert.match(all, /brief b: "verify" has to be true or false, and this is text/);
+  for (const [more, why] of [[{ key: 1 }, /"key" has to be text, and this is a number/], [{ role: ["engineer"] }, /"role" has to be text/], [{ title: { text: "x" } }, /"title" has to be text, and this is an object/], [{ title: 3 }, /"title"/], [{ done: ["a", "b"] }, /"done" has to be text, and this is a list/], [{ done: true }, /"done"/], [{ body: { a: 1 } }, /"body"/], [{ body: 5 }, /"body"/],
+    [{ files: "a.ts" }, /"files" has to be a list of paths/], [{ files: { a: 1 } }, /"files"/], [{ files: [["a.ts"]] }, /"files"/], [{ files: [null] }, /"files"/], [{ needs: "b" }, /"needs" has to be a list of keys/], [{ needs: [1] }, /"needs"/], [{ needs: { b: true } }, /"needs"/], [{ verify: 1 }, /"verify"/], [{ reviewer: ["you"] }, /"reviewer" has to be text/], [{ reviewer: true }, /"reviewer"/], [{ branch: ["team/x"] }, /"branch" has to be text/]] as const) assert.match(await brief(more), why, JSON.stringify(more));
+  for (const [p, why] of [[null, /a plan is an object/], [[ONE], /a plan is an object/], ["x", /a plan is an object/], [{}, /no briefs/], [{ briefs: { a: ONE } }, /"briefs" has to be a list/], [{ briefs: "a" }, /"briefs"/], [{ briefs: ["Draw it"] }, /brief 1 has to be an object/], [{ briefs: [null] }, /brief 1/],
+    [{ briefs: [ONE], roles: { name: "analyst" } }, /"roles" is a list/], [{ briefs: [ONE], roles: ["analyst"] }, /role 1 has to be an object/], [{ briefs: [ONE], roles: [{ name: ["analyst"], text: "x" }] }, /role 1: "name" has to be text/], [{ briefs: [ONE], roles: [{ name: "analyst", text: ["x"] }] }, /role analyst: "text" has to be text/],
+    [{ briefs: [ONE], models: ["x"] }, /"models"/], [{ briefs: [ONE], models: { engineer: ["x"] } }, /./], [{ briefs: [ONE], models: { engineer: { model: 5 } } }, /which model/]] as const) assert.match(await says(p), why, JSON.stringify(p));
+  assert.match(await brief({ done: undefined }), /must say how/); assert.equal(x.t.openAsks().length, 0); assert.equal(x.store.get("plan"), null);
+});
+test("what a plan leaves out can be null too, and then the work goes out", async () => {
+  const x = await running(); await x.t.plan(lead, { roles: null, models: null, briefs: [{ ...ONE, body: null, needs: null, reviewer: null, branch: null, verify: null }] } as any); await x.t.approve(you);
+  assert.deepEqual(x.store.tasks().map((k) => [k.title, k.body, k.files]), [["Draw it", "Done when: it's drawn", ["a.ts"]]]);
+});
+test("an odd plan from before that was checked starts nothing, and the person can still say what to change", async () => {
+  for (const p of [{}, { briefs: [{ ...ONE, body: ["a", "b"] }] }, { briefs: [{ ...ONE, files: [{ path: "a.ts" }] }] }, { briefs: [{ ...ONE, done: undefined }] }]) {
+    const x = await running(); await x.t.plan(lead, { briefs: [ONE] }); x.store.set("plan", JSON.stringify(p)); const [q] = x.t.openAsks();
+    await assert.rejects(() => x.t.answer(you, q.id, "", true), (e) => e instanceof Refused && /cannot start as it is/.test(e.message), JSON.stringify(p)); assert.equal(x.store.tasks().length, 0); assert.equal(x.t.openAsks().length, 1);
+    await x.t.answer(you, q.id, "write it again"); await x.runner.tick(); assert.match(x.engine.of("coordinator").inbox.at(-1)!, /write it again/); assert.equal(x.t.openAsks().length, 0);
+  }
+});
+test("a brief, a change to one, more files and answers to pick from are refused too if a part is of the wrong kind", async () => {
+  const x = await running(), no = (cmd: string, a: object, why: RegExp) => assert.rejects(() => command(x.t, lead, cmd, a), (e) => e instanceof Refused && why.test(e.message), `${cmd} ${JSON.stringify(a)}`), good = { to: "engineer", title: "one", done: "d", files: ["a"] };
+  for (const [more, why] of [[{ to: ["engineer"] }, /"to" has to be text/], [{ title: ["x"] }, /"title"/], [{ body: ["x"] }, /"body"/], [{ done: { a: 1 } }, /"done"/], [{ files: "a" }, /"files"/], [{ files: [{ path: "a" }] }, /"files"/], [{ needs: ["one"] }, /"needs" has to be a list of numbers/], [{ needs: [null] }, /"needs"/], [{ verify: "no" }, /"verify"/], [{ branch: 1 }, /"branch"/]] as const) await no("brief", { ...good, ...more }, why);
+  await command(x.t, lead, "brief", good);
+  for (const [more, why] of [[{ title: ["x"] }, /"title"/], [{ body: ["x"] }, /"body"/], [{ add: ["x"] }, /"add"/], [{ done: 1 }, /"done"/], [{ files: [{ path: "a" }] }, /"files"/], [{ needs: "1" }, /"needs"/], [{ verify: "no" }, /"verify"/]] as const) await no("edit", { id: 1, ...more }, why);
+  await no("files", { id: 1, files: "b" }, /"files" has to be a list of paths/); await no("files", { id: 1, files: [{ path: "b" }] }, /"files"/);
+  await no("ask", { text: "Which?", answers: [{ a: 1 }, { b: 2 }] }, /answers/); await no("ask", { text: "Which?", answers: "yes" }, /two to four/);
+  assert.deepEqual(x.store.tasks().map((k) => [k.title, k.files, k.body]), [["one", ["a"], "Done when: d"]]); assert.equal(x.t.openAsks().length, 0);
 });
