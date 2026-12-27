@@ -7,7 +7,7 @@ import { button, open, picture, tap, until } from "./page.ts";
 import { team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
-const SIZE = ["wide", "small", "phone"] as const, LAYOUT = "Fit checkout on a phone", TO_LAYOUT = `To ${LAYOUT}`, ASK = "Can the total stay in view?";
+const SIZE = ["wide", "small", "phone"] as const, LAYOUT = "Fit checkout on a phone", TO_LAYOUT = `To “${LAYOUT}”`, ASK = "Can the total stay in view?";
 
 /** Juniper's threads are h1 to h4: one that waits for an answer, two at work, and one that's done. */
 async function start(t: TestContext, { size = "wide" as Size, asking = false, ...more }: Partial<Parameters<typeof open>[2]> & { asking?: boolean } = {}) {
@@ -24,7 +24,7 @@ async function start(t: TestContext, { size = "wide" as Size, asking = false, ..
   /** Who the box writes to, all of it. */
   const who = () => about.locator(".t").textContent();
   /** The part of it that a person sees cut off, if any is. */
-  const cut = () => about.locator(".to > span").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest("#about")!.querySelector("button")!.getBoundingClientRect().left + 1).map((el) => el.textContent));
+  const cut = () => about.locator(".to span:not(:has(span))").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest("#about")!.querySelector("button")!.getBoundingClientRect().left + 1).map((el) => el.textContent));
   return { ...all, threads, about, worker, list, who, cut,
     /** Opens a thread's page as a person does. */
     async go(title: string) {
@@ -32,7 +32,7 @@ async function start(t: TestContext, { size = "wide" as Size, asking = false, ..
       if (!await page.locator("#lists").getByText(title).isVisible()) await page.locator("#lists .fold").click();
       await page.locator("#lists").getByText(title).click();
       await view.getByRole("heading", { name: title }).waitFor();
-      await until("the box is for it", async () => (await who()) === `To ${title}`);
+      await until("the box is for it", async () => (await who()) === `To “${title}”`);
     },
     async write(text: string) { await box.fill(text); await box.press("Enter"); await until("the box is empty", async () => (await box.inputValue()) === ""); },
     say(name: string, text: string) { worker(name).says(text).end(); standin.push(name); },
@@ -63,7 +63,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
 
     // To the coordinator, about this thread.
     await about.locator("button").click();
-    assert.deepEqual([await who(), await about.locator("button").textContent(), await box.getAttribute("placeholder")], ["To the coordinator, about Fit checkout on a phone", "Write to the thread", "Message Juniper"]);
+    assert.deepEqual([await who(), await about.locator("button").textContent(), await box.getAttribute("placeholder")], ["To the coordinator, about “Fit checkout on a phone”", "Write to the thread", "Message Juniper"]);
     assert.equal(await box.evaluate((el) => el === document.activeElement), true);
     await picture(page, `${size}-thread-to-coordinator`);
     await write("Is this one nearly done?");
@@ -229,19 +229,21 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     await picture(page, `${size}-thread-names`);
     worker("layout").title = title;
     standin.push("layout");
-    await until("it has the new title", async () => (await who()) === `To ${title}`);
+    await until("it has the new title", async () => (await who()) === `To “${title}”`);
     const only = async (whole: string) => {
       const cuts = await cut();
-      assert.ok(cuts.every((part) => part!.endsWith(title)), `cut: ${cuts}`);
-      assert.equal(await about.locator(".to > span").first().textContent(), whole);
+      assert.ok(cuts.every((part) => part === title), `cut: ${cuts}`);
+      assert.equal(await about.locator(".to span:not(:has(span))").first().textContent(), whole);
+      assert.equal(await about.locator(".to span").last().textContent(), "”");
+      assert.equal(await about.locator(".to, .to span").evaluateAll((all) => new Set(all.map((el) => getComputedStyle(el).font)).size), 1, "all in one kind of letter");
       assert.equal(await about.locator("button").evaluate((el) => el.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth + 1), true);
       assert.deepEqual(await sideways(page), []);
     };
-    await only("To ");
+    await only("To “");
     await picture(page, `${size}-thread-long-name`);
     await about.locator("button").click();
     await about.getByText("To the coordinator").waitFor();
-    assert.equal(await who(), `To the coordinator, about ${title}`);
+    assert.equal(await who(), `To the coordinator, about “${title}”`);
     await only("To the coordinator");
     // On a phone there's only room for a letter or two of the rest, which would say nothing. The title stands on the page.
     assert.equal(await about.locator(".to").evaluate((el) => el.children[1].getBoundingClientRect().top < el.getBoundingClientRect().bottom - 1), !isPhone(size));

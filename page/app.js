@@ -423,8 +423,8 @@ function lead() {
 }
 
 // ---------- drawing ----------
-/** Who the box writes to. Without room for all of it, only `more` is cut, which has the title. */
-const toHTML = (to, more) => `<span class="t to"><span>${to}</span>${more ? `<span>${esc(more)}</span>` : ''}</span>`;
+/** Who the box writes to. The title is in quotes, because it often reads like an instruction. Without room for all of it, only the title is cut. */
+const toHTML = (to, before, item) => `<span class="t to">${to && `<span>${to}</span>`}${item ? `<span class="of"><span>${before}“</span><span class="cut">${esc(item.title)}</span><span>”</span></span>` : ''}</span>`;
 function lineNow() {
   if (S.signedOut) return 'This page isn’t signed in. Run npm start for a new link.';
   const { status, versionNote, builtFor } = S.live ?? { status: 'connecting' };
@@ -530,7 +530,7 @@ function draw(changed = new Set()) {
     const what = t && S.words ? wordsFor(t, about) : null, thread = p && on?.thread;
     $('#about').hidden = t ? !what : !item && !thread;
     $('#about').classList.toggle('mode', Boolean(what || thread));
-    if (thread) fill($('#about'), S.words ? `${toHTML('To the coordinator', item ? `, about ${item.title}` : '')}<button type="button" data-unword>Write to the thread</button>` : `${toHTML(item ? 'To ' : 'To this thread', item?.title)}<button type="button" data-to-coordinator>Write to the coordinator</button>`);
+    if (thread) fill($('#about'), S.words ? `${toHTML('To the coordinator', ', about ', item)}<button type="button" data-unword>Write to the thread</button>` : `${toHTML(item ? '' : 'To this thread', 'To ', item)}<button type="button" data-to-coordinator>Write to the coordinator</button>`);
     else if (what) fill($('#about'), `<span class="t">${esc(what.title)}</span><button type="button" data-unword>Cancel</button>`);
     else if (t) fill($('#about'), '');
     else $('#about').was = undefined, $('#about').textContent = item && p ? `About ${item.title}` : '';

@@ -35,7 +35,7 @@ Coordinators run in T3's `auto` mode: they can run commands by themselves, and C
 
 Open a thread under **Threads**, and write in the box. It goes straight to that thread, as if you had typed it in T3. What you wrote and what the thread answers stand on the same page.
 
-The line above the box always says who it's for: "To" and the thread's name. **Write to the coordinator** turns it, for a word to the coordinator about this thread.
+The line above the box always says who it's for: To and the thread's name, in quotes. **Write to the coordinator** turns it, for a word to the coordinator about this thread.
 
 - **Your coordinator sees what you wrote** the next time it looks at its tasks. It isn't woken for that. If it had checked the thread's work before, it has to check it again.
 - **When the thread has answered,** you get one alert if you aren't looking.
