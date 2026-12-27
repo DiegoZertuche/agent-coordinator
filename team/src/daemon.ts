@@ -9,7 +9,7 @@ import { Code } from "./core/code.ts";
 import { command } from "./core/commands.ts";
 import { Runner } from "./core/runner.ts";
 import { Store } from "./core/store.ts";
-import { Refused, Team } from "./core/team.ts";
+import { Refused, Stays, Team } from "./core/team.ts";
 import { asking, greeting } from "./greeting.ts";
 import { follow } from "./guardrails/transcript.ts";
 import { setWish, wishesOf } from "./models.ts";
@@ -112,7 +112,7 @@ const server = createServer((req, res) => {
     } catch (e) {
       if (!(e instanceof Refused)) console.error(e);
       else if (who) store.log(who, "refused", { cmd: b.cmd, why: e.message.slice(0, 300) }); // shows which rules the agents run into
-      say(e instanceof Refused ? 409 : 500, { error: (e as Error).message, ...(e instanceof Refused && e.gone && { gone: true }) });
+      say(e instanceof Refused ? 409 : 500, { error: (e as Error).message, ...(e instanceof Refused && e.gone && { gone: true }), ...(e instanceof Stays && { stays: true }) });
     }
   });
 });

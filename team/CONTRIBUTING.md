@@ -35,7 +35,7 @@ Node runs the TypeScript files as they are, so there is no build step.
 
 1. **The core never names a product.** It knows about messages and an engine, not about Openboard or T3. A test checks this.
 2. **A change comes with a test that failed before it.**
-3. **A command that fails has changed nothing.** All it changes goes through `oneStep` in `src/core/team.ts`, once. What has to be there before, such as a question on the board, comes before that, and news for others after it. `test/whole.test.ts` checks it.
+3. **A command that fails has changed nothing.** All it changes goes through `oneStep` in `src/core/team.ts`, once. What has to be there before, such as a question on the board, comes before that, and news for others after it. While it waits for the board, others go on, so it looks again at what it counts on. What git did meanwhile is taken back too, and where that is not safe, the error says what stays (`Stays`). `test/whole.test.ts` and `test/branches.test.ts` check it.
 
 One more thing about the playbook: it says what the team needs, and leaves how to work to the agents. Before you add a rule, have a run at hand where it was missing.
 

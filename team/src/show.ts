@@ -11,7 +11,7 @@ import { home, project } from "./project.ts";
  *  It only reads: it never opens a key, asks a team for nothing, and ends when whoever started it does.
  *    {"id":1,"ask":"which","folder":"/a/repo"}         the team of a folder, and whether there is one
  *    {"id":2,"ask":"team","place":"demo-0123abcd"}     what that team keeps now, and how its program is
- *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, the port its program takes calls on, and what a call can say to it, for whoever speaks for the person
+ *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, the port its program takes calls on, and what a call can say to it, for whoever speaks for the person. With "once", also whether the team has the call with that ID
  *  With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on. */
 
 /** up: it answers. starting: it was started a moment ago. stopped: its person stopped it. crashed: it ended without being told to. quiet: it takes calls and does not answer in time. */
@@ -62,13 +62,13 @@ export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | 
 const KINDS: Record<string, Said["kind"]> = { goal: "goal", tell: "tell", answer: "answer", "plan.approved": "approved", "task.passed": "passed", "task.sent_back": "sent-back" }, LATEST = 150;
 /** What the person said to the team, and not what they wrote in a session itself. `read` is when the message was handed over to the agent, or null while it waits. */
 function said(s: Store): Said[] {
-  const lead = s.agents().find((a) => a.role === "coordinator"), calls = new Map(s.one("select 1 from sqlite_master where name='once'") ? s.all("select log, id from once where log is not null").map((o) => [o.log as number, o.id as string]) : []);
+  const lead = s.agents().find((a) => a.role === "coordinator"), known = new Map(calls(s) ? s.all("select log, id from once where log is not null").map((o) => [o.log as number, o.id as string]) : []);
   const started = s.one("select max(at) at from log where kind='agent.active' and json_extract(data,'$.name')=?", lead?.name ?? "")?.at ?? 0;
   return s.all(`select * from log where actor='you' and kind in (${Object.keys(KINDS).map(() => "?").join()}) order by id desc limit ${LATEST}`, ...Object.keys(KINDS)).reverse().map((l) => {
     const d = JSON.parse(l.data), ask = l.kind === "answer" && s.one("select text, kind from asks where id=?", d.ask), task = l.kind.startsWith("task.") && s.task(d.id);
     const wake = d.wake && s.one("select delivered from wakes where id=?", d.wake);
     return { id: l.id, kind: ask && ask.kind === "plan" ? "changes" : KINDS[l.kind], to: d.to ?? lead?.name ?? "coordinator", text: l.kind === "task.passed" ? "" : d.text ?? d.note ?? "", at: l.at, about: task ? task.title : ask && ask.kind !== "plan" ? ask.text : null,
-      read: wake ? wake.delivered : l.kind !== "goal" || lead?.state === "active" ? Math.max(l.at, l.kind === "goal" ? started : 0) : null, once: calls.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
+      read: wake ? wake.delivered : l.kind !== "goal" || lead?.state === "active" ? Math.max(l.at, l.kind === "goal" ? started : 0) : null, once: known.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
   });
 }
 /** What was reported about the latest goals. */
@@ -80,12 +80,18 @@ function talks(s: Store) {
 }
 export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>["team"];
 
-async function where({ place }: { place: unknown }) {
+async function where({ place, once }: { place: unknown; once?: unknown }) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null;
   if (!dir || !existsSync(join(dir, "team.db"))) return { problem: "gone" as Problem };
   const now = await runs(dir);
-  return { ...now, dir, port: now.run === "up" ? Number(read(join(dir, "port"))) : null };
+  return { ...now, dir, port: now.run === "up" ? Number(read(join(dir, "port"))) : null, ...(typeof once === "string" && { has: has(join(dir, "team.db"), once) }) };
 }
+function has(file: string, once: string): boolean {
+  const s = new Store(file, true);
+  try { return calls(s) && !!s.one("select 1 from once where id=?", once); } finally { s.close(); }
+}
+/** A team from before calls had an ID keeps none. */
+const calls = (s: Store) => !!s.one("select 1 from sqlite_master where name='once'");
 
 function which(folder: unknown) {
   try { const p = project(resolve(String(folder))), place = basename(p.dir); return { repo: p.repo, name: p.name, place, there: existsSync(join(p.dir, "team.db")) }; }

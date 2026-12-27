@@ -9,8 +9,11 @@ export class Code {
   /** A branch for a new goal. It starts at what the person has now. */
   begin(): string { const b = this.free("team/result"); this.git(this.repo, "branch", "--no-track", b, "HEAD"); return b; }
   make(branch: string, at: string) { this.git(this.repo, "branch", "--no-track", branch, at); }
-  /** Take back a branch that was made a moment ago. */
-  drop(branch: string) { this.git(this.repo, "update-ref", "-d", `refs/heads/${branch}`); }
+  /** Take back a branch that was made at this commit a moment ago. Throws when there is work in it by now, or someone has it open. */
+  drop(branch: string, at: string) { this.closed(branch); this.git(this.repo, "update-ref", "-d", `refs/heads/${branch}`, at); }
+  /** The folder of whoever has this branch open. */
+  private open(branch: string): string | undefined { return this.git(this.repo, "worktree", "list", "--porcelain").split("\n\n").find((w) => w.split("\n").includes(`branch refs/heads/${branch}`))?.match(/^worktree (.*)$/m)![1]; }
+  private closed(branch: string) { const dir = this.open(branch); if (dir) throw new Error(`\`${branch}\` is open in ${dir}`); }
   /** Can git have a branch with this name? */
   fine(name: unknown): name is string { try { return typeof name === "string" && this.git(this.repo, "check-ref-format", "--branch", name).trim() === name; } catch { return false; } }
   /** Every branch that is here, or that a remote had when it was last asked. */
@@ -34,8 +37,15 @@ export class Code {
   /** Move the branch forward to a commit that contains it. Throws when the branch is not where the caller saw it,
    *  or when someone has it open with changes that are in the way. */
   land(branch: string, commit: string, from: string) {
-    const open = this.git(this.repo, "worktree", "list", "--porcelain").split("\n\n").find((w) => w.split("\n").includes(`branch refs/heads/${branch}`));
-    if (open) this.git(open.match(/^worktree (.*)$/m)![1], "merge", "-q", "--ff-only", commit); // so that their files follow
-    else this.git(this.repo, "update-ref", `refs/heads/${branch}`, commit, from);
+    const open = this.open(branch);
+    if (open) this.git(open, "merge", "-q", "--ff-only", commit); // so that their files follow
+    else this.git(this.repo, "update-ref", "-m", "team: landed", `refs/heads/${branch}`, commit, from);
+  }
+  /** Take that back. Throws when the branch has moved on, or when someone has it open, because their files would not follow. */
+  back(branch: string, commit: string, from: string) { this.closed(branch); this.git(this.repo, "update-ref", "-m", "team: taken back", `refs/heads/${branch}`, from, commit); }
+  /** Where a branch was before `land` moved it, if nobody has moved it since. Git keeps a list of the moves, so this is known after a crash too. */
+  before(branch: string): string | undefined {
+    const [last, was] = this.git(this.repo, "reflog", "show", "-n", "2", "--format=%H %gs", `refs/heads/${branch}`).split("\n");
+    return was && /^\w+ (team: landed|merge \w{40,64}: Fast-forward)$/.test(last) ? was.split(" ")[0] : undefined;
   }
 }

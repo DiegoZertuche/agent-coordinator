@@ -119,3 +119,9 @@ test("it says what a running team understands, and which team it is", async (t) 
   await port(ours(dir)); const { team, stamp, takes } = await s.team("demo-0123abcd"); assert.deepEqual(takes, TAKES); assert.equal(team.self, x.store.get("self"));
   await port(OLD); assert.deepEqual(await s.ask({ ask: "team", place: "demo-0123abcd", since: stamp }), { same: true, run: "up", takes: [] }, "one from before this says nothing of it"); assert.deepEqual((await s.ask({ ask: "where", place: "demo-0123abcd" })).takes, []);
 });
+test("it says whether a team has a call with this ID, also one that leaves no words and one from before calls had one", async (t) => {
+  const x = await running(), s = shown(t); await x.t.askPerson("runner", "Enough.", "limit"); await command(x.t, you, "answer", { id: x.t.openAsks()[0].id, yes: true, once: "seen" }); s.keep("demo-0123abcd", x.store);
+  const has = async (once?: unknown) => (await s.ask({ ask: "where", place: "demo-0123abcd", once })).has; assert.deepEqual([await has("seen"), await has("never"), await has(), await has(5)], [true, false, undefined, undefined]);
+  x.store.run("drop table once"); const dir = s.keep("old-0123abcd", x.store), db = new Store(join(dir, "team.db")); db.run("drop table once"); db.close(); assert.equal((await s.ask({ ask: "where", place: "old-0123abcd", once: "seen" })).has, false);
+  writeFileSync(join(dir, "team.db"), "rubbish"); assert.equal((await s.ask({ ask: "where", place: "old-0123abcd", once: "seen" })).problem, "unreadable");
+});

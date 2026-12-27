@@ -9,7 +9,7 @@ import { FakeMessages } from "../team/src/connectors/messages/fake.ts";
 import type { Code } from "../team/src/core/code.ts";
 import { command } from "../team/src/core/commands.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
-import { Refused, Team } from "../team/src/core/team.ts";
+import { Refused, Stays, Team } from "../team/src/core/team.ts";
 import { DEFAULT_LIMITS } from "../team/src/core/types.ts";
 import { asking, greeting } from "../team/src/greeting.ts";
 
@@ -33,7 +33,7 @@ export function planText({ roles = [], briefs }: Plan, models = "") {
 }
 
 /** Stands in for git, where a made-up team's results would go. */
-const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], drop() {}, land() {} };
+const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], drop() {}, land() {}, back() {}, before() {} };
 
 /** One made-up team. `keeps` is its database, for whatever else a test wants to change. */
 export class StandTeam {
@@ -173,7 +173,7 @@ export class StandTeams {
           this.onCall(team, cmd, args);
           cut ? res.destroy() : say(200, { text });
         } catch (error) {
-          say(error instanceof Refused ? 409 : 500, { error: (error as Error).message, ...(error instanceof Refused && error.gone ? { gone: true } : {}) });
+          say(error instanceof Refused ? 409 : 500, { error: (error as Error).message, ...(error instanceof Refused && error.gone ? { gone: true } : {}), ...(error instanceof Stays ? { stays: true } : {}) });
         }
       });
     });

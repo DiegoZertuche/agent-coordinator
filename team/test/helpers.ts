@@ -25,6 +25,7 @@ export async function team(limits: Partial<Limits> = {}, names = ["engineer-1", 
     exists: (b: string) => repo.branches.includes(b), at: (ref: string, dir?: string) => (dir ? repo.head : (ref === "HEAD" && repo.mine) || repo.tip), dirty: () => repo.dirty,
     has: (c: string, older: string) => { if (repo.gone.includes(older)) throw new Error(`bad object ${older}`); return code.holds(c, older); },
     holds: (c: string, older: string) => (older === repo.tip ? !repo.behind : c !== repo.tip && repo.holds.includes(older)), changed: () => repo.changed, own: (_c: string, known: string[]) => { for (const k of known) code.has("", k); return repo.own; },
+    back() {}, before() {},
     land(_b: string, c: string) { if (repo.inTheWay) throw new Error(repo.inTheWay); repo.tip = c; repo.landed.push(c); },
   };
   const t = new Team(store, board, { ...DEFAULT_LIMITS, ...limits }, code as unknown as Code);

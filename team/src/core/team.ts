@@ -11,6 +11,8 @@ export class Refused extends Error {
   /** What it was about is not open any more: someone was faster, or it has changed. */
   gone = false;
 }
+/** Something failed, and git could not take back what it had done by then. The same again finishes it. */
+export class Stays extends Error { stays = true; }
 const refuse = (why: string): never => { throw new Refused(why); };
 const gone = (why: string): never => { throw Object.assign(new Refused(why), { gone: true }); };
 
@@ -115,12 +117,13 @@ export class Team {
   }
   private running = new Map<string, Promise<string>>();
   private calling = new AsyncLocalStorage<{ id: string; kept: boolean }>();
-  /** Branches that the change being written has made so far. */
-  private fresh: string[] = [];
+  /** What git did so far for the change being written: branches it made, and those it brought work into. */
+  private fresh: { name: string; at: string }[] = [];
+  private landed: { branch: string; commit: string; from: string }[] = [];
   /** What a call changes, all of it in one step or nothing, with the call's ID. Every call has one such step. What it waits for, such as a post that has to be there first, comes before it. What others hear of it comes after it, and can no longer fail it. */
   oneStep<T>(f: () => T): T {
     if (this.store.within) return f();
-    const c = this.calling.getStore(), made: string[] = this.fresh = [];
+    const c = this.calling.getStore(), fresh: Team["fresh"] = this.fresh = [], landed: Team["landed"] = this.landed = [];
     try {
       const r = this.store.tx(() => {
         const last = this.store.one("select max(id) id from log")!.id ?? 0, r = f();
@@ -130,8 +133,10 @@ export class Team {
       if (c) c.kept = true;
       return r;
     } catch (e) {
-      for (const b of made) try { this.code.drop(b); } catch { this.ourOwn(b); } // git keeps no part of it either. If it cannot let go of a branch, the team still knows it as its own
-      throw e;
+      // Git keeps no part of it either. If it cannot let go of a branch, the team still knows it as its own.
+      for (const { name, at } of fresh) try { this.code.drop(name, at); } catch { try { this.ourOwn(name); } catch (e) { console.error(e); } }
+      const stays = landed.filter(({ branch, commit, from }) => { try { this.code.back(branch, commit, from); return false; } catch { return true; } }).map((l) => `\`${l.branch}\``);
+      throw stays.length ? new Stays(`the work is in ${and(stays)} already, but that could not be written down: ${short((e as Error).message, 150)}. Do the same again`, { cause: e }) : e;
     }
   }
   /** A call from the person that has an ID counts once, however often it comes. One that failed changed nothing, so it can come again. */
@@ -299,14 +304,17 @@ export class Team {
   /** `also`: what changes together with it. Without the question on the board, that does not change either. */
   async askPerson(agent: string, text: string, kind: string, thread?: string, answers: string[] = [], also = () => {}) {
     const p = await this.messages.post(agent, `question: @you ${withAnswers(text, answers)}`, thread), at = Date.now();
-    this.oneStep(() => {
+    try { this.oneStep(() => {
       also();
       this.store.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, p.thread, kind, at, answers.length ? JSON.stringify(answers) : "");
       // The program has no session, and only the end of an agent's turn rings the person's phone. When a session itself needs them, the engine says so.
       const c = this.store.agents().find((a) => a.role === "coordinator");
       if (agent === "runner" && !kind.startsWith("session:") && c?.state === "active") this.wake(c.name, `From the program that runs the team, for your person:\n${quote(text)}\n\nThey hear of it on their phone only when you say it. Tell them in a few words, with what you know that helps them decide, and end your turn.`, "pass", at);
       this.store.log(agent, "ask", { text, kind }); this.calls(agent);
-    });
+    }); } catch (e) {
+      try { await this.messages.post("runner", "this needs no answer: it did not go through. If it is asked again, that is a new question.", p.thread); } catch { /* what went wrong first counts */ }
+      throw e;
+    }
     this.alert(`${agent} needs you: ${short(text, 180)}`);
   }
   openAsks() { return this.store.all("select * from asks where answer is null order by id"); }
@@ -386,7 +394,10 @@ export class Team {
     if (p.person) {
       const asks = this.store.all("select * from asks where answer is null and thread=?", p.thread);
       this.goOn(p.thread);
-      for (const a of asks) await this.settleAsk(a, p.text);
+      for (const a of asks) try { await this.settleAsk(a, p.text); } catch (e) { // they see only the board
+        await this.messages.post("runner", `@you that did not go through, so this still waits for you: ${(e as Error).message}`, p.thread);
+        this.store.log("core", "error", { what: "answer", message: (e as Error).message });
+      }
       const to = known.length ? known : asks.length ? [] : [this.coordinator().name];
       for (const m of to) this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}`, "you");
       return this.headline(p, [...to, ...asks.map((a) => (this.store.agent(a.agent) ? a.agent : this.coordinator().name))]);
@@ -464,8 +475,11 @@ export class Team {
   /** Choose what new agents of a role run on. */
   async model(by: Actor, role: Role, model: string, effort?: string): Promise<string> {
     if (!leads(by)) refuse("only the coordinator chooses models. If another one would do better, tell @coordinator on the board");
-    const on = await this.choice(by, role, model, effort);
-    if (by.role === "person") { await this.onWish(role, on); this.oneStep(() => this.store.log("you", "model", { role, ...(on ?? { model: "default" }) })); } else this.oneStep(() => this.pickFor(by.name, role, on));
+    const on = await this.choice(by, role, model, effort), was = this.fixed(role);
+    if (by.role === "person") {
+      await this.onWish(role, on);
+      try { this.oneStep(() => this.store.log("you", "model", { role, ...(on ?? { model: "default" }) })); } catch (e) { await this.onWish(role, was); throw e; }
+    } else this.oneStep(() => this.pickFor(by.name, role, on));
     return `${role} runs on ${says(this.runsOn(role), await this.models())} from now on. ${role === "coordinator" ? "The one that is here keeps its model" : role === "checker" ? "One that is here keeps its model as long as the agent it follows is here" : "Agents that are here finish what they have on the model they started with, and new work goes to agents on this one"}`;
   }
   /** What each role runs on, who decided that, and what there is to choose from. */
@@ -508,7 +522,7 @@ export class Team {
   /** Get this branch ready for work, and return what a task keeps of it. A new one starts where the goal did, so it holds only what is handed in for it. */
   private claim(by: Actor, name?: string): string {
     if (name === undefined || this.usable(name) === this.branch()) return "";
-    if (!this.code.exists(name)) { this.code.make(name, this.store.get("start") ?? "HEAD"); this.fresh.push(name); this.ourOwn(name); this.store.log(by.name, "branch", { name }); }
+    if (!this.code.exists(name)) { const at = this.code.at(this.store.get("start") ?? "HEAD"); this.code.make(name, at); this.fresh.push({ name, at }); this.ourOwn(name); this.store.log(by.name, "branch", { name }); }
     return name;
   }
   /** The coordinator knows what the person expects, so it decides whether they have to be asked. */
@@ -771,16 +785,17 @@ export class Team {
   private settled(files: string[]) { return this.store.tasks().find((o) => this.fixes(o, files)); }
   private fixes(o: Task, files: string[]) { return o.reviewer === "you" && o.state === "done" && files.some((f) => o.files.some((p) => covers(p, f))); }
   /** The commit to hand in. It has to fit into its branch as it is, and change only what the task lists. What it took over from another branch, as someone else finished it, is not its own change. */
-  private fits(t: Task, dir: string): { commit: string; tip: string } {
+  private fits(t: Task, dir: string): { commit: string; tip: string; base: string } {
     const commit = this.code.at("HEAD", dir), tip = this.tip(t), b = this.into(t), others = this.store.tasks().filter((o) => o.id !== t.id && o.id > Number(this.store.get("branch_from")) && o.commit_id);
     const list = (f: string[]) => { if (f.length) refuse(`task ${t.id} does not list ${f.join(", ")}, so nobody else knows that you change it. If the task needs it, \`team files ${t.id} ${f.join(",")}\`. If not, take the change out`); };
     const theirs = (l: Task[]) => l.map((o) => `task ${o.id} (${o.title}, by ${o.holder ?? o.assignee})`).join(", ");
-    if (!t.files.length) { list(this.code.own(commit, [tip, ...others.map((o) => o.commit_id)])); return { commit: "", tip }; }
+    if (!t.files.length) { list(this.code.own(commit, [tip, ...others.map((o) => o.commit_id)])); return { commit: "", tip, base: tip }; }
     if (this.code.dirty(dir)) refuse("you have uncommitted changes. Commit them first");
     if (!this.code.has(commit, tip)) refuse(`\`${b}\` has moved on since you started, and your work does not have that yet. New in it: ${theirs(others.filter((o) => o.state === "done" && (this.into(o) === b || this.code.has(tip, o.commit_id)) && !this.code.has(commit, o.commit_id))) || "commits made by hand"}. Take it in with \`git merge ${b}\`. Where you both changed the same lines, keep what each of you meant, and ask them on the board if you are not sure what that was. Look at the result, then hand in again`);
     const early = others.filter((o) => OPEN.includes(o.state) && this.code.has(commit, o.commit_id) && !this.code.has(tip, o.commit_id));
     if (early.length) refuse(`this also contains the work of ${theirs(early)}, which is not finished. Wait until that is in, with \`team block\`, or put your own commits on a new branch from \`${b}\``);
-    const changed = this.code.changed(tip, commit), along = others.filter((o) => o.state === "done" && this.into(o) !== b).map((o) => ({ its: this.code.changed(o.base, o.commit_id), differs: this.code.changed(o.commit_id, commit) }));
+    const base = ([commit, t.commit_id].includes(tip) && this.lost(b, tip)) || tip; // its work can be in there already, without anyone having written that down
+    const changed = this.code.changed(base, commit), along = others.filter((o) => o.state === "done" && this.into(o) !== b).map((o) => ({ its: this.code.changed(o.base, o.commit_id), differs: this.code.changed(o.commit_id, commit) }));
     // What the person approved goes into any branch exactly like that, or not at all.
     const fixed = t.reviewer === "you" ? [] : this.store.tasks().filter((o) => this.fixes(o, changed)).reverse(); // the latest word on a file counts
     for (const [i, o] of fixed.entries()) {
@@ -788,12 +803,16 @@ export class Team {
       if (bad.length) refuse(LOCKED(bad.join(", "), o));
     }
     list(changed.filter((f) => !t.files.some((p) => covers(p, f)) && !along.some((o) => o.its.includes(f) && !o.differs.includes(f))));
-    return { commit, tip };
+    return { commit, tip, base };
   }
+  /** Where the branch was before work came in that nobody could write down. */
+  private lost(branch: string, commit: string): string | undefined { return this.store.one("select 1 from log where kind='landed' and json_extract(data,'$.commit')=? and json_extract(data,'$.branch')=?", commit, branch) ? undefined : this.code.before(branch); }
   /** Bring finished work into a branch. Returns what is in the way, if anything is. */
   private land(branch: string, commit: string, tip: string): string {
-    try { this.code.land(branch, commit, tip); this.store.log("core", "landed", { commit, branch }); return ""; }
-    catch (e) { return `\`${branch}\` could not be moved to your commit: ${short(String((e as Error).message), 600)}`; }
+    const from = tip === commit ? this.lost(branch, commit) : tip;
+    try { this.code.land(branch, commit, tip); } catch (e) { return `\`${branch}\` could not be moved to your commit: ${short(String((e as Error).message), 600)}`; }
+    if (from) this.landed.push({ branch, commit, from });
+    this.store.log("core", "landed", { commit, branch }); return "";
   }
   /** What the `team` command must run before this is handed in, or before the coordinator reports. Refuses at once what would be refused after it. */
   before(by: Actor, id?: number): string {
@@ -811,20 +830,23 @@ export class Team {
   async done(by: Actor, id: number, evidence: string, ran?: CheckRun, verify = false) {
     const t = this.held(by, id);
     if (!evidence?.trim()) refuse("say how you tested it and what you decided. Whoever checks it starts from that");
-    const dir = this.store.agent(by.name)?.workdir, { commit, tip } = dir && t.role !== "verifier" ? this.fits(t, dir) : { commit: "", tip: t.base };
+    const dir = this.store.agent(by.name)?.workdir, { commit, tip, base } = dir && t.role !== "verifier" ? this.fits(t, dir) : { commit: "", tip: t.base, base: t.base };
     if (commit && this.check) evidence = `${evidence.trim()}\n\n${this.passed(commit, ran)}`;
     if (t.passed) evidence = `${t.evidence}\n\nAfter taking in what others finished meanwhile:\n${evidence}`;
     if (t.role === "verifier" || (!verify && (!t.verify || t.passed))) {
       const tell = this.oneStep(() => {
         const wrong = commit && this.land(this.into(t), commit, tip);
         if (wrong) refuse(`${wrong}\nYour work is safe on its branch. If you cannot clear this up, \`team block ${id}\``);
-        this.set(id, by.name, "done", { evidence, commit_id: commit, base: tip }); return this.finish(id);
+        this.set(id, by.name, "done", { evidence, commit_id: commit, base }); return this.finish(id);
       });
       await tell();
       return commit ? `task ${id} is in ${this.into(t)}, and ${this.asker(t)} knows` : `task ${id} is done, and ${this.asker(t)} has your answer`;
     }
-    const reviewer = t.reviewer === "you" || this.able(t.reviewer) ? t.reviewer : null, now = { ...t, commit_id: commit, base: tip };
-    const hand = () => { this.held(by, id); this.set(id, by.name, "review", { state: "review", verify: 1, passed: "", evidence, commit_id: commit, base: tip, reviewer }); };
+    const reviewer = t.reviewer === "you" || this.able(t.reviewer) ? t.reviewer : null, now = { ...t, commit_id: commit, base };
+    const hand = () => {
+      if (JSON.stringify(this.get(id)) !== JSON.stringify(t)) refuse(`task ${id} has changed while you were handing it in, so that does not count. See how it stands with \`team show ${id}\``);
+      this.set(id, by.name, "review", { state: "review", verify: 1, passed: "", evidence, commit_id: commit, base, reviewer });
+    };
     if (reviewer === "you") {
       await this.askPerson(this.coordinator().name, `please look at task ${id}, ${t.title}. \`${seeing(now)}\` shows it. Reply "approve", or say what to change.\n\n${quote(short(evidence, 1200))}`, "review:" + id, undefined, [], () => { hand(); this.calls(by.name); }); // the coordinator asks, but this is the turn that ends now
     } else this.oneStep(() => { hand(); if (reviewer) this.wake(reviewer, this.checkText(this.get(id)), "job"); });
@@ -954,7 +976,7 @@ export class Team {
     const more = this.store.get("goal_state") === "active" && !!before && (begun || this.tip() === this.code.at("HEAD")); // the same work with a new aim goes on where it is
     const unmerged = more || !before ? [] : this.filled().filter((b) => !this.code.has(this.code.at("HEAD"), b.tip)).map((b) => `\`${b.name}\``);
     const last = String(this.store.tasks().at(-1)?.id ?? 0);
-    if (!more) { const b = this.code.begin(); this.fresh.push(b); this.ourOwn(b); this.store.set("branch", b); this.store.set("start", this.code.at("HEAD")); this.store.set("branch_from", last); }
+    if (!more) { const at = this.code.at("HEAD"), b = this.code.begin(); this.fresh.push({ name: b, at }); this.ourOwn(b); this.store.set("branch", b); this.store.set("start", at); this.store.set("branch_from", last); }
     this.store.set("goal_from", last);
     this.store.set("goal", text); this.store.set("goal_state", "active"); this.store.set("started", String(Date.now()));
     const c = this.store.agents().find((a) => a.role === "coordinator");
@@ -997,7 +1019,10 @@ export class Team {
     return `${name} will be started again`;
   }
 
-  async plan(by: Actor, p: Plan) {
+  private planning = 0;
+  /** From here until the new plan is with the person, or could not get there, they cannot approve the one before. Both can have the same work in them. */
+  async plan(by: Actor, p: Plan) { this.planning++; try { return await this.propose(by, p); } finally { this.planning--; } }
+  private async propose(by: Actor, p: Plan) {
     if (by.role !== "coordinator") refuse("only the coordinator proposes a plan");
     if (this.store.get("goal_state") !== "active") refuse("there is no goal to plan for");
     const briefs = p.briefs ?? [], roles = p.roles ?? [], seen = new Set<string>();
@@ -1041,6 +1066,7 @@ export class Team {
   }
   async approve(by: Actor) {
     if (by.role !== "person") refuse("only your person can approve a plan");
+    if (this.planning) refuse("a new plan is on its way to you, so this one does not count now");
     const p = JSON.parse(this.store.get("plan") ?? refuse("there is no plan waiting for you")) as Plan, c = this.coordinator(), roles = (p.roles ?? []).map((r) => ({ ...r, was: !!this.job(r.name) }));
     this.oneStep(() => {
       for (const r of roles) this.keep(c.name, r);

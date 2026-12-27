@@ -97,3 +97,45 @@ test("a long message that is repeated after a summary still says it", async () =
   const x = await running(); await call(x, "tell", { agent: "coordinator", text: "y".repeat(5000), reads: true }); x.store.run("update wakes set delivered=? where agent='coordinator'", Date.now());
   const again = x.t.again(x.store.agent("coordinator")!, "I"); assert.match(again, /y{1000}…\n\n\(They read this session/); assert.doesNotMatch(again, /y{1600}/);
 });
+
+/** Work that is ready to be handed in, and a board that takes a moment: `f` happens before the next post is there. */
+async function ready() { const x = await running(); x.t.brief(lead, REVIEW); await x.runner.tick(); x.repo.head = "abc1234"; x.repo.changed = ["t.ts"]; return x; }
+function meanwhile(x: X, f: () => unknown) { const { post } = x.board; x.board.post = async (...a) => { x.board.post = post; await f(); return x.board.post(...a); }; }
+const hands = (x: X) => command(x.t, e1, "done", { id: 1, text: "ran them" });
+
+test("work whose brief changes while it is being handed in does not count, and neither does work that was taken away", async () => {
+  for (const [cmd, args, state] of [["edit", { id: 1, add: "Also delete the old table." }, "working"], ["branch", { id: 1, name: "feature/other" }, "working"], ["cancel", { id: 1 }, "canceled"]] as const) {
+    const x = await ready(); meanwhile(x, () => command(x.t, lead, cmd, args)); await assert.rejects(hands(x), /task 1 has changed[\s\S]*team show 1/, cmd); assert.deepEqual([x.store.task(1)!.state, x.t.openAsks()], [state, []], cmd);
+    if (state === "working") { await assert.rejects(hands(x), cmd === "edit" ? /old table/ : /feature\/other/, "it hears what is new first"); await hands(x); assert.equal(open(x).kind, "review:1"); }
+  }
+});
+test("a question on the board that came to nothing says so in its thread", async () => {
+  const x = await ready(); meanwhile(x, () => command(x.t, you, "cancel", { id: 1 })); await assert.rejects(hands(x)); const asked = x.board.posts.find((p) => /please look at task/.test(p.text))!;
+  assert.deepEqual(x.board.posts.filter((p) => p.thread === asked.thread && p !== asked).map((p) => [p.author, /needs no answer/.test(p.text)]), [["runner", true]]);
+  const two = await ready(); let n = 0; const { post } = two.board; two.board.post = async (...a) => { if (n++ < 2) await new Promise((r) => setTimeout(r, 5)); return post.apply(two.board, a); }; const both = await Promise.allSettled([hands(two), hands(two)]);
+  assert.deepEqual(both.map((b) => b.status).sort(), ["fulfilled", "rejected"]); assert.equal(two.t.openAsks().length, 1); assert.equal(two.board.posts.filter((p) => /needs no answer/.test(p.text)).length, 1);
+  // The board can be gone by then. What went wrong first is still what they hear.
+  const y = await ready(); meanwhile(y, () => { y.t.cancel(you, 1); const { post } = y.board; y.board.post = async (...a) => { const p = await post.apply(y.board, a); y.board.down = true; return p; }; }); await assert.rejects(hands(y), /task 1 has changed/);
+});
+test("a plan cannot be approved while the next one is on its way, and can when that one does not arrive", async () => {
+  const next = { text: JSON.stringify({ briefs: [brief("old"), brief("new")] }) }, before = async () => { const x = await running({}, []); await x.t.plan(lead, { briefs: [brief("old")] }); return x; };
+  let x = await before(); const { id, at } = open(x), yes = { id, at, yes: true }; meanwhile(x, () => assert.rejects(call(x, "answer", yes), /new plan is on its way/)); await command(x.t, lead, "plan", next);
+  assert.deepEqual([x.store.tasks(), x.t.openAsks().length], [[], 1]); await call(x, "answer", { id: open(x).id, yes: true }); assert.deepEqual(x.store.tasks().map((t) => t.title), ["old", "new"]);
+  x = await before(); x.t.models = async () => { await assert.rejects(call(x, "approve", {}), /new plan is on its way/); return [{ name: "big", label: "Big", aka: [], efforts: [] }]; }; // it is looked at for a while before it goes out
+  await command(x.t, lead, "plan", { text: JSON.stringify({ models: { engineer: "big" }, briefs: [brief("old")] }) }); assert.deepEqual(x.store.tasks(), []);
+  x = await before(); x.board.down = true; await assert.rejects(command(x.t, lead, "plan", next), /board is down/); await assert.rejects(command(x.t, lead, "plan", { text: "{}" }), /no briefs/); x.board.down = false; await call(x, "answer", { id: open(x).id, yes: true }); assert.equal(x.store.tasks().length, 1);
+});
+test("a yes on the board that does not go through is answered there", () => planned(async (x, r) => {
+  r.g(r.main, "branch", "feature/login"); const { thread } = open(x); x.board.person("approve", thread); await x.runner.tick(); await x.runner.tick();
+  const said = x.board.posts.filter((p) => p.thread === thread && p.author === "runner"); assert.equal(said.length, 1); assert.match(said[0].text, /^@you .*still waits for you: there is a branch "feature\/login"/); assert.deepEqual([x.store.tasks(), x.t.openAsks().length], [[], 1]);
+  r.g(r.main, "branch", "-D", "feature/login"); x.board.person("approve", thread); await x.runner.tick(); assert.equal(x.store.tasks().length > 0, true);
+}));
+test("a model that could not be written down is not in the settings either", async () => {
+  const x = await running(), set: unknown[] = []; x.t.models = async () => [{ name: "big", label: "Big", aka: [], efforts: [] }, { name: "small", label: "Small", aka: [], efforts: [] }]; x.t.wishes = { roles: { engineer: { model: "small" } } };
+  x.t.onWish = (role, on) => { set.push([role, on]); x.t.wishes = { roles: on ? { [role]: on } : {} }; }; x.store.db.exec("create temp trigger stop before insert on main.log begin select raise(abort, 'the disk is full'); end");
+  await assert.rejects(call(x, "model", { name: "engineer", model: "big" }), /disk is full/); assert.deepEqual(set, [["engineer", { model: "big" }], ["engineer", { model: "small" }]]); await assert.rejects(call(x, "model", { name: "checker", model: "big" }), /disk is full/); assert.deepEqual(set.at(-1), ["checker", undefined]);
+});
+test("a call that fails after what it changed was written down still counts, once", async (t) => {
+  t.mock.method(console, "error", () => {}); const x = await running(), big = [{ name: "big", label: "Big", aka: [], efforts: [] }]; let n = 0; x.t.models = async () => { if (n++) throw new Error("the engine is gone"); return big; };
+  const args = { name: "engineer", model: "big", once: "k" }; assert.match(await call(x, "model", args), /arrived/); assert.match(await call(x, "model", args), /arrived/); assert.equal(x.store.all("select 1 from log where kind='model'").length, 1);
+});

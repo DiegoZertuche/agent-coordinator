@@ -193,3 +193,50 @@ test("when all work is done, the coordinator hears where it is", async () => {
     for (let i = 0; i < 6 && !x.engine.of("coordinator").inbox.some((m: string) => /Every brief is done/.test(m)); i++) await x.runner.tick(); assert.match(x.engine.of("coordinator").inbox.join("\n"), /Every brief is done, and the work is in `login` and `search`\.[\s\S]*`git switch --detach login`/);
   } finally { r.end(); }
 });
+
+/** From now on nothing can be written into this table. Gives a way to end that. */
+const full = (x: Awaited<ReturnType<typeof real>>, table: string, when = "1") => { x.store.db.exec(`create temp trigger stop before insert on main.${table} when ${when} begin select raise(abort, 'the disk is full'); end`); return () => x.store.db.exec("drop trigger stop"); };
+for (const [table, when] of [["log", "new.kind='landed'"], ["log", "new.kind='task.done'"], ["wakes", "1"]]) test(`work that could not be written down is not in its branch either (${table}, ${when})`, async () => {
+  const x = await real(); const { t, r } = x; try {
+    t.brief(lead, B("login")); t.dispatch(); x.go("engineer-1"); r.put(x.at("engineer-1"), "login.txt", "1"); const start = r.code.at("team/result"), end = full(x, table, when);
+    await noo(() => t.done(e1, 1, "I ran it"), /^Error: the disk is full$/); assert.deepEqual([r.code.at("team/result"), x.store.task(1)!.state], [start, "working"]);
+    end(); await t.done(e1, 1, "I ran it"); const { state, base, commit_id } = x.store.task(1)!; assert.deepEqual([state, base, r.code.at("team/result")], ["done", start, commit_id]);
+  } finally { r.end(); }
+});
+test("a yes that could not be written down leaves nothing in the branch, so a no after it counts", async () => {
+  const x = await real(); const { t, r } = x; try {
+    t.brief(lead, B("login", { reviewer: "you" })); await x.does("engineer-1", 1, { "login.txt": "1" }); const { id } = t.openAsks()[0], end = full(x, "wakes");
+    await noo(() => command(t, you, "answer", { id, yes: true, once: "a" }), /^Error: the disk is full$/); end(); assert.deepEqual(x.files("team/result"), ["shared.txt"]);
+    await command(t, you, "answer", { id, text: "not like this", yes: false, once: "b" }); assert.deepEqual([x.store.task(1)!.state, x.files("team/result")], ["ready", ["shared.txt"]]);
+  } finally { r.end(); }
+});
+test("where the branch is open and cannot go back, it is said that the work is in, and the same again writes down what it changed", async () => {
+  for (const reviewer of [undefined, "you"]) {
+    const x = await real(["engineer-1", "engineer-2"]); const { t, r } = x; try {
+      git(x.at("engineer-2"), "switch", "-q", "team/result"); t.brief(lead, B("login", { reviewer })); const start = r.code.at("team/result"), again = () => (reviewer ? command(t, you, "answer", { id: t.openAsks()[0].id, yes: true, once: "a" }) : t.done(e1, 1, "I ran it"));
+      if (reviewer) await x.does("engineer-1", 1, { "login.txt": "1" }); else { t.dispatch(); x.go("engineer-1"); r.put(x.at("engineer-1"), "login.txt", "1"); }
+      const end = full(x, "wakes"); for (let i = 0; i < 2; i++) await assert.rejects(again, (e: any) => e.stays === true && /^the work is in `team\/result` already.*could not be written down: the disk is full\. Do the same again/.test(e.message)); // the second time it was there before
+      assert.deepEqual([x.files("team/result"), git(x.at("engineer-2"), "status", "--porcelain")], [["login.txt", "shared.txt"], ""]); assert.notEqual(x.store.task(1)!.state, "done");
+      end(); await again(); const { state, base, commit_id } = x.store.task(1)!; assert.deepEqual([state, base, r.code.changed(base, commit_id)], ["done", start, ["login.txt"]]);
+    } finally { r.end(); }
+  }
+});
+test("more work on top of what is in already but was never written down is handed in as one", async () => {
+  const x = await real(); const { t, r } = x; try {
+    git(x.at("engineer-2"), "switch", "-q", "team/result"); t.brief(lead, B("login", { reviewer: "you", files: ["login.txt", "more.txt"] })); await x.does("engineer-1", 1, { "login.txt": "1" }); const start = r.code.at(x.store.task(1)!.base), { id } = t.openAsks()[0], end = full(x, "wakes");
+    await noo(() => command(t, you, "answer", { id, yes: true }), /is in `team\/result` already/); end(); await command(t, you, "answer", { id, text: "one more file", yes: false }); await x.does("engineer-1", 1, { "more.txt": "2" });
+    assert.equal(x.store.task(1)!.base, start); await command(t, you, "answer", { id: t.openAsks()[0].id, yes: true }); assert.deepEqual(r.code.changed(x.store.task(1)!.base, r.code.at("team/result")), ["login.txt", "more.txt"]);
+  } finally { r.end(); }
+});
+test("someone who hands in nothing is not taken for the author of what came in last", async () => {
+  const x = await real(); const { t, r } = x; try {
+    t.brief(lead, B("login")); await x.does("engineer-1", 1, { "login.txt": "1" }); t.brief(lead, B("search")); t.dispatch(); x.go(x.store.task(2)!.holder!); await t.done(as(x.store.task(2)!.holder!), 2, "nothing to do"); const { base, commit_id } = x.store.task(2)!; assert.deepEqual([base, r.code.changed(base, commit_id)], [commit_id, []]);
+  } finally { r.end(); }
+});
+test("a branch that was made for a plan that failed stays when someone has put work into it, and so do the reasons", async (t) => {
+  t.mock.method(console, "error", () => {}); const x = await real([]); const { r } = x; try {
+    const b = (key: string) => ({ key, role: "engineer", title: key, done: "d", files: [key], branch: `feature/${key}` }); await x.t.plan(lead, { briefs: [b("a"), b("b"), b("c")] }); const { id } = x.t.openAsks()[0], make = r.code.make.bind(r.code); const { set } = x.store;
+    r.code.make = (n, at) => { if (n !== "feature/c") return make(n, at); git(x.at("coordinator"), "switch", "-q", "feature/a"); r.put(x.at("coordinator"), "w.txt", "WORK"); git(x.at("coordinator"), "switch", "-q", "--detach"); x.store.set = () => { throw new Error("the disk is full"); }; throw new Error("git could not make it"); };
+    await noo(() => command(x.t, you, "answer", { id, yes: true }), /could not make it/); x.store.set = set; assert.equal(x.show("feature/a", "w.txt"), "WORK"); assert.equal(r.code.exists("feature/b"), false, "the others are gone all the same");
+  } finally { r.end(); }
+});

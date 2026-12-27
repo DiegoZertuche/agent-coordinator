@@ -43,3 +43,18 @@ test("an agent's own commits are the ones that nobody handed in", () => {
     const b = r.code.at("HEAD", r.at("b")); assert.deepEqual(r.code.own(b, [start, one]), ["two.txt"]); assert.deepEqual(r.code.own(one, [start, one]), []);
   } finally { r.end(); }
 });
+test("a branch goes back only from where it was brought, and not under someone who has it open", () => {
+  const r = repo("a", "look"); try {
+    const b = r.code.begin(), start = r.code.at(b), one = r.put(r.at("a"), "one.txt", "1"), two = r.put(r.at("a"), "two.txt", "2"); assert.equal(r.code.before(b), undefined);
+    r.code.land(b, one, start); assert.equal(r.code.before(b), start); r.code.back(b, one, start); assert.deepEqual([r.code.at(b), r.code.before(b)], [start, undefined]);
+    r.code.land(b, one, start); r.code.land(b, two, one); assert.throws(() => r.code.back(b, one, start)); assert.equal(r.code.at(b), two);
+    git(r.at("look"), "switch", "-q", b); assert.throws(() => r.code.back(b, two, one), /open/); assert.equal(r.code.at(b), two); const three = r.put(r.at("a"), "three.txt", "3"); r.code.land(b, three, two); assert.equal(r.code.before(b), two, "it knows its own move there too");
+    r.put(r.at("look"), "mine.txt", "x"); assert.equal(r.code.before(b), undefined, "someone else moved it last");
+  } finally { r.end(); }
+});
+test("a branch is taken away only as it was made, and not under someone who has it open", () => {
+  const r = repo("a"); try {
+    const at = r.code.at("HEAD"); r.code.make("x", at); r.code.drop("x", at); assert.equal(r.code.exists("x"), false);
+    r.code.make("x", at); git(r.at("a"), "switch", "-q", "x"); assert.throws(() => r.code.drop("x", at), /open/); r.put(r.at("a"), "w.txt", "W"); git(r.at("a"), "switch", "-q", "--detach"); assert.throws(() => r.code.drop("x", at)); assert.equal(r.code.exists("x"), true);
+  } finally { r.end(); }
+});
