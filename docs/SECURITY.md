@@ -13,7 +13,7 @@
 ## What must never happen
 - The T3 key reaches the page, a log, a repo or an outside service.
 - The app acts on a project or thread that isn't on its list.
-- Settling a done task's thread in T3 ends something an agent left running there, or throws away a message.
+- Settling a thread in T3 ends something an agent left running there, or throws away a message.
 - Text in a chat, from an agent or the web, runs as code or loads something from outside.
 - The app can be reached from the public internet, or by another web page open in the browser.
 - An agent changes the instructions, or gives itself more permission, without the user's tap.

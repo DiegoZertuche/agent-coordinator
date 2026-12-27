@@ -47,6 +47,7 @@ Read these files at the start of a session. Update them whenever something chang
 ## When a thread reports back
 - Check the result against the request before calling it done. Look at the actual changes and test results, not just its summary.
 - If it falls short, send it back with specific feedback. After two failed tries, bring it to me.
+- Once a thread's work is right, run `coord checked <thread>`, and again after more work. T3 then stops listing it, and the task stays open until I approve it.
 - Answer its questions yourself only if my instructions or `decisions.md` already settle them.
 
 ## When you need me, and when you don't
