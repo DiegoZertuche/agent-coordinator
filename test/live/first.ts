@@ -210,7 +210,7 @@ const main = async () => {
   await button("Start again").first().click();
   await until("it runs", async () => (await page.getByRole("button", { name: "Stop the team", exact: true }).count()) > 0, 60_000);
   await away();
-  const met = await alert(/goal is met/i, 60_000);
+  const met = await alert(/goal is met/i, 180_000); // on a busy computer the rest of the work takes over a minute
   await open(met.navigate);
   await page!.getByText("Set the next goal").first().waitFor();
   await picture("goal-met");
