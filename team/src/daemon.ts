@@ -17,7 +17,7 @@ import { setWish, wishesOf } from "./models.ts";
 import { playbook } from "./playbook.ts";
 import { mayOpenPrs } from "./pr.ts";
 import { config, git, home, project, settings } from "./project.ts";
-import { isStarting, onFile } from "./runs.ts";
+import { isOn, isStarting, onFile, turnOff } from "./runs.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const { repo, name, dir } = project(process.argv[2] ?? process.cwd());
@@ -102,8 +102,7 @@ async function local(role: string, cmd: string, args: any): Promise<string | und
   if (cmd === "board") return messages.signIn?.() ?? "your message service has its own sign-in";
   if (cmd === "down") {
     team.isMe(args?.of);
-    // From here on it is off, whatever still happens to this program.
-    const end = async () => { store.log("you", "down"); rmSync(onFile(dir), { force: true }); rmSync(portFile, { force: true }); setTimeout(stop, 50); return "the team is stopping. Agents that are working finish their turn on their own"; };
+    const end = async () => { down(); return "the team is stopping. Agents that are working finish their turn on their own"; };
     return typeof args?.once === "string" && args.once ? team.once(args.once, end) : end();
   }
   const s = store.agent(String(args.agent))?.session;
@@ -142,7 +141,14 @@ server.listen(0, "127.0.0.1", () => { writeFileSync(portFile, String((server.add
 
 // Not a part of the ticks, because one of those can take long. A database that is busy can be read the next time.
 setInterval(() => { try { if (!stopping) team.speak(); } catch (e) { console.error(e); } }, 1000).unref();
-let stopping = false;
+let stopping = false, told = false;
+/** Its person stops it. From here on it is off, whatever still happens to this program. */
+function down() {
+  if (told) return; told = true;
+  store.log("you", "down"); turnOff(dir); rmSync(portFile, { force: true }); setTimeout(stop, 50);
+}
+// They may have stopped it while it hung and took no calls.
+setInterval(() => { try { if (!stopping && !isOn(dir)) down(); } catch (e) { console.error(e); } }, 500).unref();
 async function stop() {
   if (stopping) return; stopping = true;
   rmSync(portFile, { force: true }); server.close();

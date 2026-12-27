@@ -12,7 +12,7 @@ import { record } from "./office/record.ts";
 import { setLimit, showLimits } from "./limits.ts";
 import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
-import { runs } from "./runs.ts";
+import { keepOn, runs, turnOff } from "./runs.ts";
 import { engineOf, onlyOurs, placeCommand, ready, repoOf, setup } from "./setup.ts";
 import { hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
 
@@ -160,12 +160,25 @@ async function up() {
   // The branch that is checked out can be one from before the team, so neither of these asks whether the rules are there.
   const here = repoOf(process.cwd());
   if (here && hadTeam(here)) personOnly(); // so no agent starts a team again that its person stopped
-  if (here && ["up", "quiet"].includes(await runs(project(here).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); return "already running"; }
+  if (here && ["up", "quiet"].includes(await runs(project(here).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); keepOn(project(here).dir); return "already running"; }
   if (process.env.TEAM_KEY) personOnly();
   if (wishes || first) console.log(await setUp());
   placeCommand();
   const { repo } = project(process.cwd()); await start(repo);
   return lines("running", ...await prepare(repo), JSON.parse(await rpc("status", { json: true })).goal ? "" : 'Next: `team goal "what you want done"`. `team office` shows your teams in the browser.');
+}
+/** The person's stop counts from the moment they give it, also for a team that hangs or that ended by itself. */
+async function down() {
+  if (process.env.TEAM_KEY) return rpc("down");
+  personOnly();
+  const dir = where(), is = await runs(dir);
+  if (is === "crashed") { turnOff(dir); return "the team is stopped. Nothing is lost: `team up` goes on where it was"; }
+  if (is === "quiet") turnOff(dir);
+  try { return await rpc("down", {}, is === "quiet" ? 5000 : undefined); }
+  catch (e) {
+    if (is !== "quiet" && (is !== "up" || (await runs(dir)) === "up")) throw e;
+    turnOff(dir); return "the team does not answer. It counts as stopped, and its program ends as soon as it can";
+  }
 }
 /** Called by the repo's hooks. It must never get in an agent's way, so every problem is ignored. */
 async function hook() {
@@ -202,7 +215,7 @@ const long = (v: string | true | undefined) => (v === "-" ? readFileSync(0, "utf
 /** The parts of a brief that were given. */
 const parts = () => ({ body: long(flags.body), done: flags.done, files: list(flags.files), needs: list(flags.needs)?.map(Number), verify: flags.verify });
 const run: Record<string, () => Promise<string> | string> = {
-  help: () => HELP, setup: setupOnly, init: setupOnly, up, office, hook, limits, prs, pr,
+  help: () => HELP, setup: setupOnly, init: setupOnly, up, down, office, hook, limits, prs, pr,
   branch: () => rpc(words.length ? cmd : "branches", { id: num(words[0]), name: words[1] }),
   role: () => (words.length > 1 ? rpc(cmd, { name: words[0], text: text(1) }) : rpc("roles", { name: words[0] })),
   model: () => rpc(cmd, { name: words[0], model: words[1], effort: flags.effort }),
@@ -222,7 +235,7 @@ for (const c of ["show"]) run[c] = () => rpc(c, { id: num(words[0]) });
 for (const c of ["pass", "fail", "block", "unblock", "cancel", "forget"]) run[c] = () => rpc(c, { id: num(words[0]), text: text(1) });
 run.ask = () => rpc("ask", { text: text(0), ...(answers.length && { answers }) });
 for (const c of ["goal", "plan", "note", "remember", "search"]) run[c] = () => rpc(c, { text: text(0) });
-for (const c of ["tasks", "branches", "memory", "roles", "models", "whoami", "approve", "pause", "resume", "board", "connect", "down"]) run[c] = () => rpc(c);
+for (const c of ["tasks", "branches", "memory", "roles", "models", "whoami", "approve", "pause", "resume", "board", "connect"]) run[c] = () => rpc(c);
 
 try { const out = await (run[cmd] ?? (() => fail(`there is no command "${cmd}". Try \`team help\``)))(); if (out) console.log(out); }
 catch (e) { fail((e as Error).message); }

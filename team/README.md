@@ -85,7 +85,7 @@ The coordinator asks its questions and brings you a plan. Approve it in the offi
 - **`team office`** opens a page in your browser with a room for each of your teams. The page only works in a browser that you opened with that command. `team office stop` closes it, and your teams go on without it.
 - **`team goal`** starts the work. Answer in the office, or on the board in the same thread. `team approve` accepts the plan too. You can also talk to the coordinator in T3, but an "approve" there does not count: only the office, the board and the command are sure to be you.
 - **`team board`** prints a sign-in link to the page where the agents talk.
-- **`team status`** shows what is going on and what waits for you. `team down` stops everything, and `team up` goes on where it was. `team help` lists the rest.
+- **`team status`** shows what is going on and what waits for you. `team down` stops everything, and `team up` goes on where it was. A stop counts at once, also for a team that hangs or that ended with the Mac. `team help` lists the rest.
 
 Run `team up` in your own terminal. If you start a new team from inside an agent's session, it stops when that session does. Nothing is lost if that happens: run it again. A team that has run before can't be started from there, so no agent starts one that you stopped.
 

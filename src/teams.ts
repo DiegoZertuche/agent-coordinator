@@ -54,8 +54,8 @@ export type Seen = { there: boolean; missing: string[]; t3: boolean; name?: bool
 export type Act = { do: "look"; folder: string } | ({ do: "setup"; folder: string } & Told) | (ForOne & { repo: string }) | { do: "connect" | "disconnect" };
 /** Where the user was told that a team's files go: in which repo and on which branch. Without a branch, the folder was no repo then. They go nowhere else. */
 export type Told = { repo: string; branch: string | null };
-/** About one team. `of` is the team that was on the screen, and nothing is done to one that was started over in the same folder since. `stop` is for a program that's too old to be told. */
-export type ForOne = { of?: string } & ({ do: "start" | "stop" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean });
+/** About one team. `of` is the team that was on the screen, and nothing is done to one that was started over in the same folder since. `stop` is for a program that's too old to be told, and `off` only writes down that the user stopped it, for one that doesn't answer. */
+export type ForOne = { of?: string } & ({ do: "start" | "stop" | "off" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean });
 /** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `over`: another team is in that folder now. `lost`: it ended without a word, or took too long. */
 export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed" | "lost";
 export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: { why: string; what?: string[] }; access?: Access; repo?: string; place?: string; remote?: boolean; gh?: "ready" | "missing" | "signed-out"; account?: string | null; key?: { name: string; host: string | null } };
@@ -160,7 +160,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     if (every === this.#every) return;
     clearInterval(this.#timer);
     this.#every = every;
-    if (every > 0) this.#timer = setInterval(() => this.#look(), every).unref();
+    if (every > 0) this.#timer = setInterval(() => { try { this.#look(); } catch {} }, every).unref(); // a locked database can be read at the next look
     if (!sooner) return;
     for (const entry of this.#known.values()) entry.next = 0;
     this.#look();

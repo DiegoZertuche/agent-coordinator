@@ -190,6 +190,26 @@ test("a program that doesn't understand every part of a call gets none", async (
   assert.deepEqual([stand.calls, did()], [[], ["stop"]], "it's stopped without a call");
 });
 
+test("a stop counts as soon as the user gives it, also for a team that hangs and ends later", async (t) => {
+  const { stand, care, teams, made, id, self, still, did, cmds } = await setup(t);
+  stand.cut = ["before", "before"];
+  care.turn(id, "down", self);
+  await until("it's written down", () => did().includes("off"));
+  assert.deepEqual(stand.acts, [{ do: "off", repo: made.repo, of: self }]);
+  made.crash({ off: true });
+  await still();
+  await until("it's read", () => teams.of(id).run !== "up");
+  assert.deepEqual([teams.of(id).run, care.of(id).problem, did(), cmds()], ["stopped", null, ["off"], []]);
+});
+test("a team that ended by itself just before the user's stop counts as stopped", async (t) => {
+  const { care, teams, made, id, self, still, did } = await setup(t);
+  care.turn(id, "down", self);
+  made.crash();
+  await still();
+  await until("it's read", () => teams.of(id).run !== "up");
+  assert.deepEqual([teams.of(id).run, care.of(id).problem, did()], ["stopped", null, ["off"]]);
+});
+
 test("a stop that nobody answered isn't sent again once the computer was asleep", async (t) => {
   const { stand, care, teams, id, self, still, cmds } = await setup(t), { now } = Date, call = teams.call.bind(teams);
   let shift = 0, tried = 0;

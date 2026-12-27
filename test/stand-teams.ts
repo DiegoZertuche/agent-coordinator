@@ -15,6 +15,7 @@ import { asking, greeting } from "../team/src/greeting.ts";
 import { setLimit } from "../team/src/limits.ts";
 import { setMay, setWish } from "../team/src/models.ts";
 import { allowPrs } from "../team/src/pr.ts";
+import { onFile, turnOff } from "../team/src/runs.ts";
 import { Blocked, look, onBranch, setup, within } from "../team/src/setup.ts";
 import type { Act, Acted, Looked } from "../src/teams.ts";
 
@@ -76,11 +77,11 @@ export class StandTeam {
     this.team.setPersonKey(this.key);
     this.#port = port;
   }
-  up() { writeFileSync(join(this.dir, "port"), String(this.#port())); this.runs = true; return this; }
+  up() { rmSync(onFile(this.dir), { force: true }); writeFileSync(join(this.dir, "port"), String(this.#port())); this.runs = true; return this; }
   stop() { rmSync(join(this.dir, "port"), { force: true }); this.runs = false; return this; }
   runs = false;
-  /** Its program is gone, and what it wrote down about itself is still there. */
-  crash() { writeFileSync(join(this.dir, "port"), "1"); this.runs = false; return this; }
+  /** Its program is gone, and what it wrote down about itself is still there. `off`: and what the user said about it. */
+  crash({ off = false } = {}) { if (!off) rmSync(onFile(this.dir), { force: true }); writeFileSync(join(this.dir, "port"), "1"); this.runs = false; return this; }
 
   fill({ sessions = this.#sessions, begun, answers = [], goal = null, state = goal === null ? "none" : "active", report, briefs = [], agents = [], topics = [], plan, question, run = "up" }: Made) {
     const s = this.keeps, first = <T>(at: number | undefined, kind: string, data: object) => { s.log(kind === "goal" ? "you" : "coordinator", kind, data); if (at) s.run("update log set at=? where id=(select max(id) from log)", at); };
@@ -221,6 +222,7 @@ export class StandTeams {
         of(what.repo)!.stop();
         this.old = false; // whatever starts next is this version's
       }
+      if (what.do === "off") turnOff(of(what.repo)!.dir);
       if (what.do === "limit") setLimit(what.repo, what.name, String(what.value));
       if (what.do === "model") setWish(what.repo, what.role, what.model === undefined ? undefined : { model: what.model, ...(what.effort && { effort: what.effort }) });
       if (what.do === "may") setMay(what.repo, what.models);

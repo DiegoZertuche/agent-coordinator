@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { TAKES } from "../src/core/commands.ts";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
-import { runs, stateOf } from "../src/runs.ts";
+import { isOn, runs, stateOf } from "../src/runs.ts";
 import { end } from "../src/start.ts";
 import { e1, lead, running, team, wakes, you } from "./helpers.ts";
 
@@ -167,4 +167,33 @@ test("a start that comes to nothing is no end by itself, unless whoever started 
   const mine = await new Promise<number>((ok) => execFile("ps", ["-o", "ppid=", "-p", String(daemon)], (_e, o) => ok(Number(o)))); assert.ok(starter.includes(String(mine)), `${mine} of ${starter}`);
   process.kill(mine, "SIGKILL"); process.kill(daemon, "SIGTERM"); await up; await p.until("both are gone", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "crashed");
   writeFileSync(board, works); assert.match(await p.team("up"), /running/); assert.equal(await runs(p.dir), "up");
+});
+// ---- a stop that the program itself does not take ----
+
+/** Its program hangs: it takes calls, and nobody answers. */
+const hangs = async (p: ReturnType<typeof place>) => { const [pid] = await p.pids(); process.kill(Number(pid), "SIGSTOP"); return { goesOn: () => process.kill(Number(pid), "SIGCONT") }; };
+const act = (p: ReturnType<typeof place>, q: object, more: object = {}) => new Promise<any>((ok, bad) => execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/act.ts")], { env: { ...p.env, ...more } }, (e, o, r) => (e ? bad(new Error(r)) : ok(JSON.parse(o)))).stdin!.end(JSON.stringify(q)));
+const downs = (p: ReturnType<typeof place>) => { const s = p.kept(); try { return s.all("select 1 from log where actor='you' and kind='down'").length; } finally { s.close(); } };
+test("a team that hangs when its person stops it was stopped by them, whether it is killed or goes on", { timeout: 90_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up");
+  for (const stop of [() => p.team("down"), () => act(p, { do: "off", repo: p.repo }).then((r) => JSON.stringify(r))]) {
+    await hangs(p); const said = await stop(); assert.match(said, /does not answer\. It counts as stopped|"ok":true/); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "stopped", "killed after that"); await p.team("up"); assert.equal(await runs(p.dir), "up");
+  }
+  const before = downs(p), { goesOn } = await hangs(p); assert.equal((await act(p, { do: "off", repo: p.repo })).ok, true); goesOn();
+  await p.until("it ends by itself once it can", async () => (await p.pids()).length === 0); assert.deepEqual([await runs(p.dir), downs(p)], ["stopped", before + 1]);
+});
+test("a start takes back a stop that a team which hangs has not heard of yet", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up"); const { goesOn } = await hangs(p); await act(p, { do: "off", repo: p.repo }); assert.match(await p.team("up"), /running/); goesOn();
+  await p.until("it answers", async () => (await runs(p.dir)) === "up"); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up"); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "crashed");
+});
+test("one that is ended without a call counts as stopped, also if it is killed on its way out", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
+  await hangs(p); const ended = end(p.dir); await p.until("it was told", () => !isOn(p.dir)); assert.ok(existsSync(join(p.dir, "port"))); await kills(p, "SIGKILL"); await ended; assert.equal(await runs(p.dir), "stopped");
+});
+test("a team that ended with the computer can be set to stopped without starting it, by its person only", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); await kills(p, "SIGTERM"); assert.equal(await runs(p.dir), "crashed");
+  for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k", TEAM_DIR: p.dir }]) { await assert.rejects(p.command(env, "down")); assert.equal((await act(p, { do: "off", repo: p.repo }, env)).no, "session"); } assert.equal(await runs(p.dir), "crashed");
+  assert.equal((await act(p, { do: "off", repo: p.repo, of: "another" })).no, "over"); assert.equal(await runs(p.dir), "crashed");
+  assert.match(await p.team("down"), /stopped/); assert.deepEqual([await runs(p.dir), await p.pids()], ["stopped", []]); await assert.rejects(p.team("down"), /not running here/);
+  assert.match(await p.team("up"), /running/); const s = p.kept(); try { assert.equal(s.get("goal"), "g"); } finally { s.close(); }
 });

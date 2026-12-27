@@ -86,8 +86,11 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
   }
   async #end(teamId: string, of: string): Promise<string | null> {
     const once = `stop:${randomUUID()}`, until = Date.now() + this.#patience;
+    let written = false;
     do {
       const reply = await this.#teams.call(teamId, "down", { once, of });
+      // The user's stop counts from now on, also if the program hangs and ends later, or has ended by itself. Or it would look as if nobody had stopped it.
+      if (!written && (reply.is === "unknown" || (reply.is === "down" && this.#teams.of(teamId).run === "crashed"))) written = !(await this.#teams.act(teamId, { do: "off", of })).no;
       if (reply.is === "done" || reply.is === "down") return null;
       if (reply.is === "refused") return reply.why === SESSION ? SESSION : reply.gone ? OVER : "The team didn’t take it, so it still runs.";
       if (reply.is === "old") {

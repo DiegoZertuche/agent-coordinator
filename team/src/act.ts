@@ -9,7 +9,7 @@ import { setLimit } from "./limits.ts";
 import { setMay, setWish } from "./models.ts";
 import { allowPrs, remoteOf } from "./pr.ts";
 import { git, home, project, settings } from "./project.ts";
-import { runs } from "./runs.ts";
+import { isOn, runs, turnOff } from "./runs.ts";
 import { Blocked, engineOf, look, onBranch, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
 import { end, inSession, prepare, start } from "./start.ts";
 import { join } from "node:path";
@@ -21,6 +21,7 @@ import { join } from "node:path";
  *      With "repo" and "branch", as a look gave them, only if they still are the same. "branch" is null for a folder that was no repo.
  *    {"do":"start","repo":"/a/repo"}                                      starts the team, and is done when it takes calls
  *    {"do":"stop","repo":"/a/repo"}                                       stops one whose program is too old to be told so, without a key. Any other gets `down`
+ *    {"do":"off","repo":"/a/repo"}                                        writes down that the person stopped it, for one that takes no calls: it hangs, or it ended by itself
  *    {"do":"limit","repo":"/a/repo","name":"max_working","value":20}
  *    {"do":"model","repo":"/a/repo","role":"engineer","model":"…","effort":"low"}    without a model, the choice is taken back
  *    {"do":"may","repo":"/a/repo","models":["…"]}                         what the coordinator can choose from. null: anything
@@ -99,6 +100,7 @@ async function act(q: any): Promise<object> {
     return { already: !(await start(repo)) };
   }
   if (q.do === "stop") return { already: !(await end(project(mine(q)).dir)) };
+  if (q.do === "off") { const { dir } = project(mine(q)), already = !isOn(dir); if (!already) turnOff(dir); return { already }; }
   if (q.do === "limit") { const repo = mine(q); return { said: refused(() => setLimit(repo, String(q.name), String(q.value))) }; }
   if (q.do === "prs") { allowPrs(mine(q), q.on === true); return {}; }
   if (q.do === "github") return github(mine(q));

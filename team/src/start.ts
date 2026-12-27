@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, st
 import { join } from "node:path";
 import { loadEngine } from "./connectors/index.ts";
 import { config, gitEnv, home, project } from "./project.ts";
-import { alive, onFile, programOf, readIn, runs } from "./runs.ts";
+import { alive, keepOn, onFile, programOf, readIn, runs, turnOff } from "./runs.ts";
 
 /** Why it cannot be done here: an agent's session has the person's files at hand, so it could take the person's place by accident. */
 export const inSession = () => !!(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
@@ -17,7 +17,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *  However many start it at the same time, only one stays. */
 export async function start(repo: string): Promise<boolean> {
   config(repo); // what cannot work is said now
-  const { dir } = project(repo), now = await runs(dir); if (now === "up" || now === "quiet") return false;
+  const { dir } = project(repo), now = await runs(dir); if (now === "up" || now === "quiet") { keepOn(dir); return false; }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = join(dir, "daemon.log"), out = openSync(log, "a", 0o600), from = statSync(log).size;
   const child = spawn(realpathSync(process.execPath), ["--no-warnings", join(import.meta.dirname, "daemon.ts"), repo], { detached: true, stdio: ["ignore", out, out], cwd: repo, env: gitEnv() });
@@ -41,7 +41,7 @@ export async function end(dir: string): Promise<boolean> {
   const now = await runs(dir), port = readIn(join(dir, "port")); if (now !== "up" && now !== "quiet") return false;
   const it = await programOf(dir, port!);
   if (!it) throw new Error("the program that runs this team was not found");
-  rmSync(onFile(dir), { force: true }); process.kill(it, "SIGTERM");
+  turnOff(dir); process.kill(it, "SIGTERM");
   for (const last = Date.now() + LONGEST; Date.now() < last; await wait(100)) if (!alive(it)) return true;
   throw new Error("it was told to stop, and still runs");
 }

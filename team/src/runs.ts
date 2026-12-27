@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { asking } from "./greeting.ts";
@@ -10,10 +10,16 @@ export type Run = "up" | "starting" | "stopped" | "crashed" | "quiet";
 const START = 60_000;
 export const readIn = (file: string) => { try { return readFileSync(file, "utf8").trim(); } catch { return null; } };
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
-/** There from a team's start until its person stops it, with the process ID of its program. Any other end leaves it, also one that the system asks for when the computer shuts down. */
+const OFF = "off";
+/** Holds the process ID of a team's program from its start on, and "off" once its person stopped it. Any other end leaves it, also one that the system asks for when the computer shuts down. */
 export const onFile = (dir: string) => join(dir, "on");
+const isOff = (dir: string) => readIn(onFile(dir)) === OFF;
+/** Writes down that its person stopped it. That counts whatever happens to its program, and one that hangs follows it once it can. */
+export const turnOff = (dir: string) => writeFileSync(onFile(dir), OFF, { mode: 0o600 });
+/** Takes that back, for a program that has not followed it yet. */
+export const keepOn = (dir: string) => { if (isOff(dir)) writeFileSync(onFile(dir), "on", { mode: 0o600 }); };
 /** Whether its person wants the team to run. One from before there was such a file has only its port, which a program that was told to stop takes along. */
-export const isOn = (dir: string) => existsSync(onFile(dir)) || existsSync(join(dir, "port"));
+export const isOn = (dir: string) => (existsSync(onFile(dir)) ? !isOff(dir) : existsSync(join(dir, "port")));
 /** Whether a program is starting a team right now. It writes its process ID down, and says that again while it waits for the one before it to end. */
 export function isStarting(dir: string): boolean {
   const file = join(dir, "starting"), pid = Number(readIn(file));
