@@ -2,7 +2,7 @@
 import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { FakeMessages } from "../team/src/connectors/messages/fake.ts";
@@ -10,8 +10,13 @@ import type { Code } from "../team/src/core/code.ts";
 import { command } from "../team/src/core/commands.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
 import { Refused, Stays, Team } from "../team/src/core/team.ts";
-import { DEFAULT_LIMITS } from "../team/src/core/types.ts";
+import { DEFAULT_LIMITS, type Model } from "../team/src/core/types.ts";
 import { asking, greeting } from "../team/src/greeting.ts";
+import { setLimit } from "../team/src/limits.ts";
+import { setMay, setWish } from "../team/src/models.ts";
+import { allowPrs } from "../team/src/pr.ts";
+import { look, setup, within } from "../team/src/setup.ts";
+import type { Act, Acted, Looked } from "../src/teams.ts";
 
 export type Brief = { title: string; role?: string; who?: string; state?: "ready" | "working" | "blocked" | "review" | "done"; done: string; body?: string; reviewer?: string; verify?: boolean; needs?: number[]; files?: string[]; note?: string; evidence?: string };
 export type Agent = { name: string; busy?: boolean; state?: string; steps?: string[]; watches?: string; note?: string };
@@ -24,6 +29,11 @@ export type Made = { goal?: string | null; state?: "none" | "active" | "finished
 
 export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
 const roleOf = (name: string) => (name === "coordinator" ? name : name.endsWith("-checker") ? "checker" : name.replace(/-\d+$/, ""));
+/** What T3 would say that there is. */
+const MODELS: Model[] = [
+  { name: "claude-opus-5-6", label: "Opus 5.6", aka: ["opus"], efforts: ["low", "medium", "high"], usual: "high" }, { name: "claude-sonnet-5-6", label: "Sonnet 5.6", aka: ["sonnet"], efforts: ["low", "medium", "high"], usual: "medium" },
+  { name: "claude-haiku-5-5", label: "Haiku 5.5", aka: ["haiku"], efforts: [] },
+];
 /** The words agent-team itself puts around a plan. */
 export function planText({ roles = [], briefs }: Plan, models = "") {
   const after = (needs: string[]) => needs.map((key) => briefs.findIndex((brief) => brief.key === key) + 1).join(" and ");
@@ -47,16 +57,19 @@ export class StandTeam {
   readonly key: string;
   #port: () => number;
 
-  constructor(home: string, folders: string, name: string, port: () => number) {
-    mkdirSync(join(folders, name), { recursive: true });
-    this.repo = realpathSync(join(folders, name));
-    execFileSync("git", ["init", "-q", this.repo]);
-    this.place = `${slug(name)}-${createHash("sha256").update(this.repo).digest("hex").slice(0, 8)}`;
+  constructor(home: string, folder: string, port: () => number) {
+    mkdirSync(folder, { recursive: true });
+    this.repo = realpathSync(folder);
+    if (!existsSync(join(this.repo, ".git"))) execFileSync("git", ["init", "-q", this.repo]);
+    const settings = join(this.repo, ".team", "config.json");
+    if (!existsSync(settings)) { mkdirSync(join(settings, ".."), { recursive: true }); writeFileSync(settings, "{}\n"); }
+    this.place = `${slug(basename(this.repo))}-${createHash("sha256").update(this.repo).digest("hex").slice(0, 8)}`;
     this.dir = join(home, "projects", this.place);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.key = `THE-KEY-OF-THE-PERSON-${this.place}`;
     writeFileSync(join(this.dir, "person.key"), this.key, { mode: 0o600 });
     this.keeps = new Keeps(join(this.dir, "team.db"));
+    this.keeps.set("engine-models", JSON.stringify(MODELS));
     const board = new FakeMessages();
     for (const name of ["runner", "coordinator"]) board.members.add(name);
     this.team = new Team(this.keeps, board, DEFAULT_LIMITS, noCode as unknown as Code);
@@ -153,7 +166,71 @@ export class StandTeams {
   /** Runs when a team has taken a call. */
   onCall: (team: StandTeam, cmd: string, args: any) => void = () => {};
 
+  /** Everything that agent-team was asked to do without its program, in order. */
+  acts: Act[] = [];
+  /** What the next of these gets as an answer, instead of being done. */
+  says: Partial<Record<Act["do"], Acted>> = {};
+  /** How long each of them takes, and what comes when a team was started. */
+  slow: Partial<Record<Act["do"], number>> = {};
+  onStart: (team: StandTeam, isNew: boolean) => void = () => {};
+  /** A T3 that runs nowhere. Only its data folder is there. */
+  readonly t3Home: string;
+  #dir: string;
+  static readonly T3 = "http://127.0.0.1:1";
+
+  /** Stands in for `team/src/act.ts`: with agent-team's own code for what's in a folder, only inside this stand-in's own, and with nothing started. */
+  act = async (what: Act): Promise<Acted | Looked> => {
+    this.acts.push(what);
+    const said = this.says[what.do], slow = this.slow[what.do];
+    if (slow) await new Promise((done) => setTimeout(done, slow));
+    if (said) return delete this.says[what.do], said;
+    const folder = "folder" in what ? what.folder : "repo" in what ? what.repo : null;
+    if (folder !== null && !`${folder}/`.startsWith(`${this.#dir}/`)) return { no: "failed" };
+    const of = (repo: string) => this.all.find((team) => team.repo === repo);
+    try {
+      if (what.do === "look") {
+        const more = { missing: [], t3: true };
+        if (!existsSync(what.folder)) return { ok: true, there: false, name: true, inside: within(what.folder), ...more };
+        const seen = look(what.folder), team = of(seen.repo);
+        return { ok: true, there: true, ...seen, ...more, place: team?.place ?? null, team: team ? { goal: team.keeps.get("goal"), goal_id: 0, state: "active" } : null };
+      }
+      if (what.do === "setup") {
+        const seen = look(what.folder);
+        if (seen.no) return { no: "in-the-way", why: seen.no };
+        if (seen.adds.length) await setup(seen.repo, { alone: true });
+        const team = of(realpathSync(seen.repo)) ?? this.#at(seen.repo);
+        return { ok: true, repo: team.repo, place: team.place };
+      }
+      if (what.do === "start") {
+        const team = of(what.repo)!, isNew = team.keeps.one("select 1 from agents") === undefined;
+        if (isNew) team.agent({ name: "coordinator" });
+        else team.keeps.log("you", "up");
+        team.up();
+        this.onStart(team, isNew);
+      }
+      if (what.do === "limit") setLimit(what.repo, what.name, String(what.value));
+      if (what.do === "model") setWish(what.repo, what.role, what.model === undefined ? undefined : { model: what.model, ...(what.effort && { effort: what.effort }) });
+      if (what.do === "may") setMay(what.repo, what.models);
+      if (what.do === "prs") allowPrs(what.repo, what.on);
+      if (what.do === "prs" || what.do === "github") return { ok: true, remote: true, gh: "ready" };
+      if (what.do === "connect" || what.do === "disconnect") this.t3(what.do === "connect" ? 30 : null);
+      return { ok: true };
+    } catch (error) {
+      return { no: "refused", said: (error as Error).message };
+    }
+  };
+  /** Teams have access to that T3 for so many days from now, or none. */
+  t3(days: number | null) {
+    const file = join(this.home, "t3-access.json");
+    if (days === null) rmSync(file, { force: true });
+    else writeFileSync(file, JSON.stringify({ origin: StandTeams.T3, client: "stand-in", token: "THE-KEY-OF-TEAMS-FOR-T3", until: Date.now() + days * 86_400_000 }));
+  }
+
   constructor(dir: string) {
+    this.#dir = realpathSync(dir);
+    this.t3Home = join(this.#dir, "t3-of-teams");
+    mkdirSync(join(this.t3Home, "userdata"), { recursive: true });
+    writeFileSync(join(this.t3Home, "userdata", "server-runtime.json"), JSON.stringify({ origin: StandTeams.T3 }));
     this.home = join(dir, "teams");
     this.#folders = join(dir, "repos");
     mkdirSync(this.home, { recursive: true });
@@ -169,6 +246,11 @@ export class StandTeams {
         if (cut === "before" || !team) return void (cut ? res.destroy() : say(409, { error: "I do not know this key" }));
         this.calls.push({ place: team.place, cmd, args });
         try {
+          if (cmd === "down") {
+            team.stop().keeps.log("you", "down");
+            this.onCall(team, cmd, args);
+            return void (cut ? res.destroy() : say(200, { text: "the team is stopping" }));
+          }
           const text = await command(team.team, { name: "you", role: "person" }, cmd, args);
           this.onCall(team, cmd, args);
           cut ? res.destroy() : say(200, { text });
@@ -180,8 +262,9 @@ export class StandTeams {
     await new Promise<void>((resolve) => this.#server!.listen(0, "127.0.0.1", resolve));
     return this;
   }
-  make(name: string, made: Made = {}): StandTeam {
-    const team = new StandTeam(this.home, this.#folders, name, () => (this.#server!.address() as AddressInfo).port).fill(made);
+  make(name: string, made: Made = {}): StandTeam { return this.#at(join(this.#folders, name)).fill(made); }
+  #at(folder: string): StandTeam {
+    const team = new StandTeam(this.home, folder, () => (this.#server!.address() as AddressInfo).port);
     this.all.push(team);
     return team;
   }

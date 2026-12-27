@@ -559,7 +559,7 @@ describe("the page", { concurrency: 4 }, () => {
   for (const size of ["wide", "phone"] as const) {
     test(`${size}: without projects there's New project, and one that's added shows at once`, async (t) => {
       const { page, standin, store, box, says } = await open(t, {}, { size });
-      await (size === "wide" ? page.getByLabel("What’s it for?") : page.getByRole("button", { name: "New project" })).waitFor();
+      await (size === "wide" ? page.getByRole("heading", { name: "Who should do it?" }) : page.getByRole("button", { name: "New project" })).waitFor();
       assert.equal(await box.isVisible(), false);
       assert.deepEqual(await sideways(page), []);
       await picture(page, `${size}-6-no-projects`);

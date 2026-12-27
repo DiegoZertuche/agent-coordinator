@@ -23,7 +23,7 @@ async function setup(t: TestContext) {
   const id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
   /** Starts the app's part, as `npm start` does. */
   const run = async () => {
-    const teams = new Teams({ store, home: stand.home, every: 20, patience: 1500 }), answers = new TeamAnswers({ store, teams, hold: HOLD, every: 5, again: 20 });
+    const teams = new Teams({ store, session: false, home: stand.home, every: 20, patience: 1500 }), answers = new TeamAnswers({ store, teams, hold: HOLD, every: 5, again: 20 });
     const leave = teams.watch();
     answers.start();
     const stop = async () => { answers.stop(); leave(); await teams.stop(); };
@@ -124,17 +124,41 @@ test("the app can end in the middle, and the tap still counts once", async (t) =
   assert.equal(made.keeps.all("select 1 from log where kind='plan.approved'").length, 1);
 });
 
-test("a team that was stopped meanwhile gets nothing, now or later", async (t) => {
-  const { made, id, run, pass, calls, briefs, waits } = await setup(t), ask = made.plan(PLAN), { answers, sees, teams } = await run();
+test("an answer on its way waits while the team is stopped, and arrives once after that", async (t) => {
+  const { made, id, run, pass, calls, briefs, waits } = await setup(t), ask = made.plan(PLAN), first = await run();
+  await first.sees(ask);
+  first.answers.tap(id, made.card(ask), 0);
+  made.stop();
+  pass();
+  await until("the page knows that it's stopped", () => first.teams.of(id).run === "stopped");
+  await pause(60);
+  assert.deepEqual([waits(first.answers).map(([, state]) => state), calls(), briefs()], [["held"], [], 0]);
+  assert.equal(first.answers.tap(id, made.card(ask), 0), "same", "it's still the answer");
+  // The app ends and starts again while the team is stopped.
+  await first.stop();
+  const { answers, teams } = await run();
+  await pause(60);
+  made.up();
+  await until("it runs again", () => teams.of(id).run === "up");
+  await until("Undo has its time again", () => answers.of(id)[0]!.due > Date.now() + HOLD / 2);
+  assert.deepEqual([calls(), briefs()], [[], 0], "nothing went out before that");
+  pass();
+  await until("the plan is approved", () => briefs() === PLAN.briefs.length && waits(answers).length === 0);
+  assert.equal(calls().length, 1);
+});
+
+test("an answer that waits for a stopped team can be taken back, and another one given", async (t) => {
+  const { made, id, run, pass, calls, briefs } = await setup(t), ask = made.plan(PLAN), { answers, sees, teams } = await run();
   await sees(ask);
   answers.tap(id, made.card(ask), 0);
   made.stop();
   pass();
-  await until("it's dropped", () => waits(answers)[0]?.[1] === "dropped");
-  assert.match(answers.of(id)[0].why!, /wasn’t running/);
-  assert.equal(answers.tap(id, made.card(ask), 0), "down");
+  await until("it's stopped", () => teams.of(id).run === "stopped");
+  assert.equal(answers.undo(id, answers.of(id)[0].id), true);
+  assert.equal(answers.tap(id, made.card(ask), 0), "down", "a new one needs a team that runs");
   made.up();
   await until("it runs again", () => teams.of(id).run === "up");
+  pass();
   await pause(60);
   assert.deepEqual([calls(), briefs()], [[], 0]);
 });
@@ -240,7 +264,8 @@ test("a team whose program is from an earlier version gets nothing, and the page
   assert.equal(answers.tap(id, made.card(ask), 0), "old");
   const page = shown(x, id, teams);
   assert.equal(page.old, true);
-  assert.match(page.line, /earlier version[\s\S]*team-next down[\s\S]*team-next up/);
+  assert.match(page.line, /earlier version[\s\S]*Start it again/);
+  assert.doesNotMatch(page.line, /team-next/, "the page can do that now");
   assert.deepEqual(calls(), []);
   stand.old = false;
   await until("it was started again", () => !teams.of(id).old);

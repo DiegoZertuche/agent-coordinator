@@ -39,6 +39,17 @@ test("work that is being handed in when the team stops goes in, and does not wai
   const look = x.t.lastLook(e1, "all good", 1); await x.runner.rest();
   assert.equal(await look, ""); assert.equal(x.store.get("look:engineer-1"), null);
 });
+test("an agent whose session began while the team stopped gets a new one, because nobody heard whether its hooks ran", async () => {
+  const x = await team({}, ["engineer-1"]); x.engine.workdir = (a) => `/w/${a}`; x.engine.tidies = true; x.t.goesOn(); x.t.setGoal(you, "ship it");
+  await x.runner.tick(); x.t.goesOn(); await x.runner.tick(); // the team was off when their hooks ran
+  assert.deepEqual([x.store.agent("engineer-1")!.state, x.t.openAsks()], ["new", []], "nobody has to do anything about that"); assert.ok(x.engine.tidied.includes("engineer-1 over"));
+  const old = x.engine.of("engineer-1"); await x.runner.tick(); assert.notEqual(x.engine.of("engineer-1"), old);
+  await x.runner.tick(); assert.equal(x.store.agent("engineer-1")!.state, "unguarded", "the new one has to prove itself as always"); assert.match(x.t.openAsks()[0].text, /I did not start/);
+});
+test("a stop and a start after it are written down as the person's, and the first start is not", async () => {
+  const x = await running(), kinds = () => x.store.all("select kind from log where actor='you' and kind in ('up','down')").map((l) => l.kind);
+  x.t.goesOn(); assert.deepEqual(kinds(), []); x.store.log("you", "down"); x.t.goesOn(); assert.deepEqual(kinds(), ["down", "up"]);
+});
 test("the time a team is stopped does not count for the hours of its goal", async () => {
   const x = await running({ hours_per_goal: 2 }), now = Date.now(), at = (h: number) => now + h * HOUR;
   x.store.set("started", String(now)); x.t.breathe(at(1)); x.t.goesOn(at(50));

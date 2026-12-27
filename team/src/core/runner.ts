@@ -146,6 +146,11 @@ export class Runner {
   private async checkGuardrails(a: Agent, st: SessionStatus) {
     const s = this.team.store;
     const seen = a.workdir && s.one("select 1 from guards where workdir=?", a.workdir);
+    const unheard = s.get("unheard:" + a.name); s.set("unheard:" + a.name, null);
+    if (unheard && !seen && !st.unsafe && this.opts.autostart) { // it has done nothing yet, so a new one loses nothing, and that one is heard
+      const old = a.session!; if (this.engine.tidy) await this.guard("tidy " + a.name, async () => { await this.engine.tidy!(old, true); });
+      return this.setAgent(a, { state: "new", session: null, workdir: null });
+    }
     if (st.unsafe || !seen) {
       this.setAgent(a, { state: "unguarded" });
       await this.team.askPerson("runner", `I did not start ${a.name}: ${st.unsafe ?? "the repo's hooks did not run in its session, so its deny rules are probably not active either"}. When that is fixed, run \`team retry ${a.name}\`.`, "agent:" + a.name);

@@ -13,6 +13,7 @@ import { NO_T3, config as readConfig, t3Env, type Config } from "./config.ts";
 import { names } from "./copy.ts";
 import { Device, SCOPES, SignedOut } from "./device.ts";
 import { nameTaken } from "./instructions.ts";
+import { isIn, settled } from "./setup.ts";
 import { Log } from "./log.ts";
 import tooOld from "./node-version.cjs";
 import { parts } from "./parts.ts";
@@ -109,12 +110,14 @@ export async function add(config: Config, args: string[], io: Io, open: (config:
     const list = store.projects(), before = list.find((entry) => entry.threadId === threadId);
     const after = { id: before?.id ?? randomUUID(), name, t3ProjectId, threadId, threadProjectId: thread.projectId };
     const taken = list.some((entry) => entry.name === name && entry !== before) || store.teams().some((team) => team.name === name);
-    if (!taken) {
-      const root = (id: string) => projects.find((entry) => entry.id === id)?.workspaceRoot ?? null;
+    const root = (id: string) => projects.find((entry) => entry.id === id)?.workspaceRoot ?? null, folder = root(t3ProjectId);
+    const team = folder === null ? undefined : store.teams().find(({ repo }) => isIn(settled(folder), settled(repo)));
+    if (!taken && !team) {
       store.addProject(after);
-      store.setFolders(store.idFor(threadId)!, { folder: root(t3ProjectId), home: root(thread.projectId) });
+      store.setFolders(store.idFor(threadId)!, { folder, home: root(thread.projectId) });
     }
     store.close();
+    if (team) return refuse(`${team.name} works in that project's folder, and it's a team. A project has either a team or just a coordinator.`);
     if (taken) return refuse(`There is already a project called ${name}.`);
     const coord = quoted(writeStarter(config.dir));
     io.print(before === undefined ? `Added ${name}. Start the app with npm start, if it isn't running.\nIts coordinator keeps the list with this command. Tell it to run it once, and it explains itself:\n${coord}` : isDeepStrictEqual(before, after) ? `${name} is already on the list.` : `Changed ${name}.`);
@@ -138,7 +141,9 @@ async function addTeam(config: Config, given: string, folder: string, { print }:
   const store = new Store(config.dir), door = new Teams({ store, home: config.teamHome });
   try {
     const found = await door.find(folder.startsWith("~") ? join(homedir(), folder.slice(1)) : folder).catch(() => null);
-    if (!found?.there) return refuse(`There is no team in that folder. If it should have one, start it there first: ${names().team} up`);
+    if (!found?.there) return refuse("There is no team in that folder. New project in the app makes one there.");
+    const solo = store.projects().find(({ id }) => { const at = store.folders(id).folder; return at !== null && isIn(settled(at), found.repo); });
+    if (solo) return refuse(`${solo.name} works in that folder, and it's just a coordinator. A project has either a team or just a coordinator.`);
     const before = store.teams().find((team) => team.place === found.place), taken = nameTaken(store, name, before?.id);
     if (taken) return refuse(`There is already a project called ${taken}.`);
     store.addTeam({ name, repo: found.repo, place: found.place });
@@ -245,7 +250,7 @@ export async function start(config: Config, io: Io, { background = false, root =
     if (error) said.set(key, error.message);
     else said.delete(key);
   };
-  const { web, ...app } = parts({ store, connect: () => connect(config), port: config.port, phone: { port: config.phonePort, tailscale: config.tailscale ?? null }, dir: config.dir, homes: config.homes, teamHome: config.teamHome, user: homedir(), coord: quoted(writeStarter(config.dir)), onProblem, post: config.pushes ? fetch : undefined });
+  const { web, ...app } = parts({ store, connect: () => connect(config), port: config.port, phone: { port: config.phonePort, tailscale: config.tailscale ?? null }, dir: config.dir, homes: config.homes, teamHome: config.teamHome, t3Home: config.teamT3Home, user: homedir(), coord: quoted(writeStarter(config.dir)), onProblem, post: config.pushes ? fetch : undefined });
   try {
     await web.listen();
   } catch (error) {

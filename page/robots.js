@@ -93,10 +93,10 @@ const WORDS = { needs: 'needs you', working: 'working', resting: 'resting', hell
 const ease = (t) => 1 - (1 - t) ** 2;
 let mouse = null;
 addEventListener('pointermove', e => { mouse = e.pointerType === 'mouse' ? e : null; });
-const VIEWS = { worker: [-21, -31, 42, 45], list: [-21, -34, 42, 48], team: [-21, -34, 42, 48], deskonly: [-46, -50, 98, 76], desk: [-46, -50, 98, 76], empty: [-46, -50, 98, 76], wide: [-96, -50, 194, 76], you: [-44, -24, 88, 63], me: [-17, -23, 34, 37], solo: [-17, -31, 34, 46] };
+const VIEWS = { worker: [-21, -31, 42, 45], list: [-21, -34, 42, 48], team: [-21, -34, 42, 48], deskonly: [-46, -50, 98, 76], desk: [-46, -50, 98, 76], empty: [-46, -50, 98, 76], wide: [-96, -50, 194, 76], you: [-44, -24, 88, 63], me: [-17, -23, 34, 37], solo: [-17, -31, 34, 46], group: [-75, -50, 150, 76] };
 
-/** A canvas for one character: `you`, `me`, a `worker`, or a coordinator in the `list` or at its `desk`, which is `wide` on a phone. `team` is a coordinator with two of its agents behind it, `empty` a free desk, and `deskonly` one whose owner is with you. */
-export const cast = (scene, seat, mood, step) => `<canvas class="cast ${scene}" data-scene="${scene}" role="img" ${mood ? `data-seat="${seat}" data-mood="${mood}"${step === undefined ? '' : ` data-step="${step}"`} aria-label="${scene === 'worker' ? 'Worker' : 'Coordinator'}, ${WORDS[mood]}"` : scene === 'empty' || scene === 'deskonly' ? `data-seat="${seat ?? 0}" aria-hidden="true"` : 'aria-label="You"'}></canvas>`;
+/** A canvas for one character: `you`, `me`, a `worker`, or a coordinator in the `list` or at its `desk`, which is `wide` on a phone. `team` is a coordinator with two of its agents behind it, `group` more of a team, `empty` a free desk, and `deskonly` one whose owner is with you. */
+export const cast = (scene, seat, mood, step) => `<canvas class="cast ${scene}" data-scene="${scene}" role="img" ${mood ? `data-seat="${seat}" data-mood="${mood}"${step === undefined ? '' : ` data-step="${step}"`} aria-label="${scene === 'worker' ? 'Worker' : 'Coordinator'}, ${WORDS[mood]}"` : scene === 'empty' || scene === 'deskonly' || scene === 'group' ? `data-seat="${seat ?? 0}" aria-hidden="true"` : 'aria-label="You"'}></canvas>`;
 
 /** One coordinator, or the first five in a row, standing next to a text that's for them. */
 export const solo = (seat) => `<canvas class="cast solo" data-scene="solo" data-seat="${seat}" aria-hidden="true"></canvas>`;
@@ -122,6 +122,11 @@ export function paint(now = performance.now()) {
     else if (scene === 'you') yourDesk(now);
     else if (scene === 'me') person(now);
     else if (row) row.forEach((seat, j) => robot(seat, now, { gx, gy, x: j * 31, headset: true }));
+    else if (scene === 'group') { // a coordinator and some of its team, for whoever chooses what to make
+      const at = (dx, dy, size, seat, how) => { ctx.save(); ctx.translate(dx, dy); ctx.scale(size, size); robot(seat, now, how); ctx.restore(); };
+      at(-49, -12, .86, 1, { gx: 1 }); at(49, -12, .86, 6, { gx: -1 }); at(-25, 2, .62, 5, { gx: 1 }); at(26, 2, .62, 3, { gx: -1 });
+      robot(2, now, { gx, gy, headset: true, y: 3 });
+    }
     else if (scene === 'solo') robot(i, now, { gx, gy, headset: true });
     else if (scene === 'list' || scene === 'worker' || scene === 'team') {
       if (scene === 'team') for (const [n, other] of [[-14.5, i + 1], [14.5, i + 5]]) { ctx.save(); ctx.translate(n, 1.5); ctx.scale(.6, .6); robot(other, now + 400, { asleep: o.asleep, dark: true }); ctx.restore(); ctx.globalAlpha = dim; }

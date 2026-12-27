@@ -85,12 +85,14 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
   teams?: (stand: StandTeams) => Record<string, StandTeam>;
   /** How quickly their agents answer. Without it they say only what a test has them say. */
   pace?: ConstructorParameters<typeof TeamLife>[2];
+  /** The app was started by an agent, so it may do nothing for the user in a team. */
+  agentSession?: boolean;
   /** How often it looks for threads of done tasks. */
   settleEvery?: number;
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, teams, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, teams, agentSession, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -110,7 +112,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   const between = away || reach ? await proxy(() => app.web.phonePort) : null;
   const app = parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
-    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, teamEvery: 100, talkEvery: 50,
+    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, act: stand.act, t3Home: stand.t3Home, teamEvery: 100, talkEvery: 50, agentSession,
     delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
   }), { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;

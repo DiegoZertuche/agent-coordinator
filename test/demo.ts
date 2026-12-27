@@ -1,4 +1,5 @@
 // The real app with made-up projects, to try by hand. T3 is the stand-in, so nothing real can be touched.
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tell } from "../src/changes.ts";
@@ -38,6 +39,26 @@ for (const [name, team] of Object.entries(teams)) {
   life.begin(team, name);
 }
 teams["Night Bus"].spoil();
+// A new team has a coordinator with a thread of its own, which then makes a plan for its goal. One with "fail" in its folder's name doesn't start the first time.
+const tried = new Set<string>();
+stand.onStart = (team, isNew) => { if (isNew) life.begin(team); };
+const act: typeof stand.act = async (what) => {
+  await new Promise((done) => setTimeout(done, { look: 200, github: 200, setup: 1200, start: 2500, connect: 1200, disconnect: 1200 }[what.do as string] ?? 100));
+  if (what.do === "start" && /fail/i.test(what.repo) && !tried.has(what.repo)) return tried.add(what.repo), { no: "failed" };
+  return stand.act(what);
+};
+/** Folders to put a team into: one with changes that aren't committed, one without git, and one that's empty. */
+for (const [name, git] of [["garden-plan", true], ["old-letters", false]] as const) {
+  const folder = join(user, "Projects", name), run = (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=You", "-c", "user.email=you@example.com", ...args], { stdio: "ignore" });
+  mkdirSync(folder);
+  writeFileSync(join(folder, "README.md"), `# ${name}\n`);
+  if (!git) continue;
+  run("init", "-q");
+  run("add", ".");
+  run("commit", "-qm", "The first page");
+  writeFileSync(join(folder, "beds.md"), "Tomatoes, beans\n");
+}
+mkdirSync(join(user, "Projects", "empty-one"));
 const rest = goesOn(teams["Weather Desk"]);
 
 /** A new project with "fail" in its name isn't started the first time. */
@@ -103,7 +124,7 @@ const coord = quoted(writeStarter(join(dir, "data")));
 const messages = new Messages(store);
 /** Brings a second window in as a phone. The demo never touches Tailscale. */
 const between = await proxy(() => web.phonePort);
-const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home,
+const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home, act, t3Home: stand.t3Home,
   post: async () => new Response(null, { status: 201 }) }); // no alert leaves the demo
 await web.listen();
 await web.openPhone();
@@ -135,7 +156,8 @@ with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have 
 A new project with "fail" in its name fails once. One coordinator suggests a change, and one file was changed outside the app.
 The teams answer with made-up words. Trail Map has a plan to approve or change, Recipe Box a question, and Choir Site met its goal, so it takes the
 next one. Weather Desk is at work, so what it shows changes every few seconds, and whoever is busy there reads a message after 5 seconds.
-Bike Shop is stopped, and Night Bus can't be read. To stop, start or break one, change its files in ${stand.home}.
+Bike Shop is stopped, and Night Bus can't be read. To break one, change its files in ${stand.home}.
+New project can make a team too: garden-plan has changes that aren't committed, old-letters has no git, and one with "fail" in its folder's name fails once.
 The coordinators' files are in ${places}.
 The coordinators' command: ${coord} --project Juniper
 As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"

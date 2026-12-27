@@ -1,8 +1,8 @@
 // Waiting in tests. A test waits for what has to come, never for a time in which it should have come: on a slow or busy computer everything
 // takes longer. Time that matters to the app itself passes only when the test says so.
 
-/** Long enough for the slowest computer. It only ends a test that would never end, so it's no measure of how fast something has to be. */
-export const LIMIT = 60_000;
+/** Long enough for the slowest computer. It only ends a test that would never end, so it's no measure of how fast something has to be. While you write a test, TEST_LIMIT=5000 says sooner that it waits for nothing. */
+export const LIMIT = Number(process.env.TEST_LIMIT) || 60_000;
 
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

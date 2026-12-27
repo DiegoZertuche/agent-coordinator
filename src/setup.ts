@@ -16,7 +16,7 @@ import { modelIn, projectBody } from "./render.ts";
 import type { Store } from "./store.ts";
 import { Declined } from "./t3.ts";
 
-export type Field = "name" | "purpose" | "folder";
+export type Field = "name" | "purpose" | "folder" | "goal";
 /** Why a project can't be made like this, and which field says so. */
 export class Refusal extends Problem {
   readonly field: Field;
@@ -50,6 +50,8 @@ type Options = {
   store: Store; gate: Gate; files: Files; dir: string;
   /** Where coordinators' folders go, and the user's home folder. */
   homes: string; user: string;
+  /** Where agent-team keeps its teams, if not in its usual place. */
+  teamHome?: string;
   delay?: (ms: number) => Promise<void>;
   /** For tests, which stop it here. */
   reached?: (point: string) => void;
@@ -78,9 +80,14 @@ export class Setups {
 
   /** What the Folder field starts with: where the last project was made. */
   startsWith(): string {
-    const { store, user } = this.#o, folder = store.projects().map(({ id }) => store.folders(id).folder).findLast((path) => path !== null);
-    const parent = folder ? dirname(folder) : join(user, "Projects");
-    return `${isIn(parent, user) && parent !== user ? `~${parent.slice(user.length)}` : parent === user ? "~" : parent === "/" ? "" : parent}/`;
+    const { user } = this.#o, parent = this.parent();
+    return parent === "/" ? parent : `${short(parent, user)}/`;
+  }
+
+  /** The folder that the last project's is in. */
+  parent(): string {
+    const { store, user } = this.#o, folder = store.projects().map(({ id }) => store.folders(id).folder).findLast((path) => path !== null) ?? store.teams().at(-1)?.repo;
+    return folder ? dirname(folder) : join(user, "Projects");
   }
 
   /** Checks everything first. The same `id` is the same project, so a repeated tap makes nothing twice. */
@@ -92,7 +99,7 @@ export class Setups {
       const called = check("name", () => fit(name, "name", 40).normalize()), taken = nameTaken(this.#o.store, called);
       if (taken) throw new Refusal("name", `There is already a project called ${taken}.`);
       if (purpose.trim() === "") throw new Refusal("purpose", "Say in one sentence what it’s for.");
-      const why = check("purpose", () => fit(purpose, "purpose", 500)), where = this.#check(folder), use = modelIn(pages.current("ways")!.body);
+      const why = check("purpose", () => fit(purpose, "purpose", 500)), where = this.#where(folder), use = modelIn(pages.current("ways")!.body);
       if (use === null) throw new Problem("A coordinator needs a Claude model and an effort, such as `claude-opus-5-6` and `high`. Add them under “Default model” in Ways of working. Other models for threads can stand next to them.");
       pages.run("INSERT INTO setups VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'folder', 0, NULL, ?)",
         id, called, why, where.folder, this.#freeHome(called), use.model, use.effort, where.isNew ? 1 : 0, randomUUID(), Date.now());
@@ -117,27 +124,11 @@ export class Setups {
     });
   }
 
-  #check(typed: string): { folder: string; isNew: boolean } {
-    const { store, user, dir, homes } = this.#o, no = (message: string) => new Refusal("folder", message), text = typed.trim();
-    if (!/^(~?\/|~$)/.test(text) || text.includes("\0")) throw no("Start the folder with / or ~/.");
-    let folder: string, is: ReturnType<typeof statSync> | null = null;
-    try {
-      folder = real(resolve(text.startsWith("~") ? join(user, text.slice(1)) : text));
-      try { is = statSync(folder); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    } catch (error) {
-      throw no((error as NodeJS.ErrnoException).code === "ENOTDIR" ? "That’s a file, not a folder." : "This app can’t write there.");
-    }
-    if (is && !is.isDirectory()) throw no("That’s a file, not a folder.");
-    if (isIn(real(user), folder)) throw no("Choose a folder inside your home folder, not the whole of it.");
-    const { pages } = store, others = [...store.projects().map((project) => ({ name: project.name, ...store.folders(project.id) })), ...pages.setups()];
-    const theirs = [dir, homes, ...names().theirs.map((name) => join(user, name)), ...pages.homes().map((home) => home.folder), ...others.map((other) => other.home)].filter((path) => path !== null).map(settled);
-    if (theirs.some((path) => isIn(folder, path) || isIn(path, folder))) throw no("That folder belongs to a coordinator. Choose another one.");
-    const at = others.find((other) => other.folder !== null && same(settled(other.folder)) === same(folder));
-    if (at) throw no(`${at.name} already works in that folder.`);
-    let there = folder;
-    while (about(there) === null) there = dirname(there);
-    try { accessSync(there, constants.W_OK | constants.X_OK); } catch { throw no("This app can’t write there."); }
-    return { folder, isNew: is === null };
+  #where(typed: string) {
+    const { store } = this.#o, where = placeOf(this.#o, typed), team = [...store.teams(), ...store.teamSetups().map(({ name, folder, repo }) => ({ name, repo: repo ?? folder }))].find(({ repo }) => isIn(where.folder, settled(repo)));
+    // Its agents and this coordinator would change the same files, and both would tidy the same threads.
+    if (team) throw new Refusal("folder", `${team.name} works in that folder, and it’s a team. A project has either a team or just a coordinator.`);
+    return where;
   }
 
   /** A folder for the coordinator that nothing uses yet. */
@@ -274,13 +265,40 @@ export class Setups {
   }
 }
 
-function check<T>(field: Field, work: () => T): T {
+/** Where a typed folder really is. Throws if no project can go there. */
+export function placeOf({ store, user, dir, homes, teamHome }: Pick<Options, "store" | "user" | "dir" | "homes" | "teamHome">, typed: string): { folder: string; isNew: boolean } {
+  const no = (message: string) => new Refusal("folder", message), text = typed.trim();
+  if (!/^(~?\/|~$)/.test(text) || text.includes("\0")) throw no("Start the folder with / or ~/.");
+  let folder: string, is: ReturnType<typeof statSync> | null = null;
+  try {
+    folder = real(resolve(text.startsWith("~") ? join(user, text.slice(1)) : text));
+    try { is = statSync(folder); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  } catch (error) {
+    throw no((error as NodeJS.ErrnoException).code === "ENOTDIR" ? "That’s a file, not a folder." : "This app can’t write there.");
+  }
+  if (is && !is.isDirectory()) throw no("That’s a file, not a folder.");
+  if (isIn(real(user), folder)) throw no("Choose a folder inside your home folder, not the whole of it.");
+  const { pages } = store, others = [...store.projects().map((project) => ({ name: project.name, ...store.folders(project.id) })), ...pages.setups()];
+  const theirs = [dir, homes, ...names().theirs.map((name) => join(user, name)), ...pages.homes().map((home) => home.folder), ...others.map((other) => other.home)].filter((path) => path !== null).map(settled);
+  if (theirs.some((path) => isIn(folder, path) || isIn(path, folder))) throw no("That folder belongs to a coordinator. Choose another one.");
+  if ([teamHome ?? join(user, names().teams)].map(settled).some((path) => isIn(folder, path))) throw no("That’s where the teams keep their own things. Choose another folder.");
+  const at = others.find((other) => other.folder !== null && same(settled(other.folder)) === same(folder));
+  if (at) throw no(`${at.name} already works in that folder.`);
+  let there = folder;
+  while (about(there) === null) there = dirname(there);
+  try { accessSync(there, constants.W_OK | constants.X_OK); } catch { throw no("This app can’t write there."); }
+  return { folder, isNew: is === null };
+}
+
+export function check<T>(field: Field, work: () => T): T {
   try {
     return work();
   } catch (error) {
     throw error instanceof Problem ? new Refusal(field, error.message) : error;
   }
 }
+/** A folder as the user would write it. */
+export const short = (path: string, user: string) => (path === user ? "~" : isIn(path, user) ? `~${path.slice(user.length)}` : path);
 export const settled = (path: string) => { try { return real(path); } catch { return path; } };
 
 /** Git works on the folder it's given, whatever the app was started from. */

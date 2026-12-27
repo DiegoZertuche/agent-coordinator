@@ -52,8 +52,8 @@ test("what isn't a team is refused in one line, and nothing is added", async (t)
   writeFileSync(join(dir, "file"), "");
   const { team } = names();
   for (const [args, line] of [
-    [["--name", "A", "--team", empty], `There is no team in that folder. If it should have one, start it there first: ${team} up`],
-    [["--name", "A", "--team", join(dir, "nowhere")], `There is no team in that folder. If it should have one, start it there first: ${team} up`],
+    [["--name", "A", "--team", empty], "There is no team in that folder. New project in the app makes one there."],
+    [["--name", "A", "--team", join(dir, "nowhere")], "There is no team in that folder. New project in the app makes one there."],
     [["--name", "A", "--team", "repos/one"], "Give the team's folder in full, starting with / or ~/."],
     [["--name", "A".repeat(41), "--team", made.repo], "A name can have at most 40 letters."],
     [["--name", "A\nB", "--team", made.repo], "A name has to fit on one line."],

@@ -8,7 +8,7 @@ import { start } from "./page-teams.ts";
 import { button, pause, picture, until } from "./page.ts";
 
 const back = (page: Page) => page.locator("#back").click();
-const NOT_YET = /start again|start the team|stop the team|team settings|coming soon/i;
+const NOT_YET = /coming soon/i;
 
 test("the list has teams with the coordinators, and whoever needs you first", async (t) => {
   const { page, row, order } = await start(t);
@@ -118,7 +118,7 @@ test("from the office, a coordinator opens in the list, and what a menu opens le
   await button(page, "Back to the office").click();
   await page.locator("#office .rooms").waitFor();
   await page.locator("#office .free").click();
-  await page.locator("#newform").waitFor();
+  await page.locator(".kinds").waitFor();
   await page.keyboard.press("Escape");
   await page.locator("#office .rooms").waitFor();
   await page.locator("#office .seat", { hasText: "Lantern" }).click();

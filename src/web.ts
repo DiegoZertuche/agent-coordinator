@@ -24,6 +24,8 @@ import { BUILT_FOR, Declined } from "./t3.ts";
 import type { Reach } from "./tailscale.ts";
 import type { Talks } from "./talks.ts";
 import { askOf, type TeamAnswers } from "./team-answers.ts";
+import type { TeamCare } from "./team-care.ts";
+import { Changed, type TeamSetups } from "./team-setup.ts";
 import type { TeamView } from "./team-view.ts";
 import type { Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
@@ -52,6 +54,8 @@ const FILES: Record<string, string> = {
   "/files.js": "text/javascript; charset=utf-8",
   "/editor.js": "text/javascript; charset=utf-8",
   "/diff.js": "text/javascript; charset=utf-8",
+  "/team-new.js": "text/javascript; charset=utf-8",
+  "/team-set.js": "text/javascript; charset=utf-8",
   "/setup.js": "text/javascript; charset=utf-8",
   "/devices.js": "text/javascript; charset=utf-8",
   "/alerts.js": "text/javascript; charset=utf-8",
@@ -106,6 +110,8 @@ export class Web {
   #answers: Answers;
   #instructions: Instructions;
   #setups: Setups;
+  #teamSetups: TeamSetups;
+  #teamCare: TeamCare;
   #teams: Teams;
   #teamView: TeamView;
   #teamAnswers: TeamAnswers;
@@ -133,13 +139,15 @@ export class Web {
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, instructions, setups, teams, teamView, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teams: Teams; teamView: TeamView; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, instructions, setups, teamSetups, teams, teamCare, teamView, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
     this.#instructions = instructions;
     this.#setups = setups;
+    this.#teamSetups = teamSetups;
     this.#teams = teams;
+    this.#teamCare = teamCare;
     this.#teamView = teamView;
     this.#teamAnswers = teamAnswers;
     this.#talks = talks;
@@ -236,17 +244,38 @@ export class Web {
     if (path === "/api/phone" && req.method === "POST") return this.#add(req, res, asker);
 
     if (path === "/api/new" && req.method === "POST") return this.#new(res, await readBody(req));
+    if (path === "/api/new/folders" && req.method === "GET") return json(res, this.#teamSetups.folders());
+    if (path === "/api/new/look" && req.method === "POST") {
+      const { folder } = await readBody(req);
+      if (typeof folder !== "string" || folder.length > 2000) throw new Failure(400, "bad folder");
+      return json(res, await this.#teamSetups.look(folder));
+    }
+    if (path === "/api/new/team" && req.method === "POST") {
+      const { id, name, goal, folder, mark } = await readBody(req);
+      if (!isId(id) || [name, goal, folder, mark].some((text) => typeof text !== "string")) throw new Failure(400, "bad project");
+      await this.#teamSetups.begin({ id, name, goal, folder, mark });
+      return void res.writeHead(204).end();
+    }
     if (path === "/api/new/again" && req.method === "POST") {
-      this.#setups.again(String((await readBody(req)).id));
+      const id = String((await readBody(req)).id);
+      this.#setups.again(id);
+      this.#teamSetups.again(id);
       return void res.writeHead(204).end();
     }
     if (path === "/api/new/off" && req.method === "POST") {
-      if (!this.#setups.takeOff(String((await readBody(req)).id))) throw new Failure(410, "not there any more");
+      const id = String((await readBody(req)).id);
+      if (!this.#setups.takeOff(id) && !this.#teamSetups.takeOff(id)) throw new Failure(410, "not there any more");
+      return void res.writeHead(204).end();
+    }
+    if ((path === "/api/t3/connect" || path === "/api/t3/disconnect") && req.method === "POST") {
+      await readBody(req);
+      this.#teamCare.connect(path === "/api/t3/connect");
       return void res.writeHead(204).end();
     }
     if (path.startsWith("/api/pages/")) return this.#page(req, res, path, new URLSearchParams(query));
     const [, teamId, does] = /^\/api\/teams\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (teamId !== undefined) {
+      if (req.method === "POST" && does === "github" && this.#store.teams().some((team) => team.id === teamId)) return json(res, await this.#teamCare.github(teamId));
       if (req.method !== "POST" || !Object.hasOwn(this.#teamActions, does) || !this.#store.teams().some((team) => team.id === teamId)) throw new Failure(404, "not found");
       await this.#teamActions[does](teamId, await readBody(req));
       return void res.writeHead(204).end();
@@ -348,6 +377,18 @@ export class Web {
     },
     undo: async (teamId, { id }) => {
       if (typeof id !== "string" || !this.#teamAnswers.undo(teamId, id)) throw new Failure(410, "already sent");
+    },
+    /** Its program is started or stopped after this answer. How that goes is in the live feed, for every window. */
+    start: async (teamId) => this.#teamCare.turn(teamId, "up"),
+    stop: async (teamId) => this.#teamCare.turn(teamId, "down"),
+    pause: async (teamId) => this.#teamCare.pause(teamId, true),
+    resume: async (teamId) => this.#teamCare.pause(teamId, false),
+    set: async (teamId, what) => this.#teamCare.set(teamId, what),
+    /** Only one that isn't there any more. */
+    off: async (teamId) => {
+      const { name } = this.#store.teams().find((team) => team.id === teamId)!;
+      if (this.#teams.of(teamId).problem !== "gone") throw new Failure(409, "still there");
+      this.#store.removeTeam(name);
     },
     open: async (teamId, { agent }) => this.#talks.open(teamId, String(agent)),
     older: async (teamId, { agent }) => this.#talks.older(teamId, String(agent)),
@@ -482,7 +523,7 @@ export class Web {
     this.#teamView.keepOnly(list.map((team) => team.id));
     return list.flatMap((team) => {
       try {
-        return [this.#teamView.of(team, this.#teams.of(team.id), this.#store.teamTaps(team.id))];
+        return [this.#teamView.of(team, this.#teams.of(team.id), this.#store.teamTaps(team.id), this.#teamCare.of(team.id))];
       } catch (error) {
         if (error instanceof NotAllowed) return []; // taken off the list just now
         throw error;
@@ -526,7 +567,7 @@ export class Web {
       for (const team of newTeams) before.teams.set(team.id, team);
       const shown = this.#talksNow(), talkIds = shown.map(({ id }) => id);
       const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(),
-        setups: this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })) });
+        setups: [...this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })), ...this.#store.teamSetups().map(({ id, name, step, problem }) => ({ id, name, step, problem, team: true, seat: teams.find((team) => team.id === id)?.seat ?? this.#store.nextSeat() }))], t3: this.#teamCare.t3() });
       const projects = before.projects(all), talks = before.talks(shown);
       if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
       before.top = top;
@@ -540,6 +581,7 @@ export class Web {
     this.#store.board.on("change", changed);
     this.#teams.on("change", changed);
     this.#talks.on("change", changed);
+    this.#teamCare.on("change", changed);
     const leave = this.#teams.watch();
     this.#feeds.set(res, { id, changed });
     // An open page counts as used, and ends with its sign-in.
@@ -556,6 +598,7 @@ export class Web {
       this.#store.board.off("change", changed);
       this.#teams.off("change", changed);
       this.#talks.off("change", changed);
+      this.#teamCare.off("change", changed);
       leave();
       if (timer) clearTimeout(timer);
     });
@@ -632,12 +675,15 @@ async function readBody(req: IncomingMessage): Promise<any> {
   throw new Failure(400, "bad request");
 }
 
+const json = (res: ServerResponse, body: unknown) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+
 function fail(res: ServerResponse, error: unknown) {
   if (res.headersSent) return res.destroy();
   const [status, message] =
     error instanceof Failure || error instanceof NotTaken ? [error.status, error.message]
     : error instanceof FilesGone ? [409, "the files are gone"]
     : error instanceof NotAllowed ? [404, "not found"]
+    : error instanceof Changed ? [409, error.message]
     : error instanceof Problem ? [400, error.message]
     : [502, "T3 didn't take it"];
   const field = error instanceof Refusal ? { field: error.field } : {};

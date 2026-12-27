@@ -10,7 +10,7 @@ import { setMay, setWish } from "./models.ts";
 import { allowPrs } from "./pr.ts";
 import { git, home, project, settings } from "./project.ts";
 import { runs } from "./runs.ts";
-import { engineOf, look, onlyOurs, placeCommand, ready, setup } from "./setup.ts";
+import { engineOf, look, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
 import { inSession, prepare, start } from "./start.ts";
 import { join } from "node:path";
 
@@ -48,7 +48,7 @@ function had(repo: string) {
 async function seen(folder: string) {
   if (!works("git", "--version")) return { there: existsSync(folder), missing: ["git"], t3: t3Named() }; // nothing more can be known
   const more = { missing: missing(folder), t3: engineOf(existsSync(folder) ? folder : "/") !== "t3" || t3Named() };
-  if (!existsSync(folder)) return { there: false, name: nameSet(), ...more };
+  if (!existsSync(folder)) return { there: false, name: nameSet(), inside: within(folder), ...more };
   if (!statSync(folder).isDirectory()) throw new Not("gone", "not a folder");
   const s = look(folder), place = s.git ? project(s.repo) : null;
   return { there: true, ...s, ...more, place: place && place.dir.split("/").at(-1), team: place && had(s.repo), run: place ? await runs(place.dir) : "stopped" };

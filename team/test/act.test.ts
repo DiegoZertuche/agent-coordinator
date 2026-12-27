@@ -32,11 +32,11 @@ function computer(t: TestContext) {
 
 test("it says what a team in a folder would mean, and changes nothing", async (t) => {
   const c = computer(t), look = (folder: string) => c.act({ do: "look", folder }), dirs = () => execFileSync("find", [join(c.home, "code"), "-not", "-path", "*/.git/*"], { encoding: "utf8" });
-  assert.deepEqual(await look(join(c.home, "code/new")), { ok: true, there: false, name: true, missing: [], t3: true });
+  assert.deepEqual(await look(join(c.home, "code/new")), { ok: true, there: false, name: true, inside: null, missing: [], t3: true });
   const empty = await look(c.at); assert.deepEqual([empty.git, empty.begun, empty.adds, empty.open, empty.no, empty.team], [false, false, TEAM, 0, null, null]);
   c.repo(); c.put(join(c.at, "a.txt"), "2"); c.put(join(c.at, "b.txt"), "new"); mkdirSync(join(c.at, "sub")); symlinkSync(c.at, join(c.home, "code/link")); const before = dirs();
   const it = await look(c.at); assert.deepEqual([it.repo, it.part, it.git, it.begun, it.branch, it.adds, it.open, it.no], [c.at, false, true, true, "main", TEAM, 2, null]);
-  assert.deepEqual([(await look(join(c.at, "sub"))).repo, (await look(join(c.at, "sub"))).part], [c.at, true]); assert.equal((await look(join(c.home, "code/link"))).place, it.place);
+  assert.deepEqual([(await look(join(c.at, "sub"))).repo, (await look(join(c.at, "sub"))).part], [c.at, true]); assert.equal((await look(join(c.home, "code/link"))).place, it.place); assert.equal((await look(join(c.at, "new/er"))).inside, c.at);
   assert.equal(dirs(), before); assert.equal(c.git(c.at, "status", "--porcelain"), " M a.txt\n?? b.txt\n");
 });
 test("what is in the way is named, and then nothing is set up", async (t) => {

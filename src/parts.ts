@@ -17,7 +17,9 @@ import type { Connection } from "./t3.ts";
 import { TeamView } from "./team-view.ts";
 import { Talks, memberOf } from "./talks.ts";
 import { TeamAnswers } from "./team-answers.ts";
-import { Teams } from "./teams.ts";
+import { TeamCare } from "./team-care.ts";
+import { TeamSetups } from "./team-setup.ts";
+import { Teams, type Act, type Acted, type Looked } from "./teams.ts";
 import { Tailscale, type Reach } from "./tailscale.ts";
 import { View } from "./view.ts";
 import { Web, type Address } from "./web.ts";
@@ -30,6 +32,8 @@ type Given = {
   dir: string; homes: string; user: string; coord: string;
   /** Where agent-team keeps its teams, if not in its usual place, and how often the ones on the list are looked at. */
   teamHome?: string; teamEvery?: number; talkEvery?: number;
+  /** The data folder of the T3 that teams use, if one was named. And what does for the user what no running team can, if not agent-team itself. */
+  t3Home?: string | null; act?: (what: Act) => Promise<Acted | Looked>; agentSession?: boolean;
   onProblem?: (what: string) => (projectId: string, error: Error | null) => void;
   /** Shorter times, for tests. */
   delay?: (ms: number) => Promise<void>; hold?: number; every?: number; tendEvery?: number; noteWait?: number; noteAgain?: number; noteEvery?: number; beat?: number; alertWait?: number; quietEvery?: number; settleEvery?: number; now?: () => number;
@@ -39,21 +43,21 @@ type Given = {
 
 const nowhere = async () => { throw new Error("no alerts from here"); };
 
-export function parts({ store, connect, port, phone, dir, homes, user, coord, teamHome, teamEvery, talkEvery, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, alertWait, quietEvery, settleEvery, now, post = nowhere }: Given) {
+export function parts({ store, connect, port, phone, dir, homes, user, coord, teamHome, teamEvery, talkEvery, t3Home, act, agentSession, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, alertWait, quietEvery, settleEvery, now, post = nowhere }: Given) {
   const { board, pages } = store;
   const messages = new Messages(store);
-  const teams = new Teams({ store, home: teamHome, every: teamEvery });
+  const teams = new Teams({ store, home: teamHome, every: teamEvery, t3Home, act, session: agentSession }), teamCare = new TeamCare({ teams, home: teamHome });
   const link = new Link({
     connect, delay, tendEvery, now, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), due: (threadId) => board.due(threadId)[0], setups: () => pages.setups(), delivered: (id) => messages.delivered(id), member: memberOf(store, teams),
     onProblem: (linkId, problem) => board.setProblem(linkId, problem), onFolders: (id, roots) => store.setFolders(id, roots),
   });
   const answers = new Answers({ board, link, hold, every }), instructions = new Instructions({ store, hold });
   const files = new Files({ store, coord, onProblem: onProblem("Couldn't write the files of") });
-  const setups = new Setups({ store, gate: link.gate, files, dir, homes, user, delay });
+  const setups = new Setups({ store, gate: link.gate, files, dir, homes, user, teamHome, delay }), teamSetups = new TeamSetups({ store, teams, dir, homes, user, teamHome, parent: () => setups.parent(), delay });
   const changes = new Changes({ store, wait: noteWait }), notes = new Notes({ store, link, sources: [changes, messages, new Stuck({ store, link, now })], every: noteEvery, again: noteAgain, onProblem: onProblem("Couldn't send the note to") });
   const push = new Push({ store, post, now }), view = new View({ link, store, instructions }), alerts = new Alerts({ store, link, view, push, now, wait: alertWait }), quiet = new Quiet({ store, link, push, now, every: quietEvery }), settle = new Settle({ store, link, every: settleEvery });
   const teamView = new TeamView(() => link.environmentId), teamAnswers = new TeamAnswers({ store, teams, hold, every }), talks = new Talks({ store, teams, link, every: talkEvery });
-  const web = new Web({ link, store, answers, instructions, setups, teams, teamView, teamAnswers, talks, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
+  const web = new Web({ link, store, answers, instructions, setups, teamSetups, teams, teamCare, teamView, teamAnswers, talks, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
   const signedIn = () => store.devices.list(now?.()).some(({ door }) => door === "phone");
   const tailscale = phone?.tailscale === undefined ? null : new Tailscale({
     command: phone.tailscale, store, port: phone.port, needed: () => signedIn() || web.codes.open((now ?? Date.now)()) || web.adding > 0,
@@ -65,7 +69,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
   /** What a locked database didn't let it do comes with the next one. */
   const tidy = () => { try { store.devices.tidy(now?.()); } catch {} };
   return {
-    link, teams, talks, teamAnswers, answers, instructions, files, setups, messages, notes, push, alerts, web, tailscale,
+    link, teams, teamCare, talks, teamAnswers, answers, instructions, files, setups, teamSetups, messages, notes, push, alerts, web, tailscale,
     start() {
       messages.start(link);
       link.start();
@@ -75,6 +79,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
       instructions.start();
       files.start();
       setups.resume();
+      teamSetups.resume();
       notes.start();
       alerts.start();
       quiet.start();
@@ -92,6 +97,8 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
       instructions.stop();
       files.stop();
       setups.stop();
+      teamSetups.stop();
+      teamCare.stop();
       await notes.stop();
       await alerts.stop();
       await quiet.stop();
@@ -99,6 +106,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
       await link.stop();
       messages.stop(link);
       await setups.idle();
+      await teamSetups.idle();
       clearInterval(tidying);
       store.devices.off("change", look);
       await tailscale?.stop();

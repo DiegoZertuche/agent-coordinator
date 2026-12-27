@@ -58,9 +58,9 @@ async function team({ place, since, repo }: { place: unknown; since?: unknown; r
     return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
-/** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. passed, sent-back: they looked at a piece of work. */
-export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
-const KINDS: Record<string, Said["kind"]> = { goal: "goal", tell: "tell", answer: "answer", "plan.approved": "approved", "task.passed": "passed", "task.sent_back": "sent-back" }, LATEST = 150;
+/** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. stopped, started: the whole team, and not its first start. passed, sent-back: they looked at a piece of work. */
+export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back" | "stopped" | "started"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
+const KINDS: Record<string, Said["kind"]> = { goal: "goal", tell: "tell", answer: "answer", "plan.approved": "approved", "task.passed": "passed", "task.sent_back": "sent-back", down: "stopped", up: "started" }, LATEST = 150;
 /** What the person said to the team, and not what they wrote in a session itself. `read` is when the message was handed over to the agent, or null while it waits. */
 function said(s: Store): Said[] {
   const lead = s.agents().find((a) => a.role === "coordinator"), known = new Map(calls(s) ? s.all("select log, id from once where log is not null").map((o) => [o.log as number, o.id as string]) : []);

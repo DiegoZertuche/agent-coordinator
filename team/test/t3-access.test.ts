@@ -89,6 +89,12 @@ test("a try whose program was ended halfway shows, and the next one clears up af
   assert.equal(t3Access().half, true); assert.deepEqual(await disconnectT3(), { is: "none", until: null, half: false });
   assert.deepEqual([s.get().codes.map((c) => c.id), s.get().sessions.map((x) => x.sessionId)], [["d"], ["old", "app"]]);
 });
+test("while T3 is closed the access is still known, and nothing is said about it that T3 did not say", async (t) => {
+  await t3(t); await connectT3(); const at = join(process.env.AGENT_TEAM_T3_HOME!, "userdata/server-runtime.json"), was = readFileSync(at, "utf8"), { until } = t3Access();
+  rmSync(at); assert.deepEqual(t3Access(), { is: "on", until, half: false }); assert.equal(t3Access(until! + 1).is, "ended"); // T3 takes this file away when it closes
+  await assert.rejects(disconnectT3()); await assert.rejects(connectT3()); assert.equal(t3Access().is, "on");
+  writeFileSync(at, was); await disconnectT3(); rmSync(at); assert.equal(t3Access().is, "none");
+});
 test("without a T3 that someone named, or with one that is not there, nothing is asked of any", async (t) => {
   const s = await t3(t); delete process.env.AGENT_TEAM_T3_HOME; await assert.rejects(connectT3(), /has no T3/); assert.equal(t3Access().is, "no-t3"); assert.equal(s.said(), "");
   process.env.AGENT_TEAM_T3_HOME = s.data; s.stop(); await assert.rejects(connectT3(), /does not answer/); assert.equal(existsSync(s.half), false); assert.equal(s.said(), "");

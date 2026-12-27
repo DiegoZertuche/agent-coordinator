@@ -1,5 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
@@ -14,7 +15,7 @@ async function setup(t: TestContext) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
   store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
   const add = (name: string, team: StandTeam) => store.addTeam({ name, repo: team.repo, place: team.place }).id;
-  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, teamEvery: 20, every: 5, noteWait: 3_600_000 });
+  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, act: stand.act, t3Home: stand.t3Home, teamEvery: 20, every: 5, noteWait: 3_600_000 });
   const base = await app.web.listen();
   app.start();
   t.after(async () => { await app.stop(); await stand.close(); store.close(); });
@@ -92,4 +93,42 @@ test("nobody looks, so no team is read", async (t) => {
   const { stand, add, app } = await setup(t), id = add("One", stand.make("one", MADE["Choir Site"]));
   await pause(200);
   assert.deepEqual(app.teams.of(id), { run: null, problem: null, team: null, old: false });
+});
+
+test("a signed-in page can make, start, stop and set a team, and nobody else can", async (t) => {
+  const { stand, store, add, base, headers, live } = await setup(t), made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }] }), id = add("Trail Map", made);
+  const post = async (path: string, body: object = {}, how: Record<string, string> = headers) => { const response = await fetch(`${base}/api/${path}`, { method: "POST", headers: how, body: JSON.stringify(body) }); return [response.status, response.status === 204 ? "" : await response.json()] as [number, any]; };
+  const { lines, teams } = await live(), top = () => lines.at(-1), is = () => teams.get(id)?.power.is;
+  await until("it's there", () => is() === "up" && top().t3);
+  const all = ["new/look", "new/team", "t3/connect", "t3/disconnect", ...["start", "stop", "pause", "resume", "set", "github", "off"].map((does) => `teams/${id}/${does}`)];
+  for (const path of all) for (const how of [{}, { "x-page-token": "wrong" }]) assert.equal((await post(path, { folder: "~/x" }, how as any))[0], 401, path);
+  assert.equal((await fetch(`${base}/api/new/folders`)).status, 401);
+  assert.deepEqual([stand.acts, stand.calls], [[], []]);
+  for (const does of ["start", "stop", "pause", "set", "github", "off"]) assert.equal((await post(`teams/${stand.make(`other-${does}`).place}/${does}`))[0], 404);
+
+  assert.deepEqual(await post(`teams/${id}/stop`), [204, ""]);
+  await until("it's stopped", () => is() === "stopped");
+  assert.deepEqual([teams.get(id).state, /team-next|npm/.test(teams.get(id).line)], ["Stopped", false]);
+  stand.says.start = { no: "missing", what: ["openboard"] };
+  await post(`teams/${id}/start`);
+  await until("it says why", () => /Openboard isn’t installed/.test(teams.get(id).power.problem ?? ""));
+  await post(`teams/${id}/start`);
+  await until("it runs", () => is() === "up" && teams.get(id).power.problem === null);
+  await post(`teams/${id}/pause`);
+  await until("it's paused", () => teams.get(id).power.paused);
+  assert.deepEqual(await post(`teams/${id}/set`, { limit: "max_working", value: 9 }), [204, ""]);
+  await until("the limit is there", () => teams.get(id).set.limits.max_working === 9);
+  assert.equal((await post(`teams/${id}/set`, { limit: "max_working", value: 100_000 }))[0], 400);
+  assert.deepEqual(await post(`teams/${id}/github`), [200, { remote: true, gh: "ready" }]);
+  assert.equal((await post(`teams/${id}/off`))[0], 409, "it's still there, so it isn't taken off by a page that's behind");
+
+  assert.deepEqual(await post("t3/connect"), [204, ""]);
+  await until("it's connected", () => lines.findLast((line) => line.t3)?.t3.is === "on");
+
+  const looked = (await post("new/look", { folder: "~/fresh" }))[1], setup_ = { id: randomUUID() as string, name: "Fresh", goal: "Do it.", folder: "~/fresh" };
+  assert.equal((await post("new/look", { folder: 5 }))[0], 400);
+  assert.deepEqual([(await post("new/team", { ...setup_, mark: "another" }))[0], (await post("new/team", { ...setup_, goal: "", mark: looked.mark }))[1].field], [409, "goal"]);
+  assert.deepEqual(await post("new/team", { ...setup_, mark: looked.mark }), [204, ""]);
+  await until("it's on the list", () => teams.get(setup_.id)?.goal === "Do it." && store.teamSetups().length === 0);
+  assert.doesNotMatch(JSON.stringify(lines), /THE-KEY/, "no key is in what the page gets");
 });

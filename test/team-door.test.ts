@@ -18,7 +18,7 @@ import { until } from "./until.ts";
 // What the app says to a team in the user's name.
 async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), store = new Store(join(dir, "data"));
-  const door = new Teams({ store, home: stand.home, every: 20, ...options });
+  const door = new Teams({ store, session: false, home: stand.home, every: 20, ...options });
   t.after(async () => { await door.stop(); await stand.close(); store.close(); });
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }] });
   const add = (team: StandTeam, name: string) => store.addTeam({ name, repo: team.repo, place: team.place }).id;

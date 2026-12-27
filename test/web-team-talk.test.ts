@@ -21,7 +21,7 @@ async function setup(t: TestContext) {
   standin.folders = [{ id: "t3-trail", workspaceRoot: made.repo }];
   const thread = (name: string) => { const one = new Thread().ask("[team runner] SECRET OF THE RUNNER", { from: "note" }).says(`${name} is ready.`).end(); one.projectId = "t3-trail"; standin.threads.set(`session-${name}`, one); return one; };
   const lead = thread("coordinator"), engineer = thread("engineer-1");
-  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, teamEvery: 20, every: 5, talkEvery: 5, hold: HOLD, noteWait: 3_600_000, delay: () => pause(5) });
+  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, act: stand.act, t3Home: stand.t3Home, teamEvery: 20, every: 5, talkEvery: 5, hold: HOLD, noteWait: 3_600_000, delay: () => pause(5) });
   const base = await app.web.listen();
   app.start();
   t.after(async () => { await app.stop(); await stand.close(); store.close(); });

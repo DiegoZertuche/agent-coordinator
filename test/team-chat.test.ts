@@ -47,6 +47,12 @@ describe("a conversation with an agent", () => {
       "note: The last result isn’t merged, so this goal starts without it. If it builds on that, merge team/result and set the goal again.",
     ]);
   });
+  test("a stop and the next start are there where they happened, and end nobody's answer", () => {
+    const thread = new Thread().ask("[team runner]", { from: "note" }).tool(), read = thread.now + 30_000, state = thread.tool().state();
+    const all = [said({ read }), said({ id: 2, kind: "stopped", text: "", at: read + 1, read: read + 1 }), said({ id: 3, kind: "started", text: "", at: read + 2, read: read + 2 })];
+    assert.deepEqual(lines(state, all), ["me: Use tabs.", "note: You stopped the team.", "note: You started the team again."]);
+    assert.equal(conversation(team(all), "engineer-1", state).replying, true);
+  });
   test("a report stands where it came, between what was said before and after", () => {
     const all = [said({ to: "coordinator", kind: "goal", text: "One.", at: START, read: START }), said({ id: 2, to: "coordinator", kind: "goal", text: "Two.", at: START + 2000, read: START + 2000 })];
     assert.deepEqual(lines(null, all, "coordinator", { reports: [{ id: 5, at: START + 1000, text: "All *done*." }] }), ["me: [Goal] One.", "report: All *done*.", "me: [Goal] Two."]);

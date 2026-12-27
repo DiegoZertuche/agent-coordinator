@@ -50,14 +50,12 @@ function needCard(t, ask) {
       : `<div class="answers"><button class="btn" data-project="${esc(t.id)}" data-k="read-${esc(ask.id)}">${plan ? 'Read the plan' : 'Read it'}</button></div>`}</div></section>`;
 }
 
-/** A command such as "team-next up" stays on one line. */
-const whole = (text) => esc(text).replace(/\bteam(?:-next)? (?:up|down)\b/g, '<span class="whole">$&</span>').replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
 const canGo = (t) => t.mood === 'met' && !deaf(t);
 const NEXT = '<div class="answers" data-k="next"><button class="btn" data-words="goal" data-k="set-goal">Set the next goal</button></div>';
 /** The end of the coordinator's chat: how far the team is, what it needs from you, and whether the coordinator is answering. */
 export function endHTML(t, talk, unfold) {
   const cards = cardsOf(t, t.asks, t.settled.filter(({ card }) => card.startsWith('a')));
-  return `${t.line ? `<p class="end" data-k="line" role="status">${whole(t.line)}</p>` : ''}${
+  return `${t.line ? `<p class="end" data-k="line" role="status">${esc(t.line)}</p>` : ''}${t.gone ? `<div class="answers" data-k="gone"><button class="btn second" data-off-team="${esc(t.id)}">Take it off the list</button></div>` : ''}${
     t.trouble.map((line, i) => `<p class="end" data-k="trouble-${i}">${esc(line)}</p>`).join('')}${cardsHTML(t, cards, unfold)}${
     canGo(t) && ![...talk.items.values()].some(({ who }) => who === 'report') ? NEXT : ''}${typing(talk, cards.some(({ card }) => card))}`;
 }

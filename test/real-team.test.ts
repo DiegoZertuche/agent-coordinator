@@ -36,7 +36,7 @@ async function world(t: TestContext, engine: string) {
   store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
   let app: Awaited<ReturnType<typeof begin>> | null = null;
   async function begin() {
-    const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, teamEvery: 50, every: 20, talkEvery: 20, hold: HOLD, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)) });
+    const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, agentSession: false, teamEvery: 50, every: 20, talkEvery: 20, hold: HOLD, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)) });
     await app.web.listen();
     app.start();
     const leave = app.teams.watch(), view = new TeamView(() => "env");

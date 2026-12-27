@@ -15,10 +15,12 @@ export const names = (copy = COPY) => (copy ? {
   app: `${copy[0].toUpperCase()}${copy.slice(1)} Coordinators`,
   /** The command of the teams, for whoever types it. */
   team: `team-${copy}`,
+  /** In the home folder: what the teams keep. Only their own program writes there. */
+  teams: `.agent-team-${copy}`,
   /** None until someone names one. */
   t3Url: null,
   /** Folders of the real app and the real teams, in the home folder. This copy never writes there. */
   theirs: [".coordinator", "Coordinators", ".agent-team"],
 } : {
-  data: ".coordinator", homes: "Coordinators", port: 4747, phonePort: 4748, httpsPort: 8444, label: "app.coordinator-ui", inT3: "Coordinator", app: "Coordinators", team: "team", t3Url: "http://127.0.0.1:3773", theirs: [],
+  data: ".coordinator", homes: "Coordinators", port: 4747, phonePort: 4748, httpsPort: 8444, label: "app.coordinator-ui", inT3: "Coordinator", app: "Coordinators", team: "team", teams: ".agent-team", t3Url: "http://127.0.0.1:3773", theirs: [],
 });

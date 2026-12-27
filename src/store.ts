@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo 
 CREATE TABLE IF NOT EXISTS teamTaps (id TEXT PRIMARY KEY, teamId TEXT NOT NULL, target TEXT NOT NULL, pick INTEGER NOT NULL, call TEXT NOT NULL, label TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('held', 'sending', 'sent', 'undone', 'dropped')), why TEXT, due INTEGER NOT NULL, endedAt INTEGER) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS one_tap ON teamTaps (teamId, target) WHERE state IN ('held', 'sending');`;
+/** A team that is being made. `at` is when it began, `repo` and `place` which team it is once its folder is ready. */
+const SETUP_TABLES = `
+CREATE TABLE IF NOT EXISTS teamSetups (id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT NOT NULL, folder TEXT NOT NULL, isNew INTEGER NOT NULL, step TEXT NOT NULL CHECK (step IN ('folder', 'rules', 'coordinator', 'done')),
+  problem TEXT, repo TEXT, place TEXT, at INTEGER NOT NULL) STRICT;`;
+export type TeamSetup = { id: string; name: string; goal: string; folder: string; isNew: boolean; step: "folder" | "rules" | "coordinator" | "done"; problem: string | null; repo: string | null; place: string | null; at: number };
 const FACES = 9;
 
 /** Shown on the page and by `npm start` as long as the list is empty. */
@@ -67,7 +72,7 @@ export class Store {
           CREATE TABLE signins (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT;`);
       }
       if (version() < 2) this.#db.exec(TABLES);
-      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + TEAM_TABLES);
+      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + TEAM_TABLES + SETUP_TABLES);
       seed(this.#db);
       this.#db.exec(`INSERT OR IGNORE INTO known (projectId, threadId) SELECT id, threadId FROM projects; PRAGMA user_version = ${VERSION}; COMMIT;`);
     } catch (error) {
@@ -111,22 +116,30 @@ export class Store {
     return this.#db.prepare("SELECT id, name, repo, place, seat FROM teams ORDER BY rowid").all().map((row) => ({ ...row })) as TeamEntry[];
   }
   /** One that is on the list keeps its ID and gets the new name. Faces are given out from the other end than those of coordinators, whose face is their place in the list. */
-  addTeam({ name, repo, place }: { name: string; repo: string; place: string }): TeamEntry {
+  addTeam({ id = randomUUID(), name, repo, place }: { id?: string; name: string; repo: string; place: string }): TeamEntry {
     this.pages.write(() => {
-      const uses = this.teams().map(({ seat }) => seat), count = (seat: number) => uses.filter((used) => used === seat).length;
-      const seat = Array.from({ length: FACES }, (_, i) => FACES - 1 - i).reduce((best, next) => (count(next) < count(best) ? next : best));
-      this.pages.run("INSERT INTO teams VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (place) DO UPDATE SET name = excluded.name, repo = excluded.repo", randomUUID(), name, repo, place, seat, Date.now());
+      this.pages.run("INSERT INTO teams VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (place) DO UPDATE SET name = excluded.name, repo = excluded.repo", id, name, repo, place, this.nextSeat(), Date.now());
     });
     return this.teams().find((team) => team.place === place)!;
+  }
+  /** The face that the next team gets. */
+  nextSeat(): number {
+    const uses = this.teams().map(({ seat }) => seat), count = (seat: number) => uses.filter((used) => used === seat).length;
+    return Array.from({ length: FACES }, (_, i) => FACES - 1 - i).reduce((best, next) => (count(next) < count(best) ? next : best));
   }
   /** Only from this app's list. The team goes on as it is. */
   removeTeam(name: string): boolean {
     return this.pages.write(() => {
+      this.pages.run("DELETE FROM teamSetups WHERE id IN (SELECT id FROM teams WHERE name = ?)", name);
       this.pages.run("DELETE FROM teamTaps WHERE teamId IN (SELECT id FROM teams WHERE name = ?)", name);
       return this.pages.run("DELETE FROM teams WHERE name = ?", name);
     }) > 0;
   }
 
+  /** The teams that are being made. */
+  teamSetups(): TeamSetup[] {
+    return this.pages.all("SELECT * FROM teamSetups WHERE step != 'done' ORDER BY rowid").map((row) => ({ ...row, isNew: row.isNew === 1 }));
+  }
   teamTaps(teamId?: string): TeamTap[] {
     return this.#db.prepare("SELECT * FROM teamTaps WHERE teamId = coalesce(?, teamId) ORDER BY due, id").all(teamId ?? null).map((row) => ({ ...row, call: JSON.parse(row.call as string) })) as TeamTap[];
   }
@@ -136,6 +149,10 @@ export class Store {
       this.pages.run("DELETE FROM teamTaps WHERE teamId = ? AND target = ? AND state NOT IN ('held', 'sending')", teamId, target);
       this.pages.run("INSERT INTO teamTaps (id, teamId, target, pick, call, label, state, due) VALUES (?, ?, ?, ?, ?, ?, 'held', ?)", id, teamId, target, pick, JSON.stringify(call), label, due);
     });
+  }
+  /** The team stopped before it got this. It waits again, and Undo takes it back until `due`. */
+  keepTeamTap(id: string, due: number) {
+    this.pages.write(() => this.pages.run("UPDATE teamTaps SET state = 'held', due = ?, endedAt = NULL WHERE id = ? AND state IN ('held', 'sending')", due, id));
   }
   /** False if it isn't in that state any more. */
   moveTeamTap(id: string, from: TeamTap["state"], to: TeamTap["state"], why: string | null = null): boolean {

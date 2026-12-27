@@ -12,7 +12,7 @@ import { pause, until } from "./until.ts";
 /** An app with these teams on its list, and the door to them. */
 async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), store = new Store(join(dir, "data"));
-  const door = new Teams({ store, home: stand.home, every: 20, ...options });
+  const door = new Teams({ store, session: false, home: stand.home, every: 20, ...options });
   t.after(async () => { await door.stop(); await stand.close(); store.close(); });
   const add = (team: StandTeam, name: string) => store.addTeam({ name, repo: team.repo, place: team.place }).id;
   return { dir, stand, store, door, add };
@@ -105,7 +105,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 };
 for (const [how, what] of [["hangs", "for (;;);"], ["ends", "process.exit(1);"]] as const) {
   test(`a team on which reading ${how} is marked, and the others are still read`, async (t) => {
-    const { dir, store } = await setup(t), door = new Teams({ store, home: dir, every: 20, patience: 400, program: program(dir, what) });
+    const { dir, store } = await setup(t), door = new Teams({ store, session: false, home: dir, every: 20, patience: 400, program: program(dir, what) });
     t.after(() => door.stop());
     const bad = store.addTeam({ name: "Bad", repo: "/bad", place: "bad" }).id, good = store.addTeam({ name: "Good", repo: "/good", place: "good" }).id;
     door.watch();
@@ -115,7 +115,7 @@ for (const [how, what] of [["hangs", "for (;;);"], ["ends", "process.exit(1);"]]
 }
 
 test("without its program every team says that it can't be read, and nothing else breaks", async (t) => {
-  const { dir, store } = await setup(t), door = new Teams({ store, home: dir, every: 20, program: join(dir, "nothing.ts") }), id = store.addTeam({ name: "One", repo: "/one", place: "one" }).id;
+  const { dir, store } = await setup(t), door = new Teams({ store, session: false, home: dir, every: 20, program: join(dir, "nothing.ts") }), id = store.addTeam({ name: "One", repo: "/one", place: "one" }).id;
   t.after(() => door.stop());
   door.watch();
   await until("it says so", () => door.of(id).problem === "unreadable");

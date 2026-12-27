@@ -156,5 +156,5 @@ export class Instructions {
 /** The project that already has this name, however it's written. */
 export function nameTaken(store: Store, name: string, except?: string): string | undefined {
   const same = (other: string) => other.normalize().toLowerCase() === name.normalize().toLowerCase();
-  return [...store.projects(), ...store.pages.setups(), ...store.teams()].find((entry) => entry.id !== except && same(entry.name))?.name;
+  return [...store.projects(), ...store.pages.setups(), ...store.teamSetups(), ...store.teams()].find((entry) => entry.id !== except && same(entry.name))?.name;
 }

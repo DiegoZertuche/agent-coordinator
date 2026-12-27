@@ -64,7 +64,7 @@ export default function scripted(ctx: Context): Engine {
   return {
     async start(a) {
       const seen = join(process.env.HOME!, "ran-on.json"); writeFileSync(seen, JSON.stringify({ ...(existsSync(seen) ? JSON.parse(readFileSync(seen, "utf8")) : {}), [a.agent]: a.on ?? null }));
-      const dir = join(ctx.dir, "wt-" + a.agent); execFileSync("git", ["worktree", "add", "-q", "-b", a.branch, dir, a.base], { cwd: a.repo });
+      let dir = join(ctx.dir, "wt-" + a.agent); for (let n = 2; existsSync(dir); n++) dir = join(ctx.dir, `wt-${a.agent}-${n}`); execFileSync("git", ["worktree", "add", "-q", "-b", a.branch, dir, a.base], { cwd: a.repo });
       all[a.agent] = { agent: a.agent, dir, status: { state: "idle", workdir: dir } }; save();
       await hook(dir, "SessionStart"); return a.agent;
     },

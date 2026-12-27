@@ -24,8 +24,15 @@ async function start(t: TestContext, { size = "wide", threads = {}, hello = HELL
     await why.fill(values.why ?? "Plan summer picnics");
     if (values.folder !== undefined) await folder.fill(values.folder);
   };
+  /** New project, and then that it's for a coordinator alone. */
+  const fresh = async () => {
+    await button(page, "New project").click();
+    await page.locator(".kinds, #newform").first().waitFor();
+    if (await page.locator(".kinds").count()) await page.locator("[data-kind=solo]").click();
+  };
+  if (Object.keys(threads).length === 0) await page.locator("[data-kind=solo]").click();
   const wrong = view.locator(".wrong"), steps = () => view.locator(".steps li").evaluateAll((all) => all.map((li) => `${li.className} ${li.querySelector("span")!.firstChild!.textContent}`));
-  return { ...app, name, why, folder, create, fill, wrong, steps, made: () => store.projects().find((project) => project.name === "Picnic Club") };
+  return { ...app, fresh, name, why, folder, create, fill, wrong, steps, made: () => store.projects().find((project) => project.name === "Picnic Club") };
 }
 /** For a page whose time a test stops later. From the start, so that no real timer is left in it. */
 const clock = (page: Page) => page.clock.install();
@@ -36,7 +43,7 @@ async function still(page: Page): Promise<number> {
 }
 
 test("from an empty page to the hello, and then a first message", async (t) => {
-  const { page, create, fill, folder, name, view, user, made, box, sent } = await start(t);
+  const { page, fresh, create, fill, folder, name, view, user, made, box, sent } = await start(t);
   await name.waitFor();
   assert.equal(await page.locator("#where").textContent(), "New project");
   assert.equal(await create.isDisabled(), true);
@@ -62,8 +69,8 @@ test("from an empty page to the hello, and then a first message", async (t) => {
 });
 
 test("the folder follows the name until it's edited, and a second tap makes nothing twice", async (t) => {
-  const { page, create, fill, folder, name, store, standin, made } = await start(t, { threads: mockup() });
-  await button(page, "New project").click();
+  const { page, fresh, create, fill, folder, name, store, standin, made } = await start(t, { threads: mockup() });
+  await fresh();
   assert.equal(await page.evaluate(() => document.activeElement!.id), "n-name");
   assert.match(await folder.inputValue(), /\/$/);
   await name.fill("Café  Größe 🌿 / no. 2");
@@ -73,25 +80,25 @@ test("the folder follows the name until it's edited, and a second tap makes noth
   assert.equal(await folder.inputValue(), "~/elsewhere/mine");
   // What was typed is there again after a look at something else.
   await page.locator("[data-project=lantern]").click();
-  await button(page, "New project").click();
+  await fresh();
   assert.deepEqual([await name.inputValue(), await folder.inputValue()], ["Other", "~/elsewhere/mine"]);
   await page.keyboard.press("Escape");
   await page.locator("#box").waitFor();
-  await button(page, "New project").click();
+  await fresh();
   await fill();
   await create.evaluate((el) => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
   await page.locator(".hello").waitFor();
   assert.equal(store.projects().filter((project) => project.name === "Picnic Club").length, 1);
   assert.equal(standin.taken.filter((command) => command.type === "thread.create").length, 1);
-  await button(page, "New project").click();
+  await fresh();
   assert.equal(await name.inputValue(), "", "the next one starts empty");
   assert.ok(made());
 });
 
 test("what can't be is said under its field, and what was typed stays", async (t) => {
-  const { page, create, fill, why, name, folder, wrong, user, store } = await start(t, { threads: mockup() });
+  const { page, fresh, create, fill, why, name, folder, wrong, user, store } = await start(t, { threads: mockup() });
   writeFileSync(join(user, "a-file"), "");
-  await button(page, "New project").click();
+  await fresh();
   const cases: [object, string, typeof name][] = [
     [{ name: "juniper" }, "There is already a project called juniper.", name],
     [{ why: " " }, "Say in one sentence what it’s for.", why],
@@ -117,10 +124,10 @@ test("what can't be is said under its field, and what was typed stays", async (t
 });
 
 test("the steps, one that fails, Try again, and the hello", async (t) => {
-  const { page, create, fill, steps, view, standin, store, made } = await start(t, { threads: mockup() });
+  const { page, fresh, create, fill, steps, view, standin, store, made } = await start(t, { threads: mockup() });
   let fails = true;
   standin.before = (what) => { if (what === "thread.create" && fails) throw new Declined("no"); };
-  await button(page, "New project").click();
+  await fresh();
   await fill();
   await create.click();
   await view.getByText("T3 didn’t start the coordinator.").waitFor();
@@ -147,9 +154,9 @@ test("the steps, one that fails, Try again, and the hello", async (t) => {
 });
 
 test("a failed one can be taken off the list, and what was made stays", async (t) => {
-  const { page, create, fill, view, standin, store, user, base } = await start(t, { threads: mockup() }), note = page.locator("#note");
+  const { page, fresh, create, fill, view, standin, store, user, base } = await start(t, { threads: mockup() }), note = page.locator("#note");
   standin.before = (what) => { if (what === "thread.create") throw new Declined("no"); };
-  await button(page, "New project").click();
+  await fresh();
   await fill();
   await create.click();
   const off = button(view, "Take it off the list"), again = button(view, "Try again");
@@ -171,10 +178,10 @@ test("a failed one can be taken off the list, and what was made stays", async (t
 });
 
 test("a reload during the setup shows it again, and it goes on", async (t) => {
-  const { page, create, fill, steps, view, standin } = await start(t, { threads: mockup() });
+  const { page, fresh, create, fill, steps, view, standin } = await start(t, { threads: mockup() });
   let off = true;
   standin.before = (what) => { if (what === "project" && off) throw new Error("no answer"); };
-  await button(page, "New project").click();
+  await fresh();
   await fill();
   await create.click();
   await view.locator(".steps").waitFor();
@@ -199,7 +206,7 @@ test("a longer hello is text to read, not a headline", async (t) => {
 });
 
 test("until the hello is there, the last step is still going", async (t) => {
-  const { page, create, fill, steps, view, standin, store, box, hears } = await start(t, { hello: null, before: clock });
+  const { page, fresh, create, fill, steps, view, standin, store, box, hears } = await start(t, { hello: null, before: clock });
   await fill();
   await still(page); // it waits a minute for the hello, and this computer may take longer
   await create.click();
@@ -229,7 +236,7 @@ test("a first turn that says nothing opens the chat all the same", async (t) => 
 });
 
 test("nobody waits longer than a minute for a hello", async (t) => {
-  const { page, create, fill, steps, store, link, box, hears } = await start(t, { hello: null, before: clock });
+  const { page, fresh, create, fill, steps, store, link, box, hears } = await start(t, { hello: null, before: clock });
   await fill();
   const begins = await still(page);
   await create.click();
@@ -260,11 +267,11 @@ test("a hello longer than the screen shows from its beginning", async (t) => {
 describe("on every screen", { concurrency: 4 }, () => {
   for (const size of Object.keys(SIZES) as Size[]) {
     test(`${size}: the form, a failed setup and the hello fit`, async (t) => {
-      const { page, create, fill, view, standin } = await start(t, { size, threads: mockup(), still: true });
+      const { page, fresh, create, fill, view, standin } = await start(t, { size, threads: mockup(), still: true });
       const fits = async (name: string) => { assert.deepEqual(await sideways(page), [], name); await picture(page, `${size}-${name}`); };
       let fails = true;
       standin.before = (what) => { if (what === "thread.create" && fails) throw new Declined("no"); };
-      await button(page, "New project").click();
+      await fresh();
       await fill();
       await fits("new-project");
       await create.click();

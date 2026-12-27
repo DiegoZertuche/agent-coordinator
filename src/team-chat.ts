@@ -16,9 +16,11 @@ export function questionOf(text: string): { q: string | null; rest: string } {
   return first !== "" && !/[*_`<>[\]()\\~]|:\/\//.test(first) ? { q: first, rest: text.slice(first.length).trim() } : { q: null, rest: text };
 }
 
+const isPower = (kind: Said["kind"]) => kind === "stopped" || kind === "started";
 const both = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
 function shownOf({ id, kind, text, about, once, at, read, unmerged }: Said): TalkItem[] {
   const base = { id: once ?? `s${id}`, at: new Date(at).toISOString() }, q = about === null ? null : questionOf(about).q;
+  if (isPower(kind)) return [{ ...base, who: "note", text: kind === "stopped" ? "You stopped the team." : "You started the team again." }];
   if (kind === "approved" || kind === "passed") return [{ ...base, who: "note", text: kind === "approved" ? "You approved the plan" : `You approved “${about}”` }];
   const label = kind === "goal" ? "Goal" : kind === "changes" ? "Changes to the plan" : kind === "sent-back" ? `Changes to “${about}”` : kind === "answer" ? (q === null ? "Answer" : `Answer to: ${q}`) : undefined;
   return [{ ...base, who: "me", text, ...(label && { label }), ...(read === null && { waiting: "unread" as const }) },
@@ -31,23 +33,23 @@ export function conversation(team: TeamState, name: string, state: any): Convers
   const chat = loaded ? talkOf(state, mine.flatMap(({ read }) => read ?? []), since) : null, starts = chat?.starts ?? [];
   /** Where a message stands: where it was read, and at the end until then. T3 can have the turn it began a little earlier than the team wrote that down. */
   const placeOf = ({ kind, at, read }: Said) => {
-    if (kind === "approved" || kind === "passed") return at;
+    if (kind === "approved" || kind === "passed" || isPower(kind)) return at;
     if (read === null) return Infinity;
     const start = starts.findLast((one) => one <= read + CLOSE);
     return start !== undefined && start >= read - CLOSE ? Math.min(read, start) : read;
   };
-  const told = [...mine.map((one) => ({ place: placeOf(one), items: shownOf(one), read: one.read !== null })),
-    ...(leads ? team.reports : []).map(({ id, at, text }) => ({ place: at, items: [{ id: `report-${id}`, who: "report" as const, text, at: new Date(at).toISOString() }], read: null }))].toSorted((a, b) => a.place - b.place);
+  const told = [...mine.map((one) => ({ place: placeOf(one), items: shownOf(one), heard: isPower(one.kind) ? null : one.read !== null })),
+    ...(leads ? team.reports : []).map(({ id, at, text }) => ({ place: at, items: [{ id: `report-${id}`, who: "report" as const, text, at: new Date(at).toISOString() }], heard: false }))].toSorted((a, b) => a.place - b.place);
   const first = chat?.hasOlder ? state.projection.visibleTurnItems[0]?.item : undefined, from = first === undefined ? 0 : (first.startedAt ?? first.updatedAt).epochMilliseconds;
   const items: TalkItem[] = [];
   /** Whether the user had the last word so far, and the agent knows it. */
   let heard = false;
   const tell = (until: number) => {
     while (told.length && told[0].place <= until) {
-      const { place, items: said, read } = told.shift()!;
+      const { place, items: said, heard: now } = told.shift()!;
       if (place < from) continue; // it shows once T3's part from then is loaded too
       items.push(...said);
-      if (place !== Infinity) heard = read === true;
+      if (place !== Infinity) heard = now ?? heard;
     }
   };
   for (const item of chat?.items ?? []) {

@@ -20,7 +20,7 @@ async function setup(t: TestContext) {
   standin.folders = [{ id: "t3-trail", workspaceRoot: made.repo }, { id: "t3-other", workspaceRoot: dir }];
   /** An agent's own thread, in the T3 project of the team's folder. */
   const talks = (name: string, thread: Thread, projectId = "t3-trail") => { thread.projectId = projectId; standin.threads.set(`session-${name}`, thread); return thread; };
-  const teams = new Teams({ store, home: stand.home, every: 20 }), link = new Link({ connect: standin.connect, projects: () => store.projects(), delay: () => pause(5), member: memberOf(store, teams) });
+  const teams = new Teams({ store, session: false, home: stand.home, every: 20 }), link = new Link({ connect: standin.connect, projects: () => store.projects(), delay: () => pause(5), member: memberOf(store, teams) });
   const all = new Talks({ store, teams, link, every: 5, wait: () => 10 });
   const leave = teams.watch();
   link.start();

@@ -101,12 +101,15 @@ export async function autostart(config: Config, args: string[], { print }: Io, {
 
 /** What the terminal knew when it was turned on. At login there's almost nothing: no PATH to node, t3 or tailscale, and no settings. */
 function envOf(config: Config, env: NodeJS.ProcessEnv, node: string): Record<string, string> {
-  const found = [node, findCommand(config.t3Command, env, ["/opt/homebrew/bin/t3", "/usr/local/bin/t3"]), config.tailscale].filter((path) => path?.startsWith("/")).map((path) => dirname(path!));
+  // The last ones are for teams, which are started by the app and then work with what it had.
+  const teams = ["git", "openboard", "gh", "claude"].map((name) => findCommand(name, env, []));
+  const found = [node, findCommand(config.t3Command, env, ["/opt/homebrew/bin/t3", "/usr/local/bin/t3"]), config.tailscale, ...teams].filter((path) => path?.startsWith("/")).map((path) => dirname(path!));
   const own = Object.entries(env).filter(([name, value]) => name.startsWith("COORDINATOR_") && name !== "COORDINATOR_DIR" && value !== undefined) as [string, string][];
   // It starts in another folder then, so these are saved in full.
   for (const one of own) if (one[0] === "COORDINATOR_HOMES") one[1] = config.homes; else if (one[0] === "COORDINATOR_T3_HOME" && config.t3Home) one[1] = config.t3Home;
   // At login T3 may not have said yet where it listens.
   if (config.t3Home && config.t3Url && !env.COORDINATOR_T3_URL) own.push(["COORDINATOR_T3_URL", config.t3Url]);
+  if (env.AGENT_TEAM_T3_HOME) own.push(["AGENT_TEAM_T3_HOME", config.teamT3Home!]);
   if (config.teamHome) own.push(["AGENT_TEAM_HOME", config.teamHome]);
   return { ...Object.fromEntries(own.sort(([a], [b]) => (a < b ? -1 : 1))), PATH: [...new Set([...found, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(":"), COORDINATOR_NO_BROWSER: "1" };
 }

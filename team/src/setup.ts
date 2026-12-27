@@ -81,6 +81,8 @@ export function look(folder: string): Seen {
   } else if (existsSync(join(repo, SETTINGS)) && Object.keys(read(repo, SETTINGS)).length) return no("changed", [SETTINGS]);
   return known ? seen : no("name");
 }
+/** The repo that a folder would be in, if it was made. Null for none. */
+export function within(folder: string): string | null { let at = resolve(folder); while (!existsSync(at)) at = resolve(at, ".."); return repoOf(at) ?? null; }
 const reposIn = (dir: string) => readdirSync(dir).filter((f) => existsSync(join(dir, f, ".git")));
 /** Those of the team's files that git would not take. It fails when there are none. */
 const ignored = (repo: string) => { try { return git(repo, "check-ignore", "--", ...FILES).trim().split("\n").filter(Boolean); } catch { return []; } };

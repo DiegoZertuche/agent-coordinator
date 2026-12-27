@@ -3,6 +3,8 @@
 // broken team can then only hold up that program and never the app.
 // What the user says to a team goes straight to the team's own program, with the key of its person. That key is read here for one call at a time. It's never
 // kept, and never in what a call gives back.
+// Setting a team up, starting it and changing its settings work without its program, so another small program of agent-team's does those: once for each thing the
+// user asked for, and never by itself.
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
@@ -33,11 +35,30 @@ export type TeamState = {
   said: Said[]; reports: { id: number; at: number; text: string }[];
   /** Each agent's own thread in T3, and since when it's at work there. */
   talks: Record<string, { session: string; since: number }>;
+  /** What the user set for the team, and what its coordinator picked. Null if its folder isn't there any more. */
+  set?: Settings | null;
 };
+export type Model = { name: string; label?: string; efforts?: string[]; usual?: string; old?: boolean };
+type On = { model: string; effort?: string };
+/** `fits` is how many can work at once with these limits. For each role, `by` is whose choice counts, and `else` what it would be without the user's. `problem`: the file with them has a mistake. */
+export type Settings = { limits: Record<string, number>; fits: number; prs: boolean; models: { all: Model[]; roles: { role: string; by: "you" | "coordinator" | "usual" | null; on: On | null; else: On | null }[]; may: string[] | null }; problem: string | null };
+/** The access to T3 that all teams share. `half`: connecting or disconnecting broke off, so T3 may still have one. */
+export type Access = { is: "on" | "ended" | "none" | "no-t3"; until: number | null; half: boolean };
+/** What a team in a folder would mean. `adds` are the files that would be committed, `open` how many of the user's own changes aren't, and `no` what's in the way. */
+/** `inside` is the repo that a folder which isn't there yet would be in. */
+export type Seen = { there: boolean; missing: string[]; t3: boolean; name?: boolean; inside?: string | null; repo?: string; part?: boolean; git?: boolean; begun?: boolean; branch?: string | null; adds?: string[]; open?: number;
+  no?: { why: string; what?: string[] } | null; place?: string | null; team?: { goal: string | null; goal_id: number; state: string } | null; run?: Run };
+/** What the small program that acts can be asked. */
+export type Act = { do: "look" | "setup"; folder: string } | { do: "start" | "github"; repo: string } | { do: "limit"; repo: string; name: string; value: number }
+  | { do: "model"; repo: string; role: string; model?: string; effort?: string } | { do: "may"; repo: string; models: string[] | null } | { do: "prs"; repo: string; on: boolean } | { do: "connect" | "disconnect" };
+/** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `lost`: it ended without a word, or took too long. */
+export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "refused" | "failed" | "lost";
+export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: { why: string; what?: string[] }; access?: Access; repo?: string; place?: string; remote?: boolean; gh?: "ready" | "missing" | "signed-out" };
+export type Looked = { no: No; what?: string[]; said?: string } | ({ ok: true } & Seen);
 /** `read` is when the agent got it, or null while it waits. `once` is the ID the call came with, `about` what it answers, and `unmerged` the branches of the result before it, if those aren't merged. */
-export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
+export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back" | "stopped" | "started"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
 /** What the user can say to a team. */
-export type Cmd = "tell" | "answer" | "goal" | "retry";
+export type Cmd = "tell" | "answer" | "goal" | "retry" | "pause" | "resume" | "down";
 /**
  * How a call ended. `down`: the team isn't running, so it got nothing. `old`: neither did one whose program doesn't understand all of a call.
  * `refused`: `gone` if it was dealt with elsewhere. `failed`: the team couldn't do it, and nothing changed, unless it says `stays`. `unknown`: it may have it, so only the same call may go again.
@@ -50,10 +71,19 @@ const NEEDS = ["once", "of", "at", "yes", "after", "reads"];
 const isOld = (run: Run | undefined, takes: string[] = []) => run === "up" && !NEEDS.every((word) => takes.includes(word));
 
 const PROGRAM = fileURLToPath(new URL("../team/src/show.ts", import.meta.url));
+const ACTS = fileURLToPath(new URL("../team/src/act.ts", import.meta.url));
+/** How long one thing may take. A start waits for a team that is still ending, and git can take its time in a big folder. */
+const TAKES = 240_000;
+/** Someone can also connect teams or end their access outside of this app. */
+const T3_EVERY = 15_000;
 const PROBLEMS = new Set<string>(["gone", "version", "long", "unreadable"]);
 /** A team that couldn't be read is tried again less and less often, up to this. */
 const SELDOM = 60_000;
 
+type Where = { place: string; repo: string };
+/** As `team` itself tells it. An agent's session has the user's files at hand, so it could take the user's place by accident. */
+const inSession = () => Boolean(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
+export const SESSION = "This app was started by an agent, so it can’t do anything for you in a team. Stop it, and start it yourself in Terminal: npm start";
 type Entry = Known & { stamp: string | undefined; said: string; asking: Promise<void> | null; next: number; failed: number };
 /** The program ended or was ended. `mine` says whether that was because of this question. */
 class Broken extends Error {
@@ -70,21 +100,27 @@ type Options = {
   home?: string;
   /** How often a team is looked at, and how long one look may take. */
   every?: number; patience?: number; program?: string;
+  /** The data folder of the T3 that teams use, if one was named. */
+  t3Home?: string | null;
+  /** Whether this app runs in an agent's session. Agents can't speak for the user, so it says nothing to a team then. */
+  session?: boolean;
+  /** What acts for the user. Tests and the demo have one of their own, so nothing real is started. */
+  act?: (what: Act) => Promise<Acted | Looked>;
 };
 
 /** Says "change" when something about a team on the list is new. */
 export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> {
-  #o: Required<Omit<Options, "home">>;
+  #o: Required<Pick<Options, "store" | "every" | "patience" | "act" | "session">>;
   #reader: Reader;
   #known = new Map<string, Entry>();
   #watching = 0;
   #timer: NodeJS.Timeout | undefined;
 
-  constructor({ store, home, every = 1_000, patience = 10_000, program = PROGRAM }: Options) {
+  constructor({ store, home, every = 1_000, patience = 10_000, program = PROGRAM, t3Home, act, session }: Options) {
     super();
     this.setMaxListeners(100);
-    this.#o = { store, every, patience, program };
-    this.#reader = new Reader(program, home);
+    this.#o = { store, every, patience, session: session ?? (!act && inSession()), act: act ?? ((what) => acts(what, { home, t3Home })) };
+    this.#reader = new Reader(program, { home, t3Home });
   }
 
   #find(id: string) {
@@ -93,6 +129,8 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     return team;
   }
 
+  /** Its folder's name among what agent-team keeps. */
+  placeOf(id: string): string { return this.#find(id).place; }
   of(id: string): Known {
     const { run, problem, team, old } = this.#known.get(this.#find(id).id) ?? fresh();
     return { run, problem, team, old };
@@ -119,12 +157,42 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     return problem ? null : { repo, place, there };
   }
 
+  /** Whether teams may use T3, and until when, as last seen. Null before the first look. */
+  t3: Access | null = null;
+  async lookAtT3(): Promise<void> {
+    this.#t3At = performance.now() + T3_EVERY;
+    const before = JSON.stringify(this.t3);
+    try { this.t3 = (await this.#reader.ask({ ask: "access" }, this.#o.patience)).access ?? this.t3; } catch {} // the next look can say it
+    if (JSON.stringify(this.t3) !== before) this.emit("change");
+  }
+  #t3At = 0;
+  /** The user's yes to it, or their no. T3 is asked, so this takes a moment. */
+  connect = (on: boolean): Promise<Acted> => this.#o.act({ do: on ? "connect" : "disconnect" }) as Promise<Acted>;
+
+  /** What a team in this folder would mean. Changes nothing. */
+  look = (folder: string) => this.#o.act({ do: "look", folder }) as Promise<Looked>;
+  /** Makes a folder ready for a team, and says which team it is. It's on nobody's list by that. */
+  setUp = (folder: string): Promise<Acted> => this.#o.act({ do: "setup", folder }) as Promise<Acted>;
+
+  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. */
+  async act(id: string, what: { do: "start" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean }): Promise<Acted> {
+    const { repo, place } = this.#find(id);
+    let at: { place?: string };
+    try { at = await this.#reader.ask({ ask: "which", folder: repo }, this.#o.patience); } catch { return { no: "lost" }; }
+    if (at.place !== place) return { no: "gone" }; // something else is in that folder now
+    this.#find(id);
+    const done = (await this.#o.act({ ...what, repo } as Act)) as Acted;
+    if (what.do !== "github") await this.refresh(id).catch(() => {});
+    return done;
+  }
+
   /**
    * Says something to a team as its person. `args.once` is the call's ID, and the team takes each one only once.
    * The team is read again afterwards, so what it's about is up to date once this ends.
    */
   async call(id: string, cmd: Cmd, args: { once: string; [name: string]: unknown }): Promise<Reply> {
     const { place } = this.#find(id);
+    if (this.#o.session) return { is: "refused", why: SESSION, gone: false };
     let where: { run?: Run; takes?: string[]; dir?: string; port?: number | null; problem?: string };
     try {
       where = await this.#reader.ask({ ask: "where", place }, this.#o.patience);
@@ -171,10 +239,10 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
 
   /** Reads a team right now, also when nobody looks. */
   async refresh(id: string): Promise<void> {
-    const { place } = this.#find(id), entry = this.#entry(id);
+    const team = this.#find(id), entry = this.#entry(id);
     // A look that is under way may have begun before what's asked about.
     await entry.asking;
-    await this.#read(place, entry);
+    await this.#read(team, entry);
   }
 
   async stop() {
@@ -186,9 +254,10 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   #look() {
     const teams = this.#o.store.teams(), now = performance.now();
     for (const id of this.#known.keys()) if (!teams.some((team) => team.id === id)) this.#known.delete(id);
-    for (const { id, place } of teams) {
-      const entry = this.#entry(id);
-      if (!entry.asking && entry.next <= now) void this.#read(place, entry);
+    if (teams.length > 0 && this.#t3At <= now) void this.lookAtT3();
+    for (const team of teams) {
+      const entry = this.#entry(team.id);
+      if (!entry.asking && entry.next <= now) void this.#read(team, entry);
     }
   }
 
@@ -198,17 +267,17 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     return entry;
   }
 
-  async #read(place: string, entry: Entry) {
+  async #read(team: Where, entry: Entry) {
     // Two that waited for the same look would otherwise both begin.
     while (entry.asking) await entry.asking;
-    entry.asking = this.#ask(place, entry);
+    entry.asking = this.#ask(team, entry);
     await entry.asking;
   }
-  async #ask(place: string, entry: Entry) {
+  async #ask({ place, repo }: Where, entry: Entry) {
     this.emit("asked", place);
     const before = entry.said, had = entry.problem;
     try {
-      const { run, takes, team, stamp, same, problem } = await this.#reader.ask({ ask: "team", place, since: entry.stamp }, this.#o.patience);
+      const { run, takes, team, stamp, same, problem } = await this.#reader.ask({ ask: "team", place, repo, since: entry.stamp }, this.#o.patience);
       entry.problem = problem === undefined ? null : PROBLEMS.has(problem) ? problem : "unreadable";
       if (entry.problem) entry.stamp = undefined;
       else {
@@ -229,12 +298,32 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
 }
 const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
 
+export type Homes = { home?: string; t3Home?: string | null };
+/** Where teams and their T3 are, as agent-team wants to know it. */
+function namesOf({ home = process.env.AGENT_TEAM_HOME, t3Home }: Homes): NodeJS.ProcessEnv {
+  return { ...(home && { AGENT_TEAM_HOME: home }), ...(t3Home && { AGENT_TEAM_T3_HOME: t3Home }) };
+}
+
+/** Runs the program that acts, for one thing. It gets what this app was started with, so in an agent's session it refuses as `team` does. It has a group of its own: Ctrl+C on the app doesn't break it off. */
+export function acts(what: Act, homes: Homes): Promise<Acted | Looked> {
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("COORDINATOR_"))), ...namesOf(homes) };
+  return new Promise((done) => {
+    const child = spawn(process.execPath, ["--no-warnings", ACTS], { stdio: ["pipe", "pipe", "ignore"], env, detached: true });
+    let all = "";
+    const end = () => { clearTimeout(timer); let said: Acted | Looked = { no: "lost" }; try { said = JSON.parse(all); } catch {} done(said); };
+    const timer = setTimeout(() => child.kill("SIGKILL"), TAKES);
+    child.once("error", end).once("close", end);
+    child.stdout.setEncoding("utf8").on("data", (part) => { all += part; });
+    child.stdin.on("error", () => {}).end(JSON.stringify(what));
+  });
+}
+
 type Question = { place?: string; done: (answer: any) => void; failed: (error: Error) => void; timer: NodeJS.Timeout };
 
 /** Keeps the program that shows teams, and starts it again if it ended. */
 class Reader {
   #program: string;
-  #home: string | undefined;
+  #homes: Homes;
   #child: ChildProcess | null = null;
   #open = new Map<number, Question>();
   #last = 0;
@@ -242,9 +331,9 @@ class Reader {
   #reading: number | null = null;
   #stopped = false;
 
-  constructor(program: string, home: string | undefined) {
+  constructor(program: string, homes: Homes) {
     this.#program = program;
-    this.#home = home;
+    this.#homes = homes;
   }
 
   async ask(question: object, patience: number): Promise<any> {
@@ -267,8 +356,8 @@ class Reader {
 
   #start(): ChildProcess {
     // It gets no more than it needs. It ends by itself when this app does, because its input ends then.
-    const { PATH, HOME, AGENT_TEAM_HOME } = process.env, home = this.#home ?? AGENT_TEAM_HOME;
-    const child = spawn(process.execPath, ["--no-warnings", this.#program], { stdio: ["pipe", "pipe", "ignore"], env: { PATH, HOME, ...(home ? { AGENT_TEAM_HOME: home } : {}) } });
+    const { PATH, HOME } = process.env;
+    const child = spawn(process.execPath, ["--no-warnings", this.#program], { stdio: ["pipe", "pipe", "ignore"], env: { PATH, HOME, ...namesOf(this.#homes) } });
     child.once("error", () => this.#broken(child, null));
     child.once("close", () => this.#broken(child, null));
     child.stdin!.on("error", () => {});

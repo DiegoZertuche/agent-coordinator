@@ -990,10 +990,14 @@ export class Team {
   over = false;
   /** Noted about once a minute while the team runs, so that it is known since when it does not. */
   breathe(now = Date.now()) { if (!(Math.abs(now - Number(this.store.get("alive"))) < 60_000)) this.store.set("alive", String(now)); }
-  /** The team was off. The hours on its goal go on where they were. */
+  /** The team was off. The hours on its goal go on where they were. If a session began meanwhile, nobody heard whether its hooks ran. */
   goesOn(now = Date.now()) {
     const last = Number(this.store.get("alive")), from = Number(this.store.get("started"));
     if (last && from) this.store.set("started", String(from + Math.max(0, now - Math.max(last, from))));
+    if (last) {
+      this.store.log("you", "up");
+      for (const a of this.store.agents()) if (a.state === "checking") this.store.set("unheard:" + a.name, "1");
+    }
     this.store.set("alive", String(now));
   }
 

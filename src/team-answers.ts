@@ -1,4 +1,5 @@
 // What the user taps on a team's cards: held for some seconds, so that Undo can take it back, and then given to the team once.
+// If the team is stopped before it got it, it waits here until the team runs again.
 import { randomUUID } from "node:crypto";
 import { HOLD, NOTE } from "./answers.ts";
 import { NotAllowed } from "./gate.ts";
@@ -51,6 +52,8 @@ export class TeamAnswers {
   #tries = new Map<string, number>();
   /** When one was last sent. */
   #sent = new Map<string, number>();
+  /** These wait for their team to run again. Once it does, Undo has its few seconds again. */
+  #waits = new Set<string>();
 
   constructor({ store, teams, hold = HOLD, every = 200, again = 1000 }: { store: Store; teams: Teams; hold?: number; every?: number; again?: number }) {
     this.#store = store;
@@ -105,7 +108,17 @@ export class TeamAnswers {
       const first = tap.state === "held";
       if (first && tap.due > now + this.#hold) this.#store.hastenTeamTap(tap.id, now + this.#hold);
       if ((first && tap.due > now) || this.#busy.has(tap.id) || (this.#next.get(tap.id) ?? 0) > performance.now()) continue;
-      if (first && tap.due + LATE < now) { this.#drop(tap.id, TOO_LATE, "held"); continue; }
+      if (first && tap.due + LATE < now && !this.#waits.has(tap.id)) { this.#drop(tap.id, TOO_LATE, "held"); continue; }
+      if (first && this.#isDown(tap.teamId)) {
+        this.#waits.add(tap.id);
+        this.#next.set(tap.id, performance.now() + this.#again);
+        void this.#teams.refresh(tap.teamId).catch(() => {}); // nobody else may be looking
+        continue;
+      }
+      if (first && this.#waits.delete(tap.id)) {
+        this.#store.keepTeamTap(tap.id, now + this.#hold);
+        continue;
+      }
       if (first && !this.#store.moveTeamTap(tap.id, "held", "sending")) continue;
       this.#busy.add(tap.id);
       // One that was on its way when the app ended or the Mac fell asleep. While the app is there, it tries again all the time.
@@ -126,6 +139,9 @@ export class TeamAnswers {
     const { team } = this.#teams.of(teamId);
     if (team && !stuckOf(team).includes(target.slice(2))) this.#store.moveTeamTap(id, "dropped", "undone");
   }
+  #isDown(teamId: string): boolean {
+    try { return ["stopped", "crashed", "starting"].includes(this.#teams.of(teamId).run ?? ""); } catch { return false; } // not on the list any more
+  }
 
   /** `first` is false if the team may have it already. The team knows it by its ID and takes it once. If it's `late`, the app only looks whether the team has it. */
   async #send({ id, teamId, target, why, call: { cmd, args } }: TeamTap, first: boolean, late: boolean) {
@@ -143,10 +159,14 @@ export class TeamAnswers {
       else if (reply.is === "failed") { if (again()) drop(`${reply.stays ? "The team couldn’t finish it." : "The team couldn’t do it, so nothing changed."} It said: ${reply.why}`); }
       else if (reply.is === "down" || reply.is === "old") {
         if (!first) await this.#teams.refresh(teamId);
-        const { team } = this.#teams.of(teamId), nothing = reply.is === "old" ? "The team has to be started again first, so nothing was sent." : "The team wasn’t running, so nothing was sent.";
-        if (first) drop(nothing);
-        else if (team?.said.some(({ once }) => once === id)) this.#store.moveTeamTap(id, "sending", "sent");
-        else drop(team?.asks.some((ask) => cardOf(ask) === target) ? nothing : "The team stopped just then. It may have your answer.");
+        const { team } = this.#teams.of(teamId), there = target.startsWith("r-") || team?.asks.some((ask) => cardOf(ask) === target);
+        if (!first && team?.said.some(({ once }) => once === id)) this.#store.moveTeamTap(id, "sending", "sent");
+        else if (!first && !there) drop("The team stopped just then. It may have your answer.");
+        else if (reply.is === "old") drop("The team has to be started again first, so nothing was sent.");
+        else {
+          this.#waits.add(id);
+          this.#store.keepTeamTap(id, Date.now() + this.#hold);
+        }
       }
       // Anything else is the connection. It stays on its way, and after a while the page says so.
       else waits();

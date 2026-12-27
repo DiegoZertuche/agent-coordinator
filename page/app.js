@@ -9,6 +9,7 @@ import { cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
+import { aboveOf, t3Line, t3Tells, teamSettings } from './team-set.js';
 import { TABS, agentHTML, agentOf, briefHTML, briefOf, deaf, endHTML, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing } from './teams.js';
 
 /** This page was opened on a phone, through Tailscale. */
@@ -82,7 +83,7 @@ function viewNow() {
   if (inRules(S.view) || PAGES.includes(S.view)) return S.view;
   if (isPhone() ? S.view === 'office' : S.main === 'office' && !(S.inRoom && team())) return 'office';
   if (S.setups.has(S.pid) && !(isPhone() && S.view === 'home')) return 'setup';
-  if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief'].includes(S.view)) return 'chat';
+  if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief', 'set'].includes(S.view)) return 'chat';
   if (!isPhone() && S.live && S.projects.size + S.setups.size + S.teams.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
   return !isPhone() && ['home', 'office', 'list', 'room'].includes(S.view) ? 'chat' : S.view;
 }
@@ -93,7 +94,7 @@ const mainNow = () => (!isPhone() && isBare(viewNow()) ? 'projects' : S.main);
 const inRoom = () => !isPhone() && mainNow() === 'office' && S.inRoom && Boolean(team());
 /** Screens of their own, beside those of a project. */
 const PAGES = ['new', 'devices', 'add'], TITLES = { new: 'New project', devices: 'Devices and alerts', add: 'Add a phone' }, OUTSIDE = ['steps', 'digits', 'away'];
-const crewOf = (t, id) => (S.view === 'agent' ? agentOf(t, id) : S.view === 'brief' ? briefOf(t, id) : undefined);
+const crewOf = (t, id) => (S.view === 'set' ? { id } : S.view === 'agent' ? agentOf(t, id) : S.view === 'brief' ? briefOf(t, id) : undefined);
 const itemOf = (p, id) => p && [...p.tasks, ...p.threads].find((entry) => entry.id === id);
 /** The server puts its own words before the ID a message was sent with. */
 const arrived = (p, id) => Boolean(id) && p.order.some((shown) => shown.endsWith(id));
@@ -326,7 +327,7 @@ function awaitHello(before) {
 }
 /** What was being set up is there now. */
 function setupDone() {
-  if (S.view === 'setup' && S.projects.has(S.pid) && !S.setups.has(S.pid)) opened();
+  if (S.view === 'setup' && (S.projects.has(S.pid) || S.teams.has(S.pid)) && !S.setups.has(S.pid)) opened();
 }
 
 function take({ projects, list, teams = [], teamList = [], talks = [], talkList = [], pages, setups, folder, ...live }) {
@@ -357,13 +358,14 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
     settle(p);
   }
   for (const t of S.teams.values()) endWords(t);
-  if (S.projects.has(S.making) || S.setups.has(S.making)) S.making = null;
+  if (S.projects.has(S.making) || S.setups.has(S.making) || S.teams.has(S.making)) S.making = null;
   awaitHello(before);
   setupDone();
   if (!S.projects.has(S.pid) && !S.setups.has(S.pid) && !S.teams.has(S.pid) && (S.pid === null || S.pid !== S.making)) Object.assign(S, { pid: [...S.projects.keys(), ...S.teams.keys()][0] ?? null, inRoom: false, open: null, view: S.open || S.view === 'room' ? 'chat' : S.view === 'setup' ? 'home' : S.view });
   rules.take(pages);
   if (inRules(S.view) && S.view !== 'rules' && !rules.has(S.doc)) S.view = 'rules';
   draw(changed);
+  settings.news();
   lead();
   bell.arrived();
   attach.pump();
@@ -411,10 +413,10 @@ function opened() {
 const moodOf = (p) => (p.mood === 'resting' && p.items.size === 1 && [...p.items.values()][0].who === 'them' ? 'hello' : p.mood);
 function draw(changed = new Set()) {
   const line = lineNow(), view = viewNow(), talk = talking(), main = mainNow(), room = inRoom();
-  const p = view === 'office' ? undefined : here(), t = view === 'office' ? undefined : team(), setup = S.setups.get(S.pid), teams = [...S.teams.values()], making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
+  const p = view === 'office' ? undefined : here(), t = view === 'office' ? undefined : team(), setup = S.setups.get(S.pid), teams = [...S.teams.values()].filter((t) => !S.setups.has(t.id)), making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
   // Who is being set up sits after the others, and keeps that seat.
-  const seats = [...new Set([...S.projects.keys(), ...S.setups.keys()])], seat = (p) => seats.indexOf(p.id);
-  const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && !bare && !room && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
+  const seats = [...new Set([...S.projects.keys(), ...[...S.setups.values()].filter((s) => !s.team).map((s) => s.id)])], seat = (p) => (p.team ? p.seat : seats.indexOf(p.id));
+  const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && !bare && !room && view !== 'set' && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
   const focused = document.activeElement?.closest('[data-k]')?.dataset.k, on = !bare && view !== 'office' ? talkNow() : undefined;
   if (S.words && S.words.on !== on?.id) S.words = null;
   // Before anything else changes the page, or what was being read is measured wrong.
@@ -423,6 +425,7 @@ function draw(changed = new Set()) {
   gear.leave();
   if (view === 'home') S.place = null;
   Object.assign(app.dataset, { view, main, room: room ? 'on' : 'off', side: side ? 'on' : 'off', down: t?.off && !bare ? 'yes' : 'no' });
+  const down = t && on && (t.old || ['stopped', 'starting', 'stopping'].includes(t.power.is));
 
   // the list
   const calls = all.filter((p) => p.mood === 'needs'), called = teams.filter(needy), quiet = !(calls.length || called.length || making.length || rules.told());
@@ -433,9 +436,11 @@ function draw(changed = new Set()) {
     isPhone() ? `<span class="st">${p.mood === 'working' ? `${mark('working')}Working` : 'Resting'}</span>` : p.cards.length && order.open.has(p.id) ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
   const teamRow = (t) => `<button class="project" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}" ${!isPhone() && !bare && t === team() ? 'aria-current="true"' : ''}>${cast('team', t.seat, t.mood)}<span class="card"><span class="name">${esc(t.name)}</span>${
     !isPhone() && needy(t) && order.open.has(t.id) ? `<span class="says">${esc(t.asks[0].short)}</span>` : stateHTML(t, !isPhone())}</span>${isPhone() ? arrow() : ''}</button>`;
-  const arriving = (setup) => `<button class="project" data-project="${esc(setup.id)}" data-k="p-${esc(setup.id)}" ${!isPhone() && view === 'setup' && setup.id === S.pid ? 'aria-current="true"' : ''}>${cast('list', seat(setup), setup.problem === null ? 'setup' : 'needs')}<span class="card"><span class="name">${esc(setup.name)}</span>${
+  const arriving = (setup) => `<button class="project" data-project="${esc(setup.id)}" data-k="p-${esc(setup.id)}" ${!isPhone() && view === 'setup' && setup.id === S.pid ? 'aria-current="true"' : ''}>${cast(setup.team ? 'team' : 'list', seat(setup), setup.problem === null ? 'setup' : 'needs')}<span class="card"><span class="name">${esc(setup.name)}</span>${
     isPhone() ? `<span class="st">${setup.problem === null ? `${mark('working')}Setting up` : `${mark('needs')}Not finished`}</span>` : setup.problem === null ? '' : `<span class="says">${esc(setup.problem)}</span>`}</span>${isPhone() ? arrow() : ''}</button>`;
-  const more = making.map(arriving).join('') + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
+  // Nothing renews it but the user, so it stays until they have looked at it.
+  const t3Row = teams.length && t3Tells(S.live?.t3) ? `<button class="reminds" data-t3-of="${esc((t ?? teams[0]).id)}" data-k="t3-ends">${esc(t3Line(S.live.t3))}. <span>Connect again</span></button>` : '';
+  const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
   const floors = () => {
     const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: p.mood === 'working' ? 'Working' : 'Resting', says: p.cards[0]?.question, picture: cast('desk', seat(p), moodOf(p)) })),
       ...making.map((s) => ({ id: s.id, name: s.name, seat: seat(s), mood: s.problem === null ? 'working' : 'needs', state: 'Setting up', says: s.problem, picture: atDesk('desk', s, seat(s)) }))];
@@ -461,10 +466,12 @@ function draw(changed = new Set()) {
   const key = boxNow(), about = t && key ? aboutOf(key) : null;
   // A team that's stopped hears nobody. What was typed for it stays to be seen.
   $('#box').hidden = t ? !on || (deaf(t) && !draftOf(key).text) : !p || p.refused || !talk;
+  $('#down').hidden = !down;
+  if (down) morph($('#down'), `<span role="status">${{ up: 'The team can’t hear you yet.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${t.old || t.power.is === 'stopped' ? '' : 'disabled'}>Start again</button>`);
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
-  $('#tochat span').textContent = backTo();
-  $('#toroom').hidden = isPhone() || !t || room || bare;
-  $('#toggle').hidden = isPhone() || side || !(p ?? t) || room || bare;
+  $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || backTo();
+  $('#toroom').hidden = $('#toset').hidden = isPhone() || !t || room || bare;
+  $('#toggle').hidden = isPhone() || side || !(p ?? t) || room || bare || view === 'set';
   $('#toggle span').textContent = t ? 'Briefs' : 'Tasks';
   $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
@@ -481,7 +488,7 @@ function draw(changed = new Set()) {
     else if (t) fill($('#about'), '');
     else $('#about').was = undefined, $('#about').textContent = item && p ? `About ${item.title}` : '';
   });
-  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : 'Coordinator') : (p ?? t)?.name ?? '';
+  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : view === 'set' ? 'Settings' : 'Coordinator') : (p ?? t)?.name ?? '';
   fill($('#host'), !bare ? t ? (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
   if (p || on) {
     if (text.dataset.p !== key) {
@@ -621,7 +628,7 @@ function drawTeam(t, view, item, changed) {
     }
     return;
   }
-  if (!['brief', 'room'].includes(view)) {
+  if (!['brief', 'room', 'set'].includes(view)) {
     // On a phone its lists and the home stand in place of this.
     leaveChat();
     S.item = null;
@@ -631,12 +638,12 @@ function drawTeam(t, view, item, changed) {
   if (fresh) {
     leaveChat();
     S.item = key;
-    article = view === 'room' ? middle : make('<article class="task enter"></article>');
+    article = view === 'room' ? middle : make(view === 'set' ? '<div class="enter"></div>' : '<article class="task enter"></article>');
     article.was = null;
     middle.replaceChildren(...(view === 'room' ? [] : [article]));
     middle.scrollTop = 0;
   }
-  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : briefHTML(t, item));
+  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : view === 'set' ? settings.html(t, S.open, S.unfold) : briefHTML(t, item));
   fresh || view === 'room' ? change() : still(middle, PARTS, change);
 }
 const leadOf = (t) => t.agents.find((agent) => agent.role === 'coordinator');
@@ -1252,9 +1259,11 @@ function menu(button) {
   m.hidden = !opens;
   if (opens) {
     button.after(m);
-    m.querySelector('[data-go=add]').hidden = FAR;
+    const t = button.id === 'headdots' ? team() : undefined, up = t && !['stopped', 'stopping', 'unsure'].includes(t.power.is);
+    for (const el of m.children) el.hidden = 'ofTeam' in el.dataset ? !t || (el.dataset.power === 'stop' && !up) || (el.dataset.power === 'start' && t.power.is !== 'stopped') : Boolean(t);
+    if (!t) m.querySelector('[data-go=add]').hidden = FAR;
     $('#open-t3').hidden = !t3Now() || (isPhone() && button.id !== 'headdots');
-    m.firstElementChild.focus({ preventScroll: true });
+    [...m.children].find((el) => !el.hidden).focus({ preventScroll: true });
   }
 }
 let noting;
@@ -1289,6 +1298,7 @@ function offer(message, takeBack, label = 'Undo') {
 }
 
 office((id) => S.teams.get(id));
+const settings = teamSettings({ act, call, draw: () => draw(), note, offer, S });
 const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
 const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
@@ -1315,6 +1325,18 @@ async function takeOff(button) {
     note(`${name} is off the list. Nothing was deleted.`);
   } catch (error) {
     note(error.status === 410 ? 'This has changed. Look at it again.' : 'That didn’t work. Try again.');
+  }
+  button.disabled = false;
+}
+/** Only one that isn't there any more. */
+async function offTeam(button) {
+  const { name } = S.teams.get(button.dataset.offTeam);
+  button.disabled = true;
+  try {
+    await act(button.dataset.offTeam, 'off');
+    note(`${name} is off the list. Nothing was deleted.`);
+  } catch {
+    note('That didn’t work. Try again.');
   }
   button.disabled = false;
 }
@@ -1397,7 +1419,12 @@ document.addEventListener('click', (e) => {
   else if (rules.click(b) || gear.click(b)) return;
   else if (d.go) openPage(d.go);
   else if (b.id === 'back') back();
-  else if (b.id === 'tochat') toChat();
+  else if (b.id === 'tochat') S.view === 'set' && aboveOf(S.open) ? back() : toChat();
+  else if (viewNow() === 'new' && maker.click(b, middle)) return;
+  else if (d.t3Of) openItem('set-t3', d.t3Of, 'set');
+  else if (d.set) S.open === d.set && S.view === 'set' ? toChat() : openItem(d.set, S.pid, 'set');
+  else if (d.offTeam) offTeam(b);
+  else if (team() && settings.click(b, team())) return;
   else if (b.id === 'toggle') panel(true);
   else if (b.id === 'shut') panel(false);
   else if (b.id === 'toroom') {

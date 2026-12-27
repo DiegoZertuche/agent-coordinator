@@ -50,7 +50,7 @@ test("when it can't be sure, it says so and claims nothing", () => {
   assert.deepEqual(gone.agents.map((agent) => agent.words), ["not known", "not known"]);
   assert.match(gone.line, /can’t be read.*tries again.*how it was/);
   assert.doesNotMatch(gone.line, /at work/);
-  assert.match(view(null, { problem: "gone", run: null }).line, /npm run remove -- --name "Trail Map"/);
+  assert.match(view(null, { problem: "gone", run: null }).line, /isn’t there any more/);
   assert.deepEqual(view({ agents: crew }, { run: "crashed" }).agents.map((agent) => agent.words), ["stopped", "stopped"]);
   assert.match(view({ agents: crew }, { run: "crashed" }).line, /without being told to\. Nothing is lost/);
   assert.match(view({ agents: crew }, { run: "quiet" }).line, /doesn’t answer/);
@@ -194,7 +194,7 @@ test("a tap that wasn't sent says why on its card, or for a minute in its place 
   assert.deepEqual(of("a6-5", 61_000), ["", ""]);
 });
 test("a team that can't hear anyone yet says what to do, and only then", () => {
-  assert.match(view({}, { old: true }).line, /can’t hear you yet: its program is from an earlier version\. To start it again, run team-next down in its folder, and then team-next up\./);
+  assert.match(view({}, { old: true }).line, /can’t hear you yet: its program is from an earlier version\. Start it again, and it can\./);
   assert.deepEqual([view({}, { old: true }).old, view().old], [true, false]);
   assert.doesNotMatch(view({}, { old: true, run: "stopped" }).line, /earlier version/);
 });

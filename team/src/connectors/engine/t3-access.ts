@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NAME } from "../../copy.ts";
 import { home } from "../../project.ts";
@@ -21,7 +21,8 @@ const TTL = "20s", CODE = `${NAME}: a yes`;
 export type State = { is: "on" | "ended" | "none" | "no-t3"; until: number | null; half: boolean };
 export function t3Access(now = Date.now()): State {
   const a = read<Access>(file()), was = read<{ pid: number; at: number }>(half()), broke = !!was && !(now - was.at < 120_000 && lives(was.pid));
-  let origin: string; try { origin = t3Tools(file()).origin(); } catch { return { is: "no-t3", until: null, half: broke }; }
+  try { if (!existsSync(join(t3Home(), "userdata"))) throw 0; } catch { return { is: "no-t3", until: null, half: broke }; }
+  let origin = a?.origin; try { origin = t3Tools(file()).origin(); } catch {} // T3 is closed, and what it gave is still there
   return !a || a.origin !== origin ? { is: "none", until: null, half: broke } : { is: a.until > now ? "on" : "ended", until: a.until, half: broke };
 }
 const lives = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };

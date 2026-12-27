@@ -16,6 +16,8 @@ export function config(env: NodeJS.ProcessEnv = process.env, copy = COPY) {
     t3Url: copy && !t3Home ? null : env.COORDINATOR_T3_URL ?? (t3Home ? addressOf(t3Home) : own.t3Url),
     /** The data folder of the T3 that was named. Null for the usual one. */
     t3Home,
+    /** The one that teams work in, if it was named on its own. */
+    teamT3Home: env.AGENT_TEAM_T3_HOME ? resolve(env.AGENT_TEAM_T3_HOME) : t3Home,
     /** Where agent-team keeps its teams, if not in its usual place. It goes by the same variable. */
     teamHome: env.AGENT_TEAM_HOME ? resolve(env.AGENT_TEAM_HOME) : undefined,
     t3Command: env.COORDINATOR_T3_COMMAND ?? "t3",
