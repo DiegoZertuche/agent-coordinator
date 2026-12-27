@@ -9,11 +9,12 @@ git clone https://github.com/DiegoZertuche/agent-coordinator.git
 cd agent-coordinator
 npm install
 npm run demo             # the app with made-up projects, to try by hand
+npm run demo -- --phone  # the same, and on your phone through your Tailscale
 npm test                 # the parts and the server, without T3, and the teams
 npm run test:browser     # the page in Chrome, against a stand-in for T3
 ```
 
-Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, your Tailscale, `~/.coordinator` or your teams.
+Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, `~/.coordinator` or your teams, and only `--phone` touches your Tailscale: it adds one entry of its own and takes it away when you press Ctrl+C. If the demo was killed, `npm run demo -- --phone off` takes away what it left.
 
 **`npm start` is the real start.** In this copy it has data and ports of its own, and no T3 until you name one with `COORDINATOR_T3_HOME=<its data folder>`. Name only a throwaway one, as `test/live/` does. [AGENTS.md](AGENTS.md) says what else is kept apart, and why. To start with empty data, add `COORDINATOR_DIR=<an empty folder> COORDINATOR_HOMES=<another one> COORDINATOR_PORT=4847 COORDINATOR_PHONE_PORT=4848`.
 

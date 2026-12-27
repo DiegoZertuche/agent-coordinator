@@ -101,7 +101,7 @@ const SELDOM = 60_000;
 
 type Where = { place: string; repo: string };
 /** As `team` itself tells it. An agent's session has the user's files at hand, so it could take the user's place by accident. */
-const inSession = () => Boolean(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
+export const inSession = () => Boolean(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
 export const SESSION = "This app was started by an agent, so it can’t do anything for you in a team. Stop it, and start it yourself in Terminal: npm start";
 type Entry = Required<Known> & { stamp: string | undefined; said: string; asking: Promise<void> | null; next: number; failed: number };
 /** The program ended or was ended. `mine` says whether that was because of this question. */

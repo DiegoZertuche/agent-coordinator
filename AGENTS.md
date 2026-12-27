@@ -52,6 +52,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 ## Run and test
 
 - `npm run demo` starts the app with made-up projects, tasks and a `coord` command. `npm start` is the real start, so only the user runs it.
+- `npm run demo -- --phone` also opens the demo to the user's own phone (`test/demo-phone.ts`), with one entry in Tailscale on ports of its own: 8484 or the next free one, to 4958 on this Mac. Only the user runs it, and it refuses in an agent's session. Tests give it `test/stand-tailscale.ts`.
 - `npm test` runs the fast tests of the app and of the teams, and the teams' type check, in about 35 seconds. `npm run test:app` and `npm test --workspace team` run one side alone. `npm run test:browser` tests the app's page and takes about 100. It needs Chrome, and the teams' tests skip some without Chrome or `openboard`.
 - `test/live/` holds checks against a throwaway T3. [docs/findings.md](docs/findings.md) has what they showed.
 - `docs/look/` has the approved mockups and screens. `node docs/pictures/make.ts` makes the pictures in the README again, after a change to how the page looks.

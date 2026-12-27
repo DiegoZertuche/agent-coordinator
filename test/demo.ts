@@ -9,6 +9,7 @@ import { quoted, writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { Declined } from "../src/t3.ts";
 import { suggest } from "../src/suggest.ts";
+import { realPhone, wantsPhone } from "./demo-phone.ts";
 import { goesOn, madeTeams } from "./made-teams.ts";
 import { NAMES, homes, months, team, words } from "./samples.ts";
 import { proxy } from "./proxy.ts";
@@ -18,6 +19,7 @@ import { TeamLife } from "./team-life.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
 
+const withPhone = await wantsPhone(process.argv.slice(2));
 const dir = realpathSync(temp(null, { name: "coordinator-demo-" }));
 const user = join(dir, "user"), places = join(user, "Coordinators"), work = join(user, "Projects", "work");
 mkdirSync(work, { recursive: true });
@@ -126,20 +128,22 @@ standin.afterNote = () => {
 
 const coord = quoted(writeStarter(join(dir, "data")));
 const messages = new Messages(store);
-/** Brings a second window in as a phone. The demo never touches Tailscale. */
-const between = await proxy(() => web.phonePort);
-const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home, act, t3Home: stand.t3Home, agentSession: false, // its teams are made up, so an agent can try it too
+/** Brings a second window in as a phone. Only with --phone does the demo touch Tailscale, and then a real phone gets in too. */
+const between = await proxy(() => web.phonePort, () => (real && real.door.address()));
+const real = withPhone ? realPhone(store, () => web, () => between.address) : null;
+const { web, ...app } = parts({ phone: real?.door ?? { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home, act, t3Home: stand.t3Home, agentSession: false, // its teams are made up, so an agent can try it too
   post: async () => new Response(null, { status: 201 }) }); // no alert leaves the demo
 await web.listen();
-await web.openPhone();
+if (!real) await web.openPhone();
 app.start();
 const unwatch = store.board.watch();
 later(2000, () => { const file = join(places, "postcard", "checklists.md"); writeFileSync(file, readFileSync(file, "utf8").replace("Run it, or see proof that it ran", "Run it yourself. A summary is not proof")); });
 // Ctrl+C reaches it twice, from the terminal and from npm. A second one that nobody takes would end it before its folder is gone.
 let stopping = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async () => {
+const stop = async (code: number) => {
   if (stopping) return;
   stopping = true;
+  await real?.close();
   unwatch();
   rest();
   life.stop();
@@ -147,13 +151,16 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async ()
   await app.stop();
   await stand.close();
   store.close();
-  process.exit(0);
-});
+  process.exit(code);
+};
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => stop(0));
+// Whatever ends it, its entry in Tailscale goes first.
+if (real) process.on("SIGHUP", () => stop(0)).on("uncaughtException", (error) => { console.error(error); void stop(1); });
 console.log(`Made-up projects. Each link signs in one window, for 10 minutes:
 ${[1, 2, 3, 4].map(() => web.signInLink()).join("\n")}
-This one opens as a phone, best in a narrow window:
+${real ? "The code for your phone comes at the end." : `This one opens as a phone, best in a narrow window:
 ${web.phoneCode()!.link}
-"Add a phone" in the "…" menu makes another. Its QR code leads to this Mac only, so a real phone can't use it.
+"Add a phone" in the "…" menu makes another. Its QR code leads to this Mac only, so a real phone can't use it.`}
 Alerts can be turned on, but none is ever sent from here.
 Send "long" for a long answer, "ask" for a question in T3, "allow" for a permission request, "fail" for a turn that ends
 with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have the coordinator ask another project.
@@ -167,3 +174,4 @@ The coordinators' files are in ${places}.
 The coordinators' command: ${coord} --project Juniper
 As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"
 Ctrl+C stops it.`);
+await real?.invite();
