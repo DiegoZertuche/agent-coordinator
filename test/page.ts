@@ -78,10 +78,12 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
   /** Stands in for the push services, and how long a reason waits before it's an alert. */
   post?: typeof fetch;
   alertWait?: number;
+  /** How often it looks for threads of done tasks. */
+  settleEvery?: number;
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = 60_000, noteWait, noteAgain, away = false, reach, beat, post, alertWait }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = 60_000, noteWait, noteAgain, away = false, reach, beat, post, alertWait, settleEvery }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -97,7 +99,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   const app = parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
     store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord",
-    delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, now: () => Date.now() + time.shift,
+    delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
   }), { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;
   if (between) await web.openPhone();

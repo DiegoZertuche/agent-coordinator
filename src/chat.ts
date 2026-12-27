@@ -13,8 +13,8 @@ export type Item = {
   earlier?: true;
   /** `queued` runs by itself after this turn, `held` only once the user says so. */
   waiting?: "queued" | "held";
-  /** What was attached, as one line. */
-  files?: string;
+  /** What was sent along. `picture` is one that the page can show. */
+  files?: { name: string; picture: boolean }[];
   /** The task or thread the user wrote about. */
   about?: string;
   /** The other project whose coordinator said this: its name then, and its ID. */
@@ -256,9 +256,18 @@ function ownItem(message: any, messageId: string, at: any): Item {
   return { id: messageId, who: "me", text: plain, at: iso(at), ...filesOf(message) };
 }
 
-function filesOf({ attachments = [] }: { attachments?: { type: string; mimeType: string }[] }): { files?: string } {
-  if (attachments.length === 0) return {};
-  const pictures = attachments.filter((file) => file.type === "image" || file.mimeType.startsWith("image/")).length;
-  const count = (n: number, word: string) => (n === 0 ? [] : [`${n} ${word}${n === 1 ? "" : "s"}`]);
-  return { files: `${[...count(pictures, "picture"), ...count(attachments.length - pictures, "file")].join(" and ")}, open in T3` };
+type Attached = { type: string; mimeType: string; name: string; id: string };
+/** By T3's own word for it. What the bytes are is looked at once more when it's read. */
+const isPicture = ({ type, mimeType }: Attached) => type === "image" && /^image\/(png|jpeg|gif|webp)$/i.test(mimeType);
+/** T3's ID isn't there, because the page gets this. */
+function filesOf({ attachments = [] }: { attachments?: Attached[] }): Pick<Item, "files"> {
+  return attachments.length === 0 ? {} : { files: attachments.map((file) => ({ name: file.name, picture: isPicture(file) })) };
+}
+/** T3's ID for a picture: the one at place `n` of an item of the chat. Null if there's none. */
+export function pictureOf(state: any, itemId: string, n: number): string | null {
+  const p = state.projection;
+  if (p === null) return null;
+  const own = p.visibleTurnItems.find(({ item }: any) => (item.type === "user_message" ? item.messageId : item.id) === itemId)?.item ?? p.messages.find((message: any) => message.id === itemId);
+  const files: Attached[] = own?.attachments ?? [];
+  return Number.isInteger(n) && files[n] !== undefined && isPicture(files[n]) ? files[n].id : null;
 }

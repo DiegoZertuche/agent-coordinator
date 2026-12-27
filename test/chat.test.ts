@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { chatOf, endedOf } from "../src/chat.ts";
+import { chatOf, endedOf, pictureOf } from "../src/chat.ts";
 import { Thread } from "./threads.ts";
 
 const LONG = "First paragraph.\n\nSecond paragraph.";
@@ -189,19 +189,26 @@ describe("answers in the middle of a turn", () => {
 });
 
 describe("attachments", () => {
-  const picture = { type: "image", mimeType: "image/png" }, file = { type: "file", mimeType: "text/plain" };
-  for (const [attachments, line] of [
-    [[picture], "1 picture, open in T3"], [[file, file], "2 files, open in T3"],
-    [[picture, picture, file], "2 pictures and 1 file, open in T3"], [[{ type: "file", mimeType: "image/heic" }], "1 picture, open in T3"],
-  ] as const) {
-    test(line, () => {
-      for (const text of ["Look", ""]) {
-        const [item] = chatOf(new Thread().ask(text, { attachments: [...attachments] }).state()).items;
-        assert.equal(item.text, text);
-        assert.equal(item.files, line);
-      }
-    });
-  }
+  const one = (type: string, mimeType: string, name: string) => ({ type, mimeType, name, id: `t3-${name}` });
+  test("each has its name, and says if the page can show it. T3's ID stays here", () => {
+    const attachments = [one("image", "image/png", "a.png"), one("file", "text/plain", "b.txt"), one("file", "image/heic", "c.heic"), one("image", "image/svg+xml", "d.svg")];
+    for (const text of ["Look", ""]) {
+      const [item] = chatOf(new Thread().ask(text, { attachments }).state()).items;
+      assert.equal(item.text, text);
+      assert.deepEqual(item.files, [{ name: "a.png", picture: true }, { name: "b.txt", picture: false }, { name: "c.heic", picture: false }, { name: "d.svg", picture: false }]);
+    }
+  });
+  test("a message that waits has them too, and one without has none", () => {
+    const items = chatOf(new Thread().ask("One").queue("Two", { attachments: [one("image", "image/png", "a.png")] }).state()).items;
+    assert.deepEqual(items.map(({ files }) => files?.length), [undefined, 1]);
+  });
+  test("pictureOf finds a picture only in a message that's in the chat", () => {
+    const state = new Thread().ask("Look", { attachments: [one("image", "image/png", "a.png"), one("file", "text/html", "b.html")] }).queue("Next", { attachments: [one("image", "image/png", "c.png")] }).state();
+    const [first, second] = chatOf(state).items;
+    assert.equal(pictureOf(state, first.id, 0), "t3-a.png");
+    assert.equal(pictureOf(state, second.id, 0), "t3-c.png");
+    for (const [id, n] of [[first.id, 1], [first.id, 2], [first.id, -1], ["nope", 0]] as const) assert.equal(pictureOf(state, id, n), null);
+  });
   test("a T3 context link in the user's message becomes its label", () => {
     assert.deepEqual(shown(new Thread().ask("See [notes.md](t3-context://v1/file/file_abc) please")), ["me: See notes.md please"]);
   });

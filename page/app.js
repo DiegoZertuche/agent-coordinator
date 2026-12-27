@@ -3,6 +3,7 @@ import { $, anchor, esc, fill, make, morph } from './dom.js';
 import { alerts } from './alerts.js';
 import { DOTS, arrow, baseOf, homeHTML, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waiting, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
+import { attachments } from './files.js';
 import { cast, paint, solo } from './robots.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
@@ -39,7 +40,10 @@ const S = {
   place: null, // what was being read in the chat before a task or thread was opened
   goTop: null, // where to scroll once the next screen is drawn
   sending: new Set(),
-  failed: new Map(), // why the last message of a project wasn't sent
+  lost: new Set(), // the messages whose files went a second time, because T3 had them no more
+  due: new Map(), // the message of a project that goes out as soon as its files are there
+  failed: new Map(), // why the last message of a project wasn't sent, or a file not added
+  refused: new Set(), // where it's about a file, which a message that arrives doesn't change
   toEnd: null, // a message just sent, which scrolls into view when it arrives
 };
 const here = () => S.projects.get(S.pid);
@@ -153,8 +157,9 @@ function signedOut() {
   stream.abort();
   if (FAR) {
     localStorage.removeItem('token');
-    // Nothing of what it showed stays on a phone that was signed out.
-    if (S.live) return location.reload();
+    // Nothing of what it showed stays on a phone that was signed out, and no file that waited to be sent.
+    const cleared = attach.clear();
+    if (S.live) return void cleared.then(() => location.reload());
     S.token = null;
     if (codes.length) return void listen();
   }
@@ -165,7 +170,7 @@ function signedOut() {
 function left() {
   stream.abort();
   localStorage.removeItem('token');
-  location.reload();
+  attach.clear().then(() => location.reload());
 }
 /** What was typed on a phone. Gives back what went wrong. */
 async function enterDigits(digits) {
@@ -247,7 +252,7 @@ async function front() {
   bell.turned();
   if (visible() && later !== null) retry();
   if (!visible()) led = null;
-  if (visible() && newer && S.view !== 'new' && await caches.has(`page-${newer}`).catch(() => false)) return reload();
+  if (visible() && newer && S.view !== 'new' && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
   listen();
 }
 /** Where an alert has led since the page came to the front, and whether the page is on its way out for its new files. */
@@ -296,6 +301,7 @@ function take({ projects, list, pages, setups, folder, ...live }) {
     }
     const draft = draftOf(p.id);
     if (arrived(p, draft.id)) delivered(p.id, draft);
+    settle(p);
   }
   if (S.projects.has(S.making) || S.setups.has(S.making)) S.making = null;
   awaitHello(before);
@@ -306,6 +312,7 @@ function take({ projects, list, pages, setups, folder, ...live }) {
   draw(changed);
   lead();
   bell.arrived();
+  attach.pump();
 }
 /** Goes to what an alert is about: its card, or the page of instructions that was changed. If that's settled, the chat is where it was. */
 function lead() {
@@ -397,6 +404,7 @@ function draw(changed = new Set()) {
     }
     text.readOnly = S.sending.has(p.id);
     $('#box').classList.toggle('sending', S.sending.has(p.id));
+    attach.draw(p.id, S.due.has(p.id));
     size();
   }
   $('#tabs').hidden = !isPhone() || !p || !(view === 'chat' || view === 'list');
@@ -487,8 +495,9 @@ function drawItemPage(p, item) {
   }
   const mine = arrived(p, S.toEnd);
   const change = () => {
-    morph(article, thread ? threadHTML(p, item) : taskHTML(p, item));
+    morph(article, thread ? threadHTML(p, item, sentOf) : taskHTML(p, item, sentOf));
     showPictures(p.id, article);
+    attach.show(article);
   };
   if (fresh || mine) change();
   else anchor(middle, PARTS, change);
@@ -600,11 +609,13 @@ function drawItem(p, el, item, fresh) {
   if (item.who === 'note') return void (el.textContent = item.text);
   if (item.who === 'from') return drawFrom(el, item);
   const under = [
-    item.files && inT3(p.t3, esc(item.files)),
     item.waiting && '<span>Waiting</span>',
     item.waiting === 'held' && '<button data-resume>Send now</button>',
   ].filter(Boolean).join('');
-  if (item.who === 'me') return fill(el, `${item.about ? `<button class="quiet about" data-open="${item.about}">${esc(titleOf(p, item.about) ?? '')}</button>` : ''}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under ? `<div class="under">${under}</div>` : ''}`);
+  if (item.who === 'me') {
+    fill(el, `${item.about ? `<button class="quiet about" data-open="${item.about}">${esc(titleOf(p, item.about) ?? '')}</button>` : ''}${sentOf(p, item)}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under ? `<div class="under">${under}</div>` : ''}`);
+    return attach.show(el);
+  }
 
   el.rich ??= el.appendChild(make('<div class="rich"></div>'));
   if (was?.html !== item.html) blocks(p, el, item);
@@ -619,6 +630,11 @@ function drawItem(p, el, item, fresh) {
   }
   if (el.fold) el.fold.setAttribute('aria-expanded', String(unfolded.has(item.id)));
   el.rich.hidden = Boolean(el.fold) && !unfolded.has(item.id);
+  if (item.files) {
+    el.sent ??= el.appendChild(document.createElement('div'));
+    fill(el.sent, sentOf(p, item));
+    attach.show(el.sent);
+  }
   el.under ??= el.appendChild(make('<div class="under"></div>'));
   fill(el.under, under);
   el.under.hidden = !under;
@@ -742,32 +758,126 @@ async function see() {
 const draftOf = (pid) => JSON.parse(localStorage.getItem(`draft:${pid}`)) ?? { text: '' };
 /** A draft keeps the ID it was first sent with, so trying again can't post it twice. */
 function keep(pid, draft) {
-  if (draft.text) localStorage.setItem(`draft:${pid}`, JSON.stringify(draft));
+  if (draft.text || draft.files?.length || draft.id) localStorage.setItem(`draft:${pid}`, JSON.stringify(draft));
   else localStorage.removeItem(`draft:${pid}`);
 }
+const NOT_SENT = 'Not sent. Your message is still here.';
+/** What the line says about a project's message, or null. */
+function failed(pid, line, refused = false) {
+  if (line) S.failed.set(pid, line);
+  else S.failed.delete(pid);
+  refused ? S.refused.add(pid) : S.refused.delete(pid);
+}
+/** Two tries are the same message if they say the same about the same thing, with the same files. */
+const same = (a, b) => a.text.trim() === b.text.trim() && (a.about ?? null) === (b.about ?? null) && JSON.stringify((a.files ?? []).map(({ id }) => id)) === JSON.stringify((b.files ?? []).map(({ id }) => id));
+/** Other words or files are another message, and that one waits for its own Send. If T3 may have the one before, it's remembered. */
+function edited(pid) {
+  const { text, about, files, id, posted, tried = [] } = draftOf(pid);
+  keep(pid, { text, about, files, tried: posted ? [...tried, { id, text, about, files }].slice(-20) : tried });
+  if (!S.due.delete(pid) || !posted) return;
+  failed(pid, NOT_SENT); // it was about to go once more
+  draw();
+}
+/** T3 did have an earlier one, whose answer got lost. What it held isn't left to send, unless it was sent again about something else. */
+function settle(p) {
+  const pid = p.id, now = draftOf(pid), there = (now.tried ?? []).filter(({ id }) => arrived(p, id));
+  if (!there.length || S.sending.has(pid)) return;
+  const had = there.filter((one) => now.about === undefined || now.about === (one.about ?? null));
+  const has = ({ id }) => had.some(({ files = [] }) => files.some((file) => file.id === id)), said = now.text.trim() !== '' && had.some((one) => one.text.trim() === now.text.trim());
+  const due = S.due.has(pid), again = now.posted && (said || (now.files ?? []).some(has));
+  // T3 may have this one too, so it's remembered as it was. What's left of it is another message.
+  if (again) {
+    S.due.delete(pid);
+    edited(pid);
+  }
+  const draft = draftOf(pid), left = { ...draft, text: said ? '' : draft.text, files: (draft.files ?? []).filter((file) => !has(file)), tried: draft.tried.filter(({ id }) => !there.some((one) => one.id === id)) };
+  const some = left.text.trim() || left.files.length;
+  // The user has tapped Send for it already, and that still counts.
+  if (due && again && some) S.due.set(pid, left.id = crypto.randomUUID());
+  if (!some) delete left.id;
+  keep(pid, left);
+  for (const one of there) attach.sent(one, left.files);
+  if (!some && !attach.has(pid)) {
+    S.due.delete(pid);
+    calm(pid);
+  }
+  if (said && text.dataset.p === pid) text.value = '';
+}
+/** Nothing is left that wasn't sent. */
+const calm = (pid) => { if (!S.refused.has(pid)) failed(pid, null); };
 function delivered(pid, draft) {
   if (draftOf(pid).id !== draft.id) return;
+  attach.sent(draft);
   keep(pid, { text: '' });
-  S.failed.delete(pid);
+  calm(pid);
+  S.due.delete(pid);
   if (text.dataset.p === pid) text.value = '';
 }
-async function send() {
+const attach = attachments({
+  drafts: { of: draftOf, keep }, projects: () => S.projects.keys(), here: () => here()?.id, sending: (pid) => S.sending.has(pid), token: () => S.token, signedOut, edited, hold,
+  online: () => Boolean(S.token) && !S.cut && S.live?.status === 'connected',
+  drop: (pid, file) => act(pid, 'drop', { file }).catch(() => {}), // T3 clears it away by itself after a day
+  halt: (pid) => S.due.delete(pid),
+  changed(pid) {
+    if (text.dataset.p !== pid) return;
+    attach.draw(pid, S.due.has(pid));
+    size();
+  },
+  ready(pid) {
+    const { id, text, files = [] } = draftOf(pid);
+    if (!S.due.has(pid) || S.sending.has(pid)) return;
+    // Another tab may have sent it by now, or nothing of it could be added.
+    if (S.due.get(pid) === id && (text.trim() || files.length)) return void post(pid);
+    S.due.delete(pid);
+    draw();
+  },
+  say(pid, line, refused) {
+    failed(pid, line, refused);
+    draw();
+  },
+});
+/** A file by its name. The way to see it is T3. */
+const sentOf = (p, item) => attach.sentHTML(p, item, (name) => inT3(p.t3, esc(name), 'class="file"'));
+function send() {
   const p = here();
-  if (!p || S.sending.has(p.id) || !text.value.trim()) return;
-  // About something else it's another message.
-  const about = S.open, before = draftOf(p.id), draft = { text: text.value, about, id: (before.about ?? null) === about && before.id || crypto.randomUUID() };
-  keep(p.id, draft);
-  S.sending.add(p.id);
-  S.failed.delete(p.id);
-  S.toEnd = draft.id;
+  if (!p || S.sending.has(p.id) || !(text.value.trim() || attach.has(p.id))) return;
+  // Files can still join it, so only `post` sees if it's one that was tried before.
+  if (draftOf(p.id).posted) edited(p.id);
+  const { files, tried } = draftOf(p.id), id = crypto.randomUUID();
+  keep(p.id, { text: text.value, files, about: S.open, id, tried });
+  failed(p.id, null);
+  if (attach.settled(p.id)) return void post(p.id);
+  S.due.set(p.id, id);
   draw();
+  attach.again();
+}
+/** Sends a project's draft as it was kept, also while another project is on the page. */
+async function post(pid) {
+  const { tried = [], ...now } = draftOf(pid), before = tried.find((one) => same(one, now)), files = now.files ?? [];
+  // The same as before is the same message, so it keeps its ID and T3 takes it once.
+  const draft = { ...now, id: before?.id ?? now.id, posted: true, tried: tried.filter((one) => one !== before) };
+  keep(pid, draft);
+  S.due.delete(pid);
+  S.sending.add(pid);
+  if (S.pid === pid) S.toEnd = draft.id;
+  draw();
+  let gone = false, again = false;
   try {
-    await act(p.id, 'send', { id: draft.id, text: draft.text.trim(), about });
-    delivered(p.id, draft);
+    await act(pid, 'send', { id: draft.id, text: draft.text.trim(), about: draft.about, files: files.map((file) => file.id) });
+    delivered(pid, draft);
   } catch (error) {
-    if (draftOf(p.id).id === draft.id) S.failed.set(p.id, error.status === 413 ? 'Too long for T3. Shorten it, or send it in parts.' : 'Not sent. Your message is still here.');
+    gone = error.status === 409 && draftOf(pid).id === draft.id;
+    // T3 or the app has let go of the files. They're still here, so they go once more, for the same message.
+    again = gone && !S.lost.delete(draft.id);
+    if (!again && draftOf(pid).id === draft.id) failed(pid, error.status === 413 ? 'Too long for T3. Shorten it, or send it in parts.' : NOT_SENT);
   }
-  S.sending.delete(p.id);
+  S.sending.delete(pid);
+  if (again) {
+    S.lost.add(draft.id);
+    S.due.set(pid, draft.id);
+  }
+  if (gone) attach.lost(pid);
+  if (S.projects.has(pid)) settle(S.projects.get(pid)); // one from before may have turned up meanwhile
   draw();
 }
 function size() {
@@ -775,7 +885,7 @@ function size() {
     text.style.height = 'auto';
     text.style.height = `${Math.min(text.scrollHeight, isPhone() ? 112 : 160)}px`;
   });
-  $('#box').classList.toggle('ready', text.value.trim() !== '');
+  $('#box').classList.toggle('ready', text.value.trim() !== '' || Boolean(here() && attach.has(here().id)));
 }
 
 // ---------- moving around ----------
@@ -1049,12 +1159,17 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.id === 'addform') add(); else if (e.target.id === 'box') send(); });
 document.addEventListener('input', (e) => { if (e.target.id === 'addbox') adding.set(S.pid, e.target.value); });
 text.addEventListener('input', () => {
-  keep(S.pid, { text: text.value }); // other words are another message
-  if (S.failed.delete(S.pid)) draw();
+  edited(S.pid);
+  keep(S.pid, { ...draftOf(S.pid), text: text.value });
+  attach.draw(S.pid, false);
+  if (S.failed.has(S.pid)) {
+    failed(S.pid, null);
+    draw();
+  }
   size();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !$('dialog[open]')) {
     if (!$('#menu').hidden) {
       const button = $('#menu').previousElementSibling;
       menu();
@@ -1097,10 +1212,14 @@ addEventListener('storage', (e) => {
     S.token = e.newValue;
     listen();
   }
-  if (e.key === `draft:${text.dataset.p}` && text.value === (JSON.parse(e.oldValue)?.text ?? '')) {
-    text.value = JSON.parse(e.newValue)?.text ?? '';
+  if (e.key === `draft:${text.dataset.p}`) {
+    // What's typed here is kept at once, so the draft is always right, also if this tab was too slow for one of its steps.
+    const now = draftOf(text.dataset.p).text;
+    if (text.value !== now) text.value = now;
+    attach.draw(text.dataset.p, S.due.has(text.dataset.p));
     size();
   }
+  if (e.key?.startsWith('draft:')) attach.pump();
 });
 addEventListener('resize', fit);
 document.addEventListener('focusin', fit);
@@ -1116,4 +1235,5 @@ if (FAR && !BROWSER) navigator.serviceWorker?.register('/sw.js').catch(() => {})
 arrival();
 if (BROWSER) draw();
 listen();
+attach.tidy(() => new Set(Object.keys(localStorage).filter((key) => key.startsWith('draft:')).flatMap((key) => (JSON.parse(localStorage.getItem(key)).files ?? []).map((file) => file.id))));
 if (!isPhone()) text.focus({ preventScroll: true });

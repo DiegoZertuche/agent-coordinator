@@ -170,3 +170,27 @@ test("stage 3's code and this one use the same file: sign-ins, versions and proj
   assert.ok(again.devices.use("second", "mac", "", Date.now()));
   again.close();
 });
+
+test("a task that an earlier version saw done settles nothing until it's done again, and that version can go on using the file", async () => {
+  const dir = join(temp(), "data"), { Store: Old } = await import(join(codeOf(STAGE_3), "store.ts")) as { Store: typeof Store }, before = new Old(dir);
+  for (const project of projects) before.addProject(project);
+  before.board.addTask("one", { title: "Emails" });
+  before.board.link("one", 1, "worker", "Write it.");
+  before.board.changeTask("one", 1, { state: "done" });
+  before.close();
+
+  const store = new Store(dir), { board } = store;
+  assert.deepEqual(board.due(), []);
+  for (const state of ["working", "done"] as const) board.changeTask("one", 1, { state });
+  const [due] = board.due();
+  assert.equal(due.threadId, "worker");
+  board.dealt(due);
+  store.close();
+
+  const older = new Old(dir);
+  for (const state of ["working", "done"] as const) older.board.changeTask("one", 1, { state });
+  older.close();
+  const again = new Store(dir);
+  assert.deepEqual(again.board.due(), []);
+  again.close();
+});

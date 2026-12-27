@@ -1,5 +1,6 @@
 // What the app takes from T3's own packages. build.sh bundles this into client.js.
 import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,7 +13,7 @@ import { make } from "./rpc/session.ts";
 export { applyThreadHistoryPage, applyThreadStreamItem, initialThreadStreamState } from "./state/threadStream.ts";
 export { resolveUserMessagePresentation } from "./userMessage.ts";
 export { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
-export { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+export { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 export { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
 export {
   findTerminalTurnFoldAssistantIndex,
@@ -24,6 +25,14 @@ export {
 export const decodeHistoryPage: (json: unknown) => any = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage) as any,
 );
+
+/** What a session can call: T3's threads, and the three calls for files in a message. */
+const METHODS = {
+  ...ORCHESTRATION_V2_WS_METHODS,
+  attachmentsCreateUploadUrl: WS_METHODS.attachmentsCreateUploadUrl,
+  attachmentsDelete: WS_METHODS.attachmentsDelete,
+  assetsCreateUrl: WS_METHODS.assetsCreateUrl,
+};
 
 const unwrap = <A>(exit: Exit.Exit<A, any>): A => {
   if (Exit.isSuccess(exit)) return exit.value;
@@ -60,8 +69,7 @@ export async function openSession(o: { httpBase: string; socketUrl: string; envi
       timer = setTimeout(() => reject(new Error("T3 didn't answer in time.")), 15_000);
     });
     await Promise.race([run(session.ready), late]).finally(() => clearTimeout(timer));
-    const call = (method: keyof typeof ORCHESTRATION_V2_WS_METHODS, input: unknown) =>
-      run(session.client[ORCHESTRATION_V2_WS_METHODS[method]](input));
+    const call = (method: keyof typeof METHODS, input: unknown) => run(session.client[METHODS[method]](input));
     /** Resolves when T3 ends the stream, rejects when the connection breaks. */
     const stream = (
       method: keyof typeof ORCHESTRATION_V2_WS_METHODS,

@@ -217,6 +217,7 @@ test("T3's no, or no T3, changes nothing for the others", async (t) => {
   const { pass, snoozes, standin, worker, ready } = await setup(t);
   // The app doesn't know yet what T3 knows.
   worker.requests.push({ id: "r", kind: "command", status: "pending" });
+  worker.listed = { pendingRuntimeRequest: null };
   await pass();
   assert.equal(worker.snoozed, null);
   assert.deepEqual(snoozes().map(([id]) => id), ["thread-one", "thread-worker"]);

@@ -3,6 +3,7 @@
 [Installing and updating](../README.md#start) is on the front page. This page is everything after that.
 
 - [Start a project](#start-a-project)
+- [Pictures and files](#pictures-and-files)
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
 - [Coordinators can ask each other](#coordinators-can-ask-each-other)
@@ -15,7 +16,7 @@
 - [What it keeps](#what-it-keeps)
 - [Take it off your Mac](#take-it-off-your-mac)
 
-`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app.
+`npm start` opens a link that signs your browser in for 30 days. The page is at http://127.0.0.1:4747. All `npm` commands below run in the folder with the app, and `npm start help` lists them.
 
 ## Start a project
 
@@ -24,6 +25,17 @@ Tap **New project**, type a name and what it's for, and tap Create. The app make
 T3 lists two entries for it: the project, where the work happens, and "<name> (coordinator)", where its coordinator runs.
 
 Coordinators run in T3's `auto` mode: they can run commands by themselves, and Claude's own check asks you about the ones it isn't sure of.
+
+## Pictures and files
+
+Tap the paperclip in the message box. On the Mac you can also drag files onto the chat, or paste a picture such as a screenshot. On the phone it opens the phone's own choice of photos, camera and files. What you added shows in the box, and ✕ takes it off again. A message can also be only files.
+
+They upload while you type. If you tap Send before that's done, the message goes out as soon as they're there. If you change it after that, it waits for another Send. Without a connection it goes on by itself once there is one again.
+
+- **What fits:** 100 files per message, 50 MB each, and 80 MB for all pictures together. What doesn't fit is said at once, and the rest stays. Each file has 5 minutes to upload, so 50 MB needs about 1.5 Mbit/s.
+- **Large photos** are made smaller first, to 2000 pixels at most, as in T3's own window.
+- **iPhone photos (HEIC)** become JPEG by themselves in Safari and in the app on an iPhone. Chrome on the Mac can't open them and says so.
+- **In the chat,** pictures show small, and large with a tap. Other files show by name, with a link to T3.
 
 ## Change what coordinators are told
 
@@ -76,6 +88,14 @@ An alert comes for a question, a suggested change, a permission request, a turn 
 
 Alerts can show the project's name and the question on the lock screen. On an iPhone you can hide that under Settings → Notifications → Show Previews.
 
+## Done threads
+
+Once a task is done, the app settles its threads in T3, so T3's lists show only what's still going on. That also takes them out of "Snoozed". A new message brings a thread back, and one you take out of "settled" yourself stays out. The app leaves pinned threads alone, and everything that was done before you had this version. After an update of T3 it settles nothing until there's a version of the app that was tested with it.
+
+**A thread whose dev server still runs stays in the list until that ends,** because settling would end it. The same goes for anything else an agent left open there. What you started yourself in T3's terminal doesn't hold a thread back: it keeps running, unless it's a project action that you set to stop when its thread is settled.
+
+**If you turned on “Delete settled worktrees” in T3's storage settings,** T3 also deletes the worktrees of threads the app settled, once the days you set there are over. The files that git ignores go with it, and the branch stays. A worktree with uncommitted files stays too, unless you chose otherwise. T3 has this off at first.
+
 ## Stuck work
 
 The app watches the threads a coordinator has linked, and tells the coordinator when one fails, waits for an answer, hasn't changed for 30 minutes, or ends without a report. It doesn't need a scheduled task for that.
@@ -104,7 +124,7 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 - **Stop the app:** press Ctrl+C in its terminal. In the background: `npm run autostart -- off`.
 - **Another browser, or the link has expired:** run `npm start` again while the app runs. It opens a new link.
-- **`npm install` warns about an "Unsupported engine":** your Node is too old. The app may still start, but parts of it fail later. It needs 22.20 or newer, or of Node 24, 24.7 or newer.
+- **"This app needs Node 22 from 22.20 on, or Node 24.7 or newer":** your Node is too old, so nothing was started. Install a newer one from [nodejs.org](https://nodejs.org) and run the command again. `npm install` says it too, between npm's own lines. If the app starts with the Mac, the line is in its log, and `npm run autostart -- on` sets it right after you've installed a newer one.
 - **"The t3 command isn't installed":** open T3 Code, and set up the command under Settings → About.
 - **A line about the version of T3:** the app was tested with T3 0.1.16 and 0.1.18. With any other one it says so, and keeps working as long as T3 accepts the connection. If T3 doesn't, use T3 itself until there's an update here.
 - **T3 signed the app out:** run `npm run pair`. The app picks it up by itself.
@@ -114,13 +134,15 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects, their tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
 
-Your browser keeps a few things too: its sign-in, which project was open, and messages and instructions you wrote but haven't sent or saved.
+The files you send go straight on to T3, which keeps them with the chat. The app never writes them to its folder. One that you uploaded but never sent is deleted by T3 after a day.
+
+Your browser keeps a few things too: its sign-in, which project was open, and messages and instructions you wrote but haven't sent or saved. With an unsent message it keeps its files, so they're still there after a reload or when you open the page again, on that device only. They're deleted there once the message is sent, or you take them off, or sign out on that page. On a phone that you sign out from the Mac, they go the next time the app is open there.
 
 **An update of the app** goes on with this data as it is. The new parts are added to the same file, so an older version can still open it afterwards. For a copy, stop the app and copy the whole folder. It holds the key for T3, so keep the copy as safe as the original.
 
 A project taken off the list keeps its tasks on file. They come back when you add it again.
 
-The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests and keep T3 quiet about it, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
+The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests, keep T3 quiet about it and settle it once its task is done, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
 
 Outside that folder, the app writes only a few files in coordinators' folders: the ones it made, and the ones you gave it with `npm run instructions`. With autostart on, there's also one file in `~/Library/LaunchAgents/`. In a project's folder it writes nothing, except the new git repo when it makes the folder.
 

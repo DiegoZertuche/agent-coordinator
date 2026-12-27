@@ -12,9 +12,10 @@ import { build } from "./build.ts";
 import { config as readConfig, type Config } from "./config.ts";
 import { Device, SCOPES, SignedOut } from "./device.ts";
 import { Log } from "./log.ts";
+import tooOld from "./node-version.cjs";
 import { parts } from "./parts.ts";
 import { askRunning, awaitRunning } from "./running.ts";
-import { quoted, writeStarter } from "./starter.ts";
+import { newerNode, quoted, writeStarter } from "./starter.ts";
 import { NO_PROJECTS, Store, privateFolder } from "./store.ts";
 import { connect, Unreachable, type Connection } from "./t3.ts";
 import { Tailscale } from "./tailscale.ts";
@@ -245,7 +246,31 @@ export async function start(config: Config, io: Io, { background = false, root =
   };
 }
 
+const COMMANDS = `In the app's folder:
+  npm start                  starts the app and opens it
+  npm run add                puts a coordinator you already have on the list
+  npm run instructions       gives that coordinator its files from the app
+  npm run remove             takes a project off the list
+  npm run phone -- off       signs out all phones
+  npm run autostart -- on    starts the app with the Mac, and off ends that
+  npm run pair               connects the app to T3 again
+  npm run demo               shows the app with made-up projects
+More about each one: docs/using-it.md`;
+const NAMES = ["start", "add", "instructions", "remove", "phone", "autostart", "pair"];
+
+/** What to say instead of doing anything: for a call for help, and for a word that nothing here knows. Commands with options of their own check those themselves. */
+function instead([command = "start", ...rest]: string[]): { text: string; code: number } | null {
+  if ([command, ...rest].some((word) => word === "--help" || word === "-h") || command === "help" || rest[0] === "help") return { text: COMMANDS, code: 0 };
+  const unknown = !NAMES.includes(command) ? command : command === "start" ? rest.find((word) => word !== "--background") : command === "pair" ? rest[0] : undefined;
+  return unknown === undefined ? null : { text: `The app doesn't know "${unknown}", so it did nothing.\n${COMMANDS}`, code: 1 };
+}
+
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+  const other = instead(process.argv.slice(2));
+  if (other) {
+    console.log(other.text);
+    process.exit(other.code);
+  }
   const config = readConfig();
   const io: Io = {
     print: (text) => console.log(text),
@@ -270,6 +295,12 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   } else {
     const background = process.argv.includes("--background"), log = new Log(join(config.dir, "app.log"));
     if (background) {
+      // A start script from before it checked the Node itself. Trying again wouldn't help.
+      const old = tooOld(process.versions.node, newerNode(ROOT));
+      if (old) {
+        log.line(old);
+        process.exit(0);
+      }
       // A crash ends it with a failure, and macOS starts it again.
       process.on("uncaughtException", (error) => { log.crash(error); process.exit(1); });
       if (!mayStart(config.dir)) {

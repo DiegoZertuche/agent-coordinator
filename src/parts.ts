@@ -9,6 +9,7 @@ import { Messages } from "./messages.ts";
 import { Notes } from "./notes.ts";
 import { Push } from "./push.ts";
 import { Quiet } from "./quiet.ts";
+import { Settle } from "./settle.ts";
 import { Setups } from "./setup.ts";
 import type { Store } from "./store.ts";
 import { Stuck } from "./stuck.ts";
@@ -25,25 +26,25 @@ type Given = {
   dir: string; homes: string; user: string; coord: string;
   onProblem?: (what: string) => (projectId: string, error: Error | null) => void;
   /** Shorter times, for tests. */
-  delay?: (ms: number) => Promise<void>; hold?: number; every?: number; tendEvery?: number; noteWait?: number; noteAgain?: number; noteEvery?: number; beat?: number; alertWait?: number; quietEvery?: number; now?: () => number;
+  delay?: (ms: number) => Promise<void>; hold?: number; every?: number; tendEvery?: number; noteWait?: number; noteAgain?: number; noteEvery?: number; beat?: number; alertWait?: number; quietEvery?: number; settleEvery?: number; now?: () => number;
   /** How alerts leave this Mac. Without it, none do. */
   post?: typeof fetch;
 };
 
 const nowhere = async () => { throw new Error("no alerts from here"); };
 
-export function parts({ store, connect, port, phone, dir, homes, user, coord, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, alertWait, quietEvery, now, post = nowhere }: Given) {
+export function parts({ store, connect, port, phone, dir, homes, user, coord, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, alertWait, quietEvery, settleEvery, now, post = nowhere }: Given) {
   const { board, pages } = store;
   const messages = new Messages(store);
   const link = new Link({
-    connect, delay, tendEvery, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), setups: () => pages.setups(), delivered: (id) => messages.delivered(id),
+    connect, delay, tendEvery, now, projects: () => store.projects(), links: (id) => board.links(id), active: (id) => board.active(id), due: (threadId) => board.due(threadId)[0], setups: () => pages.setups(), delivered: (id) => messages.delivered(id),
     onProblem: (linkId, problem) => board.setProblem(linkId, problem), onFolders: (id, roots) => store.setFolders(id, roots),
   });
   const answers = new Answers({ board, link, hold, every }), instructions = new Instructions({ store, hold });
   const files = new Files({ store, coord, onProblem: onProblem("Couldn't write the files of") });
   const setups = new Setups({ store, gate: link.gate, files, dir, homes, user, delay });
   const changes = new Changes({ store, wait: noteWait }), notes = new Notes({ store, link, sources: [changes, messages, new Stuck({ store, link, now })], every: noteEvery, again: noteAgain, onProblem: onProblem("Couldn't send the note to") });
-  const push = new Push({ store, post, now }), view = new View({ link, store, instructions }), alerts = new Alerts({ store, link, view, push, now, wait: alertWait }), quiet = new Quiet({ store, link, push, now, every: quietEvery });
+  const push = new Push({ store, post, now }), view = new View({ link, store, instructions }), alerts = new Alerts({ store, link, view, push, now, wait: alertWait }), quiet = new Quiet({ store, link, push, now, every: quietEvery }), settle = new Settle({ store, link, every: settleEvery });
   const web = new Web({ link, store, answers, instructions, setups, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
   const signedIn = () => store.devices.list(now?.()).some(({ door }) => door === "phone");
   const tailscale = phone?.tailscale === undefined ? null : new Tailscale({
@@ -67,6 +68,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, on
       notes.start();
       alerts.start();
       quiet.start();
+      settle.start();
       store.devices.tidy(now?.());
       tidying = setInterval(tidy, 60_000).unref();
       store.devices.on("change", look);
@@ -81,6 +83,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, on
       await notes.stop();
       await alerts.stop();
       await quiet.stop();
+      await settle.stop();
       await link.stop();
       messages.stop(link);
       await setups.idle();

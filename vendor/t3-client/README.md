@@ -3,7 +3,7 @@
 `client.js` is generated. It bundles the parts of T3 Code's client that connect to T3, follow a thread and merge its history, so this app behaves like T3's own window. Nothing in it is changed.
 
 - Source: https://github.com/pingdotgg/t3code, tag `v0.1.18`, commit `54edf6af83e72fefa86c2977afdd762b9075101c`
-- SHA-256: `d4ce60ab82a8d86fce5171f8022c9cd704c451cb66f24c78af97d2e9e97075c3`
+- SHA-256: `6511d27df3ff7881352e78a06e1eed5d58cb687073a884df3d0e4b397564417f`
 - License: MIT, see `LICENSE`, which also lists the bundled packages
 - `entry.ts` says what is taken from T3
 - It also works with a T3 0.1.16 server. `TESTED` in `src/t3.ts` lists the versions that passed all checks. For any other one the page shows a line.

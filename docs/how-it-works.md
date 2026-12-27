@@ -18,7 +18,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 **What would make it a failure:** clutter, alerts for things that don't need the user, a task list that's wrong or behind, and touching projects that aren't on the list.
 
-**Not there, for now:** dark mode, sending attachments, and coordinators that aren't Claude. Other models can work as threads.
+**Not there, for now:** dark mode, and coordinators that aren't Claude. Other models can work as threads.
 
 ## Why it uses T3's live connection
 
@@ -55,14 +55,15 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 | Where | What |
 |---|---|
-| `src/main.ts`, `src/parts.ts`, `src/config.ts` | The commands, how the parts are put together, and the folders and ports |
+| `src/main.ts`, `src/parts.ts`, `src/config.ts`, `src/node-version.cjs` | The commands, how the parts are put together, the folders and ports, and saying in plain words if Node is too old (the versions are in `engines` in `package.json`) |
 | `src/gate.ts`, `src/link.ts`, `src/t3.ts`, `src/device.ts`, `src/thread-id.ts` | The way to T3: the check of the list, following threads, the connection, the key, and reading a thread's ID or link |
 | `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
+| `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts` | Projects, tasks and questions, `coord`, and answers on their way |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
-| `src/alerts.ts`, `src/push.ts`, `src/quiet.ts` | Alerts, and a quiet T3 |
+| `src/alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, a quiet T3, and settling the threads of done tasks |
 | `src/autostart.ts`, `src/running.ts`, `src/build.ts`, `src/log.ts`, `src/starter.ts`, `src/command.ts` | Starting with the Mac, asking the app that runs, its version, its log, the small start scripts, and finding other programs |
 
 ## Projects
@@ -80,8 +81,27 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 - It opens at the first unread message. Drafts are kept per project on that device.
 - **Stop does what T3's own Stop does:** messages behind it are held. Such a message says "Waiting", with "Send now". Stopping without the hold would throw away the reports of threads the coordinator started.
 - **Sending never changes the thread.** Model, effort, permission mode and interaction mode stay as they are.
-- **Attachments** show as a quiet line, such as "1 picture, open in T3".
-- **Pictures** show only if they're in the project's folder in T3, or in a worktree that T3 itself reports for one of that project's threads. The name of a folder proves nothing, and a link that leads elsewhere is refused.
+- **Pictures and files in a message** show with it, whoever sent them: [below](#pictures-and-files).
+- **Pictures that a reply names** show only if they're in the project's folder in T3, or in a worktree that T3 itself reports for one of that project's threads. The name of a folder proves nothing, and a link that leads elsewhere is refused.
+
+### Pictures and files
+
+```text
+ page: add ─► made smaller ─► kept in the browser ─► upload ─► Send
+                                                       │         │
+ server:                         checks size and kind ─┘         └─ swaps the page's IDs for T3's
+                                                       │         │
+ T3:                       a signed address, one file ─┘         └─ copies the files into the thread
+```
+
+- **The app does what T3's own window does:** it asks T3 for an address for one file, sends the bytes there, and names the file in the message. T3 copies it into the thread and clears away what no message took after a day. The app lets go of the first copy as soon as the message is in.
+- **The server passes the bytes on as they come.** A file on its way is never whole in its memory, and never on disk. It needs a size, and one that's too large is refused before anything is read. The first bytes say if it's a picture: GIF, JPEG, PNG or WebP. Everything else is a plain file, also an SVG.
+- **The page never sees T3's IDs or addresses for files.** It uses IDs of its own, and a message can only take what was uploaded for the same project. For a picture in the chat it names the message and the place in it.
+- **Pictures show, files don't open.** The server looks at the first bytes again before it passes a picture on, so nothing that could run in the page ever gets there. A file shows as its name, with the link to T3.
+- **The page makes pictures smaller** (2000 pixels, 10 MB) and turns what T3 doesn't take, such as HEIC, into JPEG or PNG, one after the other. That's why HEIC depends on the browser. Redrawing also takes out what else is in a photo, such as where it was taken. A small one goes as it is.
+- **A draft keeps its files:** their names with the text, and the files themselves in the browser's own storage (IndexedDB), until the message is sent or they're taken off. After a reload the upload goes on, but the message waits for another tap on Send.
+- **Nothing is sent twice.** A message keeps its ID through every try, and T3 answers a repeat without doing it again, also when the files are gone by then. If T3 or a restarted app no longer has the files, the page uploads them once more and sends the same message. If words or files change after a try whose answer got lost, the draft becomes another message but remembers the one before. When that one turns up in the chat, what it held leaves the box, unless it was sent again about another task. A message that says the same about the same thing with the same files as one of those tries is that try, and goes out under its ID. A phone that's signed out lets go of the files, but keeps the words with that ID.
+- **T3's limits** for a message are the app's too: 100 files, 80 MB of pictures, 10 MB for a picture. T3 would take files of up to 2 GB, but the page has to keep them, so here it's 50 MB. Each file has 5 minutes to arrive, because T3's server and the app's end a request after that. So files go one after the other.
 
 ## Tasks, questions and `coord`
 
@@ -139,7 +159,7 @@ What it was asked, its latest progress, its task, and "Open in T3".
 - **Asked to:** one plain sentence the coordinator writes when it links the thread. T3's own first message is a long brief.
 - **Latest:** the thread's to-do steps if it keeps them in T3, otherwise its latest reply. Never raw commands and file edits. After an error it says "This turn ended with an error."
 - **State:** live from T3, except that a thread shows "needs you" while its task has an open question on the page.
-- **What the app can do there:** read, answer a request, and snooze it while it works. No message, no stop, no other change. The message box still goes to the coordinator, with "About …" added, so the user never has to manage workers.
+- **What the app can do there:** read, answer a request, snooze it while it works, and settle it once its tasks are done. No message, no stop, no other change. The message box still goes to the coordinator, with "About …" added, so the user never has to manage workers.
 
 ## What a coordinator is told
 
@@ -249,6 +269,23 @@ T3 sends an alert of its own for each finished thread. `src/quiet.ts` snoozes th
 - **A longer snooze that the user set** is left alone.
 - **T3 still sends its own alert** for a permission request, a question asked through T3, or a failure. So those can arrive twice.
 
+### Settling the threads of done tasks
+
+Once a task is done, `src/settle.ts` settles its threads in T3, so T3's lists show only what's still going on. A turn that ended isn't enough, because the thread may still get more work.
+
+- **All of its tasks have to be done,** in every project on the list. A coordinator's own thread is never settled, and neither is one that isn't linked.
+- **Nothing may be open in it.** Settling ends what an agent left running there, and drops waiting messages from other agents, without a word ([findings.md](findings.md#settling-a-thread)). So the app waits for a turn, a waiting message, a request, any background command, a watched pull request, and a restart after a usage limit. T3 decides about that restart soon after the turn ended, so the app gives it 5 minutes, and then waits only if T3 will restart that very turn. A thread with a dev server stays in the list until that ends.
+- **What runs in T3's own terminals isn't seen.** The app's access doesn't cover them, and T3's list doesn't name them. Settling leaves such a program running, but the thread leaves the list. Only a project action that the user set to stop when its thread is settled is ended.
+- **A message that comes in at that moment isn't lost.** The app names the newest run it saw, and T3 refuses if there's a newer one. T3's list can leave that run out, for example when a waiting message was taken back. So the app reads it from the thread, and then looks at the list once more.
+- **The app's own snooze runs out first.** A longer one doesn't hold a thread back, so done threads leave "Snoozed".
+- **Pinned and archived threads** stay as they are, and so do ones for which the user turned off T3's automatic settling.
+- **Once for each time a task gets done.** A thread that comes out of "settled" again stays out, whether the user took it out or a message did. The same goes for one the user wrote in after the task was done. A message from an agent only puts it off until that's answered. If the task is opened and done again, it counts anew.
+- **Only with a T3 version the app was tested with.** Another one may end things the app doesn't know of. Its threads are settled once the app knows that version.
+- **Only tasks finished from now on.** The database notes when a task gets done (`finished`), also from `coord` while the app is off. Tasks that an earlier version saw done have no such note, so an update settles nothing old.
+- **If T3's answer gets lost,** the app doesn't guess. It looks at T3's list again, which shows whether the thread was settled or came out since.
+
+It looks every 10 seconds, and asks T3 again once a minute while a thread has to wait. It needs no phone.
+
 ## Stuck work
 
 The server sees every linked thread live, so it tells the coordinator about these (`src/stuck.ts`). A scheduled check would cost a turn every half hour even when nothing happened.
@@ -269,7 +306,7 @@ The server sees every linked thread live, so it tells the coordinator about thes
 
 `npm run autostart -- on` writes a small script, `~/.coordinator/app`, and one file that runs it, `~/Library/LaunchAgents/app.coordinator-ui.plist` (`src/autostart.ts`). `off` takes both back.
 
-- **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone, it looks for another that can run the app.
+- **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone or too old, it looks for another that can run the app.
 - **After a crash** macOS starts it again after 30 seconds. After 5 crashes in 10 minutes it stays off until the next login or `npm start`. If the app isn't paired or already runs, it ends without a failure, so nothing starts it again.
 - **After an update** `npm start` compares the running app with the files, and restarts it if they differ. An open page loads the new files the next time it comes to the front, never while someone types.
 - **The log** is `~/.coordinator/app.log`. At 1 MB it becomes `app.log.1`, and the one before is deleted. It holds no chat text, key or sign-in link. A crash is logged with the kind of error and the place in the code, without its message.
@@ -358,3 +395,4 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - a first message of more than a few words as normal text in its bubble
   - one quiet line on an instructions page while a coordinator can't be told about it, such as "Juniper hasn't heard about this yet."
   - "From Juniper" in the chat
+  - the paperclip in the message box, what was added above the text, and pictures and files in a message

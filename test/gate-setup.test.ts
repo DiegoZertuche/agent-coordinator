@@ -20,7 +20,7 @@ function setup() {
     createProject: async (given: any) => { calls.push(given); projects.push({ id: given.projectId, workspaceRoot: given.folder }); },
     note: async (...args: any[]) => { calls.push(["note", ...args]); return "message-1"; },
   } as unknown as T3;
-  const gate = new Gate(t3, () => [{ id: "mine", name: "Mine", t3ProjectId: "p-mine", threadId: "t-mine", threadProjectId: "p-home" }], undefined, () => [one]);
+  const gate = new Gate(t3, () => [{ id: "mine", name: "Mine", t3ProjectId: "p-mine", threadId: "t-mine", threadProjectId: "p-home" }], { setups: () => [one] });
   return { base, at, one, calls, projects, threads, t3, gate };
 }
 

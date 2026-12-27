@@ -2,6 +2,46 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## Pictures and files
+
+Seen on 2026-12-26 with T3 Code 0.1.18, on throwaway servers with their own data (`test/live/files.ts`: the real page in Chrome, the real app, and the real Claude Code against a stand-in for the model). One short call to a real model showed that it saw a picture and could read a file. T3 0.1.16 has the same calls and limits by its source, but wasn't run.
+
+- **T3 copies a file into the thread when the message comes in.** The first copy stays until the app deletes it, or for a day.
+- **The same message again, with its files gone, is still answered as done.** So a lost answer never doubles a message with files. A new message with missing files is refused, and T3 remembers nothing about it, so the same ID works once they're uploaded again.
+- **T3 stopped or the app killed in the middle of an upload:** the open page starts that file again by itself. It arrived whole, and once.
+- **T3's server doesn't make pictures smaller or turn HEIC into something else.** Its own window does both before it sends. It refuses HEIC as a picture, an empty file, a picture over 10 MB, and a file whose size isn't the one that was announced.
+- **T3 takes a message with neither text nor files.** The app doesn't send one.
+- **For a message without words, T3's window sends a sentence of its own,** which it hides again when it shows the message. The app does the same.
+- **Claude gets a picture as a picture,** and any other file as a path in the text.
+- **A thread that's settled while a file about it is on its way changes nothing for the message.** It went to the coordinator whole and once, and the coordinator stayed as it was.
+
+## Settling a thread
+
+Seen on 2026-12-26 with T3 Code 0.1.18 and 0.1.16, on throwaway servers with their own data (`test/live/settle.ts`), with a stand-in for the model. What was only read in T3's source is marked so.
+
+**T3 refuses** to settle a thread that's still running or that has a command it waits for. By the source, it also refuses while a permission request or a message from the user waits. For everything else it settles at once, and some things are lost without a word:
+
+- **A command that nobody waits for is ended,** such as a dev server the agent left running. T3's list names it before that.
+- **Waiting messages from other agents are cancelled.** The state in T3's list can say `interrupted` then, so it doesn't show them. If the command names the last run the app knew (`expectedLatestRunId`), T3 refuses instead: "The thread received another run before settlement." A message that arrived between the app's look and its command was answered that way.
+- **T3's list can name an older run than T3 compares with.** After a waiting message was taken back during the turn, it named the run before, and T3 refused that one every time. The shorter answer for a thread (`/bounded`) leaves such a run out too. The whole thread (`/api/orchestration/threads/<id>`) has it.
+- **T3's list doesn't show programs in a thread's own terminals.** They ran on after settling. A project action set to stop when its thread is settled was ended.
+- **A pin is removed.** By the source, watched pull requests and an armed restart after a usage limit end too, and a project's own script for settled threads runs, if there is one. T3 arms such a restart within seconds after the turn ended, and only if the user turned that on. If another turn stops at the limit after that, the list still shows the restart for the earlier one, which T3 no longer does.
+- **Worktrees stay with T3's own settings.** With "Delete settled worktrees" at 0 days, the next cleanup removed the clean one with its ignored files. Its branch stayed, and so did a worktree with an uncommitted file.
+
+**Settling and snoozing**
+
+- **Settling empties both fields of a snooze,** also of one for a day. By the source, that doesn't bring the phone alert back for a turn that ended inside the snooze: a settled thread gives none, and T3 doesn't keep the silent ending for later. No real phone was involved.
+- **The app still lets its own snooze run out.** By the source, a T3 window on the desktop that wasn't connected when the turn ended could show the alert late if the snooze is gone by then.
+- **One small gap stays** (source only): if the user takes a thread out of "settled", a later change to it, such as a new title, could make T3 send the old alert.
+- **A snooze that ran out leaves both fields in place,** and T3's window goes by the time (source). So the app's snoozes of 5 minutes can't keep a thread in "Snoozed". Longer ones can: set by hand, or by T3 after a usage limit.
+
+**Coming out again**
+
+- **Any new message takes a thread out of "settled",** and is answered. If the user takes it out by hand, T3 marks it as `active`. T3 also notes when it came out (`unsettledAt`, source), so the app can tell after a lost answer.
+- **With the app:** after `coord` said the task was done, its thread was settled 4 seconds later. One with a dev server stayed, and followed once the server had ended. After a lost answer and a killed app, a thread that was taken out meanwhile stayed out. Tasks that got done with the app off were settled when it was back.
+
+**T3 also settles threads by itself,** by default after 7 days without activity or when a pull request is merged (source). It keeps away from pinned ones, and for the days also from snoozed ones.
+
 ## Small faults from daily use
 
 Seen on 2026-12-25 with T3 Code 0.1.18 and Claude Code 2.1.358, on throwaway servers with their own data (`test/live/written.ts`). It runs the real Claude Code against a stand-in for the model, so it costs nothing.
@@ -92,6 +132,7 @@ Go through this by hand after a change to the phone, to sign-in or to alerts. Be
 | 7 | In a chat, tap the box, type a word, close the keyboard, swipe from the left edge | The box sits right above the keyboard, and goes back down. Swiping goes back one screen |
 | 8 | "…" in a chat → "Open in T3" | T3 opens at this chat |
 | 9 | Turn Tailscale off on the phone, close the app fully and open it | "Can't reach your Mac". Turn Tailscale on, and the projects come back by themselves |
+| 10 | In a chat, tap the paperclip. Take a photo, then choose three from your photos. Turn on flight mode for a moment, then tap Send | The photos show in the box. After flight mode they go on by themselves, and the message arrives once, with four pictures |
 
 ## Coordinators that ask each other
 
