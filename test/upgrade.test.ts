@@ -195,6 +195,31 @@ test("a task that an earlier version saw done settles nothing until it's done ag
   again.close();
 });
 
+test("nothing counts as checked in older data, and what was checked since stays while an earlier version uses the file", async () => {
+  const dir = join(temp(), "data"), { Store: Old } = await import(join(codeOf(STAGE_3), "store.ts")) as { Store: typeof Store }, before = new Old(dir);
+  for (const project of projects) before.addProject(project);
+  before.board.addTask("one", { title: "Emails", state: "working" });
+  for (const thread of ["worker", "reviewer"]) before.board.link("one", 1, thread, "Write it.");
+  before.close();
+
+  const store = new Store(dir);
+  assert.deepEqual([store.board.due(), store.board.checks("one").size], [[], 0]);
+  store.board.check("one", "worker");
+  const due = store.board.due();
+  assert.deepEqual(due.map(({ threadId }) => threadId), ["worker"]);
+  store.close();
+
+  const older = new Old(dir);
+  older.board.changeTask("one", 1, { now: "Going." });
+  older.board.remove("one", { thread: "reviewer" });
+  older.close();
+  const again = new Store(dir);
+  assert.deepEqual(again.board.due(), due);
+  again.board.dealt(due[0]);
+  assert.deepEqual(again.board.due(), []);
+  again.close();
+});
+
 test("stage 3's code can go on using a file with teams in it, and they stay on the list", async () => {
   const dir = join(temp(), "data"), { Store: Old } = await import(join(codeOf(STAGE_3), "store.ts")) as { Store: typeof Store }, before = new Old(dir);
   for (const project of projects) before.addProject(project);

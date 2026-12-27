@@ -3,7 +3,7 @@ import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
 import { WORKING, chatOf, endedOf, handledOf, pictureOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
-import { Gate, NotAllowed, type Member, type T3, type Verdict } from "./gate.ts";
+import { Gate, NotAllowed, workSince, type Member, type T3, type Verdict } from "./gate.ts";
 import { requestsOf } from "./requests.ts";
 import type { Setup } from "./pages.ts";
 import type { Project } from "./store.ts";
@@ -41,7 +41,7 @@ type Options = {
   setups?: () => Setup[];
   /** The links whose task isn't done. */
   active?: (projectId: string) => number[];
-  /** What the board says about a thread whose tasks are all done. */
+  /** What the board says about a thread whose tasks are all done, or whose work is checked. */
   due?: (threadId: string) => Due | undefined;
   /** The thread of an agent of a team on the list. */
   member?: (teamId: string, name: string) => Member | null;
@@ -116,7 +116,7 @@ export class Link extends EventEmitter {
       discard: async (...args) => now().discard(...args),
       file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
-      runs: (...args) => ask((t3) => t3.runs(...args)),
+      whole: (...args) => ask((t3) => t3.whole(...args)),
     }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, member: options.member, now: options.now });
   }
 
@@ -167,6 +167,11 @@ export class Link extends EventEmitter {
     if (!entry || entry.verdict !== "ok") return null;
     if (entry.latest?.of !== entry.state) entry.latest = { of: entry.state, is: latestOf(entry.state) };
     return entry.latest!.is;
+  }
+  /** When a linked thread last got something to work on, or failed at it, if it's known and that was at `since` or later. */
+  workSince(projectId: string, linkId: number, since: number): number | null {
+    const projection = this.worker(projectId, linkId) && this.#linked(projectId, linkId)?.state.projection;
+    return projection ? workSince(projection, since) : null;
   }
   /** Whether the coordinator knows how that turn ended. Null if its chat isn't loaded that far back. */
   heardOf(projectId: string, linkId: number): boolean | null {

@@ -4,8 +4,10 @@ const date = (ms: number) => ({ epochMilliseconds: ms });
 export const START = Date.parse("2026-12-01T09:00:00.000Z");
 
 type Status = "preparing" | "queued" | "starting" | "running" | "waiting" | "completed" | "interrupted" | "failed" | "cancelled";
-type From = "me" | "agent" | "note" | "schedule" | "t3" | "guest";
-type Say = { from?: From; attachments?: { type: string; mimeType: string; name?: string; id?: string }[]; intent?: string };
+type From = "me" | "agent" | "note" | "schedule" | "t3" | "itself" | "guest";
+/** What T3 says about something that woke the thread. It leaves it out of some. */
+export type Notification = { source: { kind: string; [more: string]: unknown }; outcome: string };
+type Say = { from?: From; notification?: Notification; attachments?: { type: string; mimeType: string; name?: string; id?: string }[]; intent?: string };
 
 export class Thread {
   now = START;
@@ -124,7 +126,7 @@ export class Thread {
     return this;
   }
   end(status: Status = "completed") {
-    this.#run.status = status;
+    Object.assign(this.#run, { status, completedAt: date(this.now) });
     this.#run = null;
     return this;
   }
@@ -146,7 +148,7 @@ export class Thread {
   }
   #user(text: string, options: Say) {
     const messageId = `message-${++count}`;
-    this.messages.push({ id: messageId, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.now), ...who(options.from) });
+    this.messages.push({ id: messageId, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.now), ...who(options.from), ...(options.notification && { notification: options.notification }) });
     this.#item({ type: "user_message", messageId, text, attachments: options.attachments ?? [], inputIntent: options.intent, ...who(options.from) });
     return this.items.at(-1).item;
   }
@@ -165,6 +167,7 @@ function who(from: From = "me") {
   if (from === "agent") return { createdBy: "agent", creationSource: "mcp", senderThreadId: "t-worker" };
   if (from === "note") return { createdBy: "agent", creationSource: "mcp" };
   if (from === "t3") return { createdBy: "agent", creationSource: "server" };
+  if (from === "itself") return { createdBy: "agent", creationSource: "provider" }; // what Claude hears when a command of its own has ended
   if (from === "schedule") return { createdBy: "user", creationSource: "server", scheduledTaskId: "task" };
   if (from === "guest") return { createdBy: "user", creationSource: "web", context: { records: [], guest: { name: "Someone", text: "hi" } } };
   return { createdBy: "user", creationSource: "web" };

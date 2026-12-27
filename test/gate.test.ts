@@ -130,7 +130,7 @@ function linked() {
   const other: Project = { id: "other", name: "Other", t3ProjectId: "p-other", threadId: "t-other", threadProjectId: "p-other" };
   const link = (id: number, threadId: string): Linked => ({ id, taskId: 1, threadId, asked: "x", problem: null });
   const links: Record<string, Linked[]> = { mine: [link(1, "t-in"), link(2, "t-foreign"), link(3, "t-deleted"), link(4, "t-home")], other: [link(5, "t-foreign")] };
-  const calls: any[] = [], due = new Map<string, number>(), asked: string[] = [], runs = [{ id: "r-1", ordinal: 1, status: "completed" }];
+  const calls: any[] = [], due = new Map<string, number>(), asked: string[] = [], runs = [{ id: "r-1", ordinal: 1, status: "completed" }], messages: any[] = [];
   const list = [
     { id: "t-mine", projectId: "p-home" }, { id: "t-in", projectId: "p-mine" }, { id: "t-foreign", projectId: "p-other" }, { id: "t-home", projectId: "p-home" },
   ].map((entry) => ({ ...entry, worktreePath: null, title: `Title of ${entry.id}`, status: "idle", pendingRuntimeRequest: false }));
@@ -149,9 +149,9 @@ function linked() {
     async file() { return null; },
     async projects() { return [{ id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }]; },
     async threads() { return list as any; },
-    async runs(threadId) { asked.push(threadId); return runs; },
+    async whole(threadId) { asked.push(threadId); return { runs, messages }; },
   };
-  return { asked, runs, gate: new Gate(t3, () => [project, other], { links: (id) => links[id] ?? [], due: (threadId) => (due.has(threadId) ? { threadId, id: 7, at: due.get(threadId)! } : undefined) }), calls, links, list, due, push: (item: any) => push(item), end: () => end() };
+  return { asked, runs, gate: new Gate(t3, () => [project, other], { links: (id) => links[id] ?? [], due: (threadId) => (due.has(threadId) ? { threadId, id: "7", at: due.get(threadId)!, done: 7, checked: null, checkedAt: null } : undefined) }), calls, links, list, due, push: (item: any) => push(item), end: () => end() };
 }
 const accept = { decision: "accept" as const };
 

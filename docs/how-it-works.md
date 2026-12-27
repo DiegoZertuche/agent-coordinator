@@ -70,7 +70,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `page/archive.js` | Archiving a project and bringing it back, on the page. The rest is in `src/store.ts` and `src/team-care.ts` |
 | `page/teams.js`, `page/team-new.js`, `page/team-set.js`, `page/office.js`, `page/order.js` | A team's pages, New project with a team, Team settings, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
-| `src/alerts.ts`, `src/team-alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, what a team has for them and who tells the user, a quiet T3, and settling the threads of done tasks |
+| `src/alerts.ts`, `src/team-alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, what a team has for them and who tells the user, a quiet T3, and settling the threads whose work is checked or whose tasks are done |
 | `src/autostart.ts`, `src/running.ts`, `src/build.ts`, `src/log.ts`, `src/starter.ts`, `src/command.ts` | Starting with the Mac, asking the app that runs, its version, its log, the small start scripts, and finding other programs |
 
 ## Projects
@@ -181,7 +181,7 @@ What it was asked, its latest progress, its task, and "Open in T3".
 - **Asked to:** one plain sentence the coordinator writes when it links the thread. T3's own first message is a long brief.
 - **Latest:** the thread's to-do steps if it keeps them in T3, otherwise its latest reply. Never raw commands and file edits. After an error it says "This turn ended with an error."
 - **State:** live from T3, except that a thread shows "needs you" while its task has an open question on the page.
-- **What the app can do there:** read, answer a request, snooze it while it works, and settle it once its tasks are done. No message, no stop, no other change. The message box still goes to the coordinator, with "About …" added, so the user never has to manage workers.
+- **What the app can do there:** read, answer a request, snooze it while it works, and settle it once its work is checked or its tasks are done. No message, no stop, no other change. The message box still goes to the coordinator, with "About …" added, so the user never has to manage workers.
 
 ## What a coordinator is told
 
@@ -457,19 +457,26 @@ T3 sends an alert of its own for each finished thread. `src/quiet.ts` snoozes th
 - **A longer snooze that the user set** is left alone.
 - **T3 still sends its own alert** for a permission request, a question asked through T3, or a failure. So those can arrive twice.
 
-### Settling the threads of done tasks
+### Settling checked and done threads
 
-Once a task is done, `src/settle.ts` settles its threads in T3, so T3's lists show only what's still going on. A turn that ended isn't enough, because the thread may still get more work.
+Once a thread's work is checked, or its task is done, `src/settle.ts` settles the thread in T3, so T3's lists show only what's still going on. A turn that ended or a thread's own report isn't enough, because the thread may still get more work.
 
-- **All of its tasks have to be done,** in every project on the list. A coordinator's own thread is never settled, and neither is one that isn't linked.
+- **Its coordinator says that it's checked,** with `coord checked <thread>`, as its instructions tell it to. That's about one thread, so a builder can go while its reviewer still works. The task stays as it is, for the user to approve. Only a coordinator can say it, told apart from a worker as for `coord tell`. It's written down (`checked`), so it counts also if the app is off at that moment.
+- **More work needs a new check.** Before the app settles a checked thread, it reads the thread's messages. If one came after the check, that check no longer counts, whoever wrote it. That goes also for what T3 itself wakes a thread for, such as tests that failed, a task it had handed on, or news of a pull request, because the thread may then work on. Only a background command that ended well leaves the check standing. T3 marks who a message is from and what ended ([findings.md](findings.md#settling-a-thread)). What the app can't tell apart needs a new check too, and until then the thread just stays in the list.
+- **A turn that failed after the check needs a new one too,** so the failure stays in T3's list. If the thread had failed before that, its coordinator knew, and it's settled.
+- **A check that no longer counts is taken away,** so `coord`, `status.md` and the reminder in `coord ask` treat the thread as not checked. The app follows the threads of open tasks anyway, so it sees more work within a second or so, or once it runs again. `coord` itself never asks T3, so it can't know of a message sent just before the check. Its help says to send more work only after it.
+- **Every task that has the thread has to agree.** In one project a thread belongs to one task, and moving it to another one takes its check away. Two projects can each have it under a task of their own. Then each of those tasks has to be done, or have the thread checked, or it would vanish while one still needs it. If more work came in between, whoever checked before that has to check again, because the app can't tell whose work it was.
+- **A task that gets done or is opened again starts over.** What was checked before that no longer counts.
+- **If a coordinator forgets it,** the thread stays until its task is done. `coord ask` reminds of the task's threads that aren't checked, because that costs no turn. It leaves out those that T3 no longer has in the project. `coord` and `status.md` say when a thread of an open task was checked. The page shows nothing of it.
+- **Without a check, all of its tasks have to be done,** in every project on the list. A coordinator's own thread is never settled, and neither is one that isn't linked.
 - **Nothing may be open in it.** Settling ends what an agent left running there, and drops waiting messages from other agents, without a word ([findings.md](findings.md#settling-a-thread)). So the app waits for a turn, a waiting message, a request, any background command, a watched pull request, and a restart after a usage limit. T3 decides about that restart soon after the turn ended, so the app gives it 5 minutes, and then waits only if T3 will restart that very turn. A thread with a dev server stays in the list until that ends.
 - **What runs in T3's own terminals isn't seen.** The app's access doesn't cover them, and T3's list doesn't name them. Settling leaves such a program running, but the thread leaves the list. Only a project action that the user set to stop when its thread is settled is ended.
 - **A message that comes in at that moment isn't lost.** The app names the newest run it saw, and T3 refuses if there's a newer one. T3's list can leave that run out, for example when a waiting message was taken back. So the app reads it from the thread, and then looks at the list once more.
-- **The app's own snooze runs out first.** A longer one doesn't hold a thread back, so done threads leave "Snoozed".
+- **The app's own snooze runs out first.** A longer one doesn't hold a thread back, so checked and done threads leave "Snoozed".
 - **Pinned and archived threads** stay as they are, and so do ones for which the user turned off T3's automatic settling.
-- **Once for each time a task gets done.** A thread that comes out of "settled" again stays out, whether the user took it out or a message did. The same goes for one the user wrote in after the task was done. A message from an agent only puts it off until that's answered. If the task is opened and done again, it counts anew.
+- **Once for each time a task gets done or a thread is checked.** A thread that comes out of "settled" again stays out, whether the user took it out or a message did. That can also be T3's own, when a thread it had launched has ended. The same goes for one the user wrote in after the task was done. After that, a message from an agent only puts it off until that's answered. If the task is opened and done again, it counts anew.
 - **Only with a T3 version the app was tested with.** Another one may end things the app doesn't know of. Its threads are settled once the app knows that version.
-- **Only tasks finished from now on.** The database notes when a task gets done (`finished`), also from `coord` while the app is off. Tasks that an earlier version saw done have no such note, so an update settles nothing old.
+- **Only what's done or checked from now on.** The database notes when a task gets done (`finished`), also from `coord` while the app is off. Tasks that an earlier version saw done have no such note, so an update settles nothing old.
 - **If T3's answer gets lost,** the app doesn't guess. It looks at T3's list again, which shows whether the thread was settled or came out since.
 
 It looks every 10 seconds, and asks T3 again once a minute while a thread has to wait. It needs no phone.

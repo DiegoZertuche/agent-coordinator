@@ -1,4 +1,4 @@
-// Settling the threads of done tasks: what T3 does with a settled thread, and the app as a user runs it. A stand-in for the model, so it costs nothing: about 3 minutes.
+// Settling the threads of done tasks and of checked work: what T3 does with a settled thread, and the app as a user runs it. A stand-in for the model, so it costs nothing: about 7 minutes.
 //   The parts: snoozed, ranOut, background, awaited, queued, pinned, between, takenBack, worktrees, app
 //   node test/live/settle.ts [folder] [only this part]
 import { execFileSync } from "node:child_process";
@@ -21,7 +21,9 @@ const fake = await model(base, ({ last, all }) => {
   if (task && all.includes("beat-awaited")) return { tool: "mcp__t3-code__t3_background_wait", input: { taskIds: [task], waiting: true } };
   if (last.includes("RESULT")) return "Done.";
   const [, server] = /SERVE-(\w+)/.exec(last) ?? [];
-  if (server) return { tool: "Bash", input: { command: `while [ ! -e '${beat(server)}' ]; do sleep 0.2; done`, description: "A dev server", run_in_background: true } };
+  if (!server && all.includes("SERVE-broken")) return { error: "made to fail" };
+  if (last.includes("LAUNCH-ONE")) return { tool: "mcp__t3-code__t3_thread_launch", input: { message: "WORK-FOR-30", title: "launched", notifyOnCompletion: true } };
+  if (server) return { tool: "Bash", input: { command: `while [ ! -e '${beat(server)}' ]; do sleep 0.2; done${server === "tests" ? "; exit 1" : ""}`, description: "A dev server", run_in_background: true } };
   const loop = (name: string) => `echo beat-${name}; while true; do date > '${beat(name)}'; sleep 0.2; done`;
   if (behind ?? awaited) return { tool: "Bash", input: { command: loop(behind ?? awaited), description: `beat-${behind ?? awaited}`, run_in_background: true } };
   if (work) return { tool: "Bash", input: { command: `sleep ${work}`, description: "Work" } };
@@ -52,7 +54,7 @@ const main = async () => {
   /** The app's own gate, for one thread of a task that has just been done. `meanwhile` runs after each look at the list. */
   const gateFor = (threadId: string, meanwhile = async () => {}) => {
     const link = { id: 1, taskId: 1, threadId, asked: "x", problem: null }, mine = { id: "mine", name: "Mine", t3ProjectId: project, threadId: "another", threadProjectId: project };
-    return new Gate({ ...connection.t3, threads: async () => { const list = await connection.t3.threads(true); await meanwhile(); return list; } }, () => [mine], { links: () => [link], due: () => ({ threadId, id: 1, at: Date.now() }) });
+    return new Gate({ ...connection.t3, threads: async () => { const list = await connection.t3.threads(true); await meanwhile(); return list; } }, () => [mine], { links: () => [link], due: () => ({ threadId, id: "1", at: Date.now(), done: 1, checked: null, checkedAt: null }) });
   };
 
   const parts = {
@@ -151,7 +153,9 @@ const main = async () => {
         const waiting = await until("it to wait", () => W.view(id).runs.find((run: any) => run.status === "queued"));
         await W.command(id, type === "queued-run.cancel" ? { type, runId: waiting.id } : { type, queuedRunId: waiting.id, targetRunId: first.id });
         await until("all of it to end", () => W.view(id).runs.length > 1 && W.view(id).runs.every((run: any) => ["completed", "cancelled", "interrupted"].includes(run.status)));
-        const { latestRunId } = await listed(id), newest = (await connection.t3.runs(id)).at(-1)!.id, was = await gateFor(id).settle("mine", 1, 0).catch((error) => error.message);
+        const { latestRunId } = await listed(id), newest = (await connection.t3.whole(id)).runs.at(-1)!.id;
+        // T3 may wake the thread by itself a moment later, for a command the steering cut off from its turn. The app looks again as well.
+        const was = await until("nothing to be open", async () => { const now = await gateFor(id).settle("mine", 1, 0).catch((error) => error.message); return now !== "open" && now; });
         check(`a waiting message was ${how}: the app settles the thread`, was === "settled" && (await listed(id)).settledOverride === "settled", `${was}, T3's list names ${latestRunId === newest ? "the newest run" : "an older run"}, ${JSON.stringify(W.view(id).runs.map((run: any) => run.status))}`);
       }
     },
@@ -212,7 +216,7 @@ const withApp = async () => {
     if (added.code !== 0) throw new Error(added.text);
     const place = join(t3.work, "juniper-home"), store = new Store(dir), { id: juniper } = store.projects()[0];
     const did = async (...args: string[]) => { const { code, text } = await coord(place, ...args); if (code !== 0) throw new Error(text); };
-    const names = ["old", "plain", "serving", "off", "lost", "linked"], ids: Record<string, string> = {};
+    const names = ["old", "plain", "serving", "off", "lost", "linked", "checked", "program", "away", "tests", "broken", "launcher"], ids: Record<string, string> = {};
     for (const [at, name] of names.entries()) {
       const id = (ids[name] = await newThread(owner, work, name));
       await W.watch(id);
@@ -225,7 +229,7 @@ const withApp = async () => {
     await did("change", "t1", "--state", "done");
     store.pages.run("DELETE FROM finished");
     await start(through);
-    await Promise.all(all.map((id) => W.send(id, id === ids.serving ? "SERVE-stop" : "WORK-FOR-1")));
+    await Promise.all(all.map((id) => W.send(id, id === ids.serving ? "SERVE-stop" : ["program", "tests", "broken"].find((name) => id === ids[name]) ? `SERVE-${names.find((name) => id === ids[name])}` : "WORK-FOR-1")));
     await until("all turns to end", () => all.every((id) => W.ended(id).length === 1 && !W.running(id)), 60_000);
     const listed = async (id: string): Promise<any> => (await owner.t3.threads(true)).find((one) => one.id === id), override = async (name: string) => (await listed(ids[name])).settledOverride ?? null;
     const SETTLED = "settled", settles = (name: string, ms = 90_000) => until(`${name} to be settled`, async () => (await override(name)) === SETTLED, ms).then(() => true, () => false);
@@ -243,6 +247,38 @@ const withApp = async () => {
     await until("the answer", () => W.ended(ids.plain).length === 2 && !W.running(ids.plain));
     check("a new message brings the thread back and is answered", (await override("plain")) === null && W.replies(ids.plain).includes("Fine."));
 
+    // Work that's checked, while its task waits for the user.
+    for (const name of ["checked", "program"]) await did("checked", ids[name]);
+    check("coord says a thread's work is checked: it's settled, and its task is still at work", await settles("checked", 20_000) && store.board.tasks(juniper)[6].state === "working");
+    check("a checked thread whose program still runs stays", (await override("program")) === null);
+    writeFileSync(beat("program"), "");
+    check("and once the program has ended and T3 has woken the thread for it, it's settled", await settles("program") && W.ended(ids.program).length === 2, `${W.ended(ids.program).length} turns`);
+    const wakes = (await owner.t3.whole(ids.program)).messages.filter(({ role }) => role === "user").map(({ createdBy, creationSource }) => `${createdBy}/${creationSource}`);
+    check("T3 marks what woke it as its own", wakes.join() === "user/web,agent/provider", wakes.join());
+
+    // What T3 wakes a thread for after its check, and then it may work on.
+    const checkedNow = async (name: string) => (await coord(place)).text.includes(`Thread ${ids[name]}: Work.\n      Checked `), marks = async (name: string) => (await owner.t3.whole(ids[name])).messages.filter(({ role }) => role === "user").at(-1)!;
+    const said = async (name: string) => { const { createdBy, creationSource, notification } = await marks(name); return `${createdBy}/${creationSource} ${notification?.source.kind} ${notification?.outcome}`; };
+    await W.send(ids.launcher, "LAUNCH-ONE");
+    await until("the launch", () => W.ended(ids.launcher).length === 2 && !W.running(ids.launcher));
+    for (const name of ["tests", "broken", "launcher"]) await did("checked", ids[name]);
+    check("a thread that launched another one is settled while that runs", await settles("launcher", 20_000), String(await checkedNow("launcher")));
+    check("all of them count as checked", (await Promise.all(["tests", "broken", "launcher"].map(checkedNow))).every(Boolean));
+    for (const name of ["tests", "broken"]) writeFileSync(beat(name), "");
+    await until("T3 to wake them", () => ["tests", "broken"].every((name) => W.view(ids[name]).runs.length === 2 && !W.running(ids[name])) && W.view(ids.launcher).runs.length === 3 && !W.running(ids.launcher));
+    await sleep(2_500);
+    check("what woke them", await said("tests") === "agent/provider background_command failed" && await said("broken") === "agent/provider background_command completed" && await said("launcher") === "agent/server system completed", JSON.stringify(await Promise.all(["tests", "broken", "launcher"].map(said))));
+    check("its turn failed", (await listed(ids.broken)).status === "failed", (await listed(ids.broken)).status);
+    check("coord says of none of them any more that it's checked", !(await Promise.all(["tests", "broken", "launcher"].map(checkedNow))).some(Boolean));
+    await sleep(65_000);
+    check("tests that failed, a turn that failed, and a launched thread that ended: they stay in the list", (await Promise.all(["tests", "broken", "launcher"].map(override))).every((one) => one === null), JSON.stringify(await Promise.all(["tests", "broken", "launcher"].map(override))));
+    for (const name of ["tests", "broken", "launcher"]) await did("checked", ids[name]);
+    check("checked again, they're settled, also the one whose turn failed", (await Promise.all(["tests", "broken", "launcher"].map((name) => settles(name, 20_000)))).every(Boolean));
+
+    await t3.t3("thread", "send", ids.checked, "FROM-THE-COORDINATOR WORK-FOR-1");
+    await until("the new work", () => W.ended(ids.checked).length === 2 && !W.running(ids.checked));
+    check("more work from the coordinator brings a checked thread back", (await override("checked")) === null);
+
     // T3 takes the command, and the app never hears of it.
     const sent = line.loseAnswerTo('"thread.settle"');
     await did("change", "t5", "--state", "done");
@@ -253,16 +289,21 @@ const withApp = async () => {
     await W.command(ids.lost, { type: "thread.unsettle", reason: "user" });
     await did("change", "t4", "--state", "done");
     await did("change", "t6", "--state", "done");
+    await did("checked", ids.away);
     await sleep(1_000);
     check("with the app off, nothing is settled", (await override("off")) === null);
     line.mend();
     await start(through);
     check("started again, it settles what got done meanwhile", (await Promise.all([settles("off", 30_000), settles("linked", 30_000)])).every(Boolean));
+    check("and what was checked meanwhile", await settles("away", 30_000));
     writeFileSync(beat("stop"), "");
     check("the thread is settled once its dev server has ended", await settles("serving"));
     await sleep(65_000);
     check("the one the user took out after the lost answer stays out", (await override("lost")) === "active");
     check("the one with the new message stays in the list", (await override("plain")) === null);
+    check("the checked one with more work that nobody checked stays as well", (await override("checked")) === null);
+    await did("checked", ids.checked);
+    check("checked again, it's settled again", await settles("checked", 20_000));
     check("what was done before the update, what isn't linked, and the coordinator are left alone", (await override("old")) === null && (await override("loose")) === null && (await listed(coordinator)).settledOverride == null);
     check("the key is in nothing the app printed", keyless());
     store.close();

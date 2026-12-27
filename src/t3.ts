@@ -138,7 +138,7 @@ export async function connect({ t3Url, dir, t3Command = "t3", t3Home }: { t3Url:
       client.decodeHistoryPage(await get(`/api/orchestration/threads/${encodeURIComponent(threadId)}/history?cursor=${encodeURIComponent(cursor)}`)),
     dispatch: (command) => within(20_000, session.call("dispatchCommand", command)).catch((error) => { throw declined(error); }),
     // The whole thread, because T3's shorter answers leave out the run of a message that was taken back.
-    runs: async (threadId) => (await get(`/api/orchestration/threads/${encodeURIComponent(threadId)}`)).projection.runs,
+    whole: async (threadId) => (await get(`/api/orchestration/threads/${encodeURIComponent(threadId)}`)).projection,
     projects: briefly(async () => (await get("/api/projects")).projects),
     createProject: (given) => createProject(device, given),
     upload: (file, body) => handOver(session, t3Url, file, body),
