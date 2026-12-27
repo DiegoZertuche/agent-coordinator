@@ -39,8 +39,9 @@ The first seven hold for teams too.
 8. Only the user's own tap approves a plan, and it counts once. To check:
    - `test/real-team.test.ts`: "ok" in the chat and as a change approves nothing, two taps are one, and a tap on an old plan does nothing.
    - In the demo, the same by hand, with Undo and in two windows.
-9. Teams keep working while the app is closed or cut off from T3.
-   - Can be checked from step 2 of the merge.
+9. Teams keep working while the app is closed or cut off from T3. To check:
+   - `test/real-team.test.ts`, with a real team program and scripted agents: it finishes its goal while the app is closed, goes on while the app has lost T3, and is killed, started again and stopped. It's skipped without `openboard`, so look for "skipped".
+   - In the demo, `cut` sent to a project's coordinator loses T3 for 6 seconds. Approve Trail Map's plan meanwhile: it still counts.
 10. The user's message reaches the agent they wrote to, and its answer shows in the app. To check:
     - `test/real-team.test.ts` for the way there, and `test/live/teams.ts` for the answer from T3.
     - A message sent twice arrives once, and one for a stopped team stays in the box.
