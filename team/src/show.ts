@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "./core/store.ts";
@@ -30,6 +30,12 @@ const PLACE = /^[a-z0-9-]+-[0-9a-f]{8}$/, MOST = 4 << 20;
 
 /** Changes with everything that a team writes down. An empty log is there as soon as someone reads. */
 const stampOf = (file: string) => [file, `${file}-wal`].map((f) => { const s = statSync(f, { throwIfNoEntry: false, bigint: true }); return s?.size ? `${s.mtimeNs}-${s.size}` : ""; }).join();
+/** SQLite writes a change into its log first, and it only counts once the first bytes of this file say so. Without them, someone who looks in between would take what was there before for the newest. While the log has no change, there may be no such file.
+ *  Closing this file lets go of every lock that this program has on it, so it is only read while no team is open here. */
+function countsOf(file: string) {
+  let at: number; try { at = openSync(`${file}-shm`, "r"); } catch { return ""; }
+  try { const b = Buffer.alloc(48); readSync(at, b, 0, 48, 0); return b.readUInt32LE(16) ? b.toString("base64") : ""; } finally { closeSync(at); }
+}
 
 /** What the person set for a team, and what its coordinator chose itself. `problem`: what is in the file does not work, so a team that runs goes on with what it had. */
 function set(repo: string, s: Store) {
@@ -47,7 +53,7 @@ function set(repo: string, s: Store) {
 async function team({ place, since, repo }: { place: unknown; since?: unknown; repo?: unknown }, reading: () => void) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null, file = dir && join(dir, "team.db");
   if (!file || !existsSync(file)) return { problem: "gone" as Problem };
-  const own = typeof repo === "string" && placeOf(repo).dir === dir ? repo : null, now = await stateOf(dir), stamp = [stampOf(file), own && stampOf(join(own, ".team/config.json"))].join();
+  const own = typeof repo === "string" && placeOf(repo).dir === dir ? repo : null, now = await stateOf(dir), stamp = [stampOf(file), countsOf(file), own && stampOf(join(own, ".team/config.json"))].join();
   if (stamp === since) return { same: true, ...now };
   reading();
   let s: Store; try { s = new Store(file, true); } catch (e) { return { problem: (/earlier version/.test((e as Error).message) ? "version" : "unreadable") as Problem }; }

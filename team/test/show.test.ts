@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -84,6 +84,14 @@ test("it finds the team of a folder, also from inside it", async (t) => {
   assert.equal((await s.ask({ ask: "which", folder: s.home })).problem, "no-repo"); assert.equal((await s.ask({ ask: "which", folder: join(s.home, "nowhere") })).problem, "no-repo");
 });
 test("it ends when whoever started it is gone", async (t) => { const s = shown(t); s.child.stdin.end(); assert.equal(await s.ended, 0); });
+test("a change that is being written while someone looks shows at the next look", async (t) => {
+  const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), live = new Store(join(dir, "team.db")); t.after(() => live.close()); live.set("paused", null);
+  // SQLite first writes a change into its log, and then says in the first bytes of another file that it counts. Those are put back here to what they were, so this looks in between.
+  const shm = openSync(join(dir, "team.db-shm"), "r+"), head = () => { const b = Buffer.alloc(96); readSync(shm, b, 0, 96, 0); return b; }; t.after(() => closeSync(shm));
+  const before = head(); live.set("paused", "you"); const after = head(); assert.notDeepEqual(after, before);
+  writeSync(shm, before, 0, 96, 0); const { team, stamp } = await s.team("demo-0123abcd"); assert.equal(team.paused, false, "it does not count yet");
+  writeSync(shm, after, 0, 96, 0); const next = await s.ask({ ask: "team", place: "demo-0123abcd", since: stamp }); assert.equal(next.team?.paused, true); assert.equal((await s.ask({ ask: "team", place: "demo-0123abcd", since: next.stamp })).same, true);
+});
 test("the reader sees what a team changes while it runs", async (t) => {
   const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), live = new Store(join(dir, "team.db")); t.after(() => live.close()); const { stamp } = await s.team("demo-0123abcd");
   assert.equal((await s.team("demo-0123abcd")).team.paused, false); live.set("paused", "you"); assert.equal((await s.ask({ ask: "team", place: "demo-0123abcd", since: stamp })).team.paused, true);
