@@ -1,9 +1,8 @@
-import { execFile, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { call } from "./client.ts";
-import { loadEngine } from "./connectors/index.ts";
 import { t3Home } from "./connectors/engine/t3-home.ts";
 import { hookReply, readHook } from "./guardrails/claude-code.ts";
 import { closeOffice, openOffice } from "./office/open.ts";
@@ -13,7 +12,9 @@ import { record } from "./office/record.ts";
 import { setLimit, showLimits } from "./limits.ts";
 import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
+import { runs } from "./runs.ts";
 import { engineOf, onlyOurs, placeCommand, ready, setup } from "./setup.ts";
+import { hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
 
 const HELP = `team: a coordinator and the agents it briefs, on one repo
 
@@ -87,9 +88,7 @@ const text = (from: number) => { const w = words.slice(from).join(" "); return w
 const READS = ["status", "tasks", "show", "log", "read", "search", "memory", "roles", "models", "branches", "whoami"];
 
 /** An agent's session has the person's files at hand, so it could take the person's place by accident. */
-function personOnly() {
-  if (process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON)) throw new Error("this is one of your person's commands, and it is off inside an agent session. They can run it in their own terminal");
-}
+function personOnly() { if (inSession()) throw new Error(SESSION); }
 /** The team's own folder. An agent's command names it together with the key. On its own the name may only have come along: what an agent runs, such as the tests of this very program, must not reach its team. */
 const where = () => (process.env.TEAM_KEY && process.env.TEAM_DIR) || project(process.cwd()).dir;
 async function rpc(c: string, args: object = {}, ms?: number) {
@@ -118,7 +117,6 @@ async function onPhone() {
   return lines(process.stdout.isTTY ? `Point your phone's camera at this:\n\n${qr(there) ?? ""}\n` : undefined, `${there}\n`, `This link works once, for five minutes. After that, your phone stays signed in at https://${host}`,
     net.phones ? "Tailscale has to be on, here and on your phone" : "There is no phone in your Tailscale network yet. Install the Tailscale app on it, sign in with the account you use here, and turn it on", "`team office --phone off` takes this address away");
 }
-const running = () => rpc("whoami").then(() => true, () => false);
 /** Asks for a remote, but only when there is a person at the keyboard. */
 const ask = process.stdin.isTTY && process.stdout.isTTY ? async (why?: string) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout }); rl.on("SIGINT", () => { console.log(); process.exit(130); });
@@ -126,11 +124,6 @@ const ask = process.stdin.isTTY && process.stdout.isTTY ? async (why?: string) =
   finally { rl.close(); }
 } : undefined;
 const setUp = () => setup(process.cwd(), { check: flags.check as string, protect: String(flags.protect ?? "").split(",").filter(Boolean), remote: flags.remote as string, ask });
-/** What the engine needs before it can start agents here, and what it has to tell the person. */
-async function prepare() {
-  const { repo, name, dir } = project(process.cwd()), engine = await loadEngine({ project: name, repo, dir, shared: home(), options: config(repo).engine });
-  return [await engine.prepare?.(repo), engine.advice?.()];
-}
 function limits() {
   const { repo } = project(process.cwd()), [name, n] = words, now = config(repo).limits;
   if (!name) return showLimits(now);
@@ -159,24 +152,18 @@ function mayStartHere() { home(); onlyOurs(process.cwd()); if (engineOf(process.
 async function setupOnly() {
   mayStartHere();
   const did = await setUp(); placeCommand();
-  return lines(did || "This folder was already set up.", ...await prepare(), "Next: `team up` starts the team.");
+  return lines(did || "This folder was already set up.", ...await prepare(project(process.cwd()).repo), "Next: `team up` starts the team.");
 }
 async function up() {
   mayStartHere();
-  const wishes = flags.check !== undefined || flags.protect !== undefined || flags.remote !== undefined;
-  if (await running()) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); return "already running"; }
-  if (wishes || !ready(process.cwd())) console.log(await setUp());
+  const wishes = flags.check !== undefined || flags.protect !== undefined || flags.remote !== undefined, first = !ready(process.cwd());
+  if (!first && hadTeam(process.cwd())) personOnly(); // so no agent starts a team again that its person stopped
+  if (!first && ["up", "quiet"].includes(await runs(project(process.cwd()).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); return "already running"; }
+  if (process.env.TEAM_KEY) personOnly();
+  if (wishes || first) console.log(await setUp());
   placeCommand();
-  const { repo, dir } = project(process.cwd()); config(repo);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const log = join(dir, "daemon.log"), out = openSync(log, "a", 0o600);
-  const child = spawn(realpathSync(process.execPath), ["--no-warnings", join(import.meta.dirname, "daemon.ts"), repo], { detached: true, stdio: ["ignore", out, out], cwd: repo });
-  let ended = false; child.once("exit", () => (ended = true)); child.unref();
-  for (let i = 0; i < 150 && !ended; i++) {
-    if (await running()) return lines("running", ...await prepare(), JSON.parse(await rpc("status", { json: true })).goal ? "" : 'Next: `team goal "what you want done"`. `team office` shows your teams in the browser.');
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error(`it did not start:\n${readFileSync(log, "utf8").trim().split("\n").slice(-8).join("\n")}\n(${log})`);
+  const { repo } = project(process.cwd()); await start(repo);
+  return lines("running", ...await prepare(repo), JSON.parse(await rpc("status", { json: true })).goal ? "" : 'Next: `team goal "what you want done"`. `team office` shows your teams in the browser.');
 }
 /** Called by the repo's hooks. It must never get in an agent's way, so every problem is ignored. */
 async function hook() {

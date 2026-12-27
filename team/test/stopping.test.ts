@@ -1,0 +1,100 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Store } from "../src/core/store.ts";
+import { git, project } from "../src/project.ts";
+import { runs } from "../src/runs.ts";
+import { e1, lead, running, team, wakes, you } from "./helpers.ts";
+
+const B = (title: string, more: object = {}) => ({ to: "engineer", title, done: "it works", files: [`${title}.ts`], ...more });
+const HOUR = 3600_000;
+
+// ---- the runner ----
+
+test("a team that stops ends what it is in the middle of, and starts nothing new", async () => {
+  const x = await team(); x.t.setGoal(you, "ship it");
+  let go = () => {}; const slow = new Promise<void>((ok) => (go = ok)), start = x.engine.start.bind(x.engine); let begun = 0;
+  x.engine.start = async (a) => { begun++; await slow; return start(a); };
+  const tick = x.runner.tick(); while (!begun) await new Promise((r) => setImmediate(r));
+  let over = false; const rest = x.runner.rest().then(() => (over = true)); await new Promise((r) => setImmediate(r)); assert.equal(over, false, "it waits for the session that is being made");
+  go(); await rest; await tick;
+  assert.equal(begun, 1); assert.deepEqual(x.store.agents().filter((a) => a.session).map((a) => a.name), ["coordinator"]); // it is written down, so nobody makes a second one
+  await x.runner.tick(); assert.equal(begun, 1);
+});
+test("a message that is on its way when the team stops is written down as delivered, and the others wait", async () => {
+  const x = await running(); x.t.tell(you, "engineer-1", "one"); x.t.tell(you, "engineer-2", "two");
+  let go = () => {}, sent = 0; const slow = new Promise<void>((ok) => (go = ok)), wake = x.engine.wake.bind(x.engine), all: string[] = [];
+  x.engine.wake = async (id, text) => { sent++; all.push(text); if (text.includes("one")) await slow; return wake(id, text); };
+  const status = x.engine.status.bind(x.engine); x.engine.status = async (id) => { if (x.engine.sessions.get(id)!.agent === "engineer-2") await slow; return status(id); };
+  void x.runner.tick(); while (!sent) await new Promise((r) => setImmediate(r));
+  const rest = x.runner.rest(); go(); await rest;
+  assert.equal(sent, 1); assert.deepEqual(wakes(x, "engineer-1"), []); assert.match(wakes(x, "engineer-2").join(), /two/);
+});
+test("work that is being handed in when the team stops goes in, and does not wait for a checker any more", async () => {
+  const x = await running({ seconds_for_checker: 60 }, ["engineer-1"]); x.t.brief(lead, B("one")); await x.runner.tick();
+  x.t.addAgent("engineer-1-checker", "checker", "engineer-1"); x.store.run("update agents set state='active', session='c' where name='engineer-1-checker'");
+  const look = x.t.lastLook(e1, "all good", 1); await x.runner.rest();
+  assert.equal(await look, ""); assert.equal(x.store.get("look:engineer-1"), null);
+});
+test("the time a team is stopped does not count for the hours of its goal", async () => {
+  const x = await running({ hours_per_goal: 2 }), now = Date.now(), at = (h: number) => now + h * HOUR;
+  x.store.set("started", String(now)); x.t.breathe(at(1)); x.t.goesOn(at(50));
+  assert.equal(Number(x.store.get("started")), at(49)); // one hour is used, as before
+  x.t.goesOn(at(51)); assert.equal(Number(x.store.get("started")), at(50));
+  const y = await running(); const was = y.store.get("started"); y.t.goesOn(Date.now() + HOUR); assert.equal(y.store.get("started"), was, "nobody knows how long it was off");
+  y.t.breathe(5); y.store.set("started", String(now)); y.t.goesOn(now + HOUR); assert.equal(Number(y.store.get("started")), now + HOUR, "a goal is never older than it was");
+});
+
+// ---- the program itself, with a board and agents that only record ----
+
+/** A repo with a team whose board and agents are stand-ins, and its own home for teams. */
+function place(t: TestContext) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "team-stop-"))), repo = join(home, "demo"), state = join(home, "state"); mkdirSync(repo);
+  const fake = (kind: string, name: string, more = "") => { const use = join(home, `${kind}.ts`); writeFileSync(use, `import { ${name} } from ${JSON.stringify(join(import.meta.dirname, `../src/connectors/${kind}/fake.ts`))};\n${more}export default () => ${more ? "made" : `new ${name}()`};\n`); return { use }; };
+  writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n"); mkdirSync(join(repo, ".team"));
+  const { AGENT_TEAM_HOME: _h, TEAM_KEY: _k, TEAM_DIR: _d, CLAUDECODE: _c, TEAM_AS_PERSON: _p, ...rest } = process.env;
+  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: state, TEAM_NODE: process.execPath };
+  const engine = `const made = new FakeEngine(); const wake = made.wake.bind(made); made.wake = async (id, text) => { if (process.env.SLOW) await new Promise((r) => setTimeout(r, Number(process.env.SLOW))); return wake(id, text); };\n`;
+  writeFileSync(join(repo, ".team/config.json"), JSON.stringify({ messages: fake("messages", "FakeMessages"), engine: fake("engine", "FakeEngine", engine), alerts: false, tick_ms: 50 }));
+  const command = (more: object, ...a: string[]) => new Promise<string>((ok, bad) => execFile(join(import.meta.dirname, "../bin/team"), a, { cwd: repo, env: { ...env, ...more }, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o)) : ok(o.trim()))).stdin!.end());
+  process.env.AGENT_TEAM_HOME = state; git(repo, "init", "-q"); const { dir } = project(repo); delete process.env.AGENT_TEAM_HOME;
+  const pids = () => new Promise<string[]>((ok) => execFile("pgrep", ["-f", `daemon.ts ${repo}`], (_e, o) => ok(o.trim().split("\n").filter(Boolean))));
+  const until = async (what: string, f: () => unknown) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 40))) if (await f()) return; throw new Error(`gave up waiting: ${what}`); };
+  t.after(async () => { for (const pid of await pids()) process.kill(Number(pid), "SIGKILL"); rmSync(home, { recursive: true, force: true }); });
+  return { home, repo, dir, env, command, team: (...a: string[]) => command({}, ...a), pids, until, kept: () => new Store(join(dir, "team.db"), true) };
+}
+
+test("two that start a team at the same time start one", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup");
+  for (const said of await Promise.all([p.team("up"), p.team("up"), p.team("up")])) assert.match(said, /running/);
+  await p.until("only one is left", async () => (await p.pids()).length === 1); assert.equal(await runs(p.dir), "up");
+  await p.team("goal", "g"); await p.until("one coordinator", () => { const s = p.kept(); try { return s.agent("coordinator")?.session; } finally { s.close(); } });
+  await p.team("down"); await p.until("it has ended", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "stopped");
+});
+test("a team that is started again while the last one still ends waits for it", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.command({ SLOW: "1500" }, "up"); await p.team("goal", "g");
+  await p.until("it is in the middle of something", () => { const s = p.kept(); try { return s.get("goal"); } finally { s.close(); } }); await new Promise((r) => setTimeout(r, 200));
+  await p.team("down"); await p.until("it takes no more calls", async () => (await runs(p.dir)) === "stopped"); assert.equal((await p.pids()).length, 1, "it still ends what it began");
+  assert.match(await p.team("up"), /running/); assert.equal((await p.pids()).length, 1);
+  const s = p.kept(); try { assert.equal(s.agents().filter((a) => a.name === "coordinator" && a.session).length, 1); assert.ok(Number(s.get("alive")) > 0); } finally { s.close(); }
+});
+test("a stop with an ID counts once, also when the team runs again by then", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up");
+  const down = async () => (await fetch(`http://127.0.0.1:${readFileSync(join(p.dir, "port"), "utf8")}/rpc`, { method: "POST", headers: { "x-agent-team": "1" }, body: JSON.stringify({ key: readFileSync(join(p.dir, "person.key"), "utf8").trim(), cmd: "down", args: { once: "tap-1" } }) })).status;
+  assert.equal(await down(), 200); await p.until("it has ended", async () => (await p.pids()).length === 0); await p.team("up");
+  assert.equal(await down(), 200); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up");
+});
+test("an agent cannot start a team again that its person stopped, and hears what to do", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own)); await p.team("down");
+  await p.until("it has ended", async () => (await p.pids()).length === 0);
+  for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k", TEAM_DIR: p.dir }]) await assert.rejects(p.command(env, "up"), /inside an agent session/);
+  const said = await new Promise<string>((ok) => execFile(own, ["tasks"], { cwd: p.repo, env: p.env }, (_e, _o, r) => ok(r))); assert.match(said, /has stopped\. Commit your work and end your turn/); assert.doesNotMatch(said, /team up/);
+  assert.deepEqual(await p.pids(), []);
+});
+test("a start that comes to nothing says why, and leaves nothing running", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); writeFileSync(join(p.home, "messages.ts"), "export default () => ({ setup: async () => { throw new Error('the board is broken'); }, close: async () => {} });\n");
+  await assert.rejects(p.team("up"), /did not start:\n[^]*the board is broken/); assert.deepEqual(await p.pids(), []); assert.equal(await runs(p.dir), "stopped");
+});

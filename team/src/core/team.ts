@@ -247,7 +247,7 @@ export class Team {
     if (!c || c.state !== "active" || s.get("held:" + by.name) === what) return "";
     if (s.get("transcript:" + by.name) && !s.get("paused") && s.get("activity:" + c.name) !== "needs-person") {
       s.set(k, `${by.name} is handing in ${t ? `task ${id}, ${t.title},` : "the result of the whole goal"} and waits a moment for you before it goes in. This is what it says about it:\n${quote(text)}`);
-      for (const end = Date.now() + this.limits.seconds_for_checker * 1000; s.get(k) && Date.now() < end;) await new Promise((r) => setTimeout(r, Math.min(200, Math.max(end - Date.now(), 1))));
+      for (const end = Date.now() + this.limits.seconds_for_checker * 1000; s.get(k) && Date.now() < end && !this.over;) await new Promise((r) => setTimeout(r, Math.min(200, Math.max(end - Date.now(), 1))));
       s.set(k, null);
     }
     const note = this.notes(by, ["note"]);
@@ -985,6 +985,17 @@ export class Team {
     return `goal set. Finished work goes into \`${this.branch()}\`${more ? "" : ", which starts from what you have now"}.${unmerged.length ? ` The last result, ${and(unmerged)}, is not merged into it. If this goal builds on that, merge it now and set the goal again.` : ""}`;
   }
   // ---- your stop buttons ----
+
+  /** The team is about to stop, so nobody waits for anyone any more. */
+  over = false;
+  /** Noted about once a minute while the team runs, so that it is known since when it does not. */
+  breathe(now = Date.now()) { if (!(Math.abs(now - Number(this.store.get("alive"))) < 60_000)) this.store.set("alive", String(now)); }
+  /** The team was off. The hours on its goal go on where they were. */
+  goesOn(now = Date.now()) {
+    const last = Number(this.store.get("alive")), from = Number(this.store.get("started"));
+    if (last && from) this.store.set("started", String(from + Math.max(0, now - Math.max(last, from))));
+    this.store.set("alive", String(now));
+  }
 
   pause(by: Actor) {
     if (by.role !== "person") refuse("only your person can pause the team");

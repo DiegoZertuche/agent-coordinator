@@ -1,0 +1,44 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { loadEngine } from "./connectors/index.ts";
+import { config, home, project } from "./project.ts";
+import { runs } from "./runs.ts";
+
+/** Why it cannot be done here: an agent's session has the person's files at hand, so it could take the person's place by accident. */
+export const inSession = () => !!(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
+export const SESSION = "this is one of your person's commands, and it is off inside an agent session. They can run it in their own terminal";
+
+/** The longest a team may take. It can have to wait for the last one to end what it was in the middle of. */
+const LONGEST = 150_000;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Start the program that runs the team of this repo, and wait until it takes calls. It goes on when whoever started it ends. False: it was running already.
+ *  However many start it at the same time, only one stays. */
+export async function start(repo: string): Promise<boolean> {
+  config(repo); // what cannot work is said now
+  const { dir } = project(repo), now = await runs(dir); if (now === "up" || now === "quiet") return false;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const log = join(dir, "daemon.log"), out = openSync(log, "a", 0o600), from = statSync(log).size;
+  const child = spawn(realpathSync(process.execPath), ["--no-warnings", join(import.meta.dirname, "daemon.ts"), repo], { detached: true, stdio: ["ignore", out, out], cwd: repo });
+  let ended: number | null | undefined; child.once("exit", (code) => (ended = code)); child.once("error", () => (ended = 1)); child.unref();
+  for (const end = Date.now() + LONGEST; Date.now() < end; await wait(200)) {
+    const is = await runs(dir); if (is === "up") return true;
+    if (ended === undefined) continue;
+    // Another one was faster, and this one left it to that.
+    if (ended === 0 && is === "starting") continue;
+    if (ended === 0 && (await wait(500), ["up", "starting"].includes(await runs(dir)))) continue;
+    break;
+  }
+  if (ended === undefined) try { process.kill(child.pid!, "SIGKILL"); } catch {}
+  const said = readFileSync(log).subarray(from).toString("utf8").trim().split("\n").slice(-8).join("\n");
+  throw new Error(`it did not start:\n${said || (ended === undefined ? "it took too long" : "it said nothing about why")}\n(${log})`);
+}
+/** Whether this repo ever had a team that ran. */
+export const hadTeam = (repo: string) => existsSync(join(project(repo).dir, "team.db"));
+
+/** What the engine needs before it can start agents here, and what it has to tell the person. */
+export async function prepare(repo: string) {
+  const { name, dir } = project(repo), engine = await loadEngine({ project: name, repo, dir, shared: home(), options: config(repo).engine });
+  return [await engine.prepare?.(repo), engine.advice?.()];
+}

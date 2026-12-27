@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "./core/store.ts";
 import { answersOf, goalOf } from "./core/team.ts";
-import { asking } from "./greeting.ts";
 import { look } from "./office/look.ts";
 import { home, project } from "./project.ts";
+import { readIn, stateOf } from "./runs.ts";
 
 /** Shows teams to another program on this computer. That one starts it and asks over its input, one JSON line for each question, and gets one back.
  *  It only reads: it never opens a key, asks a team for nothing, and ends when whoever started it does.
@@ -14,29 +14,11 @@ import { home, project } from "./project.ts";
  *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, the port its program takes calls on, and what a call can say to it, for whoever speaks for the person. With "once", also whether the team has the call with that ID
  *  With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on. */
 
-/** up: it answers. starting: it was started a moment ago. stopped: its person stopped it. crashed: it ended without being told to. quiet: it takes calls and does not answer in time. */
-export type Run = "up" | "starting" | "stopped" | "crashed" | "quiet";
 /** gone: there is no such team. version: kept by another version of agent-team. long: more than anyone could show. */
 export type Problem = "gone" | "version" | "long" | "unreadable" | "no-repo" | "unknown";
 
 /** A team is named by its folder's name, so nothing outside of the folder of all teams can be asked for. */
-const PLACE = /^[a-z0-9-]+-[0-9a-f]{8}$/, MOST = 4 << 20, START = 60_000;
-const read = (file: string) => { try { return readFileSync(file, "utf8").trim(); } catch { return null; } };
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } };
-
-/** `takes`: what a call can say to a program that is up. Nothing, for one from before it said so. */
-async function runs(dir: string): Promise<{ run: Run; takes?: string[] }> {
-  const port = read(join(dir, "port")), pid = Number(read(join(dir, "starting")));
-  if (port !== null && /^\d+$/.test(port)) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}${asking(dir)}`, { signal: AbortSignal.timeout(1000), redirect: "manual" });
-      const said = r.status === 403 ? await r.json() as { error?: string; team?: boolean; takes?: string[] } : void r.body?.cancel().catch(() => {});
-      if (said?.error === "not allowed" && said.team !== false) return { run: "up", takes: said.takes ?? [] }; // anything else is another program or another team, which got the port after ours ended
-    } catch (e) { if ((e as Error).name === "TimeoutError") return { run: "quiet" }; } // busy is not gone
-  }
-  if (Number.isSafeInteger(pid) && pid > 0 && alive(pid) && Date.now() - (statSync(join(dir, "starting"), { throwIfNoEntry: false })?.mtimeMs ?? 0) < START) return { run: "starting" };
-  return { run: port === null ? "stopped" : "crashed" };
-}
+const PLACE = /^[a-z0-9-]+-[0-9a-f]{8}$/, MOST = 4 << 20;
 
 /** Changes with everything that a team writes down. An empty log is there as soon as someone reads. */
 const stampOf = (file: string) => [file, `${file}-wal`].map((f) => { const s = statSync(f, { throwIfNoEntry: false, bigint: true }); return s?.size ? `${s.mtimeNs}-${s.size}` : ""; }).join();
@@ -44,7 +26,7 @@ const stampOf = (file: string) => [file, `${file}-wal`].map((f) => { const s = s
 async function team({ place, since }: { place: unknown; since?: unknown }, reading: () => void) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null, file = dir && join(dir, "team.db");
   if (!file || !existsSync(file)) return { problem: "gone" as Problem };
-  const now = await runs(dir), stamp = stampOf(file);
+  const now = await stateOf(dir), stamp = stampOf(file);
   if (stamp === since) return { same: true, ...now };
   reading();
   let s: Store; try { s = new Store(file, true); } catch (e) { return { problem: (/earlier version/.test((e as Error).message) ? "version" : "unreadable") as Problem }; }
@@ -83,8 +65,8 @@ export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>[
 async function where({ place, once }: { place: unknown; once?: unknown }) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null;
   if (!dir || !existsSync(join(dir, "team.db"))) return { problem: "gone" as Problem };
-  const now = await runs(dir);
-  return { ...now, dir, port: now.run === "up" ? Number(read(join(dir, "port"))) : null, ...(typeof once === "string" && { has: has(join(dir, "team.db"), once) }) };
+  const now = await stateOf(dir);
+  return { ...now, dir, port: now.run === "up" ? Number(readIn(join(dir, "port"))) : null, ...(typeof once === "string" && { has: has(join(dir, "team.db"), once) }) };
 }
 function has(file: string, once: string): boolean {
   const s = new Store(file, true);

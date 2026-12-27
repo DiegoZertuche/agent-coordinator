@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { loadEngine, loadMessages } from "./connectors/index.ts";
@@ -16,13 +17,24 @@ import { setWish, wishesOf } from "./models.ts";
 import { playbook } from "./playbook.ts";
 import { mayOpenPrs } from "./pr.ts";
 import { config, git, home, project, settings } from "./project.ts";
+import { isStarting } from "./runs.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const { repo, name, dir } = project(process.argv[2] ?? process.cwd());
 const cfg = config(repo);
 mkdirSync(join(dir, "agents"), { recursive: true, mode: 0o700 });
 /** There while it starts, with its process ID. So whoever looks at the team can tell that from one that is stopped. */
-const starting = join(dir, "starting"); writeFileSync(starting, String(process.pid), { mode: 0o600 }); process.on("exit", () => rmSync(starting, { force: true }));
+const starting = join(dir, "starting"), portFile = join(dir, "port"), mine = () => { try { return readFileSync(starting, "utf8") === String(process.pid); } catch { return false; } };
+const says = () => { if (mine() || !isStarting(dir)) writeFileSync(starting, String(process.pid), { mode: 0o600 }); }; says(); process.on("exit", () => { if (mine()) rmSync(starting, { force: true }); });
+/** Only one program runs a team. It holds this as long as it lives, and the system lets go of it however that ends. */
+const lock = new DatabaseSync(join(dir, "running.db"));
+for (const end = Date.now() + 120_000; ; await new Promise((r) => setTimeout(r, 200))) {
+  try { lock.exec("begin exclusive"); break; } catch (e) { if (!/locked|busy/.test((e as Error).message)) throw e; }
+  if (existsSync(portFile) || !mine()) process.exit(0); // it runs already, or another one is about to
+  if (Date.now() > end) { console.error("the one that ran before does not end"); process.exit(1); }
+  says(); // the last one still ends what it was in the middle of
+}
+rmSync(portFile, { force: true }); says();
 
 const ctx = (kind: "messages" | "engine") => {
   const d = join(dir, kind); mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -49,7 +61,7 @@ team.memoryFile = () => { try { return git(repo, "show", "HEAD:.team/memory.md")
 team.mayOpen = () => mayOpenPrs(repo);
 team.onJoined = (keys) => { for (const k of keys) giveCommand(k.name, k.key); };
 if (!store.agent("coordinator")) team.onJoined(team.join("coordinator"));
-team.sized();
+team.sized(); team.goesOn();
 
 /** The person can change the limits and the models while the team runs. If what is in the file cannot work, the team goes on with what it had. */
 async function readSettings() {
@@ -86,12 +98,17 @@ async function local(role: string, cmd: string, args: any): Promise<string | und
   if (role !== "person") throw new Refused("only your person can do this");
   if (cmd === "connect") return engine.connect ? await engine.connect(`http://127.0.0.1:${(server.address() as any).port}/connected`) : "there is nothing to connect here";
   if (cmd === "board") return messages.signIn?.() ?? "your message service has its own sign-in";
-  if (cmd === "down") { setTimeout(stop, 50); return "the team is stopping. Agents that are working finish their turn on their own"; }
+  if (cmd === "down") {
+    const end = async () => { store.log("you", "down"); setTimeout(stop, 50); return "the team is stopping. Agents that are working finish their turn on their own"; };
+    return typeof args?.once === "string" && args.once ? team.once(args.once, end) : end();
+  }
   const s = store.agent(String(args.agent))?.session;
   if (!s) throw new Refused(`${args.agent} has no session yet`);
   return engine.link(s);
 }
 const here = asking(dir);
+/** What is being answered right now. */
+const calls = new Set<Promise<void>>();
 const server = createServer((req, res) => {
   const say = (code: number, body: object) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (req.method === "GET" && req.url?.startsWith("/connected?") && engine.connected) { // the person's browser, back from the page of `team connect`
@@ -102,7 +119,8 @@ const server = createServer((req, res) => {
   if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return say(403, greeting(req.url, here));
   let s = ""; req.setEncoding("utf8");
   req.on("data", (d) => { s += d; if (s.length > 4 << 20) req.destroy(); });
-  req.on("end", async () => {
+  req.on("end", () => { const p = take().finally(() => calls.delete(p)); calls.add(p); });
+  const take = async () => {
     let b: any, who = "";
     try {
       b = JSON.parse(s);
@@ -114,16 +132,18 @@ const server = createServer((req, res) => {
       else if (who) store.log(who, "refused", { cmd: b.cmd, why: e.message.slice(0, 300) }); // shows which rules the agents run into
       say(e instanceof Refused ? 409 : 500, { error: (e as Error).message, ...(e instanceof Refused && e.gone && { gone: true }), ...(e instanceof Stays && { stays: true }) });
     }
-  });
+  };
 });
-const portFile = join(dir, "port");
 server.listen(0, "127.0.0.1", () => { writeFileSync(portFile, String((server.address() as any).port), { mode: 0o600 }); rmSync(starting, { force: true }); });
 
 let stopping = false;
 async function stop() {
   if (stopping) return; stopping = true;
   rmSync(portFile, { force: true }); server.close();
+  // What is under way ends first. One that hangs, such as a program that never comes back, does not keep the team from stopping.
+  await Promise.race([runner.rest().then(() => Promise.all(calls)), new Promise((r) => setTimeout(r, 100_000))]).catch(() => {});
+  store.set("alive", String(Date.now()));
   await messages.close?.().catch(() => {}); process.exit(0);
 }
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
-while (!stopping) { await readSettings(); await runner.tick(); await new Promise((r) => setTimeout(r, cfg.tick_ms)); }
+while (!stopping) { team.breathe(); await readSettings(); await runner.tick(); await new Promise((r) => setTimeout(r, cfg.tick_ms)); }

@@ -24,16 +24,18 @@ export type RunnerOptions = {
 /** Watches the board and the agents, and decides who runs next. One tick at a time, no agent involved. */
 export class Runner {
   team: Team; engine: Engine; opts: RunnerOptions;
-  private busy = false;
+  private busy = false; private over = false; private last: Promise<void> = Promise.resolve();
   constructor(team: Team, engine: Engine, opts: RunnerOptions) { this.team = team; this.engine = engine; this.opts = opts; }
 
-  async tick() {
-    if (this.busy) return;
+  tick(): Promise<void> { return this.busy || this.over ? Promise.resolve() : (this.last = this.round()); }
+  /** The team stops. What is under way is brought to its end and written down, so that nothing is done twice when the team goes on. Nothing new begins. */
+  async rest() { this.over = this.team.over = true; await this.last; }
+  private async round() {
     this.busy = true;
     try {
       await this.guard("board", () => { this.team.endRests(); return this.readBoard(); });
       const st = new Map<string, SessionStatus>();
-      if (!this.team.store.get("paused") && this.broken().length < 2) await this.guard("dispatch", async () => { const joined = this.team.dispatch(); if (joined.length) this.team.onJoined(joined); });
+      if (!this.over && !this.team.store.get("paused") && this.broken().length < 2) await this.guard("dispatch", async () => { const joined = this.team.dispatch(); if (joined.length) this.team.onJoined(joined); });
       if (!this.broken().length) this.team.store.set("broke-told", null);
       await this.guard("hours", () => this.checkHours());
       const agents = this.team.store.agents(), running = agents.filter((a) => a.session);
@@ -78,11 +80,12 @@ export class Runner {
   }
 
   private async tend(a: Agent, all: Map<string, SessionStatus>) {
-    const s = this.team.store;
+    const s = this.team.store; if (this.over) return;
     if (a.state === "new" && !a.session) {
       if (s.get("goal_state") !== "active" || s.get("paused")) return;
       await this.team.messages.setup([a.name]); // so that it can post under its own name
       if (!this.opts.autostart) { s.set("activity:" + a.name, "needs a session: start one and run `team adopt`"); return; }
+      if (this.over) return;
       const on = this.team.runsOn(a.role), session = await this.engine.start({ agent: a.name, role: a.role, repo: this.opts.repo, message: PROBE, ...this.opts.place(a), ...(on && { on }) });
       s.set("on:" + a.name, on ? JSON.stringify(on) : null);
       this.setAgent(a, { session, state: "checking" });
@@ -90,7 +93,7 @@ export class Runner {
     }
     if (a.session && a.state === "stopped") return this.tidy(a, true);
     if (!a.session || ["stopped", "failed", "unguarded"].includes(a.state)) return;
-    const st = await this.engine.status(a.session);
+    const st = await this.engine.status(a.session); if (this.over) return;
     all.set(a.name, st); s.set("activity:" + a.name, st.state);
     if (st.workdir && real(st.workdir) !== a.workdir) this.setAgent(a, { workdir: real(st.workdir) });
 
@@ -128,7 +131,7 @@ export class Runner {
       const text = `the last turns of ${all.length > 4 ? `${all.length} agents` : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`} broke off. The plan they run on may be used up, or the model cannot be reached. I add nobody until that is over, and try them again every 10 minutes. They keep their work and go on where they were, so there is nothing you have to do.`;
       await this.team.messages.post("runner", text); this.team.alert(text);
     }
-    if (s.get("paused") || Date.now() - b.at < [1, 5, 10][Math.min(b.tries, 2)] * 60_000) return false;
+    if (this.over || s.get("paused") || Date.now() - b.at < [1, 5, 10][Math.min(b.tries, 2)] * 60_000) return false;
     s.set(k, JSON.stringify({ at: Date.now(), tries: b.tries + 1, alone: many ? 0 : (b.alone ?? 0) + 1 }));
     await this.engine.wake(a.session!, a.state === "checking" ? PROBE : `${STAMP}\nYour last turn broke off before it was over, and that was not your doing. Go on where you were.`);
     return false;
@@ -154,7 +157,8 @@ export class Runner {
   }
 
   private async deliver(a: Agent) {
-    const s = this.team.store, t = this.team, paused = s.get("paused"), pass = (w: Record<string, any>) => w.kind === "pass";
+    const s = this.team.store, t = this.team, paused = s.get("paused"); if (this.over) return;
+    const pass = (w: Record<string, any>) => w.kind === "pass";
     // Nobody is woken in a pause. Only when the team paused itself, the person has to hear of that.
     if (paused && !(paused === "hours" && t.waiting(a.name).some(pass))) return;
     const recent = s.one("select count(*) n from log where kind='wake' and at>? and json_extract(data,'$.agent')=?", Date.now() - 3600_000, a.name)!.n as number, capped = recent >= t.limits.wakes_per_hour;
@@ -214,7 +218,7 @@ export class Runner {
   /** Nobody is busy and nothing is queued. Either the goal is met or the team has stalled. */
   private async whenQuiet(st: Map<string, SessionStatus>) {
     const s = this.team.store, t = this.team, agents = s.agents();
-    if (s.get("goal_state") !== "active" || s.get("paused") || t.openAsks().length) return;
+    if (this.over || s.get("goal_state") !== "active" || s.get("paused") || t.openAsks().length) return;
     const c = agents.find((a) => a.role === "coordinator");
     if (!c || c.state !== "active") return;
     if (agents.some((a) => ["new", "checking"].includes(a.state) || (a.state === "active" && t.waits(a.name)?.asked === false) || (a.state === "active" && (st.get(a.name)?.state !== "idle" || this.pending(a).length || s.get("activity:" + a.name) === "busy")))) return;

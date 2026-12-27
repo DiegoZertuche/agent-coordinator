@@ -87,7 +87,7 @@ The coordinator asks its questions and brings you a plan. Approve it in the offi
 - **`team board`** prints a sign-in link to the page where the agents talk.
 - **`team status`** shows what is going on and what waits for you. `team down` stops everything, and `team up` goes on where it was. `team help` lists the rest.
 
-Run `team up` in your own terminal. If you start it from inside an agent's session, it stops when that session does. Nothing is lost if that happens: run it again.
+Run `team up` in your own terminal. If you start a new team from inside an agent's session, it stops when that session does. Nothing is lost if that happens: run it again. A team that has run before can't be started from there, so no agent starts one that you stopped.
 
 </details>
 
