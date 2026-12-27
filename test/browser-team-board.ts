@@ -190,7 +190,7 @@ test("a team whose program can't take that yet says so in a line, and one tap st
   await until("the coordinator has it", () => stand.calls.some(({ cmd }) => cmd === "tell"));
   await spot(app).click();
   await until("no box here", async () => !(await app.box.isVisible()));
-  stand.forgets = null; // what starts now is this version
+  stand.onStart = () => { stand.forgets = null; }; // what starts now is this version
   await button(page, "Start again").click();
   await until("the box is there", () => app.box.isVisible());
   assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["tell"]);
