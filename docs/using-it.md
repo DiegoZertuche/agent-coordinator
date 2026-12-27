@@ -147,11 +147,11 @@ Alerts can show the project's name and the question on the lock screen. On an iP
 
 ## Done threads
 
-Once a task is done, the app settles its threads in T3, so T3's lists show only what's still going on. That also takes them out of "Snoozed". A new message brings a thread back, and one you take out of "settled" yourself stays out. The app leaves pinned threads alone, and everything that was done before you had this version. After an update of T3 it settles nothing until there's a version of the app that was tested with it.
+Once a coordinator has checked a thread's work, the app settles that thread in T3, so T3's lists show only what's still going on. It doesn't wait for you: the task stays open on your page until you approve it. When a task is done, the rest of its threads follow. That also takes them out of "Snoozed". A new message brings a thread back. If that was more work from its coordinator, it stays until that's checked too. One you take out of "settled" yourself stays out. The app leaves pinned threads alone, and everything that was done before you had this version. After an update of T3 it settles nothing until there's a version of the app that was tested with it.
 
 **A thread whose dev server still runs stays in the list until that ends,** because settling would end it. The same goes for anything else an agent left open there. What you started yourself in T3's terminal doesn't hold a thread back: it keeps running, unless it's a project action that you set to stop when its thread is settled.
 
-**If you turned on “Delete settled worktrees” in T3's storage settings,** T3 also deletes the worktrees of threads the app settled, once the days you set there are over. The files that git ignores go with it, and the branch stays. A worktree with uncommitted files stays too, unless you chose otherwise. T3 has this off at first.
+**If you turned on “Delete settled worktrees” in T3's storage settings,** T3 also deletes the worktrees of threads the app settled, once the days you set there are over. The files that git ignores go with it, and the branch stays. A worktree with uncommitted files stays too, unless you chose otherwise. The days count from when the thread was settled, which can be before you've approved the task. T3 has this off at first.
 
 ## Stuck work
 
@@ -201,7 +201,7 @@ Your browser keeps a few things too: its sign-in, which project was open, and me
 
 A project taken off the list keeps its tasks on file. They come back when you add it again.
 
-The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests, keep T3 quiet about it and settle it once its task is done, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
+The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests, keep T3 quiet about it and settle it once its work is checked or its task is done, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
 
 Outside that folder, the app writes only a few files in coordinators' folders: the ones it made, and the ones you gave it with `npm run instructions`. With autostart on, there's also one file in `~/Library/LaunchAgents/`. In a project's folder it writes nothing, except the new git repo when it makes the folder. For a team, agent-team puts its two files there and commits them.
 

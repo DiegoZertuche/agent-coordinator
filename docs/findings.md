@@ -64,6 +64,14 @@ Seen on 2026-12-26 with T3 Code 0.1.18 and 0.1.16, on throwaway servers with the
 - **Any new message takes a thread out of "settled",** and is answered. If the user takes it out by hand, T3 marks it as `active`. T3 also notes when it came out (`unsettledAt`, source), so the app can tell after a lost answer.
 - **With the app:** after `coord` said the task was done, its thread was settled 4 seconds later. One with a dev server stayed, and followed once the server had ended. After a lost answer and a killed app, a thread that was taken out meanwhile stayed out. Tasks that got done with the app off were settled when it was back.
 
+**Work that's checked while its task is still open**
+
+Seen on 2026-12-27 with T3 Code 0.1.18, in the same way.
+
+- **T3 marks each message with who it's from.** One from another agent is `agent` and `mcp`. When a command that a thread left running ends, T3 wakes the thread with a message of its own, `agent` and `provider`, and that starts a turn. T3 did so also for a command the thread hadn't said it waits for. By the source, some of these are `agent` and `server`.
+- **T3's list can't tell the two apart.** Its time of the latest message counts both. So the app reads the messages from the whole thread, where each has its time.
+- **With the app:** after `coord checked`, the thread was settled within 10 seconds, and its task stayed at work. One whose program still ran stayed, and followed after the program had ended and T3 had woken the thread for it. More work from the coordinator brought a checked thread back. It then stayed in the list until it was checked again. One that was checked with the app off was settled when the app was back.
+
 **T3 also settles threads by itself,** by default after 7 days without activity or when a pull request is merged (source). It keeps away from pinned ones, and for the days also from snoozed ones.
 
 ## Small faults from daily use

@@ -4,7 +4,7 @@ const date = (ms: number) => ({ epochMilliseconds: ms });
 export const START = Date.parse("2026-12-01T09:00:00.000Z");
 
 type Status = "preparing" | "queued" | "starting" | "running" | "waiting" | "completed" | "interrupted" | "failed" | "cancelled";
-type From = "me" | "agent" | "note" | "schedule" | "t3" | "guest";
+type From = "me" | "agent" | "note" | "schedule" | "t3" | "itself" | "guest";
 type Say = { from?: From; attachments?: { type: string; mimeType: string; name?: string; id?: string }[]; intent?: string };
 
 export class Thread {
@@ -165,6 +165,7 @@ function who(from: From = "me") {
   if (from === "agent") return { createdBy: "agent", creationSource: "mcp", senderThreadId: "t-worker" };
   if (from === "note") return { createdBy: "agent", creationSource: "mcp" };
   if (from === "t3") return { createdBy: "agent", creationSource: "server" };
+  if (from === "itself") return { createdBy: "agent", creationSource: "provider" }; // what Claude hears when a command of its own has ended
   if (from === "schedule") return { createdBy: "user", creationSource: "server", scheduledTaskId: "task" };
   if (from === "guest") return { createdBy: "user", creationSource: "web", context: { records: [], guest: { name: "Someone", text: "hi" } } };
   return { createdBy: "user", creationSource: "web" };

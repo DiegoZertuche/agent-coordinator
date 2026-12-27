@@ -1,11 +1,11 @@
 // The command coordinators keep their list with. It works on the app's own data and never talks to T3.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { lineOf, Problem, type Question, type State, type Task } from "./board.ts";
+import { lineOf, Problem, type Board, type Question, type State, type Task } from "./board.ts";
 import { config } from "./config.ts";
 import { Files } from "./files.ts";
 import { Messages, type Message } from "./messages.ts";
-import { day, ENDED, latest, purposeOf, titleOf, type Page } from "./render.ts";
+import { day, ENDED, latest, minute, purposeOf, titleOf, type Page } from "./render.ts";
 import { quoted } from "./starter.ts";
 import { Store, type Project } from "./store.ts";
 import { lineFor, picksOf, settled, suggest, withdraw } from "./suggest.ts";
@@ -33,6 +33,12 @@ export const USES: Record<string, Use> = {
     what: "Shows a thread under a task. The sentence tells the user what the thread was asked to do. Again for the same thread changes its sentence or moves it to another task.",
     example: `link t1 mcp:launch:8dcb --asked "Write a short reminder for people with a booking."`,
     options: { asked: "one" },
+  },
+  checked: {
+    form: "checked <thread ID or link>",
+    what: "Says that you've checked a thread's work and it's right. The app then settles the thread in T3, so it no longer lists it, once nothing is open there. Its task stays as it is, for the user to approve. This is about one thread, so say it for each. If the thread gets more work, check that too and say it again.",
+    example: "checked mcp:launch:8dcb",
+    options: {},
   },
   ask: {
     form: `ask <task> "<question>" --why "<reason and what you recommend>" --answer "<answer>" --answer "<answer>" [--link <web address>] [--picture <file>]`,
@@ -74,8 +80,6 @@ export const USES: Record<string, Use> = {
 const STATES: Record<string, string> = { todo: "to do", working: "working", done: "done" };
 const LATEST = { answers: 3, done: 5, decisions: 15, messages: 5 };
 
-const two = (n: number) => String(n).padStart(2, "0");
-const minute = (at: number) => { const d = new Date(at); return `${day(at)} ${two(d.getHours())}:${two(d.getMinutes())}`; };
 const shown = ([title, lines]: [string, string[]]) => `${title}\n${lines.join("\n")}`;
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const under = (text: string) => text.replaceAll("\n", "\n      ");
@@ -117,8 +121,8 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
   }
   if (command !== "" && !Object.hasOwn(USES, command)) throw unknown(command);
 
-  const given = await read(command === "" ? args : args.slice(1), { ...(command === "suggest" || command === "tell" ? {} : { project: "one" }), ...(use ? use.options : { all: "flag" }) }, `coord${command && ` ${command}`}`, wrong, io);
-  const { board } = store, project = command === "tell" ? speaker(store, io) : find(store, io, given.one.project, command), id = project.id;
+  const given = await read(command === "" ? args : args.slice(1), { ...(["suggest", "tell", "checked"].includes(command) ? {} : { project: "one" }), ...(use ? use.options : { all: "flag" }) }, `coord${command && ` ${command}`}`, wrong, io);
+  const { board } = store, project = SPEAKS[command] ? speaker(store, io, SPEAKS[command]) : find(store, io, given.one.project, command), id = project.id;
   // A worker sits in the project's folder too, and another coordinator could go there.
   if (command === "suggest" && io.thread !== undefined && io.thread !== project.threadId) throw new Problem("Only this project's coordinator can suggest a change. If you work for it, tell it what you'd change.");
   const texts = (names: string[]) => {
@@ -175,11 +179,18 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
       board.link(id, which, found.threadId, needs("asked"));
       return `Linked to t${which}. The page shows it once T3 confirms that it's in this project. If it doesn't, coord says why.`;
     }
+    case "checked": {
+      const [thread] = texts(["a thread's ID or link"]), found = readThreadId(thread);
+      if (/^t\d+$/.test(thread)) throw new Problem("That's a task. Name the thread whose work you checked. See them all: coord --all");
+      if (!found) throw wrong("That isn't a thread ID or a link to a thread in T3.");
+      const task = board.check(id, found.threadId);
+      return `Noted that ${found.threadId} is checked. The app settles it in T3 once nothing is open there. t${task.id} stays as it is.\nIf the thread gets more work, check that too and say it again.`;
+    }
     case "ask": {
       const [on, text] = texts(["a task, such as t1", "a question"]), which = number(on, "t", "task");
       const question = board.ask(id, which, { text, why: needs("why"), answers: given.many.answer ?? [], link: given.one.link, picture: given.one.picture && pictureAt(resolve(io.cwd, given.one.picture)) });
       const title = board.tasks(id).find((entry) => entry.id === which)!.title;
-      return `Asked as q${question.id}. The card is on the user's page.\nEnd your reply with exactly this line, so it's in T3 too:\n\n${lineOf(question)}\n\nThere's no answer yet. When the user answers, you get a message such as "${title}: ${question.answers[0]}".${unseen(store.folders(id), question, name)}`;
+      return `Asked as q${question.id}. The card is on the user's page.\nEnd your reply with exactly this line, so it's in T3 too:\n\n${lineOf(question)}\n\nThere's no answer yet. When the user answers, you get a message such as "${title}: ${question.answers[0]}".${unseen(store.folders(id), question, name)}${unchecked(board, id, which, name)}`;
     }
     case "close": {
       const question = board.close(id, number(texts(["a question, such as q1"])[0], "q", "question"), given.one.answer);
@@ -259,6 +270,12 @@ async function read(args: string[], options: Use["options"], command: string, wr
   return given;
 }
 
+/** What only a coordinator itself can say, so there's no other project to name. And what anyone else hears. */
+const SPEAKS: Record<string, string> = {
+  tell: "Only a coordinator can write to another one, from its own thread or its own folder. If you work for one, tell it what you need.",
+  checked: "Only a coordinator can say that work is checked, from its own thread or its own folder. If you work for one, tell it that you're done.",
+};
+
 const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
 
 const isIn = (here: string, at: string | null) => at !== null && (here === real(at) || here.startsWith(real(at) + sep));
@@ -268,14 +285,14 @@ function named(store: Store, name: string): Project | undefined {
 }
 
 /** The project whose coordinator runs this. T3 gives every thread its ID, so it isn't taken for a worker in the same folder. Outside T3 only a folder that no worker uses can tell. */
-function speaker(store: Store, { cwd, thread }: Io): Project {
+function speaker(store: Store, { cwd, thread }: Io, no = SPEAKS.tell): Project {
   const all = store.projects(), here = real(cwd), places = (project: Project) => store.folders(project.id);
   if (thread === undefined) {
     const found = all.find((project) => { const { folder, home } = places(project); return isIn(here, home) && !isIn(here, folder); });
     if (found) return found;
   }
   const own = all.find((project) => project.threadId === thread);
-  if (!own) throw new Problem("Only a coordinator can write to another one, from its own thread or its own folder. If you work for one, tell it what you need.");
+  if (!own) throw new Problem(no);
   const inside = (project: Project) => { const { folder, home } = places(project); return isIn(here, folder) || isIn(here, home); };
   const other = inside(own) ? undefined : all.find(inside);
   if (other) throw new Problem(`You're in the folder of ${other.name}, and this thread is the coordinator of ${own.name}. Run it in your own folder.`);
@@ -326,6 +343,12 @@ function unseen({ folder, home }: { folder: string | null; home: string | null }
   return `\n\nThe page can only show pictures inside ${roots[0]} or a worktree of it. This one is outside, so the user may see only its name. If so, copy it there, take the question back with ${name} remove q${id}, and ask again.`;
 }
 
+/** A reminder that costs no turn. Work that's ready for the user has been checked by then, and the question may also be about something else. */
+function unchecked(board: Board, projectId: string, taskId: number, name: string): string {
+  const checks = board.checks(projectId), left = board.links(projectId).filter((link) => link.taskId === taskId && !checks.has(link.id));
+  return left.length === 0 ? "" : `\n\nIf you've checked the work of ${left.length === 1 ? "its thread" : "one of its threads"}, say so, and T3 stops listing it: ${name} checked ${left.length === 1 ? left[0].threadId : "<thread ID>"}`;
+}
+
 function dateOf(text: string, wrong: (what: string) => Problem): number {
   const [, year, month, date] = (/^(\d{4})-(\d\d)-(\d\d)$/.exec(text) ?? []).map(Number);
   const at = new Date(year, month - 1, date, 12).getTime();
@@ -361,7 +384,7 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
     `Ask or tell one of them something: ${name} tell ${quoted(others[0].name)} "<message>"`,
   ]];
   const suggestions = pages.suggestions(project.id), kept = pages.kept(project.id);
-  const tasks = board.tasks(project.id), links = board.links(project.id), questions = board.questions(project.id), decisions = board.decisions(project.id);
+  const tasks = board.tasks(project.id), links = board.links(project.id), checks = board.checks(project.id), questions = board.questions(project.id), decisions = board.decisions(project.id);
   const intro = `${project.name}: what the user sees on their page. Keep it true.`, next = `Next: ${name} help`;
   if (tasks.length + decisions.length + suggestions.length + kept.length + messages.length === 0) return `${intro}\n\nNothing here yet. Add the first task: ${name} add "<title>" --now "<what's happening>"\n${others.length === 0 ? "" : `\n${shown(reach)}\n\n`}${next}`;
   const open = questions.filter((question) => question.state === "open"), onTheWay = new Map(board.answers(project.id).filter(({ state }) => state === "held" || state === "sending").map((answer) => [answer.target, answer.label]));
@@ -375,6 +398,7 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
     ...(task.steps.length ? [`    Steps: ${task.stepsDone} of ${task.steps.length} done. ${task.steps.map((step, i) => (i < task.stepsDone ? `✓ ${step}` : step)).join(" · ")}`] : []),
     ...links.filter((link) => link.taskId === task.id).flatMap((link) => [
       `    Thread ${link.threadId}: ${link.asked}`,
+      ...(checks.has(link.id) ? [`      Checked ${minute(checks.get(link.id)!)}.`] : []),
       ...(link.problem === "elsewhere" ? ["      Not on the page: T3 says this thread isn't in this project."] : link.problem === "gone" ? ["      Not on the page: T3 no longer has this thread."] : []),
     ]),
   ].join("\n");

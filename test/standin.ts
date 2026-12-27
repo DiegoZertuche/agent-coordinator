@@ -34,7 +34,7 @@ export class Standin {
   before: (what: string) => void = () => {};
   /** Runs when a note has arrived, before its command ends. */
   afterNote: () => void = () => {};
-  /** What happens right before T3 answers with a thread's runs. */
+  /** What happens right before T3 answers with a whole thread. */
   beforeRuns: () => void = () => {};
   /** Notes that aren't from the user, with their thread. */
   notes: [threadId: string, text: string][] = [];
@@ -196,7 +196,12 @@ export class Standin {
           return id;
         },
         projects: async () => { live(); return this.folders; },
-        runs: async (threadId) => { live(); this.beforeRuns(); return this.threads.get(threadId)!.runs.map(({ id, ordinal, status }) => ({ id, ordinal, status })); },
+        whole: async (threadId) => {
+          live();
+          this.beforeRuns();
+          const { runs, messages } = this.threads.get(threadId)!;
+          return { runs: runs.map(({ id, ordinal, status }) => ({ id, ordinal, status })), messages: messages.map(({ role, createdBy, creationSource, createdAt }) => ({ role, createdBy, creationSource, createdAt: iso(createdAt.epochMilliseconds)! })) };
+        },
         // As in T3, the latest run isn't one that waits on hold or was taken back. T3 does name one that was taken back after the turn had ended.
         threads: async (fresh) => { live(); await this.listing(fresh === true); live(); return [...[...this.threads].map(([id, thread]) => ({
           id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.findLast(({ status, queueHeld, startedAt }) => !(status === "queued" && queueHeld) && !(status === "cancelled" && startedAt === null))?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", ...listed(thread),

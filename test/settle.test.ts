@@ -1,4 +1,4 @@
-// When the app settles the threads of a done task in T3, and when it leaves them where they are.
+// When the app settles the threads of done tasks and checked ones in T3, and when it leaves them where they are.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -41,6 +41,10 @@ async function setup(t: TestContext) {
       for (let left = ms; left > 0; left -= 10 * SECOND) { t.mock.timers.tick(Math.min(left, 10 * SECOND)); await app.settle.look(); }
       if (ms === 0) await app.settle.look();
     },
+    /** The coordinator says that a thread's work is checked. */
+    checked: (name = "worker", project = "one") => { t.mock.timers.tick(1); store.board.check(project, `thread-${name}`); t.mock.timers.tick(1); },
+    /** Another agent, such as the coordinator, gives a thread more work, and its turn for that ends. */
+    more: (thread: Thread) => { t.mock.timers.tick(1); thread.now = Date.now(); thread.ask("One more thing", { from: "agent" }); thread.settled = { ...thread.settled, override: null }; thread.end(); t.mock.timers.tick(1); },
     set: (state: "working" | "done", task = 1, project = "one") => { t.mock.timers.tick(1); store.board.changeTask(project, task, { state }); t.mock.timers.tick(1); },
     sent: () => standin.calls.filter((call) => call[0] === "dispatch").map(([, command]) => command),
     settled: () => standin.took("thread.settle").map(({ threadId }) => threadId),
@@ -414,6 +418,318 @@ test("T3's list is asked at most once a minute for threads that wait, and not at
   set("done");
   await pass(10 * MINUTE);
   assert.ok(lists >= 10 && lists <= 11, String(lists));
+});
+
+// A thread whose work is checked, while its task waits for the user.
+
+test("the coordinator says that a thread's work is checked: it's settled, and its task stays open", async (t) => {
+  const { pass, checked, settled, sent, store, worker } = await setup(t);
+  await pass(10 * MINUTE);
+  assert.deepEqual(sent(), []);
+  checked();
+  await pass();
+  assert.deepEqual(sent().map(({ commandId, ...command }) => command), [{ type: "thread.settle", threadId: "thread-worker", expectedLatestRunId: worker.runs[0].id }]);
+  await pass(10 * MINUTE);
+  assert.deepEqual([settled(), store.board.tasks("one")[0].state], [["thread-worker"], "working"]);
+});
+
+test("it's about one thread: a reviewer that still works on the same task stays", async (t) => {
+  const { pass, checked, settled, store, standin, set } = await setup(t), reviewer = new Thread().ask("Review it", { from: "agent" });
+  store.board.link("one", 1, standin.work("one", "reviewer", reviewer), "Review it.");
+  checked();
+  await pass(5 * MINUTE);
+  reviewer.end();
+  await pass(5 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"], "nor does it follow once its turn ended");
+  set("done");
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker", "thread-reviewer"], "the task that's done takes the rest, and the first one isn't settled again");
+});
+
+for (const [why, begin] of Object.entries(OPEN)) test(`a checked thread that ${why} is left alone, and settled once that's over`, async (t) => {
+  const { pass, checked, sent, settled, worker } = await setup(t);
+  // What's there when it's checked. A message waits from before that.
+  const over = begin(worker);
+  checked();
+  await pass(4 * MINUTE);
+  assert.deepEqual(sent(), []);
+  await pass(MINUTE);
+  over();
+  await pass(MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+for (const from of ["itself", "t3"] as const) test(`checked while a program still runs: once that ends, T3 wakes the thread (${from}), which is no new work, and it's settled after that`, async (t) => {
+  const { pass, checked, sent, settled, worker } = await setup(t);
+  worker.background({ taskId: "b1", kind: "command", awaited: true });
+  checked();
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  worker.now = Date.now();
+  worker.background().ask("Background command completed", { from });
+  await pass(MINUTE);
+  assert.deepEqual(sent(), []);
+  worker.says("It passed.").end();
+  await pass(MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("checked and settled, then more work, then checked again: settled only after each check", async (t) => {
+  const { pass, checked, more, settled, worker } = await setup(t);
+  checked();
+  await pass();
+  more(worker);
+  await pass(30 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+  checked();
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker", "thread-worker"]);
+  await pass(10 * MINUTE);
+  assert.equal(settled().length, 2);
+});
+
+test("more work before the app could settle it: the old check settles nothing, also after a restart, and the next one does", async (t) => {
+  const { pass, checked, more, sent, settled, worker, restart } = await setup(t);
+  worker.background({ taskId: "b1", kind: "command" });
+  checked();
+  await pass(2 * MINUTE);
+  more(worker);
+  worker.background();
+  await pass(5 * MINUTE);
+  await restart();
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  checked();
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("more work that joined the turn that was still ending when it was checked counts as well", async (t) => {
+  const { pass, checked, sent, settled, worker } = await setup(t);
+  worker.now = Date.now();
+  worker.ask("And the footer", { from: "agent" });
+  checked();
+  worker.now = Date.now() + 1;
+  worker.steer("The header too", { from: "agent" }).says("Both done.").end();
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  checked();
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("work given while the app was off counts as well", async (t) => {
+  const { checked, more, pass, restart, sent, worker } = await setup(t);
+  await restart(() => { checked(); more(worker); });
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+});
+
+test("checked again while the new work's old check is being looked at: the new one counts", async (t) => {
+  const { pass, checked, more, settled, standin, worker } = await setup(t);
+  checked();
+  more(worker);
+  let reads = 0;
+  standin.beforeRuns = () => { if (++reads === 1) checked(); };
+  await pass(MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("its task done after more work that nobody checked: that settles it, as it always did", async (t) => {
+  const { pass, checked, more, set, settled, worker } = await setup(t);
+  checked();
+  await pass();
+  more(worker);
+  await pass(5 * MINUTE);
+  set("done");
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker", "thread-worker"]);
+});
+
+test("more work after its task was done, and checked: settled again without opening the task", async (t) => {
+  const { pass, checked, more, set, settled, worker } = await setup(t);
+  set("done");
+  await pass();
+  more(worker);
+  await pass(5 * MINUTE);
+  assert.equal(settled().length, 1);
+  checked();
+  await pass();
+  assert.equal(settled().length, 2);
+});
+
+test("a done task that's opened again starts over: what was checked before settles nothing", async (t) => {
+  const { pass, checked, set, sent, settled, worker } = await setup(t), over = OPEN["has a dev server running that nobody waits for"](worker);
+  checked();
+  set("done");
+  set("working");
+  over();
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  checked();
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("a thread that moves to another task has to be checked for that one, and other words for the same task change nothing", async (t) => {
+  const { pass, checked, sent, settled, store, worker } = await setup(t), { board } = store, over = OPEN["has a dev server running that nobody waits for"](worker);
+  board.addTask("one", { title: "The footer", state: "working" });
+  checked();
+  board.link("one", 2, "thread-worker", "Write the footer.");
+  over();
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  checked();
+  board.link("one", 2, "thread-worker", "Write a footer.");
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("a thread with a task in each of two projects waits until each of them has it checked or done", async (t) => {
+  const { pass, checked, set, settled, store, standin } = await setup(t);
+  store.addProject({ ...standin.add("two", new Thread().ask("Go").end()), name: "Cedar", t3ProjectId: "t3-one" });
+  const task = store.board.addTask("two", { title: "The same mails", state: "working" }).id;
+  for (const name of ["worker", "other"]) store.board.link("two", task, `thread-${name}`, "Write a reminder.");
+  store.board.link("one", 1, "thread-other", "x");
+  checked();
+  await pass(10 * MINUTE);
+  assert.deepEqual(settled(), []);
+  checked("worker", "two");
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+  // The other way: one of them is done, the other one checked.
+  set("done");
+  await pass(10 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+  checked("other", "two");
+  await pass(10 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker", "thread-other"]);
+});
+
+test("with two projects, more work after the first check has to be checked by both, because nobody can tell whose it was", async (t) => {
+  const { pass, checked, more, sent, settled, store, standin, worker } = await setup(t);
+  store.addProject({ ...standin.add("two", new Thread().ask("Go").end()), name: "Cedar", t3ProjectId: "t3-one" });
+  store.board.link("two", store.board.addTask("two", { title: "The same mails", state: "working" }).id, "thread-worker", "Write a reminder.");
+  checked();
+  more(worker);
+  checked("worker", "two");
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  checked();
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+for (const [what, leave] of Object.entries({
+  "the user took it out": ({ standin }) => standin.unsettle("thread-worker"),
+  "the user wrote there": ({ standin, worker }) => { worker.now = Date.now(); standin.onCommand({ type: "message.dispatch", threadId: "thread-worker", messageId: "m", text: "One more thing" }); worker.end(); },
+} as Record<string, (app: Awaited<ReturnType<typeof setup>>) => void>)) test(`a checked thread: ${what} after it was settled, and it stays out, also after a restart`, async (t) => {
+  const app = await setup(t), { pass, checked, settled, restart } = app;
+  checked();
+  await pass();
+  t.mock.timers.tick(SECOND);
+  leave(app);
+  await pass(30 * MINUTE);
+  await restart();
+  await pass(30 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("one the user took out of settled is theirs: another check or a task that's done doesn't settle it", async (t) => {
+  const { pass, checked, set, settled, standin } = await setup(t);
+  checked();
+  await pass();
+  t.mock.timers.tick(SECOND);
+  standin.unsettle("thread-worker");
+  checked();
+  await pass(5 * MINUTE);
+  set("done");
+  await pass(5 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("the user wrote there after it was checked and before it could be settled: it stays", async (t) => {
+  const { pass, checked, sent, worker } = await setup(t);
+  worker.background({ taskId: "b1", kind: "command" });
+  checked();
+  await pass(MINUTE);
+  worker.now = Date.now();
+  worker.ask("How does it look?").says("Good.").end().background();
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+});
+
+test("checked with the app off, or while T3 is away: settled once both are there", async (t) => {
+  const { pass, checked, settled, standin, restart, connected, store } = await setup(t);
+  store.board.link("one", 1, standin.work("one", "more", new Thread().ask("x").end()), "x");
+  await restart(() => checked());
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+  standin.problem = new Error("off");
+  standin.drop();
+  checked("more");
+  await pass(20 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+  standin.problem = null;
+  await connected();
+  await pass(MINUTE);
+  assert.deepEqual(settled(), ["thread-worker", "thread-more"]);
+});
+
+test("checked, and the answer is lost: a thread the user took out meanwhile isn't settled a second time", async (t) => {
+  const { pass, checked, settled, standin, worker, restart, connected } = await setup(t);
+  checked();
+  standin.dropAfterDispatch = true;
+  await pass();
+  assert.equal(worker.settled.override, "settled");
+  t.mock.timers.tick(SECOND);
+  await restart(() => standin.unsettle("thread-worker"));
+  await connected();
+  await pass(30 * MINUTE);
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("checked, and an agent's message arrives between the look and the command: T3 refuses, and it needs a new check", async (t) => {
+  const { pass, checked, sent, settled, standin, worker } = await setup(t);
+  checked();
+  standin.before = (what) => {
+    if (what !== "thread.settle") return;
+    standin.before = () => {};
+    worker.now = Date.now();
+    worker.ask("From the coordinator", { from: "agent" }).end();
+  };
+  await pass(5 * MINUTE);
+  assert.deepEqual([sent().length, settled()], [1, []]);
+  checked();
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("a checked thread in another T3 project, a coordinator's own, or with a T3 this app wasn't tested with is left alone", async (t) => {
+  const { pass, checked, sent, settled, store, standin, worker, restart } = await setup(t);
+  store.board.link("one", 1, standin.work("one", "two", new Thread().ask("Go").end()), "x");
+  store.addProject({ id: "two", name: "Cedar", t3ProjectId: "t3-two", threadId: "thread-two", threadProjectId: "t3-one" });
+  worker.projectId = "p-somewhere-else";
+  for (const name of ["worker", "two"]) checked(name);
+  await pass(5 * MINUTE);
+  worker.projectId = "t3-one";
+  await restart(() => { standin.version = "0.1.99"; });
+  await pass(5 * MINUTE);
+  assert.deepEqual(sent(), []);
+  await restart(() => { standin.version = "0.1.18"; });
+  await pass();
+  assert.deepEqual(settled(), ["thread-worker"]);
+});
+
+test("a check goes with its link: a thread that's linked again has to be checked again", async (t) => {
+  const { pass, checked, sent, store, worker } = await setup(t), over = OPEN["has a dev server running that nobody waits for"](worker);
+  checked();
+  store.board.remove("one", { thread: "thread-worker" });
+  assert.throws(() => store.board.check("one", "thread-worker"), /no linked thread thread-worker/);
+  store.board.link("one", 1, "thread-worker", "Write a reminder.");
+  over();
+  await pass(5 * MINUTE);
+  assert.deepEqual([sent(), [...store.board.checks("one")]], [[], []]);
 });
 
 test("the running app settles a thread without a phone, after coord changed the task from outside", async (t) => {

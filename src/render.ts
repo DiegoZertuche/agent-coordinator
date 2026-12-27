@@ -9,7 +9,7 @@ export type FileName = "AGENTS.md" | "CLAUDE.md" | "ways-of-working.md" | "proje
 export type Facts = { name: string; purpose: string; folder: string; home: string; threadId: string; t3ProjectId: string; coord: string };
 type Suggested = { id: number; page: Page; question: string; state: string; endedAt: number | null };
 type Listed = {
-  tasks: Task[]; links: Linked[]; questions: Question[]; suggestions: Suggested[];
+  tasks: Task[]; links: Linked[]; /** When a thread was last checked, by its link. */ checks: Map<number, number>; questions: Question[]; suggestions: Suggested[];
   /** Files someone changed by hand, whose text the coordinator hasn't dealt with yet. */
   kept: { id: number; name: string; file: string }[];
 };
@@ -78,6 +78,7 @@ export function modelIn(ways: string): { model: string; effort: string } | null 
 const two = (n: number) => String(n).padStart(2, "0");
 export const day = (at: number) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 export const STATES: Record<string, string> = { todo: "to do", working: "working", done: "done" };
+export const minute = (at: number) => { const d = new Date(at); return `${day(at)} ${two(d.getHours())}:${two(d.getMinutes())}`; };
 /** How a suggestion ended, for its coordinator. */
 export const ENDED: Record<string, string> = {
   open: "Waiting for the user.", held: "The user has just tapped.", applied: "Applied.", declined: "The user said no.", stale: "Not applied, because the text had changed.",
@@ -92,12 +93,12 @@ const flat = (said: string) => said.replace(/\s*\n\s*/g, " ");
 const sentence = (said: string) => flat(said).replace(/([^.!?…:])$/, "$1.");
 
 /** What the coordinator would otherwise have to remember. Loaded again after each compaction. */
-export function statusText(facts: Facts, { tasks, links, questions, suggestions, kept }: Listed): string {
+export function statusText(facts: Facts, { tasks, links, checks, questions, suggestions, kept }: Listed): string {
   const open = questions.filter((question) => question.state === "open"), active = tasks.filter((task) => task.state !== "done");
   const about = (task: Task) => {
     const state = open.some((question) => question.taskId === task.id) ? "needs the user" : STATES[task.state], next = task.steps[task.stepsDone];
     const steps = task.steps.length ? ` Steps: ${task.stepsDone} of ${task.steps.length} done${next ? `, next: ${sentence(next)}` : "."}` : "";
-    const threads = links.filter((link) => link.taskId === task.id).map((link) => `\n  - Thread \`${link.threadId}\`: ${flat(link.asked)}`).join("");
+    const threads = links.filter((link) => link.taskId === task.id).map(({ id, threadId, asked }) => `\n  - Thread \`${threadId}\`: ${checks.has(id) ? `${sentence(asked)} Checked ${minute(checks.get(id)!)}.` : flat(asked)}`).join("");
     return `- **t${task.id} ${task.title}** [${state}].${task.now && ` ${sentence(task.now)}`}${steps}${threads}`;
   };
   const part = (title: string, rows: string[]) => (rows.length ? [`## ${title}\n${rows.join("\n")}`] : []);

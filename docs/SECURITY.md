@@ -1,6 +1,6 @@
 # Security
 
-*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, and those on settled threads, files and teams on 2026-12-26. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
+*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, and those on settled threads, files and teams on 2026-12-26. That checked threads are settled too was added on 2026-12-27. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
 
 **Who uses it:** one person per copy, on their own Mac and later their phone. Nobody else uses that copy.
 
@@ -54,7 +54,7 @@ The user can write to any agent in a team. Threads under a project with just a c
 - A team's safety rules stop honest mistakes, not an agent that sets out to break them, since all agents run as the user.
 - Teams share a T3 key of their own that lasts 30 days, so cutting everything off means ending that access as well as the app's.
 - If an agent changes a coordinator's instructions file, another one could read the changed file until the app puts it back, about three seconds later.
-- Once its tasks are done, a thread is settled in T3 without a tap. The user's own T3 settings then apply to it, such as deleting settled worktrees after some days or a script for settled threads. The app doesn't see programs in T3's own terminals.
+- Once its tasks are done, or its coordinator says that its work is checked, a thread is settled in T3 without a tap. So that can be before the user has approved the task. The user's own T3 settings then apply to it, such as deleting settled worktrees after some days or a script for settled threads. The app doesn't see programs in T3's own terminals.
 
 ## If something goes wrong
 End the app's access in T3 under Settings → Sharing & access. That cuts it off at once. Teams share a T3 key of their own, so to cut everything off, end that access there too. A lost phone is signed out from the Mac.

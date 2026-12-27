@@ -91,9 +91,10 @@ const task = { now: "", steps: [], stepsDone: 0, byUser: false, startedAt: null,
 test("status.md has the thread, what waits, the open tasks with their threads, and what was suggested", () => {
   const text = statusText(facts, {
     tasks: [{ ...task, id: 1, title: "Reminder emails", now: "Trying it.\nAgain.", steps: ["Write", "Try it"], stepsDone: 1, state: "working" }, { ...task, id: 2, title: "Old one", state: "done" }, { ...task, id: 3, title: "Later", state: "todo" }],
-    links: [{ id: 1, taskId: 1, threadId: "mcp:launch:8dcb", asked: "Write a reminder.", problem: null }, { id: 2, taskId: 2, threadId: "old", asked: "x", problem: null }],
+    links: [{ id: 1, taskId: 1, threadId: "mcp:launch:8dcb", asked: "Write a reminder.", problem: null }, { id: 4, taskId: 1, threadId: "5b1f", asked: "Try it", problem: null }, { id: 2, taskId: 2, threadId: "old", asked: "x", problem: null }],
     questions: [{ id: 3, taskId: 1, text: "When?", why: "w", answers: ["Before", "After"], link: null, picture: null, state: "open", answer: null, askedAt: 0, endedAt: null }],
     suggestions: [{ id: 2, page: "ways", question: "Less effort?", state: "open", endedAt: null }, { id: 1, page: "project", question: "A rule?", state: "declined", endedAt: 5 }, { id: 3, page: "checklists", question: "B?", state: "stale", endedAt: 6 }],
+    checks: new Map([[4, new Date(2026, 11, 24, 10, 32).getTime()]]),
     kept: [{ id: 1, name: "status.md", file: "kept/x status.md" }],
   });
   assert.equal(text, `# Status
@@ -111,6 +112,7 @@ test("status.md has the thread, what waits, the open tasks with their threads, a
 ## Open tasks
 - **t1 Reminder emails** [needs the user]. Trying it. Again. Steps: 1 of 2 done, next: Try it.
   - Thread \`mcp:launch:8dcb\`: Write a reminder.
+  - Thread \`5b1f\`: Try it. Checked 2026-12-24 10:32.
 - **t3 Later** [to do].
 
 ## Suggested changes
@@ -121,7 +123,7 @@ test("status.md has the thread, what waits, the open tasks with their threads, a
 });
 
 test("an empty status.md and decisions.md say so", () => {
-  assert.match(statusText(facts, { tasks: [], links: [], questions: [], suggestions: [], kept: [] }), /explains itself\.\n\n## Open tasks\nNone yet\.\n$/);
+  assert.match(statusText(facts, { tasks: [], links: [], checks: new Map(), questions: [], suggestions: [], kept: [] }), /explains itself\.\n\n## Open tasks\nNone yet\.\n$/);
   assert.match(decisionsText([]), /-->\nNone yet\.\n$/);
   const at = new Date(2026, 11, 24, 12).getTime();
   assert.match(decisionsText([{ id: 1, text: "One\ntwo", at }]), /-->\n- 2026-12-24 \(d1\): One\n  two\n$/);

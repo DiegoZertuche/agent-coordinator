@@ -26,8 +26,11 @@ export type Answer = {
 };
 export type Removed = { name: string; threads: number; questions: number };
 
-/** A thread whose tasks are all done. `id` is another one each time a task gets done, and `at` is when the last one did. */
-export type Due = { threadId: string; id: number; at: number };
+/**
+ * A thread to settle: all its tasks are done, or its coordinator has checked its work. `id` is another one each time either happens, and `at` is when it last did.
+ * `done` is the newest task that got done, if that's why. Otherwise `checkedAt` is the oldest check that counts here: work that came after it is unchecked.
+ */
+export type Due = { threadId: string; id: string; at: number; done: number | null; checked: number | null; checkedAt: number | null };
 
 /** Something that can't be done, as a sentence for whoever asked. */
 export class Problem extends Error {}
@@ -56,6 +59,10 @@ export const TABLES = `
 export const DONE_TABLES = `
   CREATE TABLE IF NOT EXISTS finished (id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS settled (threadId TEXT PRIMARY KEY, finishedId INTEGER NOT NULL) STRICT;`;
+
+/** When a coordinator last said that a linked thread's work is checked, and whether the app has dealt with that. */
+export const CHECK_TABLES = `
+  CREATE TABLE IF NOT EXISTS checked (id INTEGER PRIMARY KEY AUTOINCREMENT, linkId INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL, dealt INTEGER NOT NULL DEFAULT 0) STRICT;`;
 
 /** A text as given, without the space around it. Too long or empty is refused, because cutting it would change its meaning. */
 export function fit(text: string, name: string, limit: number, { lines = false, empty = false } = {}): string {
@@ -102,17 +109,40 @@ export class Board extends EventEmitter {
   active(projectId: string): number[] {
     return this.#all("SELECT links.id FROM links JOIN tasks ON tasks.id = links.taskId WHERE links.projectId = ? AND tasks.state != 'done'", projectId).map((row) => row.id);
   }
-  /** Threads to settle in T3, or one of them: linked only to done tasks of projects on the list, and not dealt with since the last one got done. Never a coordinator's own. */
+  /**
+   * Threads to settle in T3, or one of them. Each task of a thread has to be done, or the thread checked for it, in every project on the list.
+   * One of these has to be news since the app last dealt with the thread. Never a coordinator's own.
+   */
   due(threadId: string | null = null): Due[] {
-    return this.#all(`SELECT links.threadId, max(finished.id) AS id, max(finished.at) AS at FROM links
-      JOIN projects ON projects.id = links.projectId JOIN tasks ON tasks.id = links.taskId LEFT JOIN finished ON finished.taskId = tasks.id
+    return this.#all(`SELECT links.threadId, max(finished.id) AS done, max(finished.at) AS doneAt, max(checked.id) AS checked, max(checked.at) AS lastAt, min(checked.at) AS checkedAt,
+        sum(tasks.state != 'done') = 0 AND max(finished.id) > coalesce((SELECT finishedId FROM settled WHERE settled.threadId = links.threadId), 0) AS byDone
+      FROM links JOIN projects ON projects.id = links.projectId JOIN tasks ON tasks.id = links.taskId
+      LEFT JOIN finished ON finished.taskId = tasks.id LEFT JOIN checked ON checked.linkId = links.id
       WHERE links.threadId = coalesce(?, links.threadId) AND links.threadId NOT IN (SELECT threadId FROM known)
-      GROUP BY links.threadId HAVING sum(tasks.state != 'done') = 0
-        AND max(finished.id) > coalesce((SELECT finishedId FROM settled WHERE settled.threadId = links.threadId), 0)`, threadId);
+      GROUP BY links.threadId HAVING sum(tasks.state != 'done' AND checked.id IS NULL) = 0 AND (byDone OR max(checked.dealt = 0))`, threadId)
+      .map(({ threadId, done, doneAt, checked, lastAt, checkedAt, byDone }) => (byDone
+        ? { threadId, id: `${done}`, at: doneAt, done, checked, checkedAt: null }
+        : { threadId, id: `c${checked}`, at: Math.max(doneAt ?? 0, lastAt), done: null, checked, checkedAt }));
   }
-  /** The app settled it, or leaves it where it is, until a task of it gets done again. */
-  dealt({ threadId, id }: Due) {
-    this.#write(() => this.#run("INSERT OR REPLACE INTO settled VALUES (?, ?)", threadId, id));
+  /** The app settled it, or leaves it where it is, until a task of it gets done again or it's checked again. */
+  dealt({ threadId, done, checked }: Due) {
+    this.#write(() => {
+      if (done !== null) this.#run("INSERT OR REPLACE INTO settled VALUES (?, ?)", threadId, done);
+      this.#run("UPDATE checked SET dealt = 1 WHERE id <= ? AND linkId IN (SELECT id FROM links WHERE threadId = ?)", checked, threadId);
+    });
+  }
+  /** The coordinator says that a thread's work so far is checked. Each time counts anew. */
+  check(projectId: string, threadId: string): Task {
+    return this.#write(() => {
+      const link = this.#get("SELECT id, taskId FROM links WHERE projectId = ? AND threadId = ?", projectId, threadId);
+      if (!link) throw noThread(threadId);
+      this.#run("INSERT OR REPLACE INTO checked (linkId, at) VALUES (?, ?)", link.id, Date.now());
+      return this.#task(projectId, link.taskId);
+    });
+  }
+  /** When each linked thread of a project was last checked, by its link. */
+  checks(projectId: string): Map<number, number> {
+    return new Map(this.#all("SELECT linkId, at FROM checked JOIN links ON links.id = checked.linkId WHERE projectId = ?", projectId).map(({ linkId, at }) => [linkId, at]));
   }
   questions(projectId: string): Question[] {
     return this.#all("SELECT * FROM questions WHERE projectId = ? ORDER BY id", projectId).map(questionOf);
@@ -158,6 +188,8 @@ export class Board extends EventEmitter {
       this.#task(projectId, taskId);
       if (this.#get("SELECT 1 FROM known WHERE projectId = ? AND threadId = ?", projectId, threadId)) throw new Problem("That's the coordinator's own thread. Link the threads that do the work.");
       const sentence = fit(asked, `sentence for --asked`, 300);
+      // What was checked was its work for the other task.
+      this.#run("DELETE FROM checked WHERE linkId IN (SELECT id FROM links WHERE projectId = ? AND threadId = ? AND taskId != ?)", projectId, threadId, taskId);
       return this.#get(`INSERT INTO links (projectId, taskId, threadId, asked) VALUES (?, ?, ?, ?)
         ON CONFLICT (projectId, threadId) DO UPDATE SET taskId = excluded.taskId, asked = excluded.asked, problem = NULL
         RETURNING id, taskId, threadId, asked, problem`, projectId, taskId, threadId, sentence);
@@ -206,6 +238,7 @@ export class Board extends EventEmitter {
       if (what.task !== undefined) {
         const task = this.#task(projectId, what.task);
         for (const question of this.questions(projectId)) if (question.taskId === task.id) this.#free(question);
+        this.#uncheck(task.id);
         const threads = this.#run("DELETE FROM links WHERE taskId = ?", task.id), questions = this.#run("DELETE FROM questions WHERE taskId = ?", task.id);
         this.#run("DELETE FROM finished WHERE taskId = ?", task.id);
         this.#run("DELETE FROM tasks WHERE id = ?", task.id);
@@ -222,7 +255,8 @@ export class Board extends EventEmitter {
         if (!row) throw new Problem(`There's no decision d${what.decision} in this project. See them all: coord --all`);
         return { name: row.text, threads: 0, questions: 0 };
       }
-      if (this.#run("DELETE FROM links WHERE threadId = ? AND projectId = ?", what.thread!, projectId) === 0) throw new Problem(`There's no linked thread ${what.thread} in this project. See them all: coord --all`);
+      this.#run("DELETE FROM checked WHERE linkId IN (SELECT id FROM links WHERE threadId = ? AND projectId = ?)", what.thread!, projectId);
+      if (this.#run("DELETE FROM links WHERE threadId = ? AND projectId = ?", what.thread!, projectId) === 0) throw noThread(what.thread!);
       return { name: what.thread!, threads: 0, questions: 0 };
     });
   }
@@ -299,10 +333,15 @@ export class Board extends EventEmitter {
     throw new Problem(`There's no task t${id} in this project. ${all.length === 0 ? "It has no tasks yet." : `Its tasks: ${all.join(", ")}.`} See them all: coord --all`);
   }
 
-  /** Remembers that a task got done. A change to one that was done already is none of that. */
+  /** Remembers that a task got done. A change to one that was done already is none of that. What was checked before a task got done or was opened again no longer counts. */
   #finish({ id, state, changedAt }: Task, before: State) {
+    if ((state === "done") !== (before === "done")) this.#uncheck(id);
     if (state === "done" && before !== "done") this.#run("INSERT OR REPLACE INTO finished (taskId, at) VALUES (?, ?)", id, changedAt);
     if (state !== "done") this.#run("DELETE FROM finished WHERE taskId = ?", id);
+  }
+
+  #uncheck(taskId: number) {
+    this.#run("DELETE FROM checked WHERE linkId IN (SELECT id FROM links WHERE taskId = ?)", taskId);
   }
 
   #question(projectId: string, id: number): Question {
@@ -350,6 +389,7 @@ export class Board extends EventEmitter {
   }
 }
 
+const noThread = (threadId: string) => new Problem(`There's no linked thread ${threadId} in this project. See them all: coord --all`);
 const questionIn = (target: string): number | null => (/^q\d+$/.test(target) ? Number(target.slice(1)) : null);
 
 function checked(task: Pick<Task, "title" | "now" | "steps" | "stepsDone" | "state">) {

@@ -70,7 +70,9 @@ End your reply with exactly this line, so it's in T3 too:
 
 When should reminders go out? (The day before / That morning)
 
-There's no answer yet. When the user answers, you get a message such as "Reminder emails: The day before".`);
+There's no answer yet. When the user answers, you get a message such as "Reminder emails: The day before".
+
+If you've checked the work of its thread, say so, and T3 stops listing it: coord checked mcp:launch:8dcb`);
   assert.equal(await ok(["close", "q1", "--answer", "The day before"]), `Closed q1 with "The day before".`);
   await ok(["ask", "t1", "Again?", "--why", "x", "--answer", "Yes", "--answer", "No"]);
   assert.equal(await ok(["close", "q2"]), "Closed q2.");
@@ -186,7 +188,7 @@ test("text that looks like an option is kept as written", async (t) => {
 test("mistakes say what's wrong and how it's done", async (t) => {
   const { no, ok } = setup(t);
   await ok(["add", "One"]);
-  assert.equal(await no(["remember", "x"]), "There's no command called remember. The commands are: add, change, link, ask, close, decide, suggest, tell, remove, help. Explain one: coord help add");
+  assert.equal(await no(["remember", "x"]), "There's no command called remember. The commands are: add, change, link, checked, ask, close, decide, suggest, tell, remove, help. Explain one: coord help add");
   assert.equal(await no(["add"]), `coord add needs a title.\nLike this: coord add "<title>" [--now "<what's happening>"] [--step "<step>"]… [--steps-done <number>] [--working]`);
   assert.match(await no(["add", "One", "Two"]), /^That's one text too many: Two\. Put quotes around each text\.\nLike this: coord add/);
   assert.match(await no(["add", "One", "--nwo", "x"]), /^coord add has no --nwo\.\nLike this:/);
@@ -227,7 +229,7 @@ test("a picture is found from the folder coord runs in, and has to be one", asyn
 test("help explains all commands, and each with an example", async (t) => {
   const { ok, no } = setup(t), all = await ok(["help"]);
   assert.equal(await ok(["--help"]), all);
-  for (const name of ["add", "change", "link", "ask", "close", "decide", "tell", "remove"]) {
+  for (const name of ["add", "change", "link", "checked", "ask", "close", "decide", "tell", "remove"]) {
     assert.ok(all.includes(`coord ${name} `), name);
     const one = await ok(["help", name]);
     assert.match(one, new RegExp(`For example: coord ${name} `));

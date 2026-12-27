@@ -1,4 +1,4 @@
-// Takes the threads of done tasks out of T3's lists. A thread that ended its turn may still get more work, so only the task counts.
+// Takes the threads of done tasks out of T3's lists, and those whose work the coordinator has checked. A thread that ended its turn may still get more work, so that alone counts for nothing.
 import type { Due } from "./board.ts";
 import type { Link } from "./link.ts";
 import type { Store } from "./store.ts";
@@ -12,7 +12,7 @@ export class Settle {
   #timer: NodeJS.Timeout | undefined;
   #looking: Promise<void> | null = null;
   /** What was due at the last look, and when that was. */
-  #asked = { ids: new Set<number>(), at: 0 };
+  #asked = { ids: new Set<string>(), at: 0 };
   /** T3 remembers a no, so the next try has to look like another one. */
   #noes = new Map<string, number>();
 

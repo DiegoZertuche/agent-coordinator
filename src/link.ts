@@ -41,7 +41,7 @@ type Options = {
   setups?: () => Setup[];
   /** The links whose task isn't done. */
   active?: (projectId: string) => number[];
-  /** What the board says about a thread whose tasks are all done. */
+  /** What the board says about a thread whose tasks are all done, or whose work is checked. */
   due?: (threadId: string) => Due | undefined;
   /** The thread of an agent of a team on the list. */
   member?: (teamId: string, name: string) => Member | null;
@@ -116,7 +116,7 @@ export class Link extends EventEmitter {
       discard: async (...args) => now().discard(...args),
       file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
-      runs: (...args) => ask((t3) => t3.runs(...args)),
+      whole: (...args) => ask((t3) => t3.whole(...args)),
     }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, member: options.member, now: options.now });
   }
 
