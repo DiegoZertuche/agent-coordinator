@@ -3,7 +3,7 @@ import { after, before, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
 import type { Board } from "../src/board.ts";
 import { parts } from "../src/parts.ts";
 import type { Reach } from "../src/tailscale.ts";
@@ -14,6 +14,9 @@ import { NAMES } from "./samples.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { LIMIT, pause, until } from "./until.ts";
+
+export { LIMIT, pause, until };
 
 export const PICTURE = new URL("./picture.png", import.meta.url);
 
@@ -21,17 +24,6 @@ let browser: Browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(() => browser.close());
 
-/** How long something that has to happen may take. A busy or slow computer needs more than a moment. */
-const PATIENCE = 10_000;
-export const until = async (what: string, check: () => unknown, ms = PATIENCE) => {
-  const end = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error(`Still not true after ${ms / 1000} s: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-};
-
-export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 /** Waits until the page itself has seen a button in its place for a moment. The page looks once per frame, and on a busy computer the next frame can be long in coming. */
 export async function rest(button: Locator) {
@@ -58,14 +50,28 @@ export async function atOnce(page: Page, work: () => Promise<unknown>) {
   await page.evaluate(() => { delete (performance as { now?: unknown }).now; });
 }
 
+/**
+ * A page gives up on an answer that takes too long: after 20 seconds, and when it signs in after 6 or 10, and then its code is used up. A slow
+ * computer can need longer, and so can a test that holds the answer back, so here it waits. The live feed of a page that's signed in stays as it is.
+ */
+export const unhurried = (context: BrowserContext) => context.addInitScript((limit) => {
+  const later = window.setTimeout;
+  window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => later(run, (ms === 6_000 || ms === 10_000) && location.protocol !== "about:" && !localStorage.token ? limit : ms, ...rest)) as typeof setTimeout;
+  const { timeout } = AbortSignal;
+  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 20_000 ? limit : ms);
+}, LIMIT);
+/** The page has drawn what it shows now, and has seen to what only a drawn page tells it, such as another size. */
+export const drawn = (page: Page) => page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+
+const HOUR = 3_600_000;
 type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Page) => Promise<unknown>;
   /** Fills the board before anything starts. */
   board?: (board: Board, standin: Standin) => void;
   /** Fills the instructions. */
   fill?: (store: Store, user: string) => void;
-  /** How long an answer waits for Undo. Far longer than a test takes, so that only `pass` makes it go by. */
+  /** How long an answer waits for Undo. Far longer than a test takes on the slowest computer, so that only `pass` makes it go by. */
   hold?: number;
-  /** How long nothing may change before a coordinator gets a note. */
+  /** How long nothing may change before a coordinator gets a note. Just as long, because the app has one for each of them, and it starts a turn. */
   noteWait?: number;
   /** How long it waits after a note couldn't be sent. */
   noteAgain?: number;
@@ -83,7 +89,7 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = 60_000, noteWait, noteAgain, away = false, reach, beat, post, alertWait, settleEvery }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -108,11 +114,17 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
 
   const context = await browser.newContext({ ...windowOf(size), reducedMotion: still ? "reduce" : "no-preference" });
   const page = await context.newPage();
-  page.setDefaultTimeout(PATIENCE);
+  page.setDefaultTimeout(LIMIT);
   const problems = problemsOf(page, base);
   await page.addInitScript(() => {
     (window as any).away = false;
     Object.defineProperty(document, "visibilityState", { get: () => ((window as any).away ? "hidden" : "visible") });
+  });
+  // Counts what the page has read of the live feed, whole lines only.
+  await page.addInitScript(() => {
+    const { read } = ReadableStreamDefaultReader.prototype;
+    (window as any).heard = 0;
+    ReadableStreamDefaultReader.prototype.read = function (this: any) { return read.call(this).then((part: any) => { if (String(part.value).endsWith("\n")) (window as any).heard++; return part; }); } as any;
   });
   await before?.(page);
   // What the page says under the chat goes away after a few seconds. Here it stays until the next one, so no test has to be quicker.
@@ -120,6 +132,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     const later = window.setTimeout;
     window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => later(run, run.name === "unnote" ? 2 ** 31 - 1 : ms, ...rest)) as typeof setTimeout;
   });
+  await unhurried(context);
   t.after(async () => {
     await context.close();
     unwatch();
@@ -131,6 +144,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   await page.goto(away ? web.phoneCode()!.link : web.signInLink());
   if (Object.keys(threads).length) await page.locator(".project, .need").first().waitFor();
 
+  const heard = () => page.evaluate(() => (window as any).heard as number);
   const view = page.locator("#view"), box = page.locator("#text"), line = page.locator("#line");
   return {
     page, context, app, user, between: between!, standin, store, link, web, base, dir, view, box, line, time,
@@ -144,6 +158,17 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     async pass() {
       for (const table of ["answers", "suggestions"]) store.pages.run(`UPDATE ${table} SET due = due - ?`, hold);
       await pause(450);
+    },
+    /**
+     * The page has heard all that the app had to say until now, and what it does then is done: it only reads on after that. Its first part may
+     * still be from before, the second one isn't, and with the third one the second is dealt with.
+     */
+    async hears() {
+      const before = await heard();
+      for (const more of [1, 2, 3]) {
+        web.onDevices();
+        await until("the page hears from the app", async () => (await heard()) >= before + more);
+      }
     },
     end: () => view.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
     scroll: (by: number) => view.evaluate((el, by) => { el.scrollTop += by; }, by),

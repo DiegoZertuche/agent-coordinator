@@ -8,13 +8,14 @@ import { appStarter, writeStarter } from "../src/starter.ts";
 import tooOld from "../src/node-version.cjs";
 import { Store } from "../src/store.ts";
 import { temp } from "./temp.ts";
+import { LIMIT } from "./until.ts";
 
 const ROOT = join(import.meta.dirname, ".."), CHECK = join(ROOT, "src", "node-version.cjs");
 const { scripts, engines } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string>; engines: { node: string } };
 const NEEDS = "This app needs Node 22 from 22.20 on, or Node 24.7 or newer.";
 
 const run = (file: string, args: string[], env: Record<string, string> = {}, cwd = ROOT) => new Promise<{ code: number; out: string; err: string }>((resolve) =>
-  execFile(file, args, { env: { PATH: "/usr/bin:/bin", ...env }, cwd, timeout: 20_000 }, (error, out, err) => resolve({ code: error ? Number(error.code ?? -1) : 0, out, err })));
+  execFile(file, args, { env: { PATH: "/usr/bin:/bin", ...env }, cwd, timeout: LIMIT }, (error, out, err) => resolve({ code: error ? Number(error.code ?? -1) : 0, out, err })));
 
 /** A `node` that says it's this version. It runs only the check, and names anything else it's asked to run instead of starting it. */
 function nodeOf(t: TestContext, version: string): string {

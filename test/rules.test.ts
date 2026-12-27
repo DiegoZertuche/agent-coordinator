@@ -12,12 +12,11 @@ import { suggest } from "../src/suggest.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { pause as sleep, until } from "./until.ts";
 
 const ID = "00000000-0000-4000-8000-000000000001";
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (what: string, check: () => unknown) => { for (const end = Date.now() + 5000; Date.now() < end; await sleep(3)) if (await check()) return; assert.fail(`never happened: ${what}`); };
 
-async function setup(t: TestContext, { noteWait = 60_000, hold = 60 } = {}) {
+async function setup(t: TestContext, { noteWait = 3_600_000, hold = 60 } = {}) {
   const base = realpathSync(temp(t)), user = join(base, "user"), dir = join(user, ".coordinator"), standin = new Standin(), store = new Store(dir), { pages } = store;
   for (const id of ["one", "two", "bare"]) {
     store.addProject({ ...standin.add(id, new Thread().ask("Hi").says("Hello.").end()), name: id });

@@ -96,6 +96,17 @@ await web.openPhone();
 app.start();
 const unwatch = store.board.watch();
 later(2000, () => { const file = join(places, "postcard", "checklists.md"); writeFileSync(file, readFileSync(file, "utf8").replace("Run it, or see proof that it ran", "Run it yourself. A summary is not proof")); });
+// Ctrl+C reaches it twice, from the terminal and from npm. A second one that nobody takes would end it before its folder is gone.
+let stopping = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async () => {
+  if (stopping) return;
+  stopping = true;
+  unwatch();
+  await between.close();
+  await app.stop();
+  store.close();
+  process.exit(0);
+});
 console.log(`Made-up projects. Each link signs in one window, for 10 minutes:
 ${[1, 2, 3, 4].map(() => web.signInLink()).join("\n")}
 This one opens as a phone, best in a narrow window:
@@ -109,10 +120,3 @@ The coordinators' files are in ${places}.
 The coordinators' command: ${coord} --project Juniper
 As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"
 Ctrl+C stops it.`);
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, async () => {
-  unwatch();
-  await between.close();
-  await app.stop();
-  store.close();
-  process.exit(0);
-});

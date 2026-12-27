@@ -9,9 +9,9 @@ import { Store } from "../src/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE, START = Date.UTC(2026, 11, 26, 10);
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Juniper with one task at work. Its thread has ended its turn, and so has one that isn't linked. No phone. */
 async function setup(t: TestContext) {
@@ -208,13 +208,11 @@ test("a task that's open again by then settles nothing", async (t) => {
 test("a task that's opened while T3 is being asked settles nothing", async (t) => {
   const { pass, set, sent, standin } = await setup(t);
   set("done");
-  standin.slowList = 30;
   // The first list says it's free, and the task is opened during the second.
-  const look = pass();
-  await pause(45);
-  set("working");
-  await look;
-  assert.deepEqual(sent(), []);
+  let lists = 0;
+  standin.listing = (fresh) => { if (fresh && ++lists === 2) set("working"); };
+  await pass();
+  assert.deepEqual([lists, sent()], [2, []]);
 });
 
 test("a long snooze, by hand or by T3, doesn't hold it back: done threads leave Snoozed", async (t) => {
@@ -423,7 +421,7 @@ test("the running app settles a thread without a phone, after coord changed the 
   store.addProject({ ...standin.add("one", new Thread().ask("Go").says("Nothing for you.").end()), name: "Juniper" });
   store.board.addTask("one", { title: "Checkout", state: "working" });
   store.board.link("one", 1, standin.work("one", "worker", new Thread().ask("Brief", { from: "agent" }).end()), "Fix it.");
-  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", tendEvery: 5, settleEvery: 5 });
+  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", tendEvery: 5, settleEvery: 5, noteWait: 3_600_000 });
   t.after(async () => { await app.stop(); store.close(); });
   app.start();
   await pause(50);
@@ -431,6 +429,6 @@ test("the running app settles a thread without a phone, after coord changed the 
   const outside = new Store(join(dir, "data"));
   outside.board.changeTask("one", 1, { state: "done" });
   outside.close();
-  for (let i = 0; i < 200 && standin.took("thread.settle").length === 0; i++) await pause(10);
+  await until("it's settled", () => standin.took("thread.settle").length > 0);
   assert.deepEqual(standin.took("thread.settle").map(({ threadId }) => threadId), ["thread-worker"]);
 });

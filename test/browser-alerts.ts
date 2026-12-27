@@ -387,7 +387,10 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await until("both alerts", () => service.data.length === 3);
     const [first, second] = service.data.slice(1).map((one) => JSON.parse(one).notification).sort((a, b) => Number(b.body === BODY) - Number(a.body === BODY)).map(({ tag }) => tag);
     tags.push(first, second);
-    const minute = async () => { const asked = page.waitForResponse((response) => response.url().endsWith("/api/alerts")); await page.clock.runFor(60_000); await asked; await pause(200); };
+    let asked = 0;
+    page.on("requestfinished", (request) => { if (request.url().endsWith("/api/alerts")) asked++; });
+    // The minute itself can take long on a slow computer, so the wait for what came of it begins after it.
+    const minute = async () => { const before = asked; await page.clock.runFor(60_000); await until("the page has asked which are open", () => asked > before); await pause(200); };
     await minute();
     assert.deepEqual(tags, [first, second]);
     store.board.close("juniper", id, "Yes");

@@ -1,0 +1,14 @@
+// Waiting in tests. A test waits for what has to come, never for a time in which it should have come: on a slow or busy computer everything
+// takes longer. Time that matters to the app itself passes only when the test says so.
+
+/** Long enough for the slowest computer. It only ends a test that would never end, so it's no measure of how fast something has to be. */
+export const LIMIT = 60_000;
+
+export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Waits until something has happened. By a clock that a test can't stop. */
+export async function until(what: string, check: () => unknown, limit = LIMIT): Promise<void> {
+  for (const end = performance.now() + limit; !(await check()); await pause(2)) {
+    if (performance.now() > end) throw new Error(`Still not true after ${limit / 1000} s: ${what}`);
+  }
+}

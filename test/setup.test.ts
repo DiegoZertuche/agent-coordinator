@@ -10,11 +10,8 @@ import { Refusal, Setups, slug } from "../src/setup.ts";
 import { Store } from "../src/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
+import { until } from "./until.ts";
 
-const until = async (what: string, check: () => boolean) => {
-  for (const end = Date.now() + 5_000; Date.now() < end; ) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 1)); }
-  assert.fail(`never happened: ${what}`);
-};
 const ID = "00000000-0000-4000-8000-000000000001", OTHER = "00000000-0000-4000-8000-000000000002";
 
 /** A person's computer in a temporary folder, with the app on it. `reached` runs after everything the app makes or notes. */

@@ -9,6 +9,7 @@ import { CONTACT, Push, allowed, encrypt } from "../src/push.ts";
 import { Store } from "../src/store.ts";
 import { browser } from "./stand-push.ts";
 import { temp } from "./temp.ts";
+import { LIMIT } from "./until.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, START = Date.UTC(2026, 11, 24, 10);
 const FCM = "https://fcm.googleapis.com/fcm/send/SECRET-ADDRESS", APPLE = "https://web.push.apple.com/SECRET-ADDRESS";
@@ -125,7 +126,7 @@ test("404 and 410 end it, and the same phone added again gets one alert, not two
   assert.equal(sent.length, 1);
 });
 
-test("busy, broken and silent services mean later", { timeout: 5000 }, async (t) => {
+test("busy, broken and silent services mean later", { timeout: LIMIT }, async (t) => {
   const { push, phone, sent } = setup(t, { answers: [{ status: 429 }, { status: 500 }, { status: 503 }, "broken", "silent"], patience: 50 }), one = phone();
   for (let i = 0; i < 5; i++) assert.equal(await push.send(one.id, ALERT), "later", String(i));
   assert.equal(await push.send(one.id, ALERT), "sent");

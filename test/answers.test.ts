@@ -7,14 +7,10 @@ import { Store } from "../src/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
 
 /** Far longer than a test takes, also on a busy Mac. Only `pass` makes it go by. */
 const HOLD = 60_000;
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(what: string, check: () => unknown) {
-  for (const end = performance.now() + 10_000; performance.now() < end; await pause(2)) if (check()) return;
-  assert.fail(`never happened: ${what}`);
-}
 
 /** A running app without its page: project "a" has a task with an open question, and a thread that works for it. */
 async function setup(t: TestContext) {
@@ -260,7 +256,7 @@ for (const state of ["held", "sending"] as const) {
     const { id } = board.answers("b")[0];
     if (state === "sending") board.move(id, "held", "sending");
     else pass();
-    standin.slowList = 100;
+    standin.listing = () => pause(100);
     await run();
     await until("answered", () => standin.took("runtime-request.respond").length === 1);
     assert.equal(other.requests[0].decision, "accept");

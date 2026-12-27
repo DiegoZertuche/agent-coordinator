@@ -13,12 +13,12 @@ import { Log } from "../src/log.ts";
 import { start } from "../src/main.ts";
 import { askRunning } from "../src/running.ts";
 import { standLaunchctl } from "./stand-launchctl.ts";
+import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
+import { LIMIT, until } from "./until.ts";
 
 const LABEL = "app.coordinator-ui", ME = `gui/${process.getuid!()}`, ROOT = join(import.meta.dirname, "..");
 const DEVICE = JSON.stringify({ key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }), token: "SECRET-TOKEN", expires: Date.now() + 3600_000 });
-const until = async (what: string, check: () => unknown, ms = 15_000) => { for (const end = Date.now() + ms; !(await check());) { if (Date.now() > end) throw new Error(`Still not true: ${what}`); await new Promise((resolve) => setTimeout(resolve, 50)); } };
-const freePort = () => new Promise<number>((resolve) => { const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address() as any; server.close(() => resolve(port)); }); });
 
 async function setup(t: TestContext, { paired = true, runs = false, name = "coordinator-" } = {}) {
   const base = realpathSync(temp(t, { name })), dir = join(base, "data"), stand = standLaunchctl(base, { runs });
@@ -36,8 +36,8 @@ async function setup(t: TestContext, { paired = true, runs = false, name = "coor
   const config = readConfig(env), plist = join(env.COORDINATOR_LAUNCH_AGENTS, `${LABEL}.plist`), script = join(dir, "app");
   const log = () => (existsSync(join(dir, "app.log")) ? readFileSync(join(dir, "app.log"), "utf8") : "");
   /** Runs the script as launchd does. */
-  const run = () => new Promise<number>((resolve) => { execFile(script, { env: { PATH: "/usr/bin:/bin" }, cwd: "/", timeout: 10_000 }, (error) => resolve(error ? Number(error.code ?? -1) : 0)); });
-  return { base, dir, bin, env, config, io, printed, opened, plist, script, stand, log, run, turn: (what: string, more = {}) => autostart(config, [what], io, { env, patience: runs ? 15_000 : 300, ...more }), socket: join(dir, "app.sock") };
+  const run = () => new Promise<number>((resolve) => { execFile(script, { env: { PATH: "/usr/bin:/bin" }, cwd: "/", timeout: LIMIT }, (error) => resolve(error ? Number(error.code ?? -1) : 0)); });
+  return { base, dir, bin, env, config, io, printed, opened, plist, script, stand, log, run, turn: (what: string, more = {}) => autostart(config, [what], io, { env, patience: runs ? LIMIT : 300, ...more }), socket: join(dir, "app.sock") };
 }
 
 describe("starting with the Mac", { concurrency: 4 }, () => {
@@ -80,8 +80,8 @@ describe("starting with the Mac", { concurrency: 4 }, () => {
     const { turn, stand, config, io, opened, socket } = await setup(t, { runs: true });
     await turn("on");
     stand.end();
-    await until("it stopped", async () => (await askRunning(socket)) === null);
-    assert.equal(await start(config, io), null);
+    await until("it stopped", async () => !stand.running() && (await askRunning(socket)) === null);
+    assert.equal(await start(config, io, { patience: LIMIT }), null);
     assert.deepEqual(stand.changes().slice(1), [`kickstart ${ME}/${LABEL}`]);
     assert.equal(opened.length, 1);
     assert.equal((await askRunning(socket))!.background, true);
@@ -96,7 +96,7 @@ describe("starting with the Mac", { concurrency: 4 }, () => {
     const before = (await askRunning(socket))!.build;
     assert.equal(before, build());
     writeFileSync(join(app, "src", "new.ts"), "// new\n");
-    assert.equal(await start(config, io, { root: app }), null);
+    assert.equal(await start(config, io, { root: app, patience: LIMIT }), null);
     assert.deepEqual(stand.changes().slice(1), [`kickstart -k ${ME}/${LABEL}`]);
     assert.ok(printed.includes("The app was updated, so it starts again."));
     assert.equal((await askRunning(socket))!.build, build(app));

@@ -2,6 +2,7 @@
 // Run: npm run test:browser. With PICTURES=<folder> it also saves what the screens look like.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { ServerResponse } from "node:http";
 import type { Locator, Page } from "playwright-core";
 import { SIZES, isPhone, problemsOf, sideways, type Size } from "./look.ts";
 import { atOnce, button, open, pause, picture, rest, tap, until } from "./page.ts";
@@ -277,7 +278,7 @@ describe("cards", { concurrency: 4 }, () => {
     await button(view, "The day before").focus();
     await page.keyboard.press("Enter");
     await view.locator(".settled").waitFor();
-    await pause(100);
+    await until("Undo can be pressed", () => page.evaluate(() => document.activeElement!.textContent === "Undo" && !(document.activeElement as HTMLButtonElement).disabled));
     await page.keyboard.press("Enter");
     await button(view, "The day before").waitFor();
     assert.equal(await page.evaluate(() => document.activeElement!.textContent), "The day before");
@@ -717,27 +718,48 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
   test("a change from coord shows within a second and moves nothing that is being read", async (t) => {
     const { threads, board } = team({ asking: false });
     threads.juniper = new Thread().ask("Start.").says(words(40)).end();
-    const { page, view, store, standin, scroll, top } = await open(t, threads, { board, before: (page) => page.addInitScript(() => localStorage.setItem("panel", "on")) });
-    const { board: list } = store;
+    const { page, view, store, standin, scroll, top, hears, base, web } = await open(t, threads, { board, before: async (page) => { await page.clock.install(); await page.addInitScript(() => localStorage.setItem("panel", "on")); } });
+    const { board: list } = store, { write } = ServerResponse.prototype;
+    let told = () => {};
+    t.mock.method(ServerResponse.prototype, "write", function (this: ServerResponse, ...what: [any]) {
+      if (what[0].length > 1 && `http://${this.req.headers.host}` === base) told(); // not for the tests that run beside this one
+      return write.apply(this, what);
+    });
+    /**
+     * A second of the app and the page, however long this computer takes for it: the app tells the page before a timer of a second that began with
+     * the change, and the page shows it while its own time stands still.
+     */
+    const soon = async (change: () => void, shows: () => Promise<unknown>) => {
+      await hears();
+      await new Promise<void>((resolve) => { told = resolve; web.onDevices(); }); // after this one nothing is on its way that could take the change along
+      let late = false, timer: NodeJS.Timeout | undefined;
+      const tells = new Promise<void>((resolve) => { told = resolve; timer = setTimeout(() => { late = true; resolve(); }, 1000); });
+      change();
+      await tells;
+      clearTimeout(timer);
+      assert.equal(late, false, "the app says it within a second");
+      await shows();
+    };
     for (let i = 1; i <= 30; i++) list.addTask("juniper", { title: `Later ${i}` });
     // The chat
     await view.getByText("Line 40.").waitFor();
     await scroll(-400);
     const line = await top("Line 30.");
-    list.ask("juniper", 2, { text: "Go on?", why: "It’s ready.", answers: ["Yes", "No"] });
-    await view.locator(".ask").waitFor({ state: "attached", timeout: 1000 });
+    await hears();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 20_000)); // far enough ahead for a slow computer, and too soon for silence to count
+    await soon(() => list.ask("juniper", 2, { text: "Go on?", why: "It’s ready.", answers: ["Yes", "No"] }), () => view.locator(".ask").waitFor({ state: "attached" }));
     assert.equal(await top("Line 30."), line);
-    list.close("juniper", 1);
-    await until("the card is gone", async () => (await view.locator(".ask").count()) === 0, 1000);
+    await soon(() => list.close("juniper", 1), () => view.locator(".ask").waitFor({ state: "detached" }));
     assert.equal(await top("Line 30."), line);
 
     // The panel
     const lists = sideLists(page), at = (el: Locator) => el.evaluate((el) => Math.round(el.getBoundingClientRect().top));
     await lists.getByText("Later 20", { exact: true }).scrollIntoViewIfNeeded();
     const row = lists.getByText("Later 20", { exact: true }), was = await at(row);
-    list.changeTask("juniper", 3, { state: "working" });
-    list.ask("juniper", 2, { text: "And now?", why: "It’s ready.", answers: ["Yes", "No"] });
-    await lists.getByRole("heading", { name: "Needs you" }).waitFor({ state: "attached", timeout: 1000 });
+    await soon(() => {
+      list.changeTask("juniper", 3, { state: "working" });
+      list.ask("juniper", 2, { text: "And now?", why: "It’s ready.", answers: ["Yes", "No"] });
+    }, () => lists.getByRole("heading", { name: "Needs you" }).waitFor({ state: "attached" }));
     assert.equal(await at(row), was);
 
     // A task
@@ -746,8 +768,7 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
     const step = view.getByText("Step 35", { exact: true });
     await step.scrollIntoViewIfNeeded();
     const before = await at(step);
-    list.changeTask("juniper", 2, { now: "Now with a much longer sentence about where it stands, so that it takes another line or even two of them on the page.", steps: ["One more", ...Array.from({ length: 40 }, (_, i) => `Step ${i + 1}`)].slice(0, 40) });
-    await view.getByText("One more").waitFor({ state: "attached", timeout: 1000 });
+    await soon(() => list.changeTask("juniper", 2, { now: "Now with a much longer sentence about where it stands, so that it takes another line or even two of them on the page.", steps: ["One more", ...Array.from({ length: 40 }, (_, i) => `Step ${i + 1}`)].slice(0, 40) }), () => view.getByText("One more").waitFor({ state: "attached" }));
     assert.ok(Math.abs((await at(step)) - before) <= 40, `${await at(step)} ${before}`);
 
     // A thread
@@ -758,9 +779,10 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
     const part = view.getByText("Part 35.");
     await part.scrollIntoViewIfNeeded();
     const place = await at(part);
-    list.ask("juniper", 1, { text: "Other?", why: "It’s ready.", answers: ["Yes", "No"] });
-    list.link("juniper", 2, "thread-old", `${"A longer line about what it was asked to do. ".repeat(6)}`);
-    await view.getByText("A longer line about").waitFor({ state: "attached", timeout: 1000 });
+    await soon(() => {
+      list.ask("juniper", 1, { text: "Other?", why: "It’s ready.", answers: ["Yes", "No"] });
+      list.link("juniper", 2, "thread-old", `${"A longer line about what it was asked to do. ".repeat(6)}`);
+    }, () => view.getByText("A longer line about").waitFor({ state: "attached" }));
     assert.equal(await at(part), place);
   });
 });

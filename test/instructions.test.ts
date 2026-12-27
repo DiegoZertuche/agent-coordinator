@@ -57,6 +57,19 @@ test("a project's page also renames the project, but not to a name in use", (t) 
   assert.deepEqual([store.projects()[0].name, one().name], ["One", "One"]);
 });
 
+test("a save can be taken back for a minute, and not after it", (t) => {
+  const { instructions, ways, body, wait } = setup(t), first = ways().id;
+  const save = () => (instructions.save("ways", null, { base: ways().id, body: "- x\n" }) as { version: number }).version;
+  let version = save();
+  wait(60_000);
+  assert.equal(instructions.takeBack("ways", null, { version }), true);
+  assert.deepEqual([ways().id, body()], [first, BODY]);
+  version = save();
+  wait(60_001);
+  assert.equal(instructions.takeBack("ways", null, { version }), false);
+  assert.equal(body(), "- x\n");
+});
+
 test("going back to an earlier version makes a new one", (t) => {
   const { instructions, ways, body, pages } = setup(t), first = pages.versions("ways").at(-1)!;
   instructions.restore("ways", null, { base: ways().id, version: first.id });

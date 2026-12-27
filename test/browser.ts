@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Refused, Unreachable } from "../src/t3.ts";
 import { SignedOut } from "../src/device.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
-import { PICTURE, open, picture, until } from "./page.ts";
+import { LIMIT, PICTURE, open, picture, until } from "./page.ts";
 import { mockup, months, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -44,7 +44,7 @@ describe("the page", { concurrency: 4 }, () => {
       await until("the first message shows", async () => {
         await view.evaluate((el) => { el.scrollTop = 0; });
         return page.getByText("How is part 1 going?", { exact: true }).isVisible();
-      }, 20_000);
+      });
       assert.deepEqual(await sideways(page), []);
       const text = (await view.textContent())!;
       for (const hidden of ["SECRET", "Nothing for you.", "The worker for part", "Every morning"]) assert.equal(text.includes(hidden), false, hidden);
@@ -88,9 +88,13 @@ describe("the page", { concurrency: 4 }, () => {
   test("marks it seen only while the page is visible", async (t) => {
     const thread = new Thread().ask("One").says("First.").end();
     const { page, standin, seen, says } = await open(t, { mine: thread });
+    const telling = new Set<unknown>();
+    page.on("request", (request) => { if (request.url().endsWith("/seen")) telling.add(request); });
+    for (const over of ["requestfinished", "requestfailed"] as const) page.on(over as "requestfinished", (request) => { telling.delete(request); });
     await until("seen", () => seen() > 0);
     await page.evaluate(() => { (window as any).away = true; document.dispatchEvent(new Event("visibilitychange")); });
     await page.waitForTimeout(150);
+    await until("nothing from before is still on its way", () => telling.size === 0);
     const count = seen();
     thread.ask("Two").says("Second.").end();
     standin.push("mine");
@@ -326,7 +330,7 @@ describe("the page", { concurrency: 4 }, () => {
     await page.reload();
     await page.getByText("Not connected. Reconnecting.").first().waitFor();
     await page.unroute("**/api/live");
-    await page.locator(".project").waitFor({ timeout: 8000 });
+    await page.locator(".project").waitFor();
     await until("the line is gone", async () => !(await line.isVisible()));
   });
 
@@ -356,12 +360,12 @@ describe("the page", { concurrency: 4 }, () => {
     const thread = new Thread();
     for (let i = 1; i <= 15; i++) thread.ask(`Question ${i}?`).says(`Answer ${i}.\n\n${words(3)}`).end();
     thread.seen = thread.now + 1;
-    const { page, end, scroll, top } = await open(t, { mine: thread });
+    const { page, end, scroll, top, hears } = await open(t, { mine: thread });
     const again = async () => {
       const live = page.waitForResponse("**/api/live");
       await page.evaluate(() => dispatchEvent(new StorageEvent("storage", { key: "token", newValue: localStorage.getItem("token") })));
       await live;
-      await page.waitForTimeout(200);
+      await hears();
     };
     await again();
     assert.ok((await end()) < 2, "still at the end");
@@ -426,7 +430,7 @@ describe("the page", { concurrency: 4 }, () => {
     for (let i = 0; i < 8; i++) {
       await look(last, true);
       last = await app.page.context().newPage();
-      last.setDefaultTimeout(5000);
+      last.setDefaultTimeout(LIMIT);
       await last.addInitScript(() => { (window as any).away = false; Object.defineProperty(document, "visibilityState", { get: () => ((window as any).away ? "hidden" : "visible") }); });
       await last.goto(app.web.signInLink());
       await last.locator(".msg", { hasText: "First." }).waitFor();
@@ -563,10 +567,12 @@ describe("the page", { concurrency: 4 }, () => {
     const look = (page: Page) => page.locator("[data-project=juniper] canvas").evaluate((el) => (el as HTMLCanvasElement).toDataURL());
     for (const still of [true, false]) {
       const { page } = await open(t, mockup(), { still });
-      await page.waitForTimeout(200);
+      const empty = await page.locator("[data-project=juniper] canvas").evaluate((el) => Object.assign(document.createElement("canvas"), { width: (el as HTMLCanvasElement).width, height: (el as HTMLCanvasElement).height }).toDataURL());
+      await until("it's drawn", async () => (await look(page)) !== empty);
       const one = await look(page);
+      if (!still) { await until("it has moved", async () => (await look(page)) !== one); continue; }
       await page.waitForTimeout(300);
-      assert.equal((await look(page)) === one, still);
+      assert.equal((await look(page)) === one, true);
     }
   });
 

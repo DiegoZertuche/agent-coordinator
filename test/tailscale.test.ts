@@ -8,6 +8,7 @@ import { findCommand } from "../src/command.ts";
 import { Tailscale } from "../src/tailscale.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { temp } from "./temp.ts";
+import { LIMIT } from "./until.ts";
 
 const ON = "serve --bg --yes --https=8444 http://127.0.0.1:4748", OFF = "serve --yes --https=8444 --set-path=/ off";
 const MINE = { Handlers: { "/": { Proxy: "http://127.0.0.1:4748" } } };
@@ -17,7 +18,7 @@ function setup(t: TestContext, first: Parameters<typeof standTailscale>[1] = {},
   const dir = temp(t), stand = standTailscale(dir, first), store = new Store(join(dir, "data"));
   const state = { needed: true, free: true, open: false, busy: new Set<number>() };
   const make = () => new Tailscale({
-    command: command ?? stand.command, run: real || command || first.hang ? undefined : stand.run, store, port: 4748, needed: () => state.needed, patience: first.hang ? 300 : 10_000,
+    command: command ?? stand.command, run: real || command || first.hang ? undefined : stand.run, store, port: 4748, needed: () => state.needed, patience: first.hang ? 300 : LIMIT,
     door: { open: async () => (state.open = state.free), close: async () => { state.open = false; } }, listens: async (port) => state.busy.has(port),
   });
   t.after(() => store.close());

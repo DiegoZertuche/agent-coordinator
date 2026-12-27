@@ -6,6 +6,7 @@ import { NotPaired, Refused, Unreachable } from "../src/t3.ts";
 import type { Linked } from "../src/board.ts";
 import { Standin } from "./standin.ts";
 import { Thread } from "./threads.ts";
+import { LIMIT, until as patiently } from "./until.ts";
 
 /** A link to the stand-in whose waits are instant and recorded. */
 function setup(thread = new Thread().ask("One").says("First.").end()) {
@@ -22,8 +23,7 @@ function setup(thread = new Thread().ask("One").says("First.").end()) {
 }
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const until = async (what: string, check: () => boolean) => {
-  for (let i = 0; i < 2000; i++) { if (check()) return; await tick(); }
-  assert.fail(`never happened: ${what}`);
+  for (const end = performance.now() + LIMIT; !check(); await tick()) assert.ok(performance.now() < end, `never happened: ${what}`);
 };
 const texts = (link: Link) => link.chat("mine").items.map((item) => item.text);
 
@@ -262,12 +262,7 @@ function board() {
   });
   let count = 0;
   const add = (project: string, threadId: string, { done = false } = {}) => { const id = ++count; links[project].push({ id, taskId: id, threadId, asked: "x", problem: null }); if (!done) active.add(id); return id; };
-  const settle = (what: string, check: () => boolean) => waitFor(what, check);
-  return { standin, link, links, active, problems, folders, add, settle };
-}
-async function waitFor(what: string, check: () => boolean) {
-  for (const end = Date.now() + 3000; Date.now() < end; await new Promise((r) => setTimeout(r, 2))) if (check()) return;
-  assert.fail(`never happened: ${what}`);
+  return { standin, link, links, active, problems, folders, add, settle: patiently };
 }
 const follows = (standin: Standin, threadId: string) => standin.calls.filter(([name, id]) => name === "follow" && id === threadId).length;
 

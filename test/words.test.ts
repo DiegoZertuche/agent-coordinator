@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { temp } from "./temp.ts";
+import { LIMIT } from "./until.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const COMMANDS = ["start", "add", "remove", "instructions", "phone", "autostart", "pair"];
@@ -22,7 +23,7 @@ async function setup(t: TestContext) {
   const env = { PATH: "/usr/bin:/bin", HOME: base, COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: "1", COORDINATOR_PHONE_PORT: "2", COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_COMMAND: stub,
     COORDINATOR_TAILSCALE: stub, COORDINATOR_LAUNCHCTL: stub, COORDINATOR_LAUNCH_AGENTS: join(base, "agents"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_PUSHES: "off" };
   const run = (args: string[]) => new Promise<{ code: number; out: string; err: string }>((resolve) => {
-    execFile(process.execPath, ["--disable-warning=ExperimentalWarning", join(ROOT, "src", "main.ts"), ...args], { env, timeout: 20_000 }, (error, out, err) => resolve({ code: error ? Number(error.code ?? -1) : 0, out, err })).stdin!.end();
+    execFile(process.execPath, ["--disable-warning=ExperimentalWarning", join(ROOT, "src", "main.ts"), ...args], { env, timeout: LIMIT }, (error, out, err) => resolve({ code: error ? Number(error.code ?? -1) : 0, out, err })).stdin!.end();
   });
   const touched = () => ({ asked, called: existsSync(called) ? readFileSync(called, "utf8") : "", files: [readdirSync(base).sort(), readdirSync(dir)] });
   return { run, touched, untouched: { asked: 0, called: "", files: [["data", "stub"], ["app.sock"]] } };

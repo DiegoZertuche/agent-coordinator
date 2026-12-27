@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { BrowserContext, Page } from "playwright-core";
 import { SIZES, problemsOf, sideways, windowOf } from "./look.ts";
-import { button, open, pause, picture, until } from "./page.ts";
+import { LIMIT, button, open, pause, picture, unhurried, until } from "./page.ts";
 import { Thread } from "./threads.ts";
 
 const chat = () => ({ mine: new Thread().ask("One").says("SECRET ANSWER.").end() });
@@ -21,7 +21,7 @@ const scan = async (page: Page): Promise<string> => {
 /** An iPhone's Safari has no Notification. The app on its home screen says that it's one. */
 const iPhone = async (context: BrowserContext, app: boolean) => {
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(LIMIT);
   await page.addInitScript((app) => {
     if (!app) delete (window as any).Notification;
     Object.defineProperty(navigator, "standalone", { get: () => app });
@@ -29,7 +29,11 @@ const iPhone = async (context: BrowserContext, app: boolean) => {
   return page;
 };
 const AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1";
-const contextOf = (page: Page, size: keyof typeof SIZES = "phone") => page.context().browser()!.newContext({ ...windowOf(size), userAgent: AGENT });
+const contextOf = async (page: Page, size: keyof typeof SIZES = "phone") => {
+  const context = await page.context().browser()!.newContext({ ...windowOf(size), userAgent: AGENT });
+  await unhurried(context);
+  return context;
+};
 
 describe("adding a phone, and the devices", { concurrency: 4 }, () => {
   test("the whole way: the code on the Mac, Safari's steps, the app on the home screen, and the list on the Mac", async (t) => {
@@ -59,7 +63,7 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     await page.locator(".device").nth(1).waitFor();
     assert.equal(await page.locator("#where").textContent(), "Devices and alerts");
     // The page asks again every 15 seconds, and the phone can be on the list a moment before it's in use.
-    await page.locator(".device").nth(1).filter({ hasText: /^iPhone.*In use now/ }).waitFor({ timeout: 25_000 });
+    await page.locator(".device").nth(1).filter({ hasText: /^iPhone.*In use now/ }).waitFor();
     await picture(page, "wide-devices");
 
     // The home screen starts the app with the same address every time, and that code is used up.
@@ -113,7 +117,7 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     await app.goto(link);
     await app.getByRole("heading", { name: "Can’t reach your Mac" }).waitFor();
     await app.unroute("**/api/**");
-    await app.locator(".project").waitFor({ timeout: 12_000 });
+    await app.locator(".project").waitFor();
     assert.ok(between.asked.length > 0);
   });
 

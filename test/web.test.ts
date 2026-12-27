@@ -8,6 +8,7 @@ import { Store } from "../src/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { LIMIT, until } from "./until.ts";
 
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const DAY = 24 * 3600_000;
@@ -22,7 +23,7 @@ async function setup(t: TestContext, thread = new Thread().ask("One").says("**Fi
   const time = { shift: 0 }, user = join(dir, "user");
   const app = parts({
     store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord",
-    delay: async () => { await new Promise((r) => setTimeout(r, 5)); }, tendEvery: 5, hold, every: 5, now: () => Date.now() + time.shift,
+    delay: async () => { await new Promise((r) => setTimeout(r, 5)); }, tendEvery: 5, hold, every: 5, noteWait: 3_600_000, now: () => Date.now() + time.shift,
   }), { link, web } = app;
   const base = await web.listen();
   app.start();
@@ -250,13 +251,12 @@ async function withBoard(t: TestContext, hold?: number) {
   board.addTask("mine", { title: "Welcome page" });
   board.ask("mine", 1, { text: "When?", why: "x", answers: ["Now", "Later"] });
   const said = () => all.standin.took("message.dispatch").map((command) => command.text);
-  const until = async (what: string, check: () => unknown) => { for (const end = Date.now() + 3000; Date.now() < end; await new Promise((r) => setTimeout(r, 3))) if (check()) return; assert.fail(`never happened: ${what}`); };
-  return { ...all, board, said, until };
+  return { ...all, board, said };
 }
 
 test("a tap from the page is answered once, and can be undone", async (t) => {
   // Far longer than the test takes, also on a busy Mac.
-  const hold = 60_000, { post, board, said, until } = await withBoard(t, hold), now = Date.now, answer = (card: string, pick: unknown) => post("/api/projects/mine/answer", { card, pick });
+  const hold = 60_000, { post, board, said } = await withBoard(t, hold), now = Date.now, answer = (card: string, pick: unknown) => post("/api/projects/mine/answer", { card, pick });
   assert.equal((await answer("q1", 0)).status, 204);
   assert.equal((await answer("q1", 0)).status, 204);
   assert.equal((await answer("q1", 1)).status, 409);
@@ -283,7 +283,7 @@ test("a task added on the page works while T3 is off, once per key", async (t) =
 });
 
 test("Start sends one message and moves the task, also when it's tapped twice or the answer got lost", async (t) => {
-  const { post, board, said, standin, link, until } = await withBoard(t), start = (revision = 1) => post("/api/projects/mine/start", { task: "t2", revision });
+  const { post, board, said, standin, link } = await withBoard(t), start = (revision = 1) => post("/api/projects/mine/start", { task: "t2", revision });
   standin.dropAfterDispatch = true;
   assert.equal((await start()).status, 502);
   assert.equal(board.tasks("mine")[1].state, "todo");
@@ -322,7 +322,7 @@ test("a change on the board reaches the page, and only the parts that changed ar
 });
 
 test("a finished thread is read when it's opened, and a picture on a card follows the same rules as others", async (t) => {
-  const { post, board, standin, link, until, ask, mine } = await withBoard(t), folder = temp(t);
+  const { post, board, standin, link, ask, mine } = await withBoard(t), folder = temp(t);
   const thread = new Thread().ask("x").says("Result.").end();
   board.addTask("mine", { title: "Old", state: "done" });
   board.link("mine", 3, standin.work("mine", "old", thread), "x");
@@ -337,11 +337,10 @@ test("a finished thread is read when it's opened, and a picture on a card follow
   const get = async (name: string) => (await ask(`/api/projects/mine/picture?path=${encodeURIComponent(join(folder, name))}`, { headers: mine })).status;
   assert.equal(await get("in.png"), 404, "outside the project's folders");
   standin.folders = [{ id: "t3-mine", workspaceRoot: folder }];
-  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual([await get("in.png"), await get("other.png")], [200, 404]);
 });
 
-test("a project that another program takes off the list while the page is being told doesn't end the app, and comes back whole", { timeout: 10_000 }, async (t) => {
+test("a project that another program takes off the list while the page is being told doesn't end the app, and comes back whole", { timeout: 2 * LIMIT }, async (t) => {
   const { live, link, store, standin } = await setup(t), { lines, next } = await live();
   await next(1);
   store.addProject(standin.add("second", new Thread().ask("Still here").end()));
@@ -356,10 +355,12 @@ test("a project that another program takes off the list while the page is being 
   link.emit("change");
   while (lines.at(-1).list.includes("mine")) await calm();
   assert.deepEqual(lines.at(-1).list, ["second"]);
+  const gone = lines.length;
   t.mock.restoreAll();
   store.addProject(project);
   link.emit("change");
-  while (!lines.at(-1).list.includes("mine")) await calm();
-  const back = lines.at(-1).projects.find((one: any) => one.id === "mine");
+  const again = () => lines.slice(gone).find((line) => line.list.includes("mine")); // the first with it, and more can have come since
+  await until("it's back", () => again() !== undefined);
+  const back = again().projects.find((one: any) => one.id === "mine");
   assert.deepEqual([back.name, back.items.length, back.order.length], ["mine", 2, 2]);
 });

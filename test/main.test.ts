@@ -10,7 +10,9 @@ import { SignedOut } from "../src/device.ts";
 import { FakeT3 } from "./fake-signin.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
+import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
+import { until } from "./until.ts";
 
 /** A fake `t3` command that notes how it was called, and a T3 that accepts its code. */
 async function setup(t: TestContext) {
@@ -224,13 +226,13 @@ test("each start writes coord again", async (t) => {
 
 /** A phone that is signed in, and the app's entry for it in a stand-in for Tailscale. */
 async function withPhone(t: TestContext) {
-  const all = await setup(t), dir = temp(t), stand = standTailscale(dir), store = new Store(all.config.dir);
+  const all = await setup(t), dir = temp(t), stand = standTailscale(dir), store = new Store(all.config.dir), port = await freePort();
   store.devices.add("phone", "phone", "iPhone", Date.now());
   store.devices.add("mac", "mac", "", Date.now());
   store.set("httpsPort", "8444");
   store.close();
-  stand.change(({ config }) => { config.TCP[8444] = { HTTPS: true }; config.Web["my-mac.example.ts.net:8444"] = { Handlers: { "/": { Proxy: "http://127.0.0.1:4848" } } }; });
-  return { ...all, stand, config: { ...all.config, phonePort: 4848, tailscale: stand.command } };
+  stand.change(({ config }) => { config.TCP[8444] = { HTTPS: true }; config.Web["my-mac.example.ts.net:8444"] = { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } }; });
+  return { ...all, stand, config: { ...all.config, phonePort: port, tailscale: stand.command } };
 }
 
 test("phone off signs out the phones and takes the address away, and says so", async (t) => {
@@ -257,8 +259,7 @@ test("phone off without Tailscale still signs out, and says what's left to do", 
 test("the app brings its address back with the start, and a phone signed out by the command is out", async (t) => {
   const { config, io, stand } = await withPhone(t), app = await start(config, io);
   t.after(() => app!.stop());
-  const ask = () => new Promise<number>((resolve, reject) => { request({ host: "127.0.0.1", port: 4848, path: "/", headers: { host: "my-mac.example.ts.net:8444" } }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject).end(); });
-  for (let i = 0; i < 200 && (await ask().catch(() => 0)) !== 200; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(await ask(), 200);
+  const ask = () => new Promise<number>((resolve, reject) => { request({ host: "127.0.0.1", port: config.phonePort, path: "/", headers: { host: "my-mac.example.ts.net:8444" } }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject).end(); });
+  await until("the port answers", async () => (await ask().catch(() => 0)) === 200);
   assert.deepEqual(stand.changes(), []);
 });

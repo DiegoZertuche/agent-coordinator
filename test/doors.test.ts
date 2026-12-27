@@ -9,8 +9,10 @@ import { Store } from "../src/store.ts";
 import type { Address } from "../src/web.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
+import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { until } from "./until.ts";
 
 const DAY = 24 * 3600_000, AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X)";
 const PHONE: Address = { host: "my-mac.example.ts.net:8444", origin: "https://my-mac.example.ts.net:8444" };
@@ -21,13 +23,13 @@ async function setup(t: TestContext, { beat, post }: { beat?: number; post?: typ
   const time = { shift: 0 }, at: { now: Address | null } = { now: PHONE };
   const app = parts({
     store, connect: standin.connect, port: 0, phone: { port: 0, address: () => at.now }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord",
-    delay: () => new Promise((resolve) => setTimeout(resolve, 5)), tendEvery: 5, every: 5, beat, post, now: () => Date.now() + time.shift,
+    delay: () => new Promise((resolve) => setTimeout(resolve, 5)), tendEvery: 5, every: 5, noteWait: 3_600_000, beat, post, now: () => Date.now() + time.shift,
   }), { web, link } = app;
   const base = await web.listen();
   assert.equal(await web.openPhone(), true);
   app.start();
   t.after(async () => { await app.stop(); store.close(); });
-  while (link.status !== "connected") await new Promise((resolve) => setTimeout(resolve, 2));
+  await until("connected", () => link.status === "connected");
 
   const doors = { mac: { port: Number(new URL(base).port), host: new URL(base).host }, phone: { port: web.phonePort!, host: PHONE.host } };
   type Ask = { method?: string; headers?: Record<string, string>; body?: object };
@@ -192,8 +194,8 @@ test("a sign-in unused for 30 days ends, and no answer about devices holds a tok
 });
 
 test("the last phone signed out on the Mac takes the address away, and the phone's port closes", async (t) => {
-  const dir = temp(t), stand = standTailscale(dir), store = new Store(join(dir, "data")), standin = new Standin();
-  const { web, tailscale, ...app } = parts({ store, connect: standin.connect, port: 0, phone: { port: 4849, tailscale: stand.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
+  const dir = temp(t), stand = standTailscale(dir), store = new Store(join(dir, "data")), standin = new Standin(), port = await freePort();
+  const { web, tailscale, ...app } = parts({ store, connect: standin.connect, port: 0, phone: { port, tailscale: stand.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
   await web.listen();
   app.start();
   t.after(async () => { await app.stop(); store.close(); });
@@ -202,15 +204,14 @@ test("the last phone signed out on the Mac takes the address away, and the phone
   await tailscale!.publish();
   const { digits } = web.phoneCode()!;
   web.adding--;
-  assert.equal(web.phonePort, 4849);
+  assert.equal(web.phonePort, port);
   assert.equal(web.codes.take("phone", { digits }, Date.now()), true);
   const one = store.devices.add("one", "phone", "iPhone", Date.now()), two = store.devices.add("two", "phone", "iPhone", Date.now());
   store.devices.out(one.id);
   await tailscale!.look();
-  assert.equal(web.phonePort, 4849);
+  assert.equal(web.phonePort, port);
   store.devices.out(two.id);
-  for (let i = 0; i < 200 && web.phonePort !== null; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(web.phonePort, null);
+  await until("the port is closed", () => web.phonePort === null);
   assert.deepEqual(stand.config(), OTHERS);
 });
 
@@ -219,15 +220,15 @@ test("an open page counts as used, and one whose sign-in ran out is cut off", as
   const me = await phone(), { ended } = await live("phone", me);
   let cut = false;
   void ended.then(() => { cut = true; });
-  const first = store.devices.list()[0].usedAt;
-  time.shift = 20 * DAY;
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  time.shift = 40 * DAY;
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(cut, false, "used on day 20, so day 40 is fine");
-  assert.ok(store.devices.list(Date.now() + time.shift)[0].usedAt >= first + 39 * DAY);
+  const first = store.devices.list()[0].usedAt, used = () => store.devices.list(Date.now() + time.shift)[0]?.usedAt;
+  for (const day of [20, 40]) {
+    time.shift = day * DAY;
+    await until(`used on day ${day}`, () => cut || used() >= first + (day - 1) * DAY);
+    assert.equal(cut, false, "used on day 20, so day 40 is fine");
+  }
+  assert.ok(used() >= first + 39 * DAY);
   time.shift = 75 * DAY;
-  await ended;
+  await until("it's cut off", () => cut);
 });
 
 test("only a phone keeps the page's files, and each page knows its door and its version", async (t) => {
@@ -273,16 +274,16 @@ test("the Mac's page hears when a code ended because of wrong guesses", async (t
 });
 
 test("a tap on Add a phone makes the entry in Tailscale, or says why it can't", async (t) => {
-  const dir = temp(t), tail = standTailscale(dir), standin = new Standin(), store = new Store(join(dir, "data"));
+  const dir = temp(t), tail = standTailscale(dir), standin = new Standin(), store = new Store(join(dir, "data")), port = await freePort();
   store.addProject(standin.add("mine", new Thread().ask("One").end()));
-  const app = parts({ store, connect: standin.connect, port: 0, phone: { port: 48731, tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
+  const app = parts({ store, connect: standin.connect, port: 0, phone: { port, tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
   const base = await app.web.listen();
   app.start();
   t.after(async () => { await app.stop(); store.close(); });
   const post = (path: string, body: object, token = "") => fetch(`${base}${path}`, { method: "POST", headers: { "x-page-token": token }, body: JSON.stringify(body) }).then((answer) => answer.json() as any);
   const { token } = await post("/api/signin", { code: new URL(app.web.signInLink()).hash.slice(1) });
   tail.change((state) => { state.backend = "Stopped"; });
-  assert.deepEqual(await post("/api/phone", {}, token), { why: "stopped", port: 48731 });
+  assert.deepEqual(await post("/api/phone", {}, token), { why: "stopped", port });
   assert.deepEqual(tail.changes(), []);
   tail.change((state) => { state.backend = "Running"; });
   const got = await post("/api/phone", {}, token);
@@ -294,7 +295,7 @@ test("a tap on Add a phone makes the entry in Tailscale, or says why it can't", 
 
 test("at another address the other phones have to be added again, and the Mac's page is told", async (t) => {
   const dir = temp(t), tail = standTailscale(dir), standin = new Standin(), store = new Store(join(dir, "data"));
-  const app = parts({ store, connect: standin.connect, port: 0, phone: { port: 48732, tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
+  const app = parts({ store, connect: standin.connect, port: 0, phone: { port: await freePort(), tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
   const base = await app.web.listen();
   t.after(async () => { await app.stop(); store.close(); });
   app.start();

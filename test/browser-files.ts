@@ -36,8 +36,16 @@ const garden = async (page: Page) => file("the garden.jpg", Buffer.from(await pa
   paint("#5a4636", () => pen.rect(405, 520, 32, 150));
   return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
 }), "base64"), "image/jpeg");
-/** Preparing a picture takes this long, as a large photo does on a phone. */
-const slowly = (page: Page, ms = 400) => page.evaluate((ms) => { const { decode } = HTMLImageElement.prototype; HTMLImageElement.prototype.decode = async function () { await new Promise((done) => setTimeout(done, ms)); return decode.call(this); }; }, ms);
+/** From here on no picture gets prepared until it's let go, as a large photo takes its time on a phone. */
+const holdPictures = async (page: Page) => {
+  await page.evaluate(() => {
+    const { decode } = HTMLImageElement.prototype, held = new Promise<void>((done) => { (window as any).letGo = done; });
+    HTMLImageElement.prototype.decode = async function () { await held; return decode.call(this); };
+  });
+  return () => page.evaluate(() => (window as any).letGo());
+};
+/** How many files the browser keeps. */
+const kept = (page: Page) => page.evaluate(() => new Promise<number>((done) => { indexedDB.open("files").onsuccess = (e: any) => { const db = e.target.result; db.transaction("files").objectStore("files").count().onsuccess = (e: any) => { db.close(); done(e.target.result); }; }; }));
 const chat = () => new Thread().ask("One").says("First.").end();
 
 async function start(t: Parameters<typeof open>[0], options: Parameters<typeof open>[2] = {}, threads: Record<string, Thread> = { mine: chat() }) {
@@ -329,17 +337,23 @@ describe("files", { concurrency: 4 }, () => {
 
   test("only files, with Send tapped while they're still being prepared, go out by themselves", async (t) => {
     const { page, add, addTooLarge, going, send, sent, line, tiles } = await start(t);
-    await slowly(page);
+    let go = await holdPictures(page);
     await add(photo());
     await going.filter({ hasText: "Adding 1 of 1" }).waitFor();
     await send.click();
+    await going.filter({ hasText: "Sends when" }).waitFor();
+    assert.equal(sent().length, 0);
+    await go();
     await until("sent", () => sent().length === 1);
     await until("the box is empty", async () => (await tiles.count()) === 0 && !(await going.isVisible()));
     // One that can't be added stops it, and an empty message never goes out.
     await addTooLarge("film.mov");
     await line.filter({ hasText: "too large" }).waitFor();
+    go = await holdPictures(page);
     await add(photo(), file("empty.txt", ""));
     await send.click();
+    await going.filter({ hasText: "Sends when" }).waitFor();
+    await go();
     await line.filter({ hasText: "“empty.txt” is empty" }).waitFor();
     await until("it's there", async () => (await tiles.count()) === 1 && !(await going.isVisible()));
     await pause(300);
@@ -368,7 +382,7 @@ describe("files", { concurrency: 4 }, () => {
 
   test("a file that waits behind another project's never joins a message T3 may have", async (t) => {
     const { page, box, add, send, standin, tiles, holdSend, uploaded } = await start(t, {}, { mine: chat(), other: chat() });
-    await slowly(page, 1200);
+    const go = await holdPictures(page);
     await add(photo("mine 1.png"), photo("mine 2.png"));
     await page.locator("[data-project=other]").click();
     await box.fill("Second project");
@@ -377,6 +391,7 @@ describe("files", { concurrency: 4 }, () => {
     await it.isHeld;
     await add(file("later.txt"));
     await it.lose();
+    await go();
     await until("the file has joined", async () => (await tiles.count()) === 1);
     await it.back();
     await until("the words are in T3", async () => (await box.inputValue()) === "");
@@ -478,17 +493,19 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a file added just as T3 has lost the others: the message goes, or the page says that it didn't", async (t) => {
-    const { page, box, add, uploaded, send, standin, took, line, holdSend } = await start(t);
+    const { page, box, add, uploaded, send, standin, took, line, holdSend, stuck, tiles } = await start(t);
     await box.fill("Look");
     await add(file("a.txt"));
     await uploaded(1);
     standin.files.clear();
-    const it = await holdSend();
+    const it = await holdSend(), go = stuck();
     await send.click();
     await it.isHeld;
     await add(file("b.txt"));
-    await pause(200);
+    await until("it's ready to join", async () => (await kept(page)) === 2);
     await it.go();
+    await until("it has joined", async () => (await tiles.count()) === 2); // before the other one is there again
+    go();
     await uploaded(2);
     assert.equal(took().length, 0);
     assert.equal(await line.textContent(), "Not sent. Your message is still here.");
@@ -595,7 +612,7 @@ describe("files", { concurrency: 4 }, () => {
     await until("the second shows it", async () => (await there.inputValue()) === "Two w");
     await there.evaluate((el: HTMLTextAreaElement) => { el.value = "Two "; }); // as Chrome can leave it when the computer is busy
     await box.pressSequentially("indows");
-    await until("it has caught up", async () => (await there.inputValue()) === "Two windows", 3000);
+    await until("it has caught up", async () => (await there.inputValue()) === "Two windows");
   });
 
   test("after T3 has said no for a while, Send works again", async (t) => {
@@ -641,8 +658,7 @@ describe("files", { concurrency: 4 }, () => {
     await page.locator("[data-project=mine]").click();
     await add(photo());
     await uploaded(1);
-    const count = () => page.evaluate(() => new Promise<number>((done) => { indexedDB.open("files").onsuccess = (e: any) => { const db = e.target.result; db.transaction("files").objectStore("files").count().onsuccess = (e: any) => { db.close(); done(e.target.result); }; }; }));
-    assert.equal(await count(), 1);
+    assert.equal(await kept(page), 1);
     if (from === "from the Mac") {
       await page.evaluate(() => localStorage.setItem("token", "not any more"));
       await page.reload();
@@ -652,7 +668,7 @@ describe("files", { concurrency: 4 }, () => {
       await page.locator(".device button").click();
     }
     await page.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();
-    await until("nothing is kept", async () => (await count()) === 0 && !(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes("the page.png"));
+    await until("nothing is kept", async () => (await kept(page)) === 0 && !(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes("the page.png"));
   });
 
   test("a file that doesn't go through is said, and Send tries again", async (t) => {
@@ -661,7 +677,7 @@ describe("files", { concurrency: 4 }, () => {
     await box.fill("Look");
     await add(file("a.txt"));
     await send.click();
-    await line.filter({ hasText: "“a.txt” didn’t go through. Tap Send to try again." }).waitFor({ timeout: 20_000 });
+    await line.filter({ hasText: "“a.txt” didn’t go through. Tap Send to try again." }).waitFor();
     await page.unroute("**/upload?*");
     await send.click();
     await says("Look").waitFor();
@@ -704,10 +720,14 @@ describe("files", { concurrency: 4 }, () => {
     // As fast as a phone's connection, so there's something to see.
     const network = await page.context().newCDPSession(page), speed = (perSecond: number) => network.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: perSecond });
     await speed(3 * MB);
+    let go = () => {};
+    const more = new Promise<void>((resolve) => { go = resolve; });
+    standin.taking = (_name, bytes) => { if (bytes > 5 * MB) return more; };
     await add(photo("the logo.png"), file("the plan.pdf", Buffer.alloc(9 * MB, 1), "application/pdf"));
     await until("half of it is there", async () => Number(/(\d+)%/.exec((await going.textContent()) ?? "")?.[1]) >= 45);
     await picture(page, `${size}-files-going`);
     await speed(-1);
+    go();
     await until("done", async () => !(await going.isVisible()));
     await addTooLarge("the whole film.mov");
     await line.filter({ hasText: "too large" }).waitFor();

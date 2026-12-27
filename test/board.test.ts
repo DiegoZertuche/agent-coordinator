@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { lineOf, Problem } from "../src/board.ts";
 import { Store } from "../src/store.ts";
 import { temp } from "./temp.ts";
+import { pause } from "./until.ts";
 
 const project = (id: string) => ({ id, name: id, t3ProjectId: `t3-${id}`, threadId: `thread-${id}`, threadProjectId: `home-${id}` });
 function setup(t: TestContext) {
@@ -15,11 +16,12 @@ function setup(t: TestContext) {
   return { dir, store, board: store.board };
 }
 /** Runs a few lines in another process, with `board` ready. */
-async function elsewhere(dir: string, code: string) {
+function elsewhere(dir: string, code: string, stdio: "ignore" | "pipe" = "ignore") {
   const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e",
     `import { Store } from ${JSON.stringify(new URL("../src/store.ts", import.meta.url).href)};
-     const store = new Store(${JSON.stringify(dir)}), board = store.board; ${code}; store.close();`], { stdio: ["ignore", "inherit", "inherit"] });
-  assert.deepEqual(await once(child, "exit"), [0, null]);
+     const store = new Store(${JSON.stringify(dir)}), board = store.board; ${code}; store.close();`], { stdio: [stdio, stdio === "pipe" ? "pipe" : "inherit", "inherit"] });
+  const ended = once(child, "exit").then((how) => { assert.deepEqual(how, [0, null]); });
+  return Object.assign(ended, { child });
 }
 const ask = { text: "Which colour?", why: "Both fit. I'd take blue.", answers: ["Blue", "Green"] };
 const tap = (questionId: number, more: object = {}) => ({ id: `answer-${questionId}-${Math.random()}`, projectId: "a", target: `q${questionId}`, what: { question: questionId, pick: 0 }, label: "Blue", due: 5000, ...more });
@@ -230,10 +232,16 @@ test("a change by another program is noticed within a second", async (t) => {
   t.after(board.watch());
   let changes = 0;
   board.on("change", () => changes++);
-  await elsewhere(dir, `board.addTask("a", { title: "From outside" })`);
-  await new Promise((resolve) => setTimeout(resolve, 900));
-  // Opening the data writes too, so on a busy Mac that can be seen by itself.
-  assert.ok(changes === 1 || changes === 2, String(changes));
+  // Opening the data writes too, and that can be noticed by itself. So it's open first, and counts only from then on.
+  const outside = elsewhere(dir, `console.log("open"); await new Promise((resolve) => process.stdin.once("data", resolve)); process.stdin.destroy(); board.addTask("a", { title: "From outside" })`, "pipe");
+  await once(outside.child.stdout!, "data");
+  // Two waits in one program end in their order, however slow it is: this one, and the one between two looks.
+  await pause(600);
+  changes = 0;
+  outside.child.stdin!.write("go\n");
+  await outside;
+  await pause(900);
+  assert.equal(changes, 1);
   assert.equal(board.tasks("a").length, 1);
 });
 

@@ -9,9 +9,9 @@ import { Stuck } from "../src/stuck.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, START = Date.UTC(2026, 11, 24, 10);
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const HEAD = "Some of your threads need a look:\n", FOOT = "\n\nLook into it and update the list with `coord`. If nothing needs the user, end this turn with exactly `Nothing for you.`";
 const notice = (runId: string) => `message:launch-notice:here:thread-worker:${runId}`;
 
@@ -281,9 +281,11 @@ test("a report further back than T3 sends is looked for before it says that ther
   app.end();
   for (let i = 0; i < 20; i++) { t.mock.timers.tick(SECOND); app.chat.now = Date.now(); app.chat.says(`${i}`); }
   app.chat.from = app.chat.items.length - 5;
-  app.standin.push("one");
-  for (let i = 0; i < 200 && app.standin.calls.every(([what]) => what !== "history"); i++) { await app.pass(SECOND); await pause(2); }
-  await pause(20);
+  // An app that has just started knows only what T3 sends it now.
+  await app.restart();
+  assert.equal(app.link.heardOf("one", 1), null);
+  await until("it looks further back", async () => { await app.pass(SECOND); return app.standin.calls.some(([what]) => what === "history"); });
+  await until("the report is there", () => app.link.heardOf("one", 1));
   await app.pass(5 * MINUTE);
   assert.equal(app.now(), null);
 });

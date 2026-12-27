@@ -13,9 +13,9 @@ import { Standin } from "./standin.ts";
 import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, START = Date.UTC(2026, 11, 24, 10), WAIT = 5 * SECOND;
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const PHONE = "https://my-mac.example.ts.net:8444";
 
 /** Juniper with a task and one linked thread, Postcard, and a phone that has just turned alerts on. */
@@ -508,7 +508,7 @@ test("one device that doesn't answer doesn't keep the other one waiting", async 
   await pass();
   t.mock.timers.tick(WAIT);
   const all = alerts.look();
-  await pause(20);
+  await until("the phone has it, and the Mac's is on its way", () => texts().length === 1 && waiting.length === 1);
   assert.deepEqual(texts().map(([to]) => to), ["phone"]);
   void alerts.look();
   await pause(20);

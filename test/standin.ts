@@ -25,7 +25,11 @@ export class Standin {
   files = new Map<string, Buffer>();
   /** Runs while T3 takes a file: once at its beginning and after each part. */
   taking: (name: string, bytes: number) => unknown = () => {};
+  /** Runs once T3 has all of a file, before it says so. */
+  allThere: () => unknown = () => {};
   uploads: { name: string; type: string; size: number; picture: boolean }[] = [];
+  /** How many files T3 is taking right now. */
+  uploading = 0;
   /** Runs before each step that makes something, and can throw. */
   before: (what: string) => void = () => {};
   /** Runs when a note has arrived, before its command ends. */
@@ -63,8 +67,8 @@ export class Standin {
     return { id, name: id, t3ProjectId: `t3-${id}`, threadId: `thread-${id}`, threadProjectId: `home-${id}` };
   }
 
-  /** How long T3 takes to list its threads. */
-  slowList = 0;
+  /** T3 is about to list its threads, `fresh` if it was asked for them as they are right now. The list goes out once this is done. */
+  listing: (fresh: boolean) => unknown = () => {};
 
   /** Tells followers that a thread changed. */
   push(id: string) {
@@ -146,14 +150,20 @@ export class Standin {
           live();
           const id = `pending-${++this.#files}`, chunks: Uint8Array[] = [];
           this.calls.push(["upload", file]);
-          await this.taking(file.name, 0);
-          for await (const chunk of body) { live(); chunks.push(chunk); await this.taking(file.name, Buffer.concat(chunks).length); }
-          live();
-          const all = Buffer.concat(chunks);
-          if (all.length !== file.size || all.length === 0 || all.length > (file.picture ? 10 : 50) * 1024 * 1024) throw new Error("T3 didn't take the file.");
-          this.files.set(id, all);
-          this.uploads.push(file);
-          return id;
+          this.uploading++;
+          try {
+            await this.taking(file.name, 0);
+            for await (const chunk of body) { live(); chunks.push(chunk); await this.taking(file.name, Buffer.concat(chunks).length); }
+            live();
+            const all = Buffer.concat(chunks);
+            if (all.length !== file.size || all.length === 0 || all.length > (file.picture ? 10 : 50) * 1024 * 1024) throw new Error("T3 didn't take the file.");
+            this.files.set(id, all);
+            this.uploads.push(file);
+            await this.allThere();
+            return id;
+          } finally {
+            this.uploading--;
+          }
         },
         discard: async (id) => { live(); if (id.startsWith("pending-")) this.files.delete(id); },
         file: async (id, limit) => { live(); this.calls.push(["file", id]); const all = this.files.get(id); return all && all.length <= limit ? all : null; },
@@ -188,7 +198,7 @@ export class Standin {
         projects: async () => { live(); return this.folders; },
         runs: async (threadId) => { live(); this.beforeRuns(); return this.threads.get(threadId)!.runs.map(({ id, ordinal, status }) => ({ id, ordinal, status })); },
         // As in T3, the latest run isn't one that waits on hold or was taken back. T3 does name one that was taken back after the turn had ended.
-        threads: async () => { live(); await new Promise((resolve) => setTimeout(resolve, this.slowList)); live(); return [...[...this.threads].map(([id, thread]) => ({
+        threads: async (fresh) => { live(); await this.listing(fresh === true); live(); return [...[...this.threads].map(([id, thread]) => ({
           id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.findLast(({ status, queueHeld, startedAt }) => !(status === "queued" && queueHeld) && !(status === "cancelled" && startedAt === null))?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", ...listed(thread),
         })), ...this.worktrees]; },
       },

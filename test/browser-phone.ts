@@ -2,7 +2,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { SIZES, sideways } from "./look.ts";
-import { open, pause, picture, tap, until } from "./page.ts";
+import { drawn, open, pause, picture, tap, until } from "./page.ts";
 import { team } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -24,7 +24,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     assert.deepEqual(await sideways(page), []);
     await picture(page, "phone-cant-reach");
     between.set("on");
-    await page.locator(".project").waitFor({ timeout: 12_000 });
+    await page.locator(".project").waitFor();
     assert.equal(await page.getByText("Can’t reach your Mac").count(), 0);
   });
 
@@ -34,7 +34,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     for (const is of ["down", "asleep"] as const) {
       between.set(is);
       await page.reload();
-      await page.getByRole("heading", { name: "Can’t reach your Mac" }).waitFor({ timeout: 12_000 });
+      await page.getByRole("heading", { name: "Can’t reach your Mac" }).waitFor();
     }
   });
 
@@ -60,19 +60,12 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     assert.equal(await says("SECRET ANSWER.").isVisible(), true);
     assert.equal(await box.inputValue(), "Still here");
     between.set("on");
-    await until("the line is gone", async () => !(await line.isVisible()), 12_000);
+    await until("the line is gone", async () => !(await line.isVisible()));
   });
 
   test("35 silent seconds count as lost, and a connection that only has nothing new doesn't", async (t) => {
-    const { page, between, line } = await open(t, chat(), { size: "phone", away: true, beat: 200, before: async (page) => {
-      await page.clock.install();
-      await page.addInitScript(() => {
-        const { read } = ReadableStreamDefaultReader.prototype;
-        (window as any).heard = 0;
-        ReadableStreamDefaultReader.prototype.read = function (this: any) { return read.call(this).then((part: any) => { (window as any).heard++; return part; }); } as any;
-      });
-    } });
-    /** The page has heard from the Mac again, and what it does then is done: it only reads on after that. */
+    const { page, between, line } = await open(t, chat(), { size: "phone", away: true, beat: 200, before: (page) => page.clock.install() });
+    /** The page has heard from the Mac again, which has nothing new, and what it does then is done: it only reads on after that. */
     const hears = async () => { const heard = () => page.evaluate(() => (window as any).heard), before = await heard(); await until("it hears from the Mac", async () => (await heard()) >= before + 2); };
     await page.locator(".project").click();
     for (let i = 0; i < 3; i++) {
@@ -115,7 +108,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     assert.equal(await box.inputValue(), "Only once");
     assert.equal(sent().length, 0);
     between.set("on");
-    await until("it's connected", async () => !/Can’t reach/.test((await line.textContent())!), 12_000);
+    await until("it's connected", async () => !/Can’t reach/.test((await line.textContent())!));
     between.state.lose = "/send";
     await page.locator("#send").click();
     await says("Only once").waitFor();
@@ -178,6 +171,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     app.web.build = "another";
     store.board.emit("change");
     await until("it has tried", () => asked() > before);
+    await until("a file didn't arrive", () => between.asked.slice(between.asked.lastIndexOf("GET /sw.js")).some((one) => one.includes("/ibm-plex-mono-400")));
     await pause(500);
     for (let i = 0; i < 5; i++) { store.board.addTask("mine", { title: `Task ${i}` }); await pause(60); }
     assert.deepEqual([await cached(), asked()], [`page-${first}`, before + 1], "not again with everything that happens");
@@ -228,13 +222,14 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     await box.focus();
     await visible(508, "resize");
     await scroll(10_000);
-    await pause(100);
+    await drawn(page);
     const before = await space();
     assert.ok(before > 13, String(before));
     for (const by of [44, 20, 64, 0, 44]) {
       await grows(by);
       await until(`${by}: the card is as far above the box as before`, async () => Math.abs((await space()) - before) < 1);
       await pause(100);
+      await drawn(page);
       assert.ok(Math.abs((await space()) - before) < 1, `${by}: ${await space()}`);
     }
     // Further up, what's being read stays where it is.
@@ -242,6 +237,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     const top = () => view.locator(".ask").last().evaluate((el) => Math.round(el.getBoundingClientRect().top)), read = await top();
     await grows(64);
     await pause(100);
+    await drawn(page);
     assert.equal(await top(), read);
   });
 

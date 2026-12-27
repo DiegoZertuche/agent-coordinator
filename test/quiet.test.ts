@@ -11,9 +11,9 @@ import { Standin } from "./standin.ts";
 import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE, START = Date.UTC(2026, 11, 24, 10);
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Juniper at work, with one linked thread at work, one that isn't linked, and a phone that gets alerts. */
 async function setup(t: TestContext, { on = ["phone"] } = {}) {
@@ -240,9 +240,15 @@ test("a turn is snoozed within a second of its start, so a short one ends silent
   quiet.start();
   t.after(() => quiet.stop());
   const count = () => standin.taken.filter(({ type, threadId }) => type === "thread.snooze" && threadId === "thread-one").length, before = count();
+  // Timers go off in their order however slow this computer is, so one of a second that begins with the turn tells if the snooze came in time.
+  let late = false, inTime: boolean | null = null;
+  const { onCommand } = standin;
+  standin.onCommand = (command) => { if (command.type === "thread.snooze") inTime ??= !late; onCommand(command); };
   chat.ask("A note", { from: "agent" });
+  setTimeout(() => { late = true; }, 1000).unref();
   standin.push("one");
-  for (let i = 0; i < 100 && count() === before; i++) await pause(10);
+  await until("the snooze", () => count() > before);
+  assert.equal(inTime, true, "within a second");
   assert.equal(count(), before + 1);
   for (let i = 0; i < 20; i++) { chat.says("More."); standin.push("one"); await pause(20); }
   assert.equal(count(), before + 1, "much text doesn't snooze it more often");
@@ -256,7 +262,6 @@ test("the running app does both: it keeps T3 quiet, and tells a coordinator abou
   store.board.link("one", 1, standin.work("one", "worker", worker), "Fix it.");
   const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", tendEvery: 5, noteEvery: 5, noteWait: 1, quietEvery: 5, now: () => Date.now() + time.shift, post: service.post });
   t.after(async () => { await app.stop(); store.close(); });
-  const until = async (what: string, check: () => boolean) => { for (const end = Date.now() + 5_000; Date.now() < end; ) { if (check()) return; await pause(5); } assert.fail(`never happened: ${what}`); };
   app.start();
   await until("the note about the update", () => standin.notes.length === 1);
   chat.says("Nothing for you.").end();

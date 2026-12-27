@@ -3,6 +3,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import type { Page } from "playwright-core";
 import { Declined } from "../src/t3.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
 import { button, open, pause, picture, until } from "./page.ts";
@@ -10,8 +11,8 @@ import { mockup } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
 const HELLO = "Hi, I’m looking after Picnic Club.\n\nWhat should we start with?";
-async function start(t: TestContext, { size = "wide", threads = {}, hello = HELLO, still = false }: { size?: Size; threads?: Record<string, Thread>; hello?: string | null; still?: boolean } = {}) {
-  const app = await open(t, threads, { size, still }), { page, standin, store, view } = app;
+async function start(t: TestContext, { size = "wide", threads = {}, hello = HELLO, still = false, before }: { size?: Size; threads?: Record<string, Thread>; hello?: string | null; still?: boolean; before?: (page: Page) => Promise<unknown> } = {}) {
+  const app = await open(t, threads, { size, still, before }), { page, standin, store, view } = app;
   const take = standin.onCommand;
   standin.onCommand = (command) => {
     take(command);
@@ -25,6 +26,13 @@ async function start(t: TestContext, { size = "wide", threads = {}, hello = HELL
   };
   const wrong = view.locator(".wrong"), steps = () => view.locator(".steps li").evaluateAll((all) => all.map((li) => `${li.className} ${li.querySelector("span")!.firstChild!.textContent}`));
   return { ...app, name, why, folder, create, fill, wrong, steps, made: () => store.projects().find((project) => project.name === "Picnic Club") };
+}
+/** For a page whose time a test stops later. From the start, so that no real timer is left in it. */
+const clock = (page: Page) => page.clock.install();
+/** From here on the page's time passes only when a test says so. Gives the time it stands at. */
+async function still(page: Page): Promise<number> {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 20_000));
+  return page.evaluate(() => Date.now());
 }
 
 test("from an empty page to the hello, and then a first message", async (t) => {
@@ -174,8 +182,12 @@ test("a reload during the setup shows it again, and it goes on", async (t) => {
   await view.locator(".steps").waitFor();
   await until("the folder is there", async () => (await steps())[0] === "done Folder");
   off = false;
-  if (await button(view, "Try again").waitFor({ timeout: 1000 }).then(() => true, () => false)) await button(view, "Try again").click();
-  await view.locator(".hello").waitFor();
+  // It goes on by itself, or with a tap if it had given up by then.
+  let tapped = 0;
+  await until("the hello", async () => {
+    if (tapped === 0) tapped = await button(view, "Try again").evaluateAll((all) => { for (const el of all) (el as HTMLButtonElement).click(); return all.length; });
+    return view.locator(".hello").isVisible();
+  });
 });
 
 test("a longer hello is text to read, not a headline", async (t) => {
@@ -187,14 +199,16 @@ test("a longer hello is text to read, not a headline", async (t) => {
 });
 
 test("until the hello is there, the last step is still going", async (t) => {
-  const { page, create, fill, steps, view, standin, store, box } = await start(t, { hello: null });
+  const { page, create, fill, steps, view, standin, store, box, hears } = await start(t, { hello: null, before: clock });
   await fill();
+  await still(page); // it waits a minute for the hello, and this computer may take longer
   await create.click();
   await until("the app is done", () => store.pages.setups().length === 0 && store.projects().length === 1);
-  await pause(400);
+  await hears();
   assert.deepEqual(await steps(), ["done Folder", "done T3 project", "working Coordinator"]);
   assert.equal(await page.locator("#host canvas").getAttribute("data-mood"), "setup");
   assert.equal(await box.isVisible(), false);
+  await page.clock.resume();
   const { threadId } = store.projects()[0];
   standin.threads.get(threadId)!.says(HELLO).end();
   standin.push(threadId);
@@ -203,11 +217,11 @@ test("until the hello is there, the last step is still going", async (t) => {
 });
 
 test("a first turn that says nothing opens the chat all the same", async (t) => {
-  const { create, fill, standin, store, box } = await start(t, { hello: null });
+  const { create, fill, standin, store, box, hears } = await start(t, { hello: null });
   await fill();
   await create.click();
   await until("the app is done", () => store.pages.setups().length === 0 && store.projects().length === 1);
-  await pause(400);
+  await hears();
   const { threadId } = store.projects()[0];
   standin.threads.get(threadId)!.end("interrupted");
   standin.push(threadId);
@@ -215,20 +229,21 @@ test("a first turn that says nothing opens the chat all the same", async (t) => 
 });
 
 test("nobody waits longer than a minute for a hello", async (t) => {
-  const { page, create, fill, steps, store, box } = await start(t, { hello: null });
+  const { page, create, fill, steps, store, link, box, hears } = await start(t, { hello: null, before: clock });
   await fill();
-  await page.clock.install();
+  const begins = await still(page);
   await create.click();
   await until("the app is done", () => store.pages.setups().length === 0 && store.projects().length === 1);
   await until("it waits for the hello", async () => (await steps()).at(-1) === "working Coordinator");
-  await page.clock.fastForward(50_000);
-  assert.equal(await box.isVisible(), false);
-  // The page may hear a little later that everything is made, so its minute can start late too.
-  for (let i = 0; i < 12 && !(await box.isVisible()); i++) {
-    await page.clock.fastForward(11_000);
-    await pause(200);
+  await until("the app has read its thread", () => link.ready(store.projects()[0].id, null));
+  // The page looks at the minute again whenever it hears something. So it hears all there is before the minute ends, and only the minute is left.
+  for (const at of [0, 30_000, 59_000]) {
+    if (at) await page.clock.pauseAt(begins + at);
+    await hears();
+    assert.equal(await box.isVisible(), false, `after ${at / 1000} s`);
   }
-  assert.equal(await box.isVisible(), true);
+  await page.clock.pauseAt(begins + 60_000);
+  await box.waitFor();
 });
 
 test("a hello longer than the screen shows from its beginning", async (t) => {
@@ -236,8 +251,9 @@ test("a hello longer than the screen shows from its beginning", async (t) => {
   await fill();
   await create.click();
   await view.locator(".hello .msg").waitFor();
-  await pause(400);
   const top = () => page.evaluate(() => document.querySelector("#view .hello .msg")!.getBoundingClientRect().top - document.querySelector("#view")!.getBoundingClientRect().top);
+  await until("it shows from its beginning", async () => (await top()) >= 0 && (await top()) < 60);
+  await pause(400);
   assert.ok((await top()) >= 0 && (await top()) < 60, `${await top()}`);
 });
 

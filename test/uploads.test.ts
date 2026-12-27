@@ -1,14 +1,16 @@
 // Files on their way from the page to T3, and back into the chat. The server is real, T3 is the stand-in.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { readFileSync } from "node:fs";
-import { Agent, request } from "node:http";
+import { Agent, request, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
+import { until } from "./until.ts";
 
 const PNG = readFileSync(new URL("./picture.png", import.meta.url)), MB = 1024 * 1024;
 const id = (n: number) => `file-${String(n).padStart(8, "0")}`;
@@ -20,7 +22,7 @@ async function setup(t: TestContext, thread = new Thread().ask("One").says("Firs
   standin.add("other", new Thread().ask("SECRET", { attachments: [{ type: "image", mimeType: "image/png", name: "SECRET.png", id: "thread-secret" }] }).end());
   standin.files.set("thread-secret", PNG);
   const time = { shift: 0 }, open = async () => {
-    const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: join(dir, "user"), coord: "coord", delay: () => new Promise((r) => setTimeout(r, 5)), tendEvery: 5, every: 5, now: () => Date.now() + time.shift });
+    const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: join(dir, "user"), coord: "coord", delay: () => new Promise((r) => setTimeout(r, 5)), tendEvery: 5, every: 5, noteWait: 3_600_000, now: () => Date.now() + time.shift });
     const base = await app.web.listen();
     app.start();
     while (app.link.status !== "connected") await new Promise((r) => setTimeout(r, 2));
@@ -55,8 +57,7 @@ test("a picture and a file go to T3, and the message takes them along", async (t
   assert.deepEqual(sent()[0].attachments.map(({ id: _, ...one }: any) => one), [
     { type: "image", name: "the page.png", mimeType: "image/png", sizeBytes: PNG.length }, { type: "file", name: "list.csv", mimeType: "text/csv", sizeBytes: 3 },
   ]);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual([...standin.files.keys()].filter((key) => key.startsWith("pending")), [], "T3 keeps no second copy");
+  await until("T3 keeps no second copy", () => ![...standin.files.keys()].some((key) => key.startsWith("pending")));
 });
 
 test("a message can be only files, also about a task", async (t) => {
@@ -169,29 +170,35 @@ test("a page that goes away in the middle leaves nothing", async (t) => {
   let bytes = 0;
   standin.taking = (_name, now) => { bytes = now; };
   req.write(Buffer.alloc(MB));
-  while (bytes < MB) await new Promise((r) => setTimeout(r, 5));
+  await until("the first half", () => bytes >= MB);
+  assert.equal(standin.uploading, 1);
   req.destroy();
-  await new Promise((r) => setTimeout(r, 50));
+  await until("T3 has nothing more to wait for", () => standin.uploading === 0);
   assert.equal(standin.files.size, 1, "only what was there before");
   assert.equal((await send("message-1", [1])).status, 409);
 });
 
 test("a file that T3 has just taken is given back if the page has left by then", async (t) => {
   const { standin, now } = await setup(t), { base, token } = now();
-  let go = () => {}, there = () => {};
-  const held = new Promise<void>((resolve) => { go = resolve; }), arrived = new Promise<void>((resolve) => { there = resolve; });
-  standin.taking = (_name, bytes) => { if (bytes > 0) there(); return held; };
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  // T3 has all of it, and its answer isn't there yet.
+  standin.allThere = () => held;
+  // Node tells of each request, so the test can see when the app has noticed that the page is gone.
+  let answer: ServerResponse | undefined;
+  const asked = (about: any) => { if (about.request.url.includes("/upload?")) answer = about.response; };
+  subscribe("http.server.request.start", asked);
+  t.after(() => unsubscribe("http.server.request.start", asked));
   const req = request(`${base}/api/projects/mine/upload?${new URLSearchParams({ id: id(1), name: "a", type: "text/plain" })}`, { method: "POST", headers: { "x-page-token": token, "content-length": 1 } });
   req.on("error", () => {});
   req.end("x");
-  // The stand-in holds it before the first part already, so everything is in the app by now.
-  await new Promise((r) => setTimeout(r, 100));
+  await until("T3 has it", () => standin.files.size === 2);
   req.destroy();
-  await new Promise((r) => setTimeout(r, 50));
+  await until("the app knows that the page has left", () => answer!.destroyed);
+  assert.equal(standin.files.size, 2);
   go();
-  await arrived;
-  await new Promise((r) => setTimeout(r, 50));
-  assert.equal(standin.files.size, 1, "only what was there before");
+  await until("it's given back", () => standin.files.size === 1);
+  assert.ok(standin.files.has("thread-secret"), "only what was there before");
 });
 
 test("a file that's taken off while T3 still takes it doesn't stay there", async (t) => {
@@ -200,7 +207,7 @@ test("a file that's taken off while T3 still takes it doesn't stay there", async
   const held = new Promise<void>((resolve) => { go = resolve; });
   standin.taking = () => held;
   const adding = add(1, PNG);
-  await new Promise((r) => setTimeout(r, 50));
+  await until("T3 takes it", () => standin.uploading === 1);
   assert.equal((await post("drop", { file: id(1) })).status, 204);
   go();
   await adding;

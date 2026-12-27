@@ -7,7 +7,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { SAVING, onceSaved, throwaway } from "./live/throwaway.ts";
+import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
+import { LIMIT, until } from "./until.ts";
 
 delete process.env.PORTS_UP;
 
@@ -17,22 +19,24 @@ const t3 = (...answers: { _tag: string }[]) => { let asked = 0; return { ask: as
 
 test("a move is tried again while T3 still saves a checkpoint", async () => {
   const { ask, asked } = t3(refused(SAVING), refused(SAVING), { _tag: "Success" });
-  await onceSaved(ask, 5_000);
+  await onceSaved(ask, LIMIT);
   assert.equal(asked(), 3);
 });
 
 test("a move that T3 refuses for another reason fails at once", async () => {
   for (const reason of ["Finish or stop the thread's current work before moving it.", `"Other" is still saving a checkpoint. Try again after it finishes.`]) {
     const { ask, asked } = t3(refused(reason), { _tag: "Success" });
-    await assert.rejects(onceSaved(ask, 5_000), (error: Error) => error.message.startsWith("T3 didn't move the thread: ") && error.message.includes(JSON.stringify(reason)));
+    await assert.rejects(onceSaved(ask, LIMIT), (error: Error) => error.message.startsWith("T3 didn't move the thread: ") && error.message.includes(JSON.stringify(reason)));
     assert.equal(asked(), 1);
   }
 });
 
-test("a checkpoint that never ends fails the move after the limit, with T3's answer", async () => {
-  const { ask, asked } = t3(refused(SAVING)), from = Date.now();
-  await assert.rejects(onceSaved(ask, 300), (error: Error) => error.message.includes(SAVING));
-  assert.ok(asked() > 1 && Date.now() - from >= 300);
+test("a checkpoint that never ends fails the move after the limit, with T3's answer", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { ask, asked } = t3(refused(SAVING));
+  // Each question takes 100 ms, by the clock that the limit goes by.
+  await assert.rejects(onceSaved(async () => { t.mock.timers.tick(100); return ask(); }, 300), (error: Error) => error.message.includes(SAVING));
+  assert.equal(asked(), 4, "up to the limit, and once after it");
 });
 
 /** A command that stands in for T3. It takes connections on the port it's given and never answers one. */
@@ -48,37 +52,42 @@ async function listening(host: string) {
   return { server, port: (server.address() as AddressInfo).port };
 }
 
-test("a T3 that never answers is stopped before the check gives up, and nothing else is", { timeout: 20_000 }, async (t) => {
-  const { base, command, started } = silent(t), { server, port } = await listening("127.0.0.1");
-  await new Promise((resolve) => server.close(resolve));
+test("a T3 that never answers is stopped before the check gives up, and nothing else is", { timeout: 2 * LIMIT }, async (t) => {
+  const { base, command, started } = silent(t), port = await freePort();
   const other = spawn(command, ["serve", "--port", "0"], { stdio: "ignore" });
   t.after(() => other.kill("SIGKILL"));
-  while (!existsSync(started) || readFileSync(started, "utf8") !== String(other.pid)) await new Promise((resolve) => setTimeout(resolve, 20));
+  const running = () => (existsSync(started) ? Number(readFileSync(started, "utf8")) : 0);
+  await until("the other one runs", () => running() === other.pid);
+  // Its time only begins to go by once it runs. A slow computer may need longer than that to start it.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const t3 = await throwaway(join(base, "server"), port, undefined, 1_500);
   t.after(() => t3.stop());
-  await assert.rejects(t3.start(command), /T3 didn't answer in 1\.5 seconds/);
-  const pid = Number(readFileSync(started, "utf8"));
+  const refused = assert.rejects(t3.start(command), /T3 didn't answer in 1\.5 seconds/);
+  await until("it runs", () => running() !== other.pid && running() > 0);
+  const pid = running();
+  assert.equal(alive(pid), true);
+  t.mock.timers.tick(1_501);
+  await refused;
   assert.notEqual(pid, other.pid);
   assert.deepEqual([alive(pid), alive(other.pid!)], [false, true]);
 });
 
-test("a T3 that crashes while it starts is noticed at once", { timeout: 20_000 }, async (t) => {
-  const { base, command } = silent(t), { server, port } = await listening("127.0.0.1");
-  await new Promise((resolve) => server.close(resolve));
+test("a T3 that crashes while it starts is noticed at once", { timeout: 2 * LIMIT }, async (t) => {
+  const { base, command } = silent(t), port = await freePort();
   writeFileSync(command, "#!/bin/sh\nkill -9 $$\n");
-  const t3 = await throwaway(join(base, "server"), port, undefined, 15_000);
+  const t3 = await throwaway(join(base, "server"), port, undefined, LIMIT);
   await assert.rejects(t3.start(command), /T3 ended at once/);
   await t3.stop();
 });
 
 for (const host of ["127.0.0.1", "0.0.0.0", "::"]) {
-  test(`a port that something else has on ${host} is named at once, and no T3 is started`, { timeout: 20_000 }, async (t) => {
+  test(`a port that something else has on ${host} is named at once, and no T3 is started`, { timeout: 2 * LIMIT }, async (t) => {
     const { base, command, started } = silent(t), { server, port } = await listening(host);
     t.after(() => server.close());
-    const t3 = await throwaway(join(base, "server"), port, undefined, 3_000), from = Date.now();
+    const t3 = await throwaway(join(base, "server"), port, undefined, LIMIT), from = Date.now();
     t.after(() => t3.stop());
     await assert.rejects(t3.start(command), new RegExp(`Port ${port} is in use`));
-    assert.ok(Date.now() - from < 2_000);
+    assert.ok(Date.now() - from < LIMIT / 2, "it didn't wait for an answer");
     assert.equal(existsSync(started), false);
     assert.equal(server.listening, true);
   });

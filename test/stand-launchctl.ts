@@ -17,6 +17,8 @@ export function standLaunchctl(dir: string, first: Partial<State> = {}) {
     command, state: read, change: (change: (state: State) => void) => { const state = read(); change(state); writeFileSync(file, JSON.stringify(state)); },
     /** Without the ones that only read. */
     changes: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []).filter((line) => line && !line.startsWith("print")),
+    /** Whether the process is there, also while it's still ending. */
+    running: () => { const { pid } = read(); return pid !== null && alive(pid); },
     /** Ends what's still running, by its own process ID. */
     end: () => { const { pid } = read(); if (pid !== null) try { process.kill(pid, "SIGTERM"); } catch {} },
   };
@@ -30,7 +32,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   appendFileSync(join(dir, "launchctl.log"), `${line}\n`);
   const state: State = JSON.parse(readFileSync(file, "utf8"));
   const end = (code: number, says = "") => { writeFileSync(file, JSON.stringify(state)); (code ? console.error : console.log)(says); process.exit(code); };
-  const kill = () => { if (state.pid !== null && alive(state.pid)) { process.kill(state.pid, "SIGTERM"); for (let i = 0; i < 200 && alive(state.pid); i++) wait(25); } state.pid = null; };
+  const kill = () => { if (state.pid !== null && alive(state.pid)) { process.kill(state.pid, "SIGTERM"); while (alive(state.pid)) wait(25); } state.pid = null; };
   const run = () => {
     if (!state.runs || (state.pid !== null && alive(state.pid))) return;
     const { ProgramArguments: [program, ...rest] } = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", state.loaded!], { encoding: "utf8" }));

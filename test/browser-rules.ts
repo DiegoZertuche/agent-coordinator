@@ -9,7 +9,7 @@ import type { Page as Text } from "../src/render.ts";
 import type { Store } from "../src/store.ts";
 import { lineFor, suggest, type Given } from "../src/suggest.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
-import { atOnce, button, open, pause, picture, tap, until } from "./page.ts";
+import { LIMIT, atOnce, button, open, pause, picture, tap, until } from "./page.ts";
 import { homes, team } from "./samples.ts";
 
 const TABLE = "| Part | Who |\n|:--|--:|\n| a \\| b | me |\n";
@@ -44,10 +44,12 @@ async function start(t: TestContext, { size = "wide", ways, asking = false, fill
   };
   const save = async (page = app.page) => { await button(page, /^Save for/).click(); };
   const saved = async (page = app.page) => { await save(page); await page.locator("#editor").waitFor({ state: "detached" }); };
-  const keys = page.keyboard;
+  const keys = page.keyboard, note = page.locator("#note");
+  /** Undo of what was just saved or chosen. The app takes that back for a minute, which a slow computer may have needed already, so here it's new again. */
+  const undo = async () => { store.pages.run("UPDATE versions SET at = ? WHERE id = (SELECT max(id) FROM versions)", Date.now()); await button(note, "Undo").click(); };
   /** The lines of the editor, each with what it is. */
   const lines = () => page.evaluate(() => [...document.querySelectorAll("#editor :is(h1, h2, h3, p, li, pre)")].map((el) => `${el.nodeName.toLowerCase()} ${el.textContent}`));
-  return { ...app, now, rules, doc, edit, editor, caret, save, saved, keys, lines, note: page.locator("#note"), article: page.locator("#view article") };
+  return { ...app, now, rules, doc, edit, editor, caret, save, saved, keys, lines, note, undo, article: page.locator("#view article") };
 }
 const heading = (page: Page) => page.locator("#view h1");
 const NOTE = "Something after it.\n";
@@ -95,7 +97,7 @@ describe("reading", { concurrency: 4 }, () => {
   });
 
   test("earlier versions, one of them, Restore and Undo", async (t) => {
-    const { page, rules, doc, article, now, note } = await start(t, { fill: (store) => {
+    const { page, rules, doc, article, now, note, undo } = await start(t, { fill: (store) => {
       const { body } = store.pages.current("ways")!, add = (body: string, more: object) => store.pages.addVersion({ page: "ways", projectId: null, name: null, body, by: "user", suggestedBy: null, label: "Changed “Talking to me”", ...more });
       add(body.replace("Keep it short, in plain words.", "Keep it short."), {});
       add(body.replace("Keep it short, in plain words.", "Keep it short.").replace("in one line.", "in one line.\n- One more."), { by: "suggestion", suggestedBy: "postcard", label: "Added a line to “Doing the work”" });
@@ -117,7 +119,7 @@ describe("reading", { concurrency: 4 }, () => {
     await note.getByText("Restored.").waitFor();
     assert.equal(await heading(page).textContent(), "Ways of working");
     assert.ok(!now().body.includes("One more.") && now().body.includes("Keep it short."));
-    await button(note, "Undo").click();
+    await undo();
     await article.getByText("One more.").waitFor();
     assert.equal(now().id, before.id);
   });
@@ -125,7 +127,7 @@ describe("reading", { concurrency: 4 }, () => {
 
 describe("writing", { concurrency: 4 }, () => {
   test("Edit and Save without a change makes no version, and one word changes one line of the file", async (t) => {
-    const { page, edit, now, saved, caret, keys, note, editor } = await start(t), before = now();
+    const { page, edit, now, saved, caret, keys, note, undo, editor } = await start(t), before = now();
     await edit();
     await picture(page, "wide-editing");
     await saved();
@@ -139,7 +141,7 @@ describe("writing", { concurrency: 4 }, () => {
     await note.getByText("Saved for all projects.").waitFor();
     assert.equal(now().body, before.body.replace("in plain words.", "in plain words and no jargon."));
     await picture(page, "wide-saved");
-    await button(note, "Undo").click();
+    await undo();
     await until("it's back", () => now().id === before.id);
     await page.locator(".text li", { hasText: /^Keep it short, in plain words\.$/ }).waitFor();
   });
@@ -315,7 +317,7 @@ describe("text that isn't saved", { concurrency: 4 }, () => {
   });
 
   test("a newer version is never overwritten: the choice shows both, and either can be taken back", async (t) => {
-    const { page, edit, caret, keys, save, article, note, editor, now, app } = await start(t), before = now();
+    const { page, edit, caret, keys, save, article, note, undo, editor, now, app } = await start(t), before = now();
     await edit();
     await caret("Keep it short, in plain words.");
     await keys.type(" Mine.");
@@ -340,7 +342,7 @@ describe("text that isn't saved", { concurrency: 4 }, () => {
     await tap(button(card, "Yours"));
     await note.getByText("Saved for all projects.").waitFor();
     assert.ok(now().body.includes("in plain words. Mine."));
-    await button(note, "Undo").click();
+    await undo();
     await until("the newer one is back", () => now().id === theirs.id);
   });
 
@@ -603,7 +605,7 @@ describe("a file changed outside the app", { concurrency: 4 }, () => {
     return file;
   }
   test("a red dot leads to the card, and either one can be kept and taken back", async (t) => {
-    const app = await start(t), { page, rules, now, article, note } = app, before = now("checklists");
+    const app = await start(t), { page, rules, now, article, note, undo } = app, before = now("checklists");
     assert.equal(await page.locator(".told").count(), 0);
     const file = await outside(app, "Run it, or see proof that it ran", "Run it yourself. A summary is not proof");
     await page.locator("#listdots.told").waitFor();
@@ -625,14 +627,14 @@ describe("a file changed outside the app", { concurrency: 4 }, () => {
     await tap(button(card, "In the app"));
     await note.getByText("Kept the one in the app.").waitFor();
     assert.equal(now("checklists").id, before.id);
-    await button(note, "Undo").click();
+    await undo();
     await card.waitFor();
     await tap(button(card, "Outside"));
     await note.getByText("Kept the one from outside.").waitFor();
     await article.getByText("Run it yourself.").waitFor();
     assert.ok(now("checklists").body.includes("Run it yourself."));
     await until("the dot is gone", async () => (await page.locator(".told").count()) === 0);
-    await button(note, "Undo").click();
+    await undo();
     await card.waitFor();
     assert.equal(now("checklists").id, before.id);
   });
@@ -648,8 +650,8 @@ describe("a file changed outside the app", { concurrency: 4 }, () => {
     await doc("checklists");
     await card.getByText("twice").waitFor();
     // A tap in the instant the card changes counts for nothing.
-    const tapped = page.evaluate(() => new Promise<void>((done, no) => {
-      setTimeout(() => no(new Error("the card never changed")), 10_000);
+    const tapped = page.evaluate((limit) => new Promise<void>((done, no) => {
+      setTimeout(() => no(new Error("the card never changed")), limit);
       const seen = new MutationObserver(() => {
         const button = document.querySelector("[data-keep=outside]");
         if (!button || !document.querySelector(".ask")!.textContent!.includes("Skip it")) return;
@@ -659,7 +661,7 @@ describe("a file changed outside the app", { concurrency: 4 }, () => {
         done();
       });
       seen.observe(document.querySelector("#view")!, { subtree: true, childList: true, characterData: true, attributes: true });
-    }));
+    }), LIMIT);
     await Promise.all([again("Skip it"), tapped]);
     await pause(300);
     assert.equal(now("checklists").id, before.id);

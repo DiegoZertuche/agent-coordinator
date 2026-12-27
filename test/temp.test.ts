@@ -1,10 +1,11 @@
 // The tests clean up after themselves, and a run notices when one doesn't.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { temp } from "./temp.ts";
+import { until } from "./until.ts";
 
 const HERE = import.meta.dirname;
 /** Runs a small test file the way `npm test` does, with a temp folder that only it uses. */
@@ -48,10 +49,23 @@ test("a run that's stopped takes its folder along", async (t) => {
   const base = temp(t), at = temp(t), file = join(at, "one.test.mjs"), { NODE_TEST_CONTEXT: _, ...env } = process.env;
   writeFileSync(file, `import { test } from "node:test";\nimport { temp } from ${JSON.stringify(join(HERE, "temp.ts"))};\ntest("a", async (t) => { temp(t); await new Promise((resolve) => setTimeout(resolve, 60_000)); });\n`);
   const child = execFile(process.execPath, ["--disable-warning=ExperimentalWarning", join(HERE, "run.ts"), file], { env: { ...env, TMPDIR: base } }), ended = new Promise((resolve) => child.once("exit", resolve));
-  while (!readdirSync(base).some((name) => readdirSync(join(base, name)).length > 0)) await new Promise((resolve) => setTimeout(resolve, 20));
+  await until("the test runs", () => readdirSync(base).some((name) => readdirSync(join(base, name)).length > 0));
   child.kill("SIGINT");
   await ended;
   assert.deepEqual([readdirSync(base), child.exitCode], [[], 130]);
+});
+
+test("Ctrl+C on the demo takes its folder along, also when the signal comes more than once", async (t) => {
+  // In a terminal it reaches the app and npm, which passes it on.
+  const base = temp(t), child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(HERE, "demo.ts")], { env: { ...process.env, TMPDIR: base }, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => { child.kill("SIGKILL"); });
+  let said = "";
+  child.stdout.on("data", (part) => { said += part; });
+  await until("it runs", () => said.includes("Ctrl+C stops it."));
+  assert.equal(readdirSync(base).length, 1);
+  // Two sent at once can arrive as one, so they go on until it has ended.
+  await until("it has ended", () => child.exitCode !== null || child.signalCode !== null || !child.kill("SIGINT"));
+  assert.deepEqual(readdirSync(base), []);
 });
 
 test("every test and check makes its folders with `temp`", () => {
