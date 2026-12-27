@@ -93,7 +93,7 @@ test("a team that doesn't answer a stop isn't said to be stopped, and a lost ans
 });
 
 test("a team that stops after all, once the app gave up on it, has no problem any more", async (t) => {
-  const { stand, care, teams, id, still, self } = await setup(t, { patience: 200 });
+  const { stand, care, teams, id, still, self } = await setup(t);
   stand.silent = true;
   care.turn(id, "down", self);
   await still();

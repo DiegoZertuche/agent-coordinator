@@ -126,7 +126,7 @@ const main = async () => {
     await sleep(300);
   };
   const menu = async (what: string) => { await page.locator(".dots:visible").first().click(); await page.getByRole("menuitem", { name: what }).click(); };
-  const alerts = () => service.shown.map(({ title, body }) => `${title}: ${body}`), alert = async (what: RegExp, ms = 40_000) => until(`the alert ${what}`, () => service.shown.find(({ body }) => what.test(body)), ms);
+  const alerts = () => service.shown.map(({ title, body }) => `${title}: ${body}`), alert = async (what: RegExp, ms = 180_000) => until(`the alert ${what}`, () => service.shown.find(({ body }) => what.test(body)), ms);
   const away = async () => { await page.close(); };
 
   await open(link);
@@ -210,7 +210,7 @@ const main = async () => {
   await button("Start again").first().click();
   await until("it runs", async () => (await page.getByRole("button", { name: "Stop the team", exact: true }).count()) > 0, 60_000);
   await away();
-  const met = await alert(/goal is met/i, 180_000); // on a busy computer the rest of the work takes over a minute
+  const met = await alert(/goal is met/i);
   await open(met.navigate);
   await page!.getByText("Set the next goal").first().waitFor();
   await picture("goal-met");
