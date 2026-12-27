@@ -39,6 +39,7 @@ function update(el, next) {
   for (const { name, value } of next.attributes) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
   // A canvas keeps the size it was painted with, and a picture what it shows.
   const own = el.nodeName === 'CANVAS' ? ['width', 'height'] : el.nodeName === 'IMG' && el.dataset.picture ? ['src'] : [];
+  if ('live' in el.dataset) own.push('style'); // placed by whoever draws it
   for (const { name } of [...el.attributes]) if (!next.hasAttribute(name) && !own.includes(name)) el.removeAttribute(name);
   sync(el, next);
 }

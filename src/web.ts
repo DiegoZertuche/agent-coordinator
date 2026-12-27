@@ -22,6 +22,8 @@ import { Refusal, type Setups } from "./setup.ts";
 import type { Store } from "./store.ts";
 import { BUILT_FOR, Declined } from "./t3.ts";
 import type { Reach } from "./tailscale.ts";
+import type { TeamView } from "./team-view.ts";
+import type { Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
 import type { View } from "./view.ts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT as ONLY_FILES } from "../vendor/t3-client/client.js";
@@ -41,6 +43,9 @@ const FILES: Record<string, string> = {
   "/app.js": "text/javascript; charset=utf-8",
   "/robots.js": "text/javascript; charset=utf-8",
   "/board.js": "text/javascript; charset=utf-8",
+  "/teams.js": "text/javascript; charset=utf-8",
+  "/office.js": "text/javascript; charset=utf-8",
+  "/order.js": "text/javascript; charset=utf-8",
   "/rules.js": "text/javascript; charset=utf-8",
   "/files.js": "text/javascript; charset=utf-8",
   "/editor.js": "text/javascript; charset=utf-8",
@@ -97,6 +102,8 @@ export class Web {
   #answers: Answers;
   #instructions: Instructions;
   #setups: Setups;
+  #teams: Teams;
+  #teamView: TeamView;
   #screen: Screen;
   #view: View;
   #port: number;
@@ -120,12 +127,14 @@ export class Web {
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, instructions, setups, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, instructions, setups, teams, teamView, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teams: Teams; teamView: TeamView; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
     this.#instructions = instructions;
     this.#setups = setups;
+    this.#teams = teams;
+    this.#teamView = teamView;
     this.#push = push;
     this.#alerts = alerts;
     this.#screen = new Screen({ store, coord, environment: () => link.environmentId, unheard });
@@ -423,10 +432,24 @@ export class Web {
     else devices.out(which);
   }
 
+  /** The teams on the list, each the same object as before if nothing about it is new. */
+  #teamsNow() {
+    const list = this.#store.teams();
+    this.#teamView.keepOnly(list.map((team) => team.id));
+    return list.flatMap((team) => {
+      try {
+        return [this.#teamView.of(team, this.#teams.of(team.id))];
+      } catch (error) {
+        if (error instanceof NotAllowed) return []; // taken off the list just now
+        throw error;
+      }
+    });
+  }
+
   /** One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there. */
   #live(res: ServerResponse, { door, token, id }: Asker, agent: string) {
     res.writeHead(200, { "content-type": "application/x-ndjson" });
-    const before = { top: "", projects: new Map<string, { about: Map<string, string>; order: string; items: Map<string, string> }>() };
+    const before = { top: "", teams: new Map<string, unknown>(), projects: new Map<string, { about: Map<string, string>; order: string; items: Map<string, string> }>() };
     let timer: NodeJS.Timeout | null = null;
 
     const send = () => {
@@ -443,7 +466,11 @@ export class Web {
       });
       // The page forgets one that isn't on the list, so if it comes back, the page needs all of it.
       for (const id of before.projects.keys()) if (!all.some((project) => project.id === id)) before.projects.delete(id);
-      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), pages: this.#screen.feed(), folder: this.#setups.startsWith(),
+      const teams = this.#teamsNow();
+      for (const id of before.teams.keys()) if (!teams.some((team) => team.id === id)) before.teams.delete(id);
+      const newTeams = teams.filter((team) => before.teams.get(team.id) !== team);
+      for (const team of newTeams) before.teams.set(team.id, team);
+      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), teamList: teams.map((team) => team.id), pages: this.#screen.feed(), folder: this.#setups.startsWith(),
         setups: this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })) });
       const projects = all.flatMap((project) => {
         const { items, ...about } = project;
@@ -457,9 +484,9 @@ export class Web {
         const parts = [`"id":${JSON.stringify(project.id)}`, ...news.filter(([name]) => name !== "id").map(([name, json]) => `"${name}":${json}`), `"items":[${changed.map((item) => item.json).join()}]`, ...(order === last.order ? [] : [`"order":${order}`])];
         return [`{${parts.join()}}`];
       });
-      if (top === before.top && projects.length === 0) return;
+      if (top === before.top && projects.length === 0 && newTeams.length === 0) return;
       before.top = top;
-      res.write(`${top.slice(0, -1)},"projects":[${projects.join()}]}\n`);
+      res.write(`${top.slice(0, -1)},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}]}\n`);
       if (res.writableLength > BACKLOG_LIMIT) res.destroy();
     };
     const changed = () => {
@@ -467,6 +494,8 @@ export class Web {
     };
     this.#link.on("change", changed);
     this.#store.board.on("change", changed);
+    this.#teams.on("change", changed);
+    const leave = this.#teams.watch();
     this.#feeds.set(res, { id, changed });
     // An open page counts as used, and ends with its sign-in.
     const beat = setInterval(() => {
@@ -480,6 +509,8 @@ export class Web {
       this.#feeds.delete(res);
       this.#link.off("change", changed);
       this.#store.board.off("change", changed);
+      this.#teams.off("change", changed);
+      leave();
       if (timer) clearTimeout(timer);
     });
     send();

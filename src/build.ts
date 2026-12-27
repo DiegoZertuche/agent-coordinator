@@ -9,7 +9,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** The same for the same files, wherever they are and whenever they were written. */
 export function build(root = ROOT): string {
   const all = createHash("sha256");
-  for (const folder of ["page", "src", "texts", "vendor"]) {
+  for (const folder of ["page", "src", "team/src", "texts", "vendor"]) {
     const files = readdirSync(join(root, folder), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => relative(root, join(entry.parentPath, entry.name))).sort();
     for (const file of files) all.update(`${file}\0${createHash("sha256").update(readFileSync(join(root, file))).digest("hex")}\n`);
   }

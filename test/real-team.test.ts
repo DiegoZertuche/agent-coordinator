@@ -1,0 +1,101 @@
+// A team keeps working while the app is closed or cut off from T3, and the app shows what became of it. The team is the real program with
+// its real board, git and hooks. Only its agents are scripted, so no model is asked, and T3 is the stand-in.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parts } from "../src/parts.ts";
+import { Store } from "../src/store.ts";
+import { TeamView } from "../src/team-view.ts";
+import { signInAsPerson } from "../team/test/person.ts";
+import { Standin } from "./standin.ts";
+import { temp } from "./temp.ts";
+import { Thread } from "./threads.ts";
+import { until } from "./until.ts";
+
+const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
+const TEAM = join(import.meta.dirname, "../team/bin/team");
+
+test("a real team goes on while the app is closed or cut off from T3", { skip: missing, timeout: 300_000 }, async (t) => {
+  const home = realpathSync(temp(t)), repo = join(home, "demo"), state = join(home, "state"), dir = join(home, "data");
+  // Everything of its own: its folder, its T3, its home and the `t3` command.
+  const env = { ...process.env, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3"), HOME: home, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1", PATH: `${join(home, "bin")}:${process.env.PATH}` };
+  mkdirSync(repo);
+  mkdirSync(join(home, "bin"));
+  writeFileSync(join(home, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" });
+  const run = (...args: string[]) => new Promise<string>((done, failed) => execFile(TEAM, args, { cwd: repo, env, encoding: "utf8" }, (error, out, err) => (error ? failed(new Error(err || out || error.message)) : done(out.trim()))).stdin!.end());
+  const status = async () => JSON.parse(await run("status", "--json"));
+
+  const store = new Store(dir), standin = new Standin();
+  store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
+  let app: Awaited<ReturnType<typeof open>> | null = null;
+  async function open() {
+    const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, teamEvery: 50, every: 20, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)) });
+    await app.web.listen();
+    app.start();
+    const leave = app.teams.watch(), view = new TeamView(() => "env");
+    return { ...app, shown: () => view.of(store.teams()[0], app.teams.of(store.teams()[0].id)), async close() { leave(); await app.stop(); } };
+  }
+  t.after(async () => {
+    await run("down").catch(() => {});
+    await app?.close();
+    store.close();
+  });
+
+  git("init", "-qb", "main");
+  writeFileSync(join(repo, "README.md"), "demo\n");
+  git("add", ".");
+  git("commit", "-qm", "start");
+  await run("init", "--protect", "tests/**", "--check", '[ -z "$TEAM_KEY$TEAM_DIR" ] && ! grep -n BROKEN *.txt'); // the scripted agents count on this check
+  const file = join(repo, ".team/config.json"), config = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...config, engine: { use: join(import.meta.dirname, "../team/test/scripted-engine.ts") }, tick_ms: 100, alerts: false }));
+  git("add", "-A");
+  git("commit", "-qm", "team");
+  assert.match(await run("up"), /^running$/m);
+
+  app = await open();
+  const found = await app.teams.find(repo);
+  assert.ok("place" in found);
+  store.addTeam({ name: "Demo", repo: found.repo, place: found.place });
+  await until("the page shows the team", () => app!.shown().state === "No goal yet");
+  await run("goal", "add two files");
+  await until("and its plan", () => app!.shown().asks[0]?.kind === "plan");
+  const [ask] = app.shown().asks;
+  assert.equal(app.shown().goal, "add two files");
+  assert.ok(ask.plan!.briefs.length >= 2 && ask.plan!.briefs.every((brief) => brief.title && brief.line));
+
+  // T3 is gone for the app. What a team does shows all the same, and the app says nothing to it.
+  standin.problem = new Error("cut");
+  standin.drop();
+  await until("the app has lost T3", () => app!.link.status !== "connected");
+  await run("pause");
+  await until("it's paused on the page too", () => app!.shown().line.startsWith("Paused."));
+  await run("resume");
+  await until("and goes on", () => !app!.shown().line.startsWith("Paused."));
+
+  // The app is closed, and the person says yes in the team's own board. The work is done without it.
+  await app.close();
+  app = null;
+  const say = await signInAsPerson(await run("board")), plan = (await status()).asks[0];
+  await say("approve", "team/demo", plan.thread);
+  await until("the team is done", async () => (await status()).goal_state === "finished", 120_000);
+  assert.match(git("log", "--format=%s", "team/result"), /\S/);
+
+  app = await open();
+  await until("the app shows what became of it", () => app!.shown().state === "Goal met");
+  assert.match(app.shown().report!, /team\/result/);
+  assert.deepEqual([...new Set(app.shown().briefs.map((brief) => brief.state))], ["done"]);
+  assert.ok(app.shown().agents.some((agent) => agent.steps.length > 0));
+
+  // It dies while the app is open. Then it's started again, and stopped as it should be.
+  process.kill(Number(execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" })), "SIGKILL");
+  await until("the crash shows", () => app!.shown().state === "Stopped by itself");
+  assert.equal(app.shown().goal, "add two files");
+  await run("up");
+  await until("it's back", () => app!.shown().state === "Goal met");
+  await run("down");
+  await until("it's stopped", () => app!.shown().state === "Stopped");
+});

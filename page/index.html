@@ -13,16 +13,17 @@
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<div id="app" data-view="home">
+<div id="app" data-view="home" data-main="projects" data-room="off">
   <nav id="list" aria-label="Projects">
-    <div id="bar"><span id="me"></span><h1 id="title"></h1><span class="menubox"><button id="listdots" class="icon dots" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g></svg></button></span></div>
+    <div id="bar"><span id="me"></span><h1 id="title"></h1><div id="maintabs" role="tablist" aria-label="Main"></div><span class="menubox"><button id="listdots" class="icon dots" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g></svg></button></span></div>
     <div id="groups"></div>
   </nav>
+  <section id="office" aria-label="Office"></section>
   <main id="pane">
-    <header id="head"><button id="back" class="icon" aria-label="Back"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg></button><span id="host"></span><span id="where"></span><button id="toggle"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v11h-13zM11.5 4.5v11"/></svg>Tasks</button><span id="headact" hidden></span><span class="menubox"><button id="headdots" class="icon dots" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g></svg></button></span></header>
+    <header id="head"><button id="back" class="icon" aria-label="Back"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg></button><span id="host"></span><span id="where"></span><button id="toroom" class="flat-btn" hidden>Go to the room</button><button id="toggle"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v11h-13zM11.5 4.5v11"/></svg><span>Tasks</span></button><span id="headact" hidden></span><span class="menubox"><button id="headdots" class="icon dots" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="currentColor"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g></svg></button></span></header>
     <div id="tabs" role="tablist" aria-label="Project" hidden></div>
     <div id="docbar" hidden></div>
-    <button id="tochat" hidden><svg class="arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg>Back to chat</button>
+    <button id="tochat" hidden><svg class="arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg><span>Back to chat</span></button>
     <div id="view" tabindex="0" role="region" aria-label="Conversation"></div>
     <div id="lowbar" hidden></div>
     <p id="line" role="status"></p>
@@ -32,6 +33,7 @@
     <div id="sidebar"><div id="sidetabs" role="tablist" aria-label="Panel"></div><button id="shut" class="icon" aria-label="Close the panel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg></button></div>
     <div id="lists"></div>
   </aside>
+  <nav id="dock" role="tablist" aria-label="Main"></nav>
   <div id="menu" role="menu" hidden><button role="menuitem" data-do="rules">Instructions</button><button role="menuitem" data-go="devices">Devices and alerts</button><button role="menuitem" data-go="add">Add a phone</button><a role="menuitem" id="open-t3">Open in T3</a></div>
   <p id="note" role="status" hidden></p>
 </div>

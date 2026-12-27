@@ -8,8 +8,10 @@ import { quoted, writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { Declined } from "../src/t3.ts";
 import { suggest } from "../src/suggest.ts";
+import { goesOn, madeTeams } from "./made-teams.ts";
 import { NAMES, homes, months, team, words } from "./samples.ts";
 import { proxy } from "./proxy.ts";
+import { StandTeams } from "./stand-teams.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 
@@ -25,6 +27,13 @@ homes(store, places);
 tell(store, "long history", { stuck: "1" });
 suggest(store, "lantern", "ways", { new: "When something is ready, start with how I can try it.", under: "Talking to me", question: "Add a rule about trying things?", why: "Twice this week you had to ask me how to open what was ready." });
 standin.folders = store.projects().flatMap((project) => [{ id: project.t3ProjectId, workspaceRoot: work }, { id: project.threadProjectId!, workspaceRoot: join(places, project.id) }]);
+
+/** Teams as agent-team keeps them, without its program and without agents. One of them is at work, and one can't be read. */
+const stand = await new StandTeams(dir).listen(), teams = madeTeams(stand);
+teams["Night Bus"] = stand.make("Night Bus", { goal: "Tell people when the last bus leaves." });
+for (const [name, { repo, place }] of Object.entries(teams)) store.addTeam({ name, repo, place });
+teams["Night Bus"].spoil();
+const rest = goesOn(teams["Weather Desk"]);
 
 /** A new project with "fail" in its name isn't started the first time. */
 const failed = new Set<string>();
@@ -89,7 +98,7 @@ const coord = quoted(writeStarter(join(dir, "data")));
 const messages = new Messages(store);
 /** Brings a second window in as a phone. The demo never touches Tailscale. */
 const between = await proxy(() => web.phonePort);
-const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord,
+const { web, ...app } = parts({ phone: { port: 0, address: () => between.address }, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: places, user, coord, teamHome: stand.home,
   post: async () => new Response(null, { status: 201 }) }); // no alert leaves the demo
 await web.listen();
 await web.openPhone();
@@ -102,8 +111,10 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async ()
   if (stopping) return;
   stopping = true;
   unwatch();
+  rest();
   await between.close();
   await app.stop();
+  await stand.close();
   store.close();
   process.exit(0);
 });
@@ -116,6 +127,8 @@ Alerts can be turned on, but none is ever sent from here.
 Send "long" for a long answer, "ask" for a question in T3, "allow" for a permission request, "fail" for a turn that ends
 with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have the coordinator ask another project.
 A new project with "fail" in its name fails once. One coordinator suggests a change, and one file was changed outside the app.
+The teams are only what a team writes down. Weather Desk is at work, so what it shows changes every few seconds. Night Bus can't be read.
+To stop, start or break one, change its files in ${stand.home}.
 The coordinators' files are in ${places}.
 The coordinators' command: ${coord} --project Juniper
 As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"

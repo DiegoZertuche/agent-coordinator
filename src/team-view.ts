@@ -1,0 +1,200 @@
+// Puts a team together for the page: what it does in plain words, and all text from agents as safe HTML or as text that the page escapes.
+import { names } from "./copy.ts";
+import { render } from "./markdown.ts";
+import { quoted } from "./starter.ts";
+import type { TeamEntry } from "./store.ts";
+import type { Known, Member, Planned, TeamState, Work } from "./teams.ts";
+
+export type Mark = "needs" | "working" | "review" | "asks" | "next" | "done";
+/** `line` is everything about a brief in one go, `more` its own words, files and branch. */
+export type ShownPlan = { briefs: { title: string; line: string; more: string | null }[]; roles: { name: string; html: string }[]; foot: string };
+/** What waits for the user. `q` is one line, `short` the same for a bubble, and `html` the rest. */
+export type ShownAsk = { id: string; kind: "plan" | "question" | "other"; q: string; short: string; html: string | null; plan: ShownPlan | null };
+export type ShownBrief = { id: string; title: string; state: Mark; html: string; done: string; who: string[]; by: string | null; note: string };
+/** `slot` is the desk someone has for good, or null for who has none. `checker` is the face of whoever reads along, and whether that one is at work. */
+export type ShownAgent = { id: string; name: string; role: "coordinator" | "verifier" | "worker"; job: string; seat: number; slot: number | null; at: "desk" | "rest" | "review" | "asks" | "you" | "met"; words: string; mark: Mark; brief: string | null; steps: string[]; note: string; says: string; checker: { seat: number; busy: boolean } | null };
+export type ShownTeam = {
+  id: string; name: string; seat: number; mood: "needs" | "working" | "resting" | "paused" | "met" | "stopped" | "unsure"; state: string;
+  /** Nobody is there, or nobody knows. */
+  off: boolean; goal: string | null; line: string; trouble: string[]; asks: ShownAsk[]; report: string | null; briefs: ShownBrief[]; agents: ShownAgent[]; topics: number;
+};
+
+const FACES = 9;
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const job = (role: string) => capital(role.replaceAll("-", " "));
+const ended = (text: string) => (/[.!?…:]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+/** "engineer-1" as a name. A team's first verifier has no number, because there's often only that one. */
+function nameOf(name: string): string {
+  const [, role, n] = /^(.+?)-(\d+)$/.exec(name) ?? [, name, ""];
+  return role === "verifier" && n === "1" ? "Verifier" : `${job(role!)}${n && ` ${n}`}`;
+}
+/** Always the same face for the same name, and different ones for numbers that follow each other. */
+const faceOf = (name: string) => { const n = Number(/-(\d+)/.exec(name)?.[1] ?? 0); return ([...name.replace(/\d/g, "")].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) + n * 4) % FACES; };
+
+const PLACES = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+function after(needs: number[]): string {
+  const said = needs.map((n) => (PLACES[n] ? `the ${PLACES[n]}` : `number ${n + 1}`)), last = said.pop()!;
+  return `, after ${said.length ? `${said.join(", ")} and ` : ""}${last}${needs.every((n) => PLACES[n]) ? " one" : ""}`;
+}
+
+export class TeamView {
+  #environment: () => string;
+  #made = new Map<string, { of: unknown[]; shown: ShownTeam }>();
+  /** Each team's desks, by who sits there. */
+  #desks = new Map<string, (string | null)[]>();
+
+  constructor(environment: () => string) {
+    this.#environment = environment;
+  }
+
+  /** The same object as long as nothing changed. */
+  of(entry: TeamEntry, { run, problem, team }: Known): ShownTeam {
+    const of = [entry.name, entry.seat, run, problem, team, this.#environment()], last = this.#made.get(entry.id);
+    if (last && last.of.every((value, i) => value === of[i])) return last.shown;
+    const shown = this.#make(entry, { run, problem, team });
+    this.#made.set(entry.id, { of, shown });
+    return shown;
+  }
+
+  /** What isn't on the list any more. */
+  keepOnly(ids: string[]) {
+    for (const id of [...this.#made.keys(), ...this.#desks.keys()]) if (!ids.includes(id)) { this.#made.delete(id); this.#desks.delete(id); }
+  }
+
+  #html(text: string) { return render(text, { environmentId: this.#environment(), noPictures: true }).html; }
+
+  #make({ id, name, seat }: TeamEntry, { run, problem, team }: Known): ShownTeam {
+    const off = problem !== null || run === null || run === "stopped" || run === "crashed", sure = problem === null && run !== null, up = run === "up" || run === "quiet";
+    const asks = team?.asks.map((ask) => this.#ask(ask, team.plan)) ?? [], met = team?.goal_state === "finished", crew = team?.agents ?? [], lead = crew.find((agent) => agent.role === "coordinator");
+    const busy = crew.filter((agent) => agent.role !== "coordinator" && agent.role !== "checker" && isAtWork(agent)).length, leads = lead?.doing === "working";
+    const is = (mood: ShownTeam["mood"], state: string) => ({ mood, state });
+    const { mood, state } =
+      problem ? is("unsure", problem === "gone" ? "Can’t be found" : "Can’t be read")
+      : run === null ? is("unsure", "Looking…")
+      : run === "stopped" ? is("stopped", "Stopped")
+      : run === "crashed" ? is("stopped", "Stopped by itself")
+      : run === "starting" ? is("resting", "Starting")
+      : asks.length ? is("needs", asks[0].kind === "plan" ? "Has a plan for you" : asks[0].kind === "question" ? "Asks you" : "Needs you")
+      : run === "quiet" ? is("unsure", "Doesn’t answer")
+      : team!.paused ? is("paused", "Paused")
+      : met ? is("met", "Goal met")
+      : busy ? is("working", `${busy} at work`)
+      : leads ? is("working", team!.briefs.length || team!.goal === null ? "Working" : "Making a plan")
+      : team!.goal === null ? is("resting", "No goal yet")
+      : lead?.doing === "arriving" ? is("resting", "Getting ready")
+      : is("resting", "Resting");
+    const briefs = team?.briefs.map((brief) => this.#brief(brief, crew)) ?? [];
+    return {
+      id, name, seat, mood, state, off, goal: team?.goal ?? null, line: lineOf({ name, run, problem, team, busy, met, leads }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0,
+      report: met && team!.report ? this.#html(team!.report) : null,
+      agents: team ? this.#agents(id, team, { off, sure, up, asks: up && asks.length > 0, met }) : [],
+    };
+  }
+
+  #ask({ id, who, kind, about, text }: TeamState["asks"][number], plan: TeamState["plan"]): ShownAsk {
+    if (kind === "plan" && plan) return { id: `a${id}`, kind: "plan", q: "Here’s the plan. Shall we start?", short: "I have a plan. Shall we start?", html: null, plan: this.#plan(plan, text) };
+    // How to answer in the team's own way doesn't belong here, and a thread in T3 gets a link.
+    const said = text.replace(/(?: |^here is the plan\. )Reply "approve"(?: in this thread)?, or say what to change\./, "").replace(/\b(?:t3code:\/\/threads|t3-thread:\/\/v2)\/([\w.:-]+)\/([\w.:-]+)/g, "[open it in T3](t3-thread://v2/$1/$2)").trim();
+    const heading = headingOf(kind, about, nameOf(about.split(":")[1] ?? who));
+    if (heading) return { id: `a${id}`, kind: kind === "plan" ? "plan" : "other", q: heading, short: heading, html: this.#html(said), plan: null };
+    // Its first sentence if that's the question, or all of it if it's short. Anything with marks in it stays below, where they mean something.
+    const [first] = /^[^\n?.!]{1,160}\?(?=\s|$)/.exec(said) ?? /^[^\n]{1,160}$/.exec(said) ?? [""], plain = first !== "" && !/[*_`<>[\]()\\~]|:\/\//.test(first), rest = plain ? said.slice(first.length).trim() : said, q = plain ? first : "A question for you";
+    return { id: `a${id}`, kind: "question", q, short: q, html: rest ? this.#html(rest) : null, plan: null };
+  }
+
+  /** From the plan itself, because only that is what a yes would start. Around it the team's own words, about its branches and models. */
+  #plan({ briefs, roles = [] }: NonNullable<TeamState["plan"]>, text: string): ShownPlan {
+    const place = (key: string) => briefs.findIndex((brief) => brief.key === key), lines = text.split("\n"), last = lines.findLastIndex((line) => /^\d+\. \*\*/.test(line)), models = lines.slice(0, last).find((line) => line.startsWith("Models: "));
+    const check = (brief: Planned) => (brief.reviewer === "you" ? " You check it." : brief.verify ? " A verifier checks it too." : "");
+    const files = (brief: Planned) => [brief.files?.length ? `Files: ${brief.files.map(code).join(", ")}` : "", brief.branch ? `Branch: ${code(brief.branch)}` : ""];
+    return {
+      briefs: briefs.map((brief) => {
+        const more = [brief.body?.trim() ?? "", ...files(brief)].filter(Boolean).join("\n\n");
+        return { title: brief.title, line: `${job(brief.role)}${brief.needs?.length ? after(brief.needs.map(place)) : ""}. ${ended(brief.done)}${check(brief)}`, more: more ? this.#html(more) : null };
+      }),
+      roles: roles.map((role) => ({ name: job(role.name), html: this.#html(role.text) })),
+      foot: this.#html([...lines.slice(last + 1), "", models ?? ""].join("\n")),
+    };
+  }
+
+  #brief({ id, title, state, holder, reviewer, verify, body, note }: Work, crew: Member[]): ShownBrief {
+    const at = body.lastIndexOf("Done when: "), here = (name: string | null) => (name && crew.some((agent) => agent.name === name) ? [name] : []), mark = ({ ready: "next", working: "working", blocked: "asks", review: "review", done: "done" } as Record<string, Mark>)[state] ?? "next";
+    const who = [...here(holder), ...(state === "review" ? here(reviewer) : [])];
+    return {
+      id: `b${id}`, title, state: mark, html: this.#html(at < 0 ? body : body.slice(0, at).trim()), done: at < 0 ? "" : body.slice(at + "Done when: ".length).trim(), who,
+      by: state === "review" && reviewer === "you" ? "You check it." : who.length === 0 && holder && state !== "ready" ? nameOf(holder) : null, note: state === "blocked" ? note : "",
+    };
+  }
+
+  #agents(id: string, team: TeamState, how: { off: boolean; sure: boolean; up: boolean; asks: boolean; met: boolean }): ShownAgent[] {
+    const crew = team.agents.filter((agent) => agent.role !== "checker"), desks = this.#desks.get(id) ?? [];
+    for (const [i, owner] of desks.entries()) if (owner && !crew.some((agent) => agent.name === owner)) desks[i] = null;
+    const deskOf = (name: string) => {
+      let i = desks.indexOf(name);
+      if (i < 0) { i = desks.indexOf(null); if (i < 0) i = desks.length; desks[i] = name; }
+      return i;
+    };
+    this.#desks.set(id, desks);
+    return crew.map((agent) => {
+      const role = agent.role === "coordinator" || agent.role === "verifier" ? agent.role : "worker", { words, mark } = wordsOf(agent, team, how);
+      const last = team.briefs.findLast((brief) => brief.holder === agent.name && brief.state === "done"), watcher = team.agents.find((other) => other.watches === agent.name), seat = role === "coordinator" ? -1 : faceOf(agent.name);
+      const waits = agent.doing === "waiting" && agent.waits ? `Waits for: ${agent.waits.why}` : agent.doing === "asking-lead" ? agent.question : "";
+      return {
+        id: agent.name, name: nameOf(agent.name), role, job: job(agent.role), seat, slot: role === "worker" ? deskOf(agent.name) : null, at: placeOf(agent, how), words, mark,
+        brief: agent.task ? `b${agent.task.id}` : last ? `b${last.id}` : null, steps: agent.steps.map((step) => step.text), note: team.notes.findLast((note) => note.to === agent.name)?.text ?? "", says: waits,
+        checker: watcher && role === "worker" ? { seat: (seat + 4) % FACES, busy: !how.off && watcher.doing === "working" } : null,
+      };
+    });
+  }
+}
+const code = (text: string) => { const mark = "`".repeat(Math.max(0, ...[...text.matchAll(/`+/g)].map(([run]) => run.length)) + 1); return mark.length > 1 ? `${mark} ${text} ${mark}` : `${mark}${text}${mark}`; };
+
+const isAtWork = ({ doing }: Member) => ["working", "review", "awaiting-fix", "asking-lead", "broke-off", "waiting"].includes(doing);
+
+/** What asks for the user that isn't a question of the coordinator. */
+function headingOf(kind: string, about: string, name: string): string | null {
+  return kind === "plan" ? "Here’s the plan. Shall we start?" : kind === "review" ? "Something is ready for you to look at" : kind === "session" ? `${name} waits for you in T3` : kind === "restart" ? `${name} can’t go on`
+    : kind === "resume" ? "The team reached its time limit" : kind === "board" ? "A talk on the team’s board rests" : about === "limit" ? "Someone rests for an hour" : about === "quiet" ? "The team has gone quiet" : null;
+}
+
+function wordsOf({ doing, role }: Member, { paused, goal }: TeamState, { off, sure, up, met }: { off: boolean; sure: boolean; up: boolean; met: boolean }): { words: string; mark: Mark } {
+  if (off || !up) return { words: !sure ? "not known" : off ? "stopped" : "getting ready", mark: "next" };
+  if (doing === "asking" || doing === "stuck") return { words: "needs you", mark: "needs" };
+  if (doing === "working") return { words: "working", mark: "working" };
+  if (paused) return { words: "paused", mark: "next" };
+  if (goal === null) return { words: "resting", mark: "next" }; // nobody starts before there is one
+  if (role === "coordinator" && met) return { words: "goal met", mark: "done" };
+  return ({
+    review: { words: "being checked", mark: "review" }, "awaiting-fix": { words: "waits for a fix", mark: "asks" }, "asking-lead": { words: "asks a colleague", mark: "asks" },
+    "broke-off": { words: "will try again", mark: "asks" }, waiting: { words: "waiting", mark: "asks" }, arriving: { words: "getting ready", mark: "next" },
+  } as Record<string, { words: string; mark: Mark }>)[doing] ?? { words: "resting", mark: "next" };
+}
+
+/** Where someone is in the room. It comes only from what the team keeps. */
+function placeOf({ doing, role }: Member, { asks, met, off }: { asks: boolean; met: boolean; off: boolean }): ShownAgent["at"] {
+  if (role === "coordinator") return off ? "desk" : asks ? "you" : met && doing !== "working" ? "met" : "desk";
+  if (doing === "idle" || doing === "arriving") return "rest";
+  if (role === "verifier" || doing === "review") return "review";
+  return doing === "asking-lead" ? "asks" : "desk";
+}
+
+const START = () => `To start it, run ${names().team} up in its folder.`;
+function lineOf({ name, run, problem, team, busy, met, leads }: { name: string; run: Known["run"]; problem: Known["problem"]; team: TeamState | null; busy: number; met: boolean; leads: boolean }): string {
+  const last = team ? " This is how it was." : "";
+  if (problem === "gone") return `The team isn’t there any more. To take it off the list: npm run remove -- --name ${/^[\w-]+$/.test(name) ? name : /["$`\\!]/.test(name) ? quoted(name) : `"${name}"`}${last && `.${last}`}`;
+  if (problem === "version") return `This team was kept by another version of agent-team, which this app can’t read.${last}`;
+  if (problem === "long") return `This team keeps more than fits on a page.${last}`;
+  if (problem) return `What this team keeps can’t be read right now. The app tries again by itself.${last}`;
+  if (run === null) return "Looking…";
+  if (run === "stopped") return `Nothing is lost. The team goes on where it was. ${START()}`;
+  if (run === "crashed") return `The team stopped without being told to. Nothing is lost. ${START()}`;
+  if (run === "starting") return "The team is starting.";
+  const { briefs, paused, goal } = team!, done = briefs.filter((brief) => brief.state === "done").length, far = briefs.length === 0 ? "" : briefs.length === 1 ? ` The one brief ${done ? "is" : "isn’t"} done${done ? "" : " yet"}.` : ` ${done || "None"} of ${briefs.length} briefs ${done > 1 ? "are" : "is"} done.`;
+  if (run === "quiet") return `The team’s program doesn’t answer right now. This is what it wrote down last.${far}`;
+  // This page can't take an answer yet, so it says where one goes.
+  const asks = team!.asks.length ? ` It waits for your answer. To give it, run ${names().team} office.` : "";
+  if (paused) return `Paused. Whoever is in the middle of something finishes that first.${far}${asks}`;
+  if (met) return asks.trim();
+  if (asks) return `${busy ? `${busy} at work.` : ""}${far}${asks}`.trim();
+  return `${busy ? `${busy} at work.` : goal === null ? "The team has no goal yet." : leads ? (briefs.length ? "The coordinator is at work." : "The coordinator is making a plan.") : team!.agents.some((agent) => agent.role === "coordinator" && agent.doing === "arriving") ? "The team is getting ready." : "Nobody is at work right now."}${far}`;
+}

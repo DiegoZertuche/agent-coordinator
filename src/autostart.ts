@@ -107,6 +107,7 @@ function envOf(config: Config, env: NodeJS.ProcessEnv, node: string): Record<str
   for (const one of own) if (one[0] === "COORDINATOR_HOMES") one[1] = config.homes; else if (one[0] === "COORDINATOR_T3_HOME" && config.t3Home) one[1] = config.t3Home;
   // At login T3 may not have said yet where it listens.
   if (config.t3Home && config.t3Url && !env.COORDINATOR_T3_URL) own.push(["COORDINATOR_T3_URL", config.t3Url]);
+  if (config.teamHome) own.push(["AGENT_TEAM_HOME", config.teamHome]);
   return { ...Object.fromEntries(own.sort(([a], [b]) => (a < b ? -1 : 1))), PATH: [...new Set([...found, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(":"), COORDINATOR_NO_BROWSER: "1" };
 }
 

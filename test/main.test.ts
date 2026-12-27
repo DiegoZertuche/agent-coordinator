@@ -155,7 +155,7 @@ test("add refuses what T3 doesn't know, in one line", async (t) => {
     [["--name", "A", "--thread", "t3-thread://v2/env-2/t-coordinator"], "That thread is in the T3 of another computer."],
     [["--name", "A", "--thread", "t-coordinator", "--project", "p-nowhere"], "T3 has no project with that ID."],
     [["--name", "A", "--thread", "https://example.com/t-coordinator"], "That isn't a thread ID or a link to a thread in T3."],
-    [["--thread", "t-coordinator"], "Use it like this: npm run add -- --name <name> --thread <the coordinator's thread ID or link> [--project <the T3 project ID its builders use>]"],
+    [["--thread", "t-coordinator"], "Use it like this: npm run add -- --name <name> --thread <the coordinator's thread ID or link> [--project <the T3 project ID its builders use>]\nFor a team that you started: npm run add -- --name <name> --team <its folder>"],
     [["--name", " ", "--thread", "t-coordinator"], /^Use it like this/],
     [["--nam", "A"], /^Use it like this/],
   ] as [string[], string | RegExp][]) {
@@ -190,7 +190,7 @@ test("without projects, start says how to make or add one", async (t) => {
   const { config, io, printed } = await setup(t);
   const app = await start(config, io);
   t.after(() => app!.stop());
-  assert.ok(printed.includes("There are no projects yet. Make one with New project on the page. For a coordinator that T3 already has: npm run add -- --name <name> --thread <its thread ID or link>"), printed.join("\n"));
+  assert.ok(printed.includes("There are no projects yet. Make one with New project on the page. For a coordinator that T3 already has: npm run add -- --name <name> --thread <its thread ID or link>. For a team that you started: npm run add -- --name <name> --team <its folder>"), printed.join("\n"));
 });
 
 test("add takes the ID of a thread that an agent started, notes the folders for coord, and writes coord", async (t) => {
@@ -270,7 +270,7 @@ for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first
   const { t3, config } = await setup(t), base = join(config.dir, ".."), asked = join(base, "asked"), go = join(base, "go");
   // Stopping waits for a command that runs, and this one runs until the test says so.
   const tailscale = join(base, "tailscale");
-  writeFileSync(tailscale, `#!/bin/sh\ntouch '${asked}'\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(tailscale, `#!/bin/sh\ntouch '${asked}'\nwhile [ -e '${asked}' ] && [ ! -e '${go}' ]; do sleep 0.05; done\nexit 1\n`, { mode: 0o755 });
   const store = new Store(config.dir);
   store.set("httpsPort", "8444");
   store.devices.add("one", "phone", "iPhone", Date.now());

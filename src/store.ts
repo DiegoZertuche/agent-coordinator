@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,8 +9,15 @@ import { PAGE_TABLES, Pages, seed } from "./pages.ts";
 /** `threadId` is the coordinator's thread. It can sit in another T3 project than the one its workers use. */
 export type Project = { id: string; name: string; t3ProjectId: string; threadId: string; threadProjectId: string };
 
+/** A team someone added. `repo` is where it works, `place` its folder's name among what agent-team keeps, and `seat` its coordinator's face. */
+export type TeamEntry = { id: string; name: string; repo: string; place: string; seat: number };
+
+const TEAM_TABLES = `
+CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo TEXT NOT NULL, place TEXT NOT NULL UNIQUE, seat INTEGER NOT NULL, addedAt INTEGER NOT NULL) STRICT;`;
+const FACES = 9;
+
 /** Shown on the page and by `npm start` as long as the list is empty. */
-export const NO_PROJECTS = "There are no projects yet. Make one with New project on the page. For a coordinator that T3 already has: npm run add -- --name <name> --thread <its thread ID or link>";
+export const NO_PROJECTS = "There are no projects yet. Make one with New project on the page. For a coordinator that T3 already has: npm run add -- --name <name> --thread <its thread ID or link>. For a team that you started: npm run add -- --name <name> --team <its folder>";
 
 /** Makes the app's folder readable only by this user, also when it already exists. */
 export function privateFolder(dir: string) {
@@ -52,7 +60,7 @@ export class Store {
           CREATE TABLE signins (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT;`);
       }
       if (version() < 2) this.#db.exec(TABLES);
-      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES);
+      this.#db.exec(PAGE_TABLES + DEVICE_TABLES + DONE_TABLES + TEAM_TABLES);
       seed(this.#db);
       this.#db.exec(`INSERT OR IGNORE INTO known (projectId, threadId) SELECT id, threadId FROM projects; PRAGMA user_version = ${VERSION}; COMMIT;`);
     } catch (error) {
@@ -90,6 +98,23 @@ export class Store {
       this.pages.run("DELETE FROM answers WHERE projectId = ? AND state IN ('held', 'sending')", id);
       this.pages.run("UPDATE messages SET state = 'dropped', endedAt = ? WHERE state = 'waiting' AND (fromId = ? OR toId = ?)", Date.now(), id, id);
     });
+  }
+
+  teams(): TeamEntry[] {
+    return this.#db.prepare("SELECT id, name, repo, place, seat FROM teams ORDER BY rowid").all().map((row) => ({ ...row })) as TeamEntry[];
+  }
+  /** One that is on the list keeps its ID and gets the new name. Faces are given out from the other end than those of coordinators, whose face is their place in the list. */
+  addTeam({ name, repo, place }: { name: string; repo: string; place: string }): TeamEntry {
+    this.pages.write(() => {
+      const uses = this.teams().map(({ seat }) => seat), count = (seat: number) => uses.filter((used) => used === seat).length;
+      const seat = Array.from({ length: FACES }, (_, i) => FACES - 1 - i).reduce((best, next) => (count(next) < count(best) ? next : best));
+      this.pages.run("INSERT INTO teams VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (place) DO UPDATE SET name = excluded.name, repo = excluded.repo", randomUUID(), name, repo, place, seat, Date.now());
+    });
+    return this.teams().find((team) => team.place === place)!;
+  }
+  /** Only from this app's list. The team goes on as it is. */
+  removeTeam(name: string): boolean {
+    return this.pages.write(() => this.pages.run("DELETE FROM teams WHERE name = ?", name)) > 0;
   }
 
   /** The ID a coordinator's thread has here, also after its project was taken off the list. */

@@ -11,6 +11,7 @@ import { Store } from "../src/store.ts";
 import { problemsOf, windowOf, type Size } from "./look.ts";
 import { proxy } from "./proxy.ts";
 import { NAMES } from "./samples.ts";
+import { StandTeams } from "./stand-teams.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
@@ -79,12 +80,14 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
   /** Stands in for the push services, and how long a reason waits before it's an alert. */
   post?: typeof fetch;
   alertWait?: number;
+  /** Makes the teams that are on the list, by their names. */
+  teams?: (stand: StandTeams) => Record<string, { repo: string; place: string }>;
   /** How often it looks for threads of done tasks. */
   settleEvery?: number;
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, teams }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -93,13 +96,15 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   copyFileSync(PICTURE, join(dir, "work", "the new page.png"));
   standin.folders = Object.keys(threads).map((id) => ({ id: `t3-${id}`, workspaceRoot: join(dir, "work") }));
   board?.(store.board, standin);
+  const stand = await new StandTeams(dir).listen();
+  for (const [name, { repo, place }] of Object.entries(teams?.(stand) ?? {})) store.addTeam({ name, repo, place });
   const time = { shift: 0 }, user = join(dir, "user");
   mkdirSync(user);
   fill?.(store, user);
   const between = away || reach ? await proxy(() => app.web.phonePort) : null;
   const app = parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
-    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord",
+    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, teamEvery: 100,
     delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
   }), { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;
@@ -133,16 +138,17 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     unwatch();
     await between?.close();
     await app.stop();
+    await stand.close();
     store.close();
     assert.deepEqual(problems, []);
   });
   await page.goto(away ? web.phoneCode()!.link : web.signInLink());
-  if (Object.keys(threads).length) await page.locator(".project, .need").first().waitFor();
+  if (Object.keys(threads).length || teams) await page.locator(".project, .need").first().waitFor();
 
   const heard = () => page.evaluate(() => (window as any).heard as number);
   const view = page.locator("#view"), box = page.locator("#text"), line = page.locator("#line");
   return {
-    page, context, app, user, between: between!, standin, store, link, web, base, dir, view, box, line, time,
+    page, context, app, user, stand, between: between!, standin, store, link, web, base, dir, view, box, line, time,
     says: (text: string) => page.locator(".msg", { hasText: text }),
     /** Where something is, measured from the top of the conversation. */
     top: (text: string) => page.evaluate((text) => {

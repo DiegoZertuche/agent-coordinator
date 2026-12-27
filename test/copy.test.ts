@@ -36,6 +36,9 @@ test("a copy has nothing in common with the real app", () => {
 test("the app and the teams in this repo are the same copy, and start with the Mac under that name", () => {
   assert.equal(TEAMS, COPY);
   assert.equal(LABEL, names().label);
+  // The page tells the user to run this, so it has to be this copy's command.
+  const { bin } = JSON.parse(readFileSync(new URL("../team/package.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(bin), [names().team]);
 });
 
 test("a T3 is named by its data folder, and its address is where that T3 says it listens", (t) => {

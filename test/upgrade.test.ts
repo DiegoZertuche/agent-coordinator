@@ -194,3 +194,22 @@ test("a task that an earlier version saw done settles nothing until it's done ag
   assert.deepEqual(again.board.due(), []);
   again.close();
 });
+
+test("stage 3's code can go on using a file with teams in it, and they stay on the list", async () => {
+  const dir = join(temp(), "data"), { Store: Old } = await import(join(codeOf(STAGE_3), "store.ts")) as { Store: typeof Store }, before = new Old(dir);
+  for (const project of projects) before.addProject(project);
+  before.close();
+
+  const store = new Store(dir);
+  assert.deepEqual([store.projects(), store.teams()], [projects, []]);
+  const team = store.addTeam({ name: "Trail Map", repo: "/trail", place: "trail-00000000" });
+  store.close();
+
+  const older = new Old(dir);
+  assert.deepEqual(older.projects(), projects);
+  assert.equal(older.removeProject("Two"), true);
+  older.close();
+  const again = new Store(dir);
+  assert.deepEqual([again.projects().length, again.teams()], [1, [team]]);
+  again.close();
+});

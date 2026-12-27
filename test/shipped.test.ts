@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 // Also files that aren't committed yet.
-const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "src", "page", "vendor", "texts", "package.json", "README.md"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "src", "team/src", "page", "vendor", "texts", "package.json", "README.md"], { cwd: root, encoding: "utf8" }).trim().split("\n");
 
 test("the shipped files hold nothing from anyone's own setup: no home folder, user name or fixed ID", () => {
   assert.ok(files.includes("src/store.ts") && files.includes("page/app.js") && files.includes("texts/coordinator.md") && files.includes("vendor/t3-client/client.js"));

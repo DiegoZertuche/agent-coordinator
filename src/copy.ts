@@ -13,10 +13,12 @@ export const names = (copy = COPY) => (copy ? {
   label: `app.coordinator-ui.${copy}`, inT3: `Coordinator (${copy})`,
   /** On the page's tab, below its icon on a phone, and in its alerts. A phone cuts it off after about 10 letters, so what's different comes first. */
   app: `${copy[0].toUpperCase()}${copy.slice(1)} Coordinators`,
+  /** The command of the teams, for whoever types it. */
+  team: `team-${copy}`,
   /** None until someone names one. */
   t3Url: null,
   /** Folders of the real app and the real teams, in the home folder. This copy never writes there. */
   theirs: [".coordinator", "Coordinators", ".agent-team"],
 } : {
-  data: ".coordinator", homes: "Coordinators", port: 4747, phonePort: 4748, httpsPort: 8444, label: "app.coordinator-ui", inT3: "Coordinator", app: "Coordinators", t3Url: "http://127.0.0.1:3773", theirs: [],
+  data: ".coordinator", homes: "Coordinators", port: 4747, phonePort: 4748, httpsPort: 8444, label: "app.coordinator-ui", inT3: "Coordinator", app: "Coordinators", team: "team", t3Url: "http://127.0.0.1:3773", theirs: [],
 });

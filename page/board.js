@@ -3,14 +3,19 @@ import { esc } from './dom.js';
 import { diffHTML } from './diff.js';
 import { cast, solo } from './robots.js';
 
-const WORDS = { needs: 'needs you', working: 'working', todo: 'to do', done: 'finished' };
+const WORDS = { needs: 'needs you', working: 'working', todo: 'to do', next: 'to do', done: 'finished', review: 'being checked', asks: 'waits for a colleague' };
 const SHAPES = {
   needs: '<circle cx="10" cy="10" r="4.6" fill="currentColor"/><circle cx="10" cy="10" r="7.4" fill="none" stroke="currentColor" stroke-width="1.5"/>',
   working: '<circle cx="10" cy="10" r="5.6" fill="none" stroke="currentColor" stroke-width="2.5"/>',
   todo: '<circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   done: '<circle cx="10" cy="10" r="7.2" fill="currentColor"/><path d="M6.8 10.3l2.3 2.3 4.2-4.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  review: '<circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="3.6 2.7"/>',
+  stopped: '<rect x="5" y="5" width="10" height="10" rx="1.5" fill="currentColor"/>',
+  paused: '<path d="M7 5v10M13 5v10" fill="none" stroke="currentColor" stroke-width="2.6"/>',
+  unsure: '<path d="M7.2 7.4a2.9 2.9 0 1 1 4.2 2.6c-1 .5-1.4 1-1.4 2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="14.8" r="1.2" fill="currentColor"/>',
   add: '<path d="M10 5v10M5 10h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
+Object.assign(SHAPES, { next: SHAPES.todo, asks: SHAPES.working, met: SHAPES.done });
 export const mark = (state) => `<svg class="mark ${state}" viewBox="0 0 20 20" ${WORDS[state] ? `role="img" aria-label="${WORDS[state]}"` : 'aria-hidden="true"'}>${SHAPES[state]}</svg>`;
 const ARROWS = { left: 'M12 4.5L6.5 10l5.5 5.5', right: 'M8 4.5l5.5 5.5L8 15.5', out: 'M7 13L14 6M8 6h6v6' };
 export const arrow = (way = 'right') => `<svg class="arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="${ARROWS[way]}"/></svg>`;

@@ -4,9 +4,12 @@ import { alerts } from './alerts.js';
 import { DOTS, arrow, baseOf, homeHTML, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waiting, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
-import { cast, paint, solo } from './robots.js';
+import { hallHTML, insideHTML, office, officeHTML } from './office.js';
+import { cast, paint, solo, still as calmly } from './robots.js';
+import { listOrder } from './order.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
+import { TABS, agentHTML, agentOf, briefHTML, briefOf, needHTML, needy, stateHTML, teamHTML, teamPanelHTML } from './teams.js';
 
 /** This page was opened on a phone, through Tailscale. */
 const { door, build: BUILD } = document.documentElement.dataset, FAR = door === 'phone';
@@ -21,17 +24,21 @@ const S = {
   cut: false, // the app's own server doesn't answer
   live: null, // { build, status, versionNote, builtFor }
   projects: new Map(),
+  teams: new Map(), // the projects that have a team
   setups: new Map(), // projects that are being made
   making: null, // one the server has taken a moment ago, before the live data shows it
   folder: '', // where the next project's folder goes
   pid: localStorage.getItem('project'),
-  view: 'home', // home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
+  main: 'projects', // or office
+  inRoom: false, // the office shows the room of the open team, on a computer
+  view: 'home', // a team has chat (its goal page), list, room (on a phone), agent and brief. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
   open: null, // the open task or thread
   trail: [], // the way back
   doc: null, // the page of instructions that is open
   ver: null, // and the earlier version of it
   edit: false, // it's being written
   tab: 'tasks', // what the panel shows
+  crew: 'briefs', // and for a team
   panel: localStorage.getItem('panel') !== 'off', // the panel beside the chat, on a wide screen
   over: false, // the panel over the chat, on a narrower one
   unfold: new Set(), // the finished lists that are open
@@ -46,19 +53,29 @@ const S = {
   refused: new Set(), // where it's about a file, which a message that arrives doesn't change
   toEnd: null, // a message just sent, which scrolls into view when it arrives
 };
+/** The open project, if it has just a coordinator. */
 const here = () => S.projects.get(S.pid);
+const team = () => S.teams.get(S.pid);
 function viewNow() {
   // Before a phone is in: how to put this on the home screen, the digits to type, or that the Mac can't be reached.
   if (BROWSER) return 'steps';
   if (FAR && S.signedOut) return 'digits';
   if (FAR && S.cut && !S.live) return 'away';
   if (inRules(S.view) || PAGES.includes(S.view)) return S.view;
+  if (isPhone() ? S.view === 'office' : S.main === 'office' && !(S.inRoom && team())) return 'office';
   if (S.setups.has(S.pid) && !(isPhone() && S.view === 'home')) return 'setup';
-  if (!isPhone() && S.live && S.projects.size + S.setups.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
-  return !isPhone() && (S.view === 'home' || S.view === 'list') ? 'chat' : S.view;
+  if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief'].includes(S.view)) return 'chat';
+  if (!isPhone() && S.live && S.projects.size + S.setups.size + S.teams.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
+  return !isPhone() && ['home', 'office', 'list', 'room'].includes(S.view) ? 'chat' : S.view;
 }
+/** Whether a screen of its own stands where the open project would. Those are in the Projects tab, also when they were opened from the office. */
+const isBare = (view) => inRules(view) || PAGES.includes(view) || view === 'setup' || OUTSIDE.includes(view);
+const mainNow = () => (!isPhone() && isBare(viewNow()) ? 'projects' : S.main);
+/** In a team's room on a computer, with its page beside it. */
+const inRoom = () => !isPhone() && mainNow() === 'office' && S.inRoom && Boolean(team());
 /** Screens of their own, beside those of a project. */
 const PAGES = ['new', 'devices', 'add'], TITLES = { new: 'New project', devices: 'Devices and alerts', add: 'Add a phone' }, OUTSIDE = ['steps', 'digits', 'away'];
+const crewOf = (t, id) => (S.view === 'agent' ? agentOf(t, id) : S.view === 'brief' ? briefOf(t, id) : undefined);
 const itemOf = (p, id) => p && [...p.tasks, ...p.threads].find((entry) => entry.id === id);
 /** The server puts its own words before the ID a message was sent with. */
 const arrived = (p, id) => Boolean(id) && p.order.some((shown) => shown.endsWith(id));
@@ -86,12 +103,17 @@ function fit() {
     menu();
     S.over = false;
     if (isPhone() && S.pid) {
-      const { open, view } = S, way = ['rules', 'doc', 'versions', 'version'];
-      Object.assign(S, { view: 'home', open: null, trail: [] });
-      visit({ view: 'chat' });
-      if (open) visit({ view: kindOf(open), open });
+      const { open, view } = S, way = ['rules', 'doc', 'versions', 'version'], office = S.main === 'office', inside = !office || (S.inRoom && team());
+      Object.assign(S, { view: office ? 'office' : 'home', inRoom: false, open: null, trail: [] });
+      if (inside) visit({ view: 'chat' });
+      else history.replaceState(stateNow(), '');
+      if (open && inside) visit({ view: team() ? view : kindOf(open), open });
       if (PAGES.includes(view)) visit({ view });
       if (inRules(view)) for (const next of way.slice(0, way.indexOf(view) + 1)) visit({ view: next });
+    } else if (S.main === 'office' && !['home', 'office'].includes(S.view)) {
+      // What was open on the phone stays open: a team in its room, another project in the list.
+      S.inRoom = Boolean(team());
+      if (!S.inRoom && !isBare(S.view)) S.main = 'projects';
     }
     draw();
   }
@@ -289,11 +311,13 @@ function setupDone() {
   if (S.view === 'setup' && S.projects.has(S.pid) && !S.setups.has(S.pid)) opened();
 }
 
-function take({ projects, list, pages, setups, folder, ...live }) {
+function take({ projects, list, teams = [], teamList = [], pages, setups, folder, ...live }) {
   renew(live.build); // first, in case this version can't show the rest
   const before = S.setups;
   Object.assign(S, { live, cut: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
   for (const id of S.projects.keys()) if (!list.includes(id)) S.projects.delete(id);
+  const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
+  S.teams = new Map(teamList.filter((id) => known.has(id)).map((id) => [id, known.get(id)]));
   const changed = new Set();
   for (const { items, order, ...about } of projects) {
     const p = S.projects.get(about.id) ?? { items: new Map(), order: [] };
@@ -315,7 +339,7 @@ function take({ projects, list, pages, setups, folder, ...live }) {
   if (S.projects.has(S.making) || S.setups.has(S.making)) S.making = null;
   awaitHello(before);
   setupDone();
-  if (!S.projects.has(S.pid) && !S.setups.has(S.pid) && (S.pid === null || S.pid !== S.making)) Object.assign(S, { pid: [...S.projects.keys()][0] ?? null, open: null, view: S.open ? 'chat' : S.view === 'setup' ? 'home' : S.view });
+  if (!S.projects.has(S.pid) && !S.setups.has(S.pid) && !S.teams.has(S.pid) && (S.pid === null || S.pid !== S.making)) Object.assign(S, { pid: [...S.projects.keys(), ...S.teams.keys()][0] ?? null, inRoom: false, open: null, view: S.open || S.view === 'room' ? 'chat' : S.view === 'setup' ? 'home' : S.view });
   rules.take(pages);
   if (inRules(S.view) && S.view !== 'rules' && !rules.has(S.doc)) S.view = 'rules';
   draw(changed);
@@ -352,58 +376,80 @@ function lineNow() {
   return versionNote ? `T3 is ${versionNote} now. This page was made for ${builtFor}.` : '';
 }
 
-const talking = () => ['chat', 'task', 'thread'].includes(viewNow());
+const talking = () => ['chat', 'task', 'thread', 'agent', 'brief'].includes(viewNow());
 /** The project that was being set up opens by itself. */
 function opened() {
-  Object.assign(S, { view: 'chat', tab: 'tasks' });
+  Object.assign(S, { view: 'chat', tab: 'tasks', main: isPhone() ? S.main : 'projects' });
   if (isPhone()) history.replaceState(stateNow(), '');
   else setTimeout(() => text.focus({ preventScroll: true }));
 }
 /** A coordinator that has only said hello waves. */
 const moodOf = (p) => (p.mood === 'resting' && p.items.size === 1 && [...p.items.values()][0].who === 'them' ? 'hello' : p.mood);
 function draw(changed = new Set()) {
-  const p = here(), setup = S.setups.get(S.pid), making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
+  const line = lineNow(), view = viewNow(), talk = talking(), main = mainNow(), room = inRoom();
+  const p = view === 'office' ? undefined : here(), t = view === 'office' ? undefined : team(), setup = S.setups.get(S.pid), teams = [...S.teams.values()], making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
   // Who is being set up sits after the others, and keeps that seat.
-  const order = [...new Set([...S.projects.keys(), ...S.setups.keys()])], seat = (p) => order.indexOf(p.id);
-  const line = lineNow(), view = viewNow(), talk = talking();
-  const item = S.open === null ? null : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = inRules(view) || PAGES.includes(view) || view === 'setup' || outside, side = Boolean(p) && !bare && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
+  const seats = [...new Set([...S.projects.keys(), ...S.setups.keys()])], seat = (p) => seats.indexOf(p.id);
+  const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && !bare && !room && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
   const focused = document.activeElement?.closest('[data-k]')?.dataset.k;
   if (view !== 'chat') leaveChat();
   if (!inRules(view)) rules.leave();
   gear.leave();
   if (view === 'home') S.place = null;
-  Object.assign(app.dataset, { view, side: side ? 'on' : 'off' });
+  Object.assign(app.dataset, { view, main, room: room ? 'on' : 'off', side: side ? 'on' : 'off', down: t?.off && !bare ? 'yes' : 'no' });
 
   // the list
-  const needy = all.filter((p) => p.mood === 'needs');
-  $('#title').textContent = needy.length || making.length || rules.told() ? 'Projects' : all.length ? 'Nothing needs you' : '';
+  const calls = all.filter((p) => p.mood === 'needs'), called = teams.filter(needy), quiet = !(calls.length || called.length || making.length || rules.told());
+  $('#title').textContent = view === 'office' ? 'Office' : !quiet ? 'Projects' : all.length || teams.length ? 'Nothing needs you' : '';
   fill($('#me'), cast(isPhone() ? 'you' : 'me'));
+  const homeline = line ? `<p class="homeline" role="status">${options(line)}</p>` : '';
   const row = (p) => `<button class="project" data-project="${esc(p.id)}" data-k="p-${esc(p.id)}" ${!isPhone() && !bare && p === here() ? 'aria-current="true"' : ''}>${cast('list', seat(p), moodOf(p))}<span class="card"><span class="name">${esc(p.name)}</span>${
-    isPhone() ? `<span class="st">${p.mood === 'working' ? `${mark('working')}Working` : 'Resting'}</span>` : p.cards.length ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
+    isPhone() ? `<span class="st">${p.mood === 'working' ? `${mark('working')}Working` : 'Resting'}</span>` : p.cards.length && order.open.has(p.id) ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
+  const teamRow = (t) => `<button class="project" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}" ${!isPhone() && !bare && t === team() ? 'aria-current="true"' : ''}>${cast('team', t.seat, t.mood)}<span class="card"><span class="name">${esc(t.name)}</span>${
+    !isPhone() && needy(t) && order.open.has(t.id) ? `<span class="says">${esc(t.asks[0].short)}</span>` : stateHTML(t, !isPhone())}</span>${isPhone() ? arrow() : ''}</button>`;
   const arriving = (setup) => `<button class="project" data-project="${esc(setup.id)}" data-k="p-${esc(setup.id)}" ${!isPhone() && view === 'setup' && setup.id === S.pid ? 'aria-current="true"' : ''}>${cast('list', seat(setup), setup.problem === null ? 'setup' : 'needs')}<span class="card"><span class="name">${esc(setup.name)}</span>${
     isPhone() ? `<span class="st">${setup.problem === null ? `${mark('working')}Setting up` : `${mark('needs')}Not finished`}</span>` : setup.problem === null ? '' : `<span class="says">${esc(setup.problem)}</span>`}</span>${isPhone() ? arrow() : ''}</button>`;
   const more = making.map(arriving).join('') + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
-  const groups = () => morph($('#groups'), isPhone()
-    ? `${line ? `<p class="homeline" role="status">${options(line)}</p>` : ''}<div class="first">${all.map((p) => homeHTML(p, seat(p))).join('')}</div><div class="rest">${all.filter((p) => !needy.includes(p)).map(row).join('')}${more}</div>`
-    : all.map(row).join('') + more);
-  still($('#list'), '.need, .settled, .project', groups);
+  const floors = () => {
+    const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: p.mood === 'working' ? 'Working' : 'Resting', says: p.cards[0]?.question, picture: cast('desk', seat(p), moodOf(p)) })),
+      ...making.map((s) => ({ id: s.id, name: s.name, seat: seat(s), mood: s.problem === null ? 'working' : 'needs', state: 'Setting up', says: s.problem, picture: atDesk('desk', s, seat(s)) }))];
+    return homeline + officeHTML({ desks, teams, phone: isPhone() });
+  };
+  if (isPhone()) {
+    order.forget();
+    still($('#list'), '.need, .settled, .project, .caller, .desks, .room', () => morph($('#groups'), view === 'office' ? floors() : `${homeline}<div class="first">${all.map((p) => homeHTML(p, seat(p))).join('')}${called.map(needHTML).join('')}</div><div class="rest">${
+      all.filter((p) => !calls.includes(p)).map(row).join('')}${teams.filter((t) => !called.includes(t)).map(teamRow).join('')}${more}</div>`));
+  } else {
+    const rows = new Map([...all.map((p) => [p.id, () => row(p)]), ...teams.map((t) => [t.id, () => teamRow(t)])]);
+    // Someone you just answered keeps the place while you can take it back.
+    const ids = order.arrange([...rows.keys()], [...calls, ...called].map(({ id }) => id), all.filter((p) => p.settled.some(({ undo }) => undo)).map(({ id }) => id));
+    order.put(() => still($('#list'), '.project', () => morph($('#groups'), `${order.calm && (all.length || teams.length) && !making.length && !rules.told() ? `<p class="calm${quiet ? '' : ' off'}" data-k="calm">Nothing needs you</p>` : ''}${ids.map((id) => rows.get(id)()).join('')}${more}`)));
+  }
+  const tabs = isPhone() ? $('#dock') : $('#maintabs'), tab = (id, name, inner) => `<button role="tab" data-main="${id}" data-k="main-${id}" aria-selected="${main === id}">${inner}${name}</button>`;
+  morph(isPhone() ? $('#maintabs') : $('#dock'), '');
+  morph(tabs, tab('projects', 'Projects', isPhone() ? ICONS.projects : main === 'projects' && order.behind() ? '<i class="dot" role="img" aria-label="more needs you"></i>' : '') + tab('office', 'Office', isPhone() ? ICONS.office : ''));
+  morph($('#office'), isPhone() || main !== 'office' ? '' : room ? insideHTML(t, view === 'agent' ? S.open : view === 'chat' ? leadOf(t)?.id : null) : floors());
 
   // the middle
-  $('#head').hidden = (!p && !bare) || outside;
+  $('#head').hidden = (!p && !t && !bare) || outside;
   $('#box').hidden = !p || p.refused || !talk;
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
-  $('#toggle').hidden = isPhone() || side || !p || bare;
+  $('#tochat span').textContent = backTo();
+  $('#toroom').hidden = isPhone() || !t || room || bare;
+  $('#toggle').hidden = isPhone() || side || !(p ?? t) || room || bare;
+  $('#toggle span').textContent = t ? 'Briefs' : 'Tasks';
+  $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
-  $('#headdots').hidden = !isPhone() || !p || bare;
+  $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
   for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told());
   if (p?.t3) $('#open-t3').href = p.t3;
   hold(() => {
-    $('#line').textContent = (p && talk) || PAGES.includes(view) || view === 'setup' ? line : '';
-    $('#about').hidden = !item;
-    $('#about').textContent = item ? `About ${item.title}` : '';
+    $('#line').textContent = ((p ?? t) && talk) || PAGES.includes(view) || view === 'setup' ? line : '';
+    $('#about').hidden = !item || Boolean(t);
+    $('#about').textContent = item && p ? `About ${item.title}` : '';
   });
-  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : p?.name ?? '';
-  fill($('#host'), !bare ? p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
+  $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : 'Coordinator') : (p ?? t)?.name ?? '';
+  fill($('#host'), !bare ? t ? (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
   if (p) {
     if (text.dataset.p !== p.id) {
       text.dataset.p = p.id;
@@ -416,9 +462,10 @@ function draw(changed = new Set()) {
     attach.draw(p.id, S.due.has(p.id));
     size();
   }
-  $('#tabs').hidden = !isPhone() || !p || !(view === 'chat' || view === 'list');
+  $('#tabs').hidden = !isPhone() || !(p ?? t) || !['chat', 'list', 'room'].includes(view);
   if (p) morph($('#tabs'), tabsHTML(p, [['chat', 'Chat'], ['tasks', 'Tasks'], ['threads', 'Threads']], view === 'chat' ? 'chat' : S.tab, true));
-  if (S.open !== null && !item && !bare) lost();
+  if (t) morph($('#tabs'), tabsHTML({ cards: needy(t) ? t.asks : [] }, [['chat', 'Goal'], ['briefs', 'Briefs'], ['room', 'Room']], view === 'list' ? 'briefs' : view, true));
+  if (S.open !== null && !item && !bare && (p ?? t)) lost();
   if (bare) {
     S.item = null;
     if (inRules(view)) rules.show(view);
@@ -429,7 +476,8 @@ function draw(changed = new Set()) {
     else if (PAGES.includes(view)) gear.show(view);
     else if (setup) showSetup(middle, setup, seat(setup), isPhone());
     else middle.replaceChildren();
-  } else if (item) drawItemPage(p, item);
+  } else if (t) drawTeam(t, view, item);
+  else if (item) drawItemPage(p, item);
   else if (S.open === null && view === 'chat' && p?.loaded && !p.refused) drawChat(p, changed);
   else if (S.open === null) {
     leaveChat();
@@ -439,26 +487,31 @@ function draw(changed = new Set()) {
   }
 
   $('#back').hidden = view === 'new' ? S.trail.length === 0 && !isPhone() : !isPhone() || rules.editing();
-  middle.setAttribute('aria-label', inRules(view) ? 'Instructions' : TITLES[view] ?? (view === 'setup' ? 'New project' : outside ? 'Coordinators' : 'Conversation'));
+  middle.setAttribute('aria-label', inRules(view) ? 'Instructions' : TITLES[view] ?? (view === 'setup' ? 'New project' : outside ? 'Coordinators' : t ? 'Team' : 'Conversation'));
   app.dataset.edit = inRules(view) && rules.editing() ? 'on' : 'off';
   rules.bars(view);
 
   // the panel
   $('#side').hidden = !side;
   if (side) {
-    morph($('#sidetabs'), tabsHTML(p, [['tasks', 'Tasks'], ['threads', 'Threads']], S.tab, false));
+    const crew = isPhone() ? 'briefs' : S.crew;
+    morph($('#sidetabs'), t ? tabsHTML({ cards: [] }, TABS, crew, false) : tabsHTML(p, [['tasks', 'Tasks'], ['threads', 'Threads']], S.tab, false));
     const lists = $('#lists'), box = $('#addbox');
-    still(lists, 'h2, li, .fold', () => morph(lists, panelHTML(p, S)));
-    if ($('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
+    still(lists, 'h2, li, .fold', () => morph(lists, t ? teamPanelHTML(t, { tab: crew, open: S.open, unfold: S.unfold }) : panelHTML(p, S)));
+    if (p && $('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
   }
 
-  if (S.goTop !== null) (view === 'list' ? $('#lists') : view === 'home' ? $('#list') : view === 'chat' ? {} : middle).scrollTop = S.goTop;
+  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : view === 'chat' && !t ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
   keepFocus(focused);
   paint();
   see();
   bell.report();
 }
+const ICONS = {
+  projects: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5h11M9.5 12h11M9.5 17.5h11"/><path d="M4 5h3v3H4zM4 10.5h3v3H4zM4 16h3v3H4z"/></svg>',
+  office: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5h18M5 15.5v4.5M19 15.5v4.5M12 12.5v3M7.5 4.5h9v8h-9z"/></svg>',
+};
 /** A list that is at its top stays there, so what comes in above is seen. */
 const still = (list, parts, change) => (list.scrollTop > 0 ? anchor(list, parts, change) : change());
 const visibly = (q) => [...document.querySelectorAll(q)].find((el) => el.getClientRects().length > 0);
@@ -483,8 +536,8 @@ let losing = null;
 function lost() {
   losing ??= setTimeout(() => {
     losing = null;
-    if (S.open === null || itemOf(here(), S.open)) return;
-    if (S.live?.status !== 'connected' || S.cut) return lost();
+    if (S.open === null || (team() ? crewOf(team(), S.open) : itemOf(here(), S.open))) return;
+    if ((S.live?.status !== 'connected' && !team()) || S.cut) return lost();
     Object.assign(S, { view: 'chat', open: null });
     if (isPhone()) history.replaceState(stateNow(), '');
     draw();
@@ -492,7 +545,7 @@ function lost() {
 }
 
 // ---------- a task or a thread ----------
-const PARTS = 'h1, .now, h2, .ask, .settled, .steps li, .answers, section > p, .links li, .msg.me, .rich > *, .btn';
+const PARTS = 'h1, .now, h2, .end, .plan li, .newrole, .planfoot, .metcard, .ask, .settled, .steps li, .answers, section > p, .links li, .msg.me, .rich > *, .btn';
 let article = null, watched = null;
 function drawItemPage(p, item) {
   const key = `${p.id} ${item.id}`, fresh = S.item !== key, thread = item.task !== undefined;
@@ -519,6 +572,25 @@ function drawItemPage(p, item) {
     act(p.id, 'open', { thread: item.id }).catch(() => { watched = null; });
   }
 }
+// ---------- a team ----------
+/** Its goal page, a brief, an agent, or the room on a phone. */
+function drawTeam(t, view, item) {
+  if (S.open !== null && !item) return; // it may only be gone for a moment
+  const key = `${t.id} ${view} ${S.open ?? ''}`, fresh = S.item !== key;
+  if (fresh) {
+    leaveChat();
+    S.item = key;
+    article = view === 'room' ? middle : make(view === 'chat' ? '<div class="log team"></div>' : `<article class="${view === 'agent' ? 'thread' : 'task'} enter"></article>`);
+    article.was = null;
+    middle.replaceChildren(...(view === 'room' ? [] : [article]));
+    middle.scrollTop = 0;
+  }
+  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : view === 'agent' ? agentHTML(t, item) : view === 'brief' ? briefHTML(t, item) : teamHTML(t, S.unfold));
+  fresh || view === 'room' ? change() : still(middle, PARTS, change);
+}
+const leadOf = (t) => t.agents.find((agent) => agent.role === 'coordinator');
+/** Where the button above an open page leads. */
+const backTo = () => (!isPhone() && S.main === 'office' && !S.inRoom ? 'Back to the office' : S.inRoom && team() ? 'Back to the coordinator' : team() ? 'Back to the goal' : 'Back to chat');
 /** Shows each picture once. On a card and in a thread's reply they have no message of their own. */
 function showPictures(pid, el) {
   for (const img of el.querySelectorAll('img[data-picture]:not([src])')) {
@@ -899,8 +971,8 @@ function size() {
 
 // ---------- moving around ----------
 const kindOf = (id) => (id.startsWith('h') ? 'thread' : 'task');
-const spot = () => ({ view: S.view, pid: S.pid, open: S.open, tab: S.tab, doc: S.doc, ver: S.ver, top: (S.view === 'list' ? $('#lists') : S.view === 'home' ? $('#list') : middle).scrollTop });
-const stateNow = () => ({ view: S.view, pid: S.pid, open: S.open, tab: S.tab, doc: S.doc, ver: S.ver, trail: S.trail });
+const spot = () => ({ main: S.main, inRoom: S.inRoom, view: S.view, pid: S.pid, open: S.open, tab: S.tab, doc: S.doc, ver: S.ver, top: (S.view === 'list' ? $('#lists') : isPhone() && ['home', 'office'].includes(S.view) ? $('#list') : middle).scrollTop });
+const stateNow = () => ({ main: S.main, inRoom: S.inRoom, view: S.view, pid: S.pid, open: S.open, tab: S.tab, doc: S.doc, ver: S.ver, trail: S.trail });
 /** One screen further. A phone's own back button goes the same way back. */
 function visit(to) {
   const from = spot();
@@ -912,24 +984,55 @@ function visit(to) {
 function back(to = () => true) {
   const at = S.trail.findLastIndex(to);
   if (isPhone() && at >= 0) return history.go(at - S.trail.length);
-  arrive(S.trail[at] ?? { view: isPhone() ? 'home' : 'chat' }, S.trail.slice(0, Math.max(0, at)));
+  arrive(S.trail[at] ?? { view: !isPhone() ? 'chat' : S.main === 'office' ? 'office' : 'home' }, S.trail.slice(0, Math.max(0, at)));
 }
 /** Shows a screen from before, as it was. */
-function arrive({ view, pid = S.pid, open = null, tab = S.tab, doc = null, ver = null, top = 0 }, trail) {
+function arrive({ main = S.main, inRoom = S.inRoom, view, pid = S.pid, open = null, tab = S.tab, doc = null, ver = null, top = 0 }, trail) {
   const left = { doc: `doc-${S.doc}`, versions: 'versions', version: `v-${S.ver}`, new: 'new', devices: 'gear', add: 'gear' }[S.view] ?? (S.open ? `row-${S.open}` : `p-${S.pid}`), from = S.open;
-  Object.assign(S, { view: view === 'setup' && !S.setups.has(pid) ? 'chat' : view, pid, open, tab, doc, ver, trail, over: false, goTop: top });
+  Object.assign(S, { main, inRoom, view: view === 'setup' && !S.setups.has(pid) ? 'chat' : view, pid, open, tab, doc, ver, trail, over: false, goTop: top });
   draw();
   if (left === 'gear') return visibly('.dots')?.focus({ preventScroll: true });
-  (byKey(left)?.querySelector('button') ?? byKey(left) ?? byKey(`go-${from}`)?.querySelector('button'))?.focus({ preventScroll: true });
+  (byKey(left)?.querySelector('button') ?? byKey(left) ?? byKey(`go-${from}`)?.querySelector('button') ?? byKey(`w-${from}`) ?? byKey(`r-${S.pid}`))?.focus({ preventScroll: true });
 }
-function openProject(pid) {
+/** `view` is where a team opens on a phone. */
+function openProject(pid, view = S.setups.has(pid) ? 'setup' : 'chat') {
+  const office = mainNow() === 'office';
   localStorage.setItem('project', pid);
   if (S.pid !== pid) Object.assign(S, { toEnd: null, place: null, unfold: new Set() });
-  const view = S.setups.has(pid) ? 'setup' : 'chat';
+  // On a computer the office shows a team in its room. A project with just a coordinator has none, so it opens in the list.
   if (isPhone()) visit({ view, pid, open: null, tab: 'tasks' });
-  else Object.assign(S, { view, pid, open: null, trail: [], over: false });
+  else Object.assign(S, { view, pid, open: null, trail: [], over: false, main: office && S.teams.has(pid) ? 'office' : 'projects', inRoom: office && S.teams.has(pid) });
   draw();
   if (isPhone()) middle.focus({ preventScroll: true });
+}
+/** Goes from a room on the floor into the room itself and back, so you see which one it is. */
+function zoom(change, from, to) {
+  if (!document.startViewTransition || calmly() || document.hidden) return change();
+  const name = (q, value) => { const el = q && $(q); if (el) el.style.viewTransitionName = value; };
+  name(from, 'room');
+  const moving = document.startViewTransition(() => { name(from, ''); change(); name(to, 'room'); });
+  moving.ready.catch(() => {}); // it was too slow, or another came
+  moving.finished.finally(() => name(to, '')).catch(() => {});
+}
+const enterRoom = (id) => zoom(() => openProject(id, isPhone() ? 'room' : 'chat'), `[data-room-of="${CSS.escape(id)}"]`, isPhone() ? null : '.inside');
+const leaveRoom = () => zoom(() => {
+  const { pid } = S;
+  Object.assign(S, { inRoom: false, view: 'chat', open: null, trail: [] });
+  draw();
+  byKey(`r-${pid}`)?.focus({ preventScroll: true });
+}, '.inside', `[data-room-of="${CSS.escape(S.pid)}"]`);
+/** One of the two tabs. */
+function pickMain(id) {
+  Object.assign(S, { main: id, inRoom: false, view: isPhone() ? (id === 'office' ? 'office' : 'home') : 'chat', open: null, trail: [], over: false, goTop: 0 });
+  if (isPhone()) history.replaceState(stateNow(), '');
+  draw();
+}
+/** The coordinator's own page is the team's goal and what it needs. */
+function openAgent(id) {
+  if (agentOf(team(), id)?.role !== 'coordinator') return S.open === id ? toChat() : openItem(id, S.pid, 'agent');
+  if (isPhone() && S.view !== 'room') return back((from) => ['chat', 'room'].includes(from.view));
+  if (isPhone()) return pickTab('chat');
+  toChat();
 }
 function openNew() {
   if (S.view !== 'new') visit({ view: 'new', open: null });
@@ -949,19 +1052,19 @@ function openSetup(pid) {
   localStorage.setItem('project', pid);
   Object.assign(S, { pid, making: pid, view: 'setup', open: null, toEnd: null, place: null, unfold: new Set() });
   if (isPhone()) history.replaceState(stateNow(), '');
-  else S.trail = [];
+  else Object.assign(S, { trail: [], main: 'projects' });
   draw();
   middle.focus({ preventScroll: true });
 }
-function openItem(id, pid = S.pid) {
-  const been = S.trail.findIndex((from) => from.open === id && from.pid === pid);
+function openItem(id, pid = S.pid, view = kindOf(id)) {
+  const been = S.trail.findIndex((from) => from.open === id && from.pid === pid && from.view === view);
   if (been >= 0) {
     if (isPhone()) return history.go(been - S.trail.length);
     return arrive(S.trail[been], S.trail.slice(0, been));
   }
   if (S.pid !== pid) Object.assign(S, { toEnd: null, place: null, unfold: new Set() });
   localStorage.setItem('project', pid);
-  visit({ view: kindOf(id), open: id, pid });
+  visit({ view, open: id, pid });
   draw();
   $('#view h1')?.focus({ preventScroll: true });
 }
@@ -971,9 +1074,10 @@ function toChat() {
   middle.focus({ preventScroll: true });
 }
 function pickTab(id) {
-  if (id !== 'chat') S.tab = id;
+  if (team()) isPhone() || (S.crew = id);
+  else if (id !== 'chat') S.tab = id;
   if (isPhone()) {
-    Object.assign(S, { view: id === 'chat' ? 'chat' : 'list', goTop: 0 });
+    Object.assign(S, { view: ['chat', 'room'].includes(id) ? id : 'list', goTop: 0 });
     history.replaceState(stateNow(), '');
   }
   draw();
@@ -1031,11 +1135,13 @@ function offer(message, takeBack, label = 'Undo') {
   $('#note').classList.add('takes');
 }
 
+office((id) => S.teams.get(id));
+const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
 const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
 const bell = alerts({
   FAR, call, draw: () => { if (S.view === 'devices') draw(); }, note,
-  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: S.projects.has(S.pid) && !PAGES.includes(view) && !inRules(view) && view !== 'home' ? S.pid : null } : null; },
+  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: S.projects.has(S.pid) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null } : null; },
 });
 /** "Devices and alerts" and "Add a phone". */
 const gear = devices({ bell, S, FAR, middle, call, draw: () => draw(), note, left, added: () => openPage('devices') });
@@ -1062,7 +1168,7 @@ async function takeOff(button) {
 const rules = instructions({
   S, middle, isPhone, call, draw: () => draw(), visit, back, note, offer,
   bars: { top: $('#docbar'), head: $('#headact'), low: $('#lowbar') },
-  home: () => { const from = S.trail.at(-1); return (from?.open && titleOf(here(), from.open)) || 'Back to chat'; },
+  home: () => { const open = S.trail.at(-1)?.open, t = team(); return (open && (t ? (agentOf(t, open)?.name ?? briefOf(t, open)?.title) : here() && titleOf(here(), open))) || backTo(); },
 });
 
 /** A button that waits for its answer, so a second click can't do it again. */
@@ -1141,6 +1247,15 @@ document.addEventListener('click', (e) => {
   else if (b.id === 'tochat') toChat();
   else if (b.id === 'toggle') panel(true);
   else if (b.id === 'shut') panel(false);
+  else if (b.id === 'toroom') {
+    S.main = 'office';
+    openProject(S.pid);
+  }
+  else if (d.main) pickMain(d.main);
+  else if (d.roomOf) enterRoom(d.roomOf);
+  else if ('leave' in d) leaveRoom();
+  else if (d.agent) openAgent(d.agent);
+  else if (d.brief) S.open === d.brief ? toChat() : openItem(d.brief, S.pid, 'brief');
   else if (d.tab) pickTab(d.tab);
   else if (d.open) S.open === d.open ? toChat() : openItem(d.open, d.of);
   else if (d.card) swap(b, 'answer', { card: d.card, pick: Number(d.pick) });
@@ -1185,13 +1300,14 @@ document.addEventListener('keydown', (e) => {
       button.focus();
     } else if (S.over) panel(false);
     else if (S.open !== null || (inRules(S.view) && !rules.editing()) || PAGES.includes(S.view)) back();
+    else if (inRoom()) leaveRoom();
   }
   // Holding Enter on an answer would press the Undo that takes its place.
   if (e.repeat && e.target.matches(CAREFUL)) e.preventDefault();
   if (/^Arrow(Left|Right)$/.test(e.key) && e.target.matches('[role=tab]')) {
-    const all = [...e.target.parentNode.children], next = all[(all.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length].dataset.tab;
-    pickTab(next);
-    visibly(`[data-tab="${next}"]`)?.focus();
+    const all = [...e.target.parentNode.children], next = all[(all.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length].dataset.k;
+    byKey(next).click();
+    byKey(next)?.focus();
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target === text) {
     e.preventDefault();

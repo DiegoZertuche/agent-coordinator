@@ -90,7 +90,7 @@ describe("starting with the Mac", { concurrency: 4 }, () => {
   test("npm start after an update restarts the older one first, and then opens a link", async (t) => {
     const { base, turn, stand, config, env, io, opened, printed, socket } = await setup(t, { runs: true });
     const app = join(base, "app here");
-    for (const part of ["src", "page", "texts", "vendor", "package.json"]) cpSync(join(ROOT, part), join(app, part), { recursive: true });
+    for (const part of ["src", "team/src", "page", "texts", "vendor", "package.json"]) cpSync(join(ROOT, part), join(app, part), { recursive: true });
     symlinkSync(join(ROOT, "node_modules"), join(app, "node_modules"));
     await turn("on", { root: app });
     const before = (await askRunning(socket))!.build;

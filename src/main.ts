@@ -12,6 +12,7 @@ import { build } from "./build.ts";
 import { NO_T3, config as readConfig, t3Env, type Config } from "./config.ts";
 import { names } from "./copy.ts";
 import { Device, SCOPES, SignedOut } from "./device.ts";
+import { nameTaken } from "./instructions.ts";
 import { Log } from "./log.ts";
 import tooOld from "./node-version.cjs";
 import { parts } from "./parts.ts";
@@ -19,6 +20,7 @@ import { askRunning, awaitRunning } from "./running.ts";
 import { newerNode, quoted, writeStarter } from "./starter.ts";
 import { NO_PROJECTS, Store, privateFolder } from "./store.ts";
 import { connect, Unreachable, type Connection } from "./t3.ts";
+import { Teams } from "./teams.ts";
 import { Tailscale } from "./tailscale.ts";
 import { readThreadId } from "./thread-id.ts";
 
@@ -64,7 +66,7 @@ async function paired(config: Config, io: Io): Promise<boolean> {
   return false;
 }
 
-const USAGE = "Use it like this: npm run add -- --name <name> --thread <the coordinator's thread ID or link> [--project <the T3 project ID its builders use>]";
+const USAGE = "Use it like this: npm run add -- --name <name> --thread <the coordinator's thread ID or link> [--project <the T3 project ID its builders use>]\nFor a team that you started: npm run add -- --name <name> --team <its folder>";
 
 /** Puts a project on the list, once T3 has confirmed that its thread and T3 project exist. A running app shows it at once. */
 export async function add(config: Config, args: string[], io: Io, open: (config: Config) => Promise<Connection> = connect): Promise<boolean> {
@@ -72,14 +74,15 @@ export async function add(config: Config, args: string[], io: Io, open: (config:
     io.print(line);
     return false;
   };
-  let given: { name?: string; thread?: string; project?: string };
+  let given: { name?: string; thread?: string; project?: string; team?: string };
   try {
-    given = parseArgs({ args, options: { name: { type: "string" }, thread: { type: "string" }, project: { type: "string" } } }).values;
+    given = parseArgs({ args, options: { name: { type: "string" }, thread: { type: "string" }, project: { type: "string" }, team: { type: "string" } } }).values;
   } catch {
     return refuse(USAGE);
   }
   const name = given.name?.trim();
-  if (!name || !given.thread?.trim()) return refuse(USAGE);
+  if (name && given.team?.trim() && given.thread === undefined && given.project === undefined) return addTeam(config, name, given.team.trim(), io);
+  if (!name || !given.thread?.trim() || given.team !== undefined) return refuse(USAGE);
   const found = readThreadId(given.thread);
   if (found === null) return refuse("That isn't a thread ID or a link to a thread in T3.");
   const { threadId, environmentId } = found;
@@ -105,7 +108,7 @@ export async function add(config: Config, args: string[], io: Io, open: (config:
     const store = new Store(config.dir);
     const list = store.projects(), before = list.find((entry) => entry.threadId === threadId);
     const after = { id: before?.id ?? randomUUID(), name, t3ProjectId, threadId, threadProjectId: thread.projectId };
-    const taken = list.some((entry) => entry.name === name && entry !== before);
+    const taken = list.some((entry) => entry.name === name && entry !== before) || store.teams().some((team) => team.name === name);
     if (!taken) {
       const root = (id: string) => projects.find((entry) => entry.id === id)?.workspaceRoot ?? null;
       store.addProject(after);
@@ -121,6 +124,32 @@ export async function add(config: Config, args: string[], io: Io, open: (config:
   }
 }
 
+/** Puts a team on the list that someone started with agent-team. It has to be there, and nothing about it changes. */
+async function addTeam(config: Config, given: string, folder: string, { print }: Io): Promise<boolean> {
+  const refuse = (line: string) => {
+    print(line);
+    return false;
+  };
+  const name = given.normalize();
+  if (/[\0-\x1f\x7f\u2028\u2029]/.test(name)) return refuse("A name has to fit on one line.");
+  if ([...name].length > 40) return refuse("A name can have at most 40 letters.");
+  if (!/^(\/|~\/|~$)/.test(folder)) return refuse("Give the team's folder in full, starting with / or ~/.");
+  privateFolder(config.dir);
+  const store = new Store(config.dir), door = new Teams({ store, home: config.teamHome });
+  try {
+    const found = await door.find(folder.startsWith("~") ? join(homedir(), folder.slice(1)) : folder).catch(() => null);
+    if (!found?.there) return refuse(`There is no team in that folder. If it should have one, start it there first: ${names().team} up`);
+    const before = store.teams().find((team) => team.place === found.place), taken = nameTaken(store, name, before?.id);
+    if (taken) return refuse(`There is already a project called ${taken}.`);
+    store.addTeam({ name, repo: found.repo, place: found.place });
+    print(before === undefined ? `Added ${name}. Start the app with npm start, if it isn't running.` : before.name === name ? `${name} is already on the list.` : `Changed ${name}.`);
+    return true;
+  } finally {
+    await door.stop();
+    store.close();
+  }
+}
+
 /** Takes a project off this app's list, also when its thread no longer exists. T3 isn't asked or changed. */
 export function remove(config: Config, args: string[], { print }: Io): boolean {
   let name: string | undefined;
@@ -131,10 +160,10 @@ export function remove(config: Config, args: string[], { print }: Io): boolean {
     print("Use it like this: npm run remove -- --name <name>");
     return false;
   }
-  const store = new Store(config.dir), removed = store.removeProject(name);
+  const store = new Store(config.dir), removed = store.removeProject(name), team = store.removeTeam(name);
   store.close();
-  print(removed ? `Removed ${name} from this app's list. Its thread in T3 stays as it is.` : `There is no project called ${name}.`);
-  return removed;
+  print(removed ? `Removed ${name} from this app's list. Its thread in T3 stays as it is.` : team ? `Removed ${name} from this app's list. The team itself goes on as it is.` : `There is no project called ${name}.`);
+  return removed || team;
 }
 
 const WHY: Record<string, string> = { missing: "the tailscale command isn't there", stopped: "Tailscale is off", "no-https": "Tailscale has no secure addresses" };
@@ -216,7 +245,7 @@ export async function start(config: Config, io: Io, { background = false, root =
     if (error) said.set(key, error.message);
     else said.delete(key);
   };
-  const { web, ...app } = parts({ store, connect: () => connect(config), port: config.port, phone: { port: config.phonePort, tailscale: config.tailscale ?? null }, dir: config.dir, homes: config.homes, user: homedir(), coord: quoted(writeStarter(config.dir)), onProblem, post: config.pushes ? fetch : undefined });
+  const { web, ...app } = parts({ store, connect: () => connect(config), port: config.port, phone: { port: config.phonePort, tailscale: config.tailscale ?? null }, dir: config.dir, homes: config.homes, teamHome: config.teamHome, user: homedir(), coord: quoted(writeStarter(config.dir)), onProblem, post: config.pushes ? fetch : undefined });
   try {
     await web.listen();
   } catch (error) {
@@ -237,7 +266,7 @@ export async function start(config: Config, io: Io, { background = false, root =
 
   if (!background) {
     show(web.signInLink());
-    if (store.projects().length === 0) io.print(NO_PROJECTS);
+    if (store.projects().length + store.teams().length === 0) io.print(NO_PROJECTS);
   }
   return {
     async stop() {
@@ -251,7 +280,7 @@ export async function start(config: Config, io: Io, { background = false, root =
 
 const COMMANDS = `In the app's folder:
   npm start                  starts the app and opens it
-  npm run add                puts a coordinator you already have on the list
+  npm run add                puts a coordinator or a team you already have on the list
   npm run instructions       gives that coordinator its files from the app
   npm run remove             takes a project off the list
   npm run phone -- off       signs out all phones
