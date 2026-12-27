@@ -234,8 +234,11 @@ const main = async () => {
   await button("Stop the team").click();
   await until("it's stopped", async () => (await page.getByRole("button", { name: "Start again" }).count()) > 0, 60_000);
   await over();
-  const running = execFileSync("sh", ["-c", `ps -axo pid,command | grep -F '${home}' | grep -v grep || true`], { encoding: "utf8" }).trim();
-  check("after Stop and Ctrl+C nothing of it runs", running === "", running.slice(0, 600));
+  // The page says that a team is stopped while its program still ends what it's in the middle of, and that takes long on a busy computer.
+  const running = () => execFileSync("sh", ["-c", `ps -axo pid,command | grep -F '${home}' | grep -v grep || true`], { encoding: "utf8" }).trim();
+  for (const end = Date.now() + 120_000; running() !== "" && Date.now() < end; ) await sleep(500);
+  const left = running();
+  check("after Stop and Ctrl+C nothing of it runs", left === "", left.slice(0, 600));
   note(`in the home folder: ${readdirSync(home).join(", ")}`);
 };
 const failed = await Promise.race([main().then(() => null, (error) => error), sleep(420_000).then(() => new Error("It took too long."))]);

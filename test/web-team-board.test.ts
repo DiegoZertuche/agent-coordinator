@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { PLAN } from "./made-teams.ts";
-import { StandTeams, type Made } from "./stand-teams.ts";
+import { StandTeams, type Made, type StandTeam } from "./stand-teams.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { pause, until } from "./until.ts";
@@ -147,4 +147,37 @@ test("nothing of the board is read until a page asks for it", async (t) => {
   made.post("engineer-1", "WORDS THAT ONLY THE BOARD HAS");
   await until("the page hears that there's more", () => teams.get(id).board.posts === 4);
   assert.ok(all.every((said) => !said.includes("WORDS THAT ONLY")));
+});
+
+const ALL = "?most=50", BLOB = new Uint8Array([1, 2]);
+/** `where`: what of the board can't be read because of it. Everything else has to be there as before. */
+const ODD: [string, "all" | "thread", (made: StandTeam, first: string) => void][] = [
+  ["a first post whose text isn't text", "all", ({ keeps }, first) => keeps.run("update posts set text=? where id=?", BLOB, first)],
+  ["an author that isn't a name", "all", ({ keeps }, first) => keeps.run("update posts set author=? where id=?", BLOB, first)],
+  ["a time that isn't one", "all", ({ keeps }, first) => keeps.run("update posts set at='yesterday' where id=?", first)],
+  ["a thread whose ID isn't text", "all", ({ keeps }, first) => keeps.run("update posts set thread=? where id=?", BLOB, first)],
+  ["a note about the user's words that isn't JSON", "all", ({ keeps }) => keeps.run("insert into log(at,actor,kind,data) values(1,'you','post','{rubbish')")],
+  ["no posts at all where they should be", "all", ({ keeps }) => keeps.run("alter table posts rename to gone")],
+  ["a reply whose text isn't text", "thread", ({ keeps }, first) => keeps.run("update posts set text=? where thread=? and id<>?", BLOB, first, first)],
+  ["a reply from a time that no clock has", "thread", ({ keeps }, first) => keeps.run("update posts set at=9e15 where thread=? and id<>?", first, first)],
+  ["a reply without an author", "thread", ({ keeps }, first) => keeps.run("update posts set author='' where thread=? and id<>?", first, first)],
+];
+for (const [what, where, spoil] of ODD) test(`${what} costs only the board of that team`, async (t) => {
+  const { stand, store, made, read, call, teams, id } = await setup(t), good = stand.make("good", { goal: "Forecasts.", agents: [{ name: "coordinator" }, { name: "engineer-1" }], topics: TOPICS }), other = store.addTeam({ name: "Weather Desk", repo: good.repo, place: good.place }).id;
+  await until("both are there", () => teams.get(other)?.goal);
+  const { threads } = await read(ALL), first = threads.find(({ title }: { title: string }) => title === "The old files use two formats").id, before = teams.get(id).state;
+  spoil(made, first);
+  assert.deepEqual([(await call("GET", `board${ALL}`))[0], (await call("GET", `board?thread=${first}`))[0]], where === "all" ? [502, (await call("GET", `board?thread=${first}`))[0]] : [200, 502]);
+  made.step("engineer-1", "Went on");
+  good.step("engineer-1", "Went on too");
+  for (const [team, step] of [[id, "Went on"], [other, "Went on too"]]) await until("each team goes on", () => teams.get(team).agents?.some((agent: any) => agent.steps.at(-1) === step));
+  assert.equal(teams.get(id).state, before, "the team itself can be read");
+  assert.equal((await call("GET", `board${ALL}`, undefined, other))[1].threads.length, 2);
+});
+test("a board is back once it can be read", async (t) => {
+  const { made, call, read } = await setup(t), { threads: [{ id: first }] } = await read(ALL), { text } = made.keeps.one("select text from posts where id=?", first)!;
+  made.keeps.run("update posts set text=? where id=?", BLOB, first);
+  assert.equal((await call("GET", `board${ALL}`))[0], 502);
+  made.keeps.run("update posts set text=? where id=?", text, first);
+  assert.equal((await read(ALL)).threads.length, 2);
 });

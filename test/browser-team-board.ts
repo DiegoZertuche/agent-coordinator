@@ -301,6 +301,28 @@ test("when the board can't be read the page says so, tries again, and shows what
   await until("and the line is gone", async () => (await line.textContent()) === "");
 });
 
+for (const size of SIZES) test(`a board with something on it that makes no sense says so, and everything else goes on (${size})`, async (t) => {
+  const app = { ...(await start(t, { size })), size }, { page, made, line } = app, { keeps } = made["Weather Desk"], [{ id, text }] = keeps.all("select id, text from posts where thread=id limit 1");
+  const odd = (text: unknown) => keeps.run("update posts set text=? where id=?", text, id);
+  const away = async () => { if (size === "wide") return page.getByRole("tab", { name: "Projects" }).click(); while (await page.locator("#back").isVisible()) await page.locator("#back").click(); };
+  odd(new Uint8Array([1, 2]));
+  await toBoard(app, "Weather Desk");
+  await until("a line", async () => (await line.textContent()) === "The board can’t be read right now. Trying again.");
+  assert.deepEqual([await threads(app), await app.view.getByText("Nothing yet.").count(), await sideways(page)], [[], 0, []], "it doesn't say that the board is empty");
+  await picture(page, `team-board-unread-${size}`);
+  made["Weather Desk"].ask("Which town first? I’d take Bergen.");
+  await away();
+  await page.locator("#groups", { hasText: "Which town first?" }).first().waitFor();
+  assert.equal(await page.locator("#groups", { hasText: "Can’t be read" }).count(), 0, "the team itself can be read");
+  await toBoard(app, "Choir Site");
+  await until("the other team's board", async () => (await threads(app)).length > 0);
+  await away();
+  await toBoard(app, "Weather Desk");
+  odd(text);
+  await until("it's back", async () => (await threads(app)).length === 3);
+  await until("and the line is gone", async () => (await line.textContent()) === "");
+});
+
 test("what agents write there can't bring anything else onto the page", async (t) => {
   const bad = "<img src=x onerror=\"document.title='broken'\"> [x](javascript:alert(1)) ![p](https://example.com/p.png) <script>document.title='broken'</script>";
   const app = { ...(await start(t, { names: [], solo: false, extra: (stand) => ({ Lab: stand.make("lab", { goal: "Measure it.", agents: [{ name: "coordinator" }, { name: "engineer-1" }], topics: [{ by: "engineer-1", text: bad, replies: [["engineer-1", bad]] }] }) }) })), size: "wide" }, { page } = app;

@@ -246,3 +246,7 @@ test("what's said in a conversation is safe text, and what the user wrote stays 
   assert.doesNotMatch(all[1].html, /<img|data-picture/);
   assert.equal(all[2].html, "<p><em>All</em></p>\n");
 });
+test("a question whose place on the board makes no sense is asked all the same", () => {
+  const { asks: [ask] } = asks("question", "Shall I go on?"), shown = view({ asks: [{ ...ask, thread: "m1" }, { ...ask, id: 8, thread: { 0: 1 } as unknown as string }] });
+  assert.deepEqual([shown.asks.length, shown.board.waits], [2, ["m1"]]);
+});

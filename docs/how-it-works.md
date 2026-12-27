@@ -304,6 +304,7 @@ The board on the wall of a team's room opens what its agents say to each other. 
 - **Who hears it:** the agents it names with @, else whoever began the thread, else the coordinator. They're told that it approves nothing if something waits. Before the first goal nobody is at work, so it waits for the coordinator until there is one. A thread that rests goes on resting, and its card has the button for that.
 - **A title** is the first sentence of a thread's first post. Words that agents begin a post with, such as "Finding:" or "Done:", become "Finding from Researcher 1" or "Result from Engineer 2".
 - **A program from an earlier version** would take a post for an answer, so it gets none. The board can be read, and its page offers to start the team again. Everything else about that team works as before.
+- **Something on it that makes no sense,** such as a post that isn't text, costs only the board of that team, or only the one thread it's in. The page says that it can't be read and tries again, and the team, its cards and all other boards go on.
 - **No alerts** come from posts. What needs the user still comes as a card.
 
 ### Making a team

@@ -5,7 +5,7 @@ import { Store } from "./core/store.ts";
 import { pickedOf } from "./core/models.ts";
 import { answersOf, EVERY_TEAM, goalOf } from "./core/team.ts";
 import { mostOf, type Model, type Wishes } from "./core/types.ts";
-import { look } from "./office/look.ts";
+import { isPost, look } from "./office/look.ts";
 import { t3Access } from "./connectors/engine/t3-access.ts";
 import { limitsOf } from "./limits.ts";
 import { wishesOf } from "./models.ts";
@@ -55,7 +55,7 @@ async function team({ place, since, repo }: { place: unknown; since?: unknown; r
     s.db.exec("begin"); // all of it from one moment
     const seen = look(s), ids = new Set(seen.tasks.map((t) => t.id)), open = new Map(s.all("select * from asks where answer is null").map((a) => [a.id as number, a]));
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
-    const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, { topics, board } = s.one("select count(distinct thread) topics, count(*) board from posts") as { topics: number; board: number };
+    const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, { topics, board } = sizeOf(s);
     const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
     return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, board, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
@@ -90,6 +90,8 @@ function talks(s: Store) {
   return Object.fromEntries(s.agents().filter((a) => a.session && a.state !== "stopped").map((a) => [a.name, { session: a.session!, since: since.get(a.name) ?? null }]));
 }
 export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>["team"];
+/** How many threads and posts its board has. A board that cannot be read costs the team nothing else. */
+function sizeOf(s: Store) { try { return s.one("select count(distinct thread) topics, count(*) board from posts") as { topics: number; board: number }; } catch { return { topics: 0, board: 0 }; } }
 
 /** `by`: who wrote it, "you" for the person and "runner" for the team's own program. `once`: the ID it came with, when the person wrote it from another program. */
 export type Post = { id: string; by: string; text: string; at: number; once: string | null };
@@ -108,7 +110,8 @@ async function board({ place, thread, once, most }: { place: unknown; thread?: u
   try {
     s.db.exec("begin");
     const came = new Map(s.all("select json_extract(data,'$.id') id, json_extract(data,'$.once') once from log where actor='you' and kind='post' and json_extract(data,'$.once') is not null order by id desc").map((l) => [l.id as string, l.once as string]));
-    const post = (p: Record<string, any>, max = Infinity): Post => ({ id: p.id, by: p.author, text: p.text.length > max ? `${p.text.slice(0, max)}…` : p.text, at: p.at, once: came.get(p.id) ?? null });
+    // One that makes no sense is never handed on as something else, nor left out without a word.
+    const post = (p: Record<string, any>, max = Infinity): Post => { if (!isPost(p)) throw new Error("a post that cannot be read"); return { id: p.id, by: p.author, text: p.text.length > max ? `${p.text.slice(0, max)}…` : p.text, at: p.at, once: came.get(p.id) ?? null }; };
     if (thread === undefined && once === undefined) {
       const rows = s.all("select p.*, n.n from (select min(rowid) first, count(*) n from posts group by thread) n join posts p on p.rowid=n.first order by p.rowid desc limit ?", n);
       return { ...now, board: { of: s.one("select count(distinct thread) n from posts")!.n, threads: rows.map((p) => ({ ...post(p, BEGINS), id: p.thread, more: p.n - 1 })) } as Threads };

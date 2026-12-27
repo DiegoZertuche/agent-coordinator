@@ -3,6 +3,10 @@ import { answersOf, withAnswers } from "../core/team.ts";
 import type { Agent, Task } from "../core/types.ts";
 
 type Post = { id: string; thread: string; author: string; text: string; at: number };
+/** Whether a row of the board is what a post has to be. The database takes anything. */
+export const isPost = (p: Record<string, unknown>) => [p.id, p.thread, p.author, p.text].every((v) => typeof v === "string") && !!p.id && !!p.thread && !!p.author && Number.isInteger(p.at) && !Number.isNaN(new Date(p.at as number).getTime());
+/** The latest on the board. What cannot be read there is left out, because it says nothing about how the team is. */
+function latest(store: Store) { try { return store.all("select * from (select rowid r, * from posts order by r desc limit ?) order by r", POSTS).filter(isPost); } catch { return []; } }
 /** Where someone is in the office.
  *  asking: has something for the person. stuck: needs the person in its own session, or its session failed. reporting: the goal is met.
  *  asking-lead: waits for whoever gave it the work. review: its work is being looked at. awaiting-fix: sent work back, and looks at it again once it is fixed.
@@ -20,7 +24,7 @@ const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" 
 export function look(store: Store) {
   const all = store.agents(), here = all.filter((a) => a.state !== "stopped"), names = new Set(all.map((a) => a.name)), lead = here.find((a) => a.role === "coordinator")?.name ?? "coordinator";
   const goal_state = store.get("goal_state") ?? "none", from = Number(store.get("goal_from") ?? 0), tasks = store.tasks().filter((t) => t.id > from && t.state !== "canceled");
-  const posts: Post[] = store.all("select * from (select rowid r, * from posts order by r desc limit ?) order by r", POSTS).map((p) => ({ id: p.id as string, thread: p.thread as string, author: names.has(p.author) || p.author === "runner" ? p.author as string : "you", text: cut(p.text, LONG), at: p.at as number }));
+  const posts: Post[] = latest(store).map((p) => ({ id: p.id as string, thread: p.thread as string, author: names.has(p.author) || p.author === "runner" ? p.author as string : "you", text: cut(p.text, LONG), at: p.at as number }));
   const asks = store.all("select * from asks where answer is null order by id").map((a) => { const kind = kindOf(a.kind), text = withAnswers(a.text, answersOf(a)); return { id: a.id as number, who: /^(session|agent):/.test(a.kind) ? a.kind.split(":")[1] as string : lead, kind, text, short: kind === "plan" ? planIn(a.text) : cut(flat(text), 160), thread: a.thread as string, at: a.at as number }; });
   const steps = new Map<string, { at: number; text: string }[]>();
   for (const l of store.all("select actor, at, data from log where kind='action' order by id desc limit 600")) {

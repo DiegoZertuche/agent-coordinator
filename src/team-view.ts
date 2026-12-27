@@ -135,7 +135,7 @@ export class TeamView {
       id, name, seat, self: team?.self ?? "", mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
       power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
-      board: { posts: team?.board ?? 0, writes: writes ?? null, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => thread ?? []))] },
+      board: { posts: team?.board ?? 0, writes: writes ?? null, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => (typeof thread === "string" ? thread : [])))] },
       agents: team ? this.#agents(id, team, { off, sure, up, asks: up && asks.length > 0, met }) : [],
     };
   }
