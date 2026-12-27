@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
@@ -55,8 +55,13 @@ team.setPersonKey(readFileSync(personKey, "utf8").trim());
 const wrapper = (agent: string) => join(dir, "agents", agent, "team");
 function giveCommand(agent: string, key: string) {
   mkdirSync(join(dir, "agents", agent), { recursive: true, mode: 0o700 });
-  const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-  writeFileSync(wrapper(agent), `#!/bin/sh\nTEAM_KEY=${q(key)} TEAM_DIR=${q(dir)} TEAM_NODE=${q(process.execPath)} exec ${q(join(ROOT, "bin/team"))} "$@"\n`, { mode: 0o700 });
+  const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`, file = wrapper(agent), next = `${file}.${process.pid}`;
+  writeFileSync(next, `#!/bin/sh\nTEAM_KEY=${q(key)} TEAM_DIR=${q(dir)} TEAM_NODE=${q(process.execPath)} exec ${q(join(ROOT, "bin/team"))} "$@"\n`, { mode: 0o700 }); renameSync(next, file); // in one step, because the agent may be calling it right now
+}
+/** After an update, or from another folder, this program runs a team whose agents still call the one from before. They keep their keys and call this one from now on, so the old folder can go. */
+for (const { name: agent } of store.agents()) {
+  const key = (() => { try { return /^TEAM_KEY='(\w+)' /m.exec(readFileSync(wrapper(agent), "utf8"))?.[1]; } catch { return; } })();
+  if (key) giveCommand(agent, key);
 }
 team.memoryFile = () => { try { return git(repo, "show", "HEAD:.team/memory.md"); } catch { return ""; } };
 team.mayOpen = () => mayOpenPrs(repo);

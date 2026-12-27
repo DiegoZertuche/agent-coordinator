@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TAKES } from "../src/core/commands.ts";
@@ -196,4 +196,11 @@ test("a team that ended with the computer can be set to stopped without starting
   assert.equal((await act(p, { do: "off", repo: p.repo, of: "another" })).no, "over"); assert.equal(await runs(p.dir), "crashed");
   assert.match(await p.team("down"), /stopped/); assert.deepEqual([await runs(p.dir), await p.pids()], ["stopped", []]); await assert.rejects(p.team("down"), /not running here/);
   assert.match(await p.team("up"), /running/); const s = p.kept(); try { assert.equal(s.get("goal"), "g"); } finally { s.close(); }
+});
+test("agents that were there before call the program that runs the team now, also when the one from before is gone", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own));
+  const was = readFileSync(own, "utf8"); await p.team("down"); await p.until("it ended", async () => (await runs(p.dir)) === "stopped");
+  // As a version in another folder wrote it. That folder can be gone after an update.
+  writeFileSync(own, was.replace(/exec '[^']+'/, "exec '/nowhere/agent-team/bin/team'"), { mode: 0o700 }); assert.notEqual(readFileSync(own, "utf8"), was);
+  await p.team("up"); assert.equal(readFileSync(own, "utf8"), was, "the same key, and the command of this program"); assert.equal(statSync(own).mode & 0o777, 0o700);
 });
