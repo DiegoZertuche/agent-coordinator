@@ -48,6 +48,8 @@ const MEMORY = ".team/memory.md", DONE = "Done when: ";
 const BESIDE = 9000;
 /** The latest new posts that an agent hears of at once. */
 const HEADLINES = 15;
+/** The longest that another program of the person's may keep this one quiet, in seconds. Anything further ahead is from before the clock was set back, so it has passed. */
+const QUIET = 300;
 /** Without a look for this long, the program did not run: the computer slept. */
 const ASLEEP = 30_000;
 /** Where the person reads what an agent answers them. It ends every message from them. */
@@ -234,23 +236,24 @@ export class Team {
   // ---- alerts ----
 
   /** Another program of the person's that tells them what the team has for them, and until when that counts. */
-  private teller(now = Date.now()) { const t = JSON.parse(this.store.get("teller") ?? "null") as { until: number; phone: boolean } | null; return t && t.until > now ? t : undefined; }
+  private teller(now = Date.now()) { const t = JSON.parse(this.store.get("teller") ?? "null") as { until: number; phone: boolean } | null; return t && t.until > now && t.until <= now + QUIET * 1000 ? t : undefined; }
   /** Something the person should hear of. It is written down together with what it is about, so it is not lost, whatever ends in between. `speak` says it.
    *  `ask:` and `report:` with a number say what it is about. */
-  private raise(about: string, text: string) { const now = Date.now(); this.store.run("insert into alerts(at,about,text,due) values(?,?,?,?)", now, about, text, this.teller(now)?.until ?? now); }
+  private raise(about: string, text: string) { const now = Date.now(); this.looks(now); this.store.run("insert into alerts(at,about,text,due) values(?,?,?,?)", now, about, text, this.teller(now)?.until ?? now); }
   /** Something that needs nothing from them. */
   notice(text: string) { this.raise("notice", text); this.speak(); }
   private looked = 0;
   /** Say what nobody else has told the person in time, and is still open. Called every second or so. */
   speak(now = Date.now()) {
-    const s = this.store, slept = this.looked && now - this.looked > ASLEEP ? now - this.looked : 0; this.looked = now;
-    if (slept) this.later(slept);
-    for (const a of s.all("select * from alerts where told is null and due<=? order by id", now)) {
+    const s = this.store; this.looks(now);
+    for (const a of s.all("select * from alerts where told is null and (due<=? or due>?) order by id", now, now + QUIET * 1000)) {
       const [kind, id] = a.about.split(":"), over = (kind === "ask" && !s.one("select 1 from asks where id=? and answer is null", id)) || (kind === "report" && s.get("goal_state") !== "finished");
       s.run("update alerts set told=?, by=? where id=?", now, over ? "over" : this.alert ? "here" : "off", a.id); if (!over) this.alert?.(a.text);
     }
   }
-  /** Nobody could tell anything meanwhile, so that time does not count. */
+  /** Notes that it looks. What comes first after the computer slept, or after its clock was set, comes after this. */
+  private looks(now: number) { const by = this.looked ? now - this.looked : 0; this.looked = now; if (Math.abs(by) > ASLEEP) this.later(by); }
+  /** Nobody could tell anything meanwhile, so that time does not count. Less than nothing if the clock was set back. */
   private later(ms: number) {
     const s = this.store, t = JSON.parse(s.get("teller") ?? "null"); s.run("update alerts set due=due+? where told is null", ms); if (t) s.set("teller", JSON.stringify({ ...t, until: t.until + ms }));
   }
@@ -258,9 +261,9 @@ export class Team {
    *  0: it stops. `phone`: it reaches the person on their phone too. */
   told(by: Actor, { for: secs, ids = [], phone }: { for?: unknown; ids?: unknown; phone?: unknown }) {
     if (by.role !== "person") refuse("only your person can say who tells them");
-    if (!Number.isInteger(secs) || (secs as number) < 0 || (secs as number) > 300) refuse("for how many seconds? 300 at most, and 0 to stop");
+    if (!Number.isInteger(secs) || (secs as number) < 0 || (secs as number) > QUIET) refuse("for how many seconds? 300 at most, and 0 to stop");
     if (!Array.isArray(ids) || !ids.every(Number.isInteger)) refuse("which alerts? Give a list of their numbers");
-    const now = Date.now(), s = this.store;
+    const now = Date.now(), s = this.store; this.looks(now);
     this.oneStep(() => {
       for (const id of ids as number[]) s.run("update alerts set told=?, by='there' where id=? and told is null", now, id);
       s.set("teller", secs ? JSON.stringify({ until: now + (secs as number) * 1000, phone: phone === true }) : null); if (!secs) s.run("update alerts set due=? where told is null and due>?", now, now);

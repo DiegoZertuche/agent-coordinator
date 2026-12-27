@@ -36,7 +36,19 @@ test("what is dealt with meanwhile is not told any more", async (t) => {
 });
 test("the time that the computer slept or the team was off counts for nobody", async (t) => {
   const x = await world(t); await as(x, you, { for: 180 }); await x.t.ask(lead, "one?"); x.sleep(3 * 3600_000); x.t.speak(); assert.deepEqual(x.heard, [], "the other program may be about to tell it"); await as(x, you, { for: 180, ids: [1] }); x.pass(10 * MINUTE); assert.deepEqual(x.heard, []);
-  await as(x, you, { for: 180 }); await x.t.ask(lead, "two?"); x.t.breathe(); x.sleep(8 * 3600_000); x.t.goesOn(); x.t.speak(); assert.deepEqual(x.heard, []); x.pass(3 * MINUTE + 5000); assert.deepEqual(x.heard, ["coordinator needs you: two?"], "and then it is told all the same");
+  await as(x, you, { for: 180 }); await x.t.ask(lead, "two?"); x.t.breathe(); x.sleep(8 * 3600_000); (x.t as any).looked = 0; /* a program that starts has not looked yet */ x.t.goesOn(); x.t.speak(); assert.deepEqual(x.heard, []); x.pass(3 * MINUTE + 5000); assert.deepEqual(x.heard, ["coordinator needs you: two?"], "and then it is told all the same");
+});
+test("a clock that is set back keeps nobody quiet for longer than another program may ask for", async (t) => {
+  const x = await world(t), back = (ms: number) => t.mock.timers.setTime(Date.now() - ms); await as(x, you, { for: 180 }); await x.t.ask(lead, "one?"); back(2 * 3600_000); x.t.speak(); assert.deepEqual(x.heard, [], "the other program is about to tell it"); x.pass(3 * MINUTE + 5000); assert.deepEqual(x.heard, ["coordinator needs you: one?"]);
+  await x.t.ask(lead, "two?"); assert.equal(x.heard.length, 2); assert.equal(x.t.rings("coordinator"), true, "it is gone");
+  await as(x, you, { for: 180 }); await x.t.ask(lead, "three?"); assert.equal(x.heard.length, 2, "it is there again"); x.pass(3 * MINUTE + 5000); assert.equal(x.heard.length, 3);
+  // Set back while the program was off, so it knows nothing of it.
+  await as(x, you, { for: 180, phone: true }); await x.t.ask(lead, "four?"); x.store.set("alive", null); back(2 * 3600_000); (x.t as any).looked = 0; x.t.goesOn(); assert.equal(x.t.rings("coordinator"), true); await x.t.ask(lead, "five?"); assert.deepEqual(x.heard.slice(3).sort(), ["coordinator needs you: five?", "coordinator needs you: four?"]);
+});
+test("a question that is the very first thing after a long sleep waits no longer than any other", async (t) => {
+  const x = await world(t); await as(x, you, { for: 180 }); x.sleep(8 * 3600_000); await x.t.ask(lead, "one?"); assert.deepEqual(x.heard, [], "the other program woke up just now too"); x.pass(3 * MINUTE + 5000); assert.deepEqual(x.heard, ["coordinator needs you: one?"]);
+  x.sleep(8 * 3600_000); await as(x, you, { for: 180 }); await x.t.ask(lead, "two?"); assert.equal(x.heard.length, 1, "it has just said that it is there"); x.pass(3 * MINUTE + 5000); assert.equal(x.heard.length, 2);
+  const y = await running(); y.t.alert = (s) => x.heard.push(s); y.t.speak(); x.sleep(8 * 3600_000); await y.t.ask(lead, "alone?"); assert.equal(x.heard.length, 3, "at once, if there is no other");
 });
 test("only the person's own programs can say that, for a few minutes at most", async (t) => {
   const x = await world(t); for (const who of [lead, e1]) await noo(() => as(x, who, { for: 180, ids: [1] }), /only your person/);
