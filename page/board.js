@@ -37,6 +37,8 @@ export function waiting(p) {
 
 /** What of it stands in the chat. A question that the talk has moved on from is only under its task. */
 export const inChat = (p) => waiting(p).filter(({ card }) => !card?.away);
+/** The one shown where there's room for one: the first in the chat, or else the first there is. */
+export const firstOf = (p) => p.cards.find((card) => !card.away) ?? p.cards[0];
 
 /** An option such as --name doesn't break after its dashes, where it would read as two words. */
 export const options = (text) => esc(text).replace(/--\w{0,20}/g, '<span class="whole">$&</span>');

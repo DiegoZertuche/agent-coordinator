@@ -1,7 +1,7 @@
 // The page. The server sends what changed, and each message is updated in place, so nothing being read or selected moves.
 import { $, anchor, esc, fill, make, morph } from './dom.js';
 import { alerts } from './alerts.js';
-import { DOTS, arrow, baseOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waitingHTML } from './board.js';
+import { DOTS, arrow, baseOf, firstOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
@@ -442,7 +442,7 @@ function draw(changed = new Set()) {
   fill($('#me'), cast(isPhone() ? 'you' : 'me'));
   const homeline = line ? `<p class="homeline" role="status">${options(line)}</p>` : '';
   const row = (p) => `<button class="project" data-project="${esc(p.id)}" data-k="p-${esc(p.id)}" ${!isPhone() && !bare && p === here() ? 'aria-current="true"' : ''}>${cast('list', seat(p), moodOf(p))}<span class="card"><span class="name">${esc(p.name)}</span>${
-    p.mood === 'unsure' ? stateHTML({ mood: p.mood, state: doing(p) }) : isPhone() ? `<span class="st">${p.mood === 'working' ? mark('working') : ''}${doing(p)}</span>` : p.cards.length && order.open.has(p.id) ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
+    p.mood === 'unsure' ? stateHTML({ mood: p.mood, state: doing(p) }) : isPhone() ? `<span class="st">${p.mood === 'working' ? mark('working') : ''}${doing(p)}</span>` : p.cards.length && order.open.has(p.id) ? `<span class="says">${esc(firstOf(p).question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
   const teamRow = (t) => `<button class="project" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}" ${!isPhone() && !bare && t === team() ? 'aria-current="true"' : ''}>${cast('team', t.seat, t.mood)}<span class="card"><span class="name">${esc(t.name)}</span>${
     !isPhone() && needy(t) && order.open.has(t.id) ? `<span class="says">${esc(t.asks[0].short)}</span>` : stateHTML(t, !isPhone())}</span>${isPhone() ? arrow() : ''}</button>`;
   const arriving = (setup) => `<button class="project" data-project="${esc(setup.id)}" data-k="p-${esc(setup.id)}" ${!isPhone() && view === 'setup' && setup.id === S.pid ? 'aria-current="true"' : ''}>${cast(setup.team ? 'team' : 'list', seat(setup), setup.problem === null ? 'setup' : 'needs')}<span class="card"><span class="name">${esc(setup.name)}</span>${
@@ -451,7 +451,7 @@ function draw(changed = new Set()) {
   const t3Row = teams.length && t3Tells(S.live?.t3) ? `<button class="reminds" data-t3-of="${esc((t ?? teams[0]).id)}" data-k="t3-ends">${esc(t3Line(S.live.t3))}. <span>Connect again</span></button>` : '';
   const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
   const floors = () => {
-    const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: doing(p), says: p.cards[0]?.question, picture: cast('desk', seat(p), moodOf(p)) })),
+    const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: doing(p), says: firstOf(p)?.question, picture: cast('desk', seat(p), moodOf(p)) })),
       ...making.map((s) => ({ id: s.id, name: s.name, seat: seat(s), mood: s.problem === null ? 'working' : 'needs', state: 'Setting up', says: s.problem, picture: atDesk('desk', s, seat(s)) }))];
     return homeline + officeHTML({ desks, teams, phone: isPhone() });
   };

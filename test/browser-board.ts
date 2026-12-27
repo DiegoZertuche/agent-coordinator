@@ -458,6 +458,35 @@ describe("cards", { concurrency: 4 }, () => {
     assert.equal(sent().at(-1)!.text, "Reminder emails: The day before");
   });
 
+  for (const size of ["wide", "phone"] as const) test(`${size}: where a project shows one question, it's the one in its chat, and without one the oldest`, async (t) => {
+    const { threads, board } = team(), OLD = "When should reminders go out?", NEW = "Which phone first?";
+    const { page, context, web, store, view } = await open(t, threads, { board, size });
+    const office = await context.newPage();
+    await office.goto(web.signInLink());
+    await office.locator("[data-main=office]").click();
+    /** What the office shows of it, and on a computer the list too. A phone's home has every card. */
+    const shows = async (text: string) => {
+      await until(`the office shows "${text}"`, async () => (await office.locator(".caller[data-project=juniper] .words").allTextContents()).join() === text);
+      if (size === "wide") await until(`the list shows "${text}"`, async () => (await page.locator("#list [data-project=juniper] .says").allTextContents()).join() === text);
+    };
+    await shows(OLD);
+    if (size === "phone") await page.locator("[data-project=juniper]").first().click();
+    store.board.ask("juniper", 2, { text: NEW, why: "x", answers: ["New", "Old"] });
+    await until("the newer one", async () => (await view.locator(".ask .q").allTextContents()).join() === NEW);
+    await shows(NEW);
+    await picture(page, `${size}-one-question-5-list`);
+    await picture(office, `${size}-one-question-6-office`);
+    store.board.bringBack("juniper", 1);
+    await shows(OLD);
+    store.board.bringBack("juniper", 2);
+    await shows(NEW);
+    await tap(button(view, "New"));
+    await view.locator(".settled").waitFor();
+    await shows(OLD);
+    await tap(button(view.locator(".settled"), "Undo"));
+    await shows(NEW);
+  });
+
   for (const size of ["wide", "phone"] as const) test(`${size}: the coordinator brings a question back below its reply, once, and it's the only one there`, async (t) => {
     const { threads, board } = team();
     const { page, store, standin, box, view, says } = await open(t, threads, { board, size }), { juniper } = threads, asks = view.locator(".ask .q");

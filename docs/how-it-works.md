@@ -163,6 +163,7 @@ If the user writes instead of tapping, here or in T3, the coordinator closes the
 **The chat shows one question of `coord ask` at most:** the newest, and only until the talk moves on. It has moved on once the user wrote something or answered another question, or the coordinator asked a newer one. The card then leaves the chat for good, also after a reload or a restart, and on every device.
 
 - **It isn't lost.** It stays open for `coord` and `status.md`, and the user answers it under its task, or on a phone's home. On the phone's tabs the red dot is where the card is: on Tasks for one that has left the chat. Its alert stays, and leads to its task. In the chat its line is plain text again, as T3 shows it.
+- **Where a project shows only one,** in the list on a computer and in the office, it's the first one in the chat. If none is there, it's the first one that's open.
 - **Closing or answering the newer one doesn't bring the older one back.** Undo brings back the one whose answer was taken back, and the one that had left because of that answer.
 - **The coordinator brings one back with `coord ask q1`,** when it needs the answer now. It keeps its number and its words, so there's no second card and no second alert. One that stands in the chat leaves for it.
 - **`coord` says in one line** which questions are open but no longer in the chat: when it asks, when it brings one back, and when it runs alone.
