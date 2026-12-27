@@ -37,7 +37,7 @@ export function waiting(p) {
 
 /** An option such as --name doesn't break after its dashes, where it would read as two words. */
 export const options = (text) => esc(text).replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
-const slot = (id) => `data-k="slot-${esc(id)}" data-slot="${esc(baseOf(id))}"`;
+export const slot = (id) => `data-k="slot-${esc(id)}" data-slot="${esc(baseOf(id))}"`;
 /** Who a text is for, next to its name. `crowd` is a picture of everyone who gets it. */
 export const forAll = (crowd) => `<p class="scope">${crowd}<span>For all projects</span></p>`;
 export const forOne = (name, seat) => `<p class="scope one">${solo(seat)}<span>Only for ${esc(name)}</span></p>`;
@@ -56,7 +56,7 @@ function askBody(p, c, whose) {
     c.notes.map(({ label, text }) => `<p class="why">${esc(label)}: ${esc(text)}</p>`).join('')}${why}${
     c.kind === 'line' ? `<div class="answers">${inT3(c.t3, `Answer in T3${arrow('out')}`, 'class="btn"')}</div>` : picksHTML(p, c)}`;
 }
-const settledHTML = (p, s, name) => `<p class="settled" ${slot(s.card)}>${s.undo === null ? '' : mark(s.no ? 'todo' : 'done')}<span>${name ? `${esc(name)}: ` : ''}${esc(s.text)}</span>${
+export const settledHTML = (p, s, name) => `<p class="settled" ${slot(s.card)}>${s.undo === null ? '' : mark(s.no ? 'todo' : 'done')}<span>${name ? `${esc(name)}: ` : ''}${esc(s.text)}</span>${
   s.undo ? `<button class="quiet" data-undo="${esc(s.id)}" data-of="${esc(p.id)}">Undo</button>` : ''}</p>`;
 /** `who` has what a suggestion's card shows of who it's for: its project's seat and the crowd. */
 export const waitingHTML = (p, entries, whose = true, who = {}) => entries.map(({ card, settled }) =>

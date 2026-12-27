@@ -1,5 +1,5 @@
 // A team as HTML: its row, its page, a brief, an agent and the panel. What to say is decided by the server, and its rich text is made safe there.
-import { arrow, mark } from './board.js';
+import { DOTS, arrow, inT3, mark, settledHTML, slot, waiting } from './board.js';
 import { esc } from './dom.js';
 import { cast } from './robots.js';
 
@@ -17,35 +17,63 @@ function planHTML(id, { briefs, roles, foot }, unfold) {
   return `<ol class="plan">${briefs.map((brief, i) => `<li data-k="${id}-${i}"><div><b>${esc(brief.title)}</b><span>${esc(brief.line)}</span>${brief.more ? fold(`${id}-b${i}`, 'All of it', unfold, brief.more) : ''}</div></li>`).join('')}</ol>${
     roles.map((role, i) => `<div class="newrole" data-k="${id}-r${i}"><p>New kind of agent: ${esc(role.name)}</p>${fold(`${id}-r${i}`, 'What it’s told', unfold, role.html)}</div>`).join('')}<div class="planfoot rich">${foot}</div>`;
 }
-const askHTML = (ask, unfold) => `<div class="ask" data-k="${ask.id}"><p class="q">${esc(ask.q)}</p>${ask.plan ? planHTML(ask.id, ask.plan, unfold) : ask.html ? `<div class="rich">${ask.html}</div>` : ''}</div>`;
+/** What can be tapped, and the way to the user's own words. Only a button approves something. */
+function answersHTML(t, { id, picks, words, t3 }) {
+  if (t.off) return '<p class="waitsoff">You can answer once the team runs again.</p>';
+  const own = (name, how) => `<button class="${how}" data-words="${esc(id)}" data-of="${esc(t.id)}" data-k="words-${esc(id)}">${name}</button>`;
+  const buttons = picks.map((pick, i) => `<button class="btn" data-card="${esc(id)}" data-pick="${i}" data-of="${esc(t.id)}" data-k="pick-${esc(id)}-${i}">${esc(pick)}</button>`).join('') + (t3 ? inT3(t3, `Open in T3${arrow('out')}`, 'class="btn"') : '')
+    + (words === 'changes' ? own('Ask for changes', 'btn second') : words === 'answer' && !picks.length ? own('Answer in your own words', 'btn') : '');
+  return `${buttons ? `<div class="answers">${buttons}</div>` : ''}${words === 'answer' && picks.length ? own('Answer in your own words', 'own') : ''}`;
+}
+const askHTML = (t, ask, unfold) => `<div class="ask" ${slot(ask.id)}><p class="q">${esc(ask.q)}</p>${ask.plan ? planHTML(ask.id, ask.plan, unfold) : ask.html ? `<div class="rich">${ask.html}</div>` : ''}${answersHTML(t, ask)}</div>`;
+/** Where the cards of a team stand. Each keeps its place while others come and go, and a tapped one makes room for what was tapped. */
+const places = new Map();
+function cardsOf(t, asks, settled, key = t.id) {
+  const all = { cards: asks, settled, places: places.get(key) }, found = waiting(all);
+  places.set(key, all.places);
+  return found;
+}
+const cardsHTML = (t, entries, unfold) => entries.map(({ card, settled }) => (card ? askHTML(t, card, unfold) : settledHTML(t, settled))).join('');
 /** On a phone's home. A plan is read on its own page. */
 export function needHTML(t) {
-  const [ask] = t.asks, plan = ask.plan, n = plan?.briefs.length;
-  return `<section class="need" data-k="slot-${esc(t.id)}"><button class="whose" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}">${cast('team', t.seat, t.mood)}<span class="name">${esc(t.name)}</span>${arrow()}</button><div class="ask"><p class="q">${esc(ask.q)}</p>${
+  return cardsOf(t, needy(t) ? t.asks : [], t.settled.filter(({ card }) => card.startsWith('a')), `${t.id} home`).map(({ card, settled }) => (card ? needCard(t, card) : settledHTML(t, settled, t.name))).join('');
+}
+function needCard(t, ask) {
+  const plan = ask.plan, n = plan?.briefs.length;
+  return `<section class="need" ${slot(ask.id)}><button class="whose" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}-${esc(ask.id)}">${cast('team', t.seat, t.mood)}<span class="name">${esc(t.name)}</span>${arrow()}</button><div class="ask"><p class="q">${esc(ask.q)}</p>${
     plan ? `<p class="why">${n === 1 ? 'One piece' : `${n} pieces`} of work. Nothing starts before you say yes.</p>` : ''}${
-    plan || ask.html ? `<div class="answers"><button class="btn" data-project="${esc(t.id)}" data-k="read-${ask.id}">${plan ? 'Read the plan' : 'Read it'}</button></div>` : ''}</div></section>`;
+    ask.kind === 'question' ? `${ask.html ? `<div class="rich">${ask.html}</div>` : ''}${answersHTML(t, ask)}`
+      : `<div class="answers"><button class="btn" data-project="${esc(t.id)}" data-k="read-${esc(ask.id)}">${plan ? 'Read the plan' : 'Read it'}</button></div>`}</div></section>`;
 }
 
 /** A command such as "team-next up" stays on one line. */
-const whole = (text) => esc(text).replace(/\bteam(?:-next)? (?:up|office)\b/g, '<span class="whole">$&</span>').replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
-/** Its page: the goal, how far it is, and what it needs from you. */
-export function teamHTML(t, unfold) {
-  return `${t.goal ? `<div class="msg me" data-k="goal"><p>${esc(t.goal)}</p></div>` : ''}${t.line ? `<p class="end" data-k="line" role="status">${whole(t.line)}</p>` : ''}${
-    t.trouble.map((line, i) => `<p class="end" data-k="trouble-${i}">${esc(line)}</p>`).join('')}${t.asks.map((ask) => askHTML(ask, unfold)).join('')}${
-    t.report !== null ? `<div class="metcard" data-k="met"><p class="q">The goal is met</p><div class="rich">${t.report}</div></div>` : ''}`;
+const whole = (text) => esc(text).replace(/\bteam(?:-next)? up\b/g, '<span class="whole">$&</span>').replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
+const canGo = (t) => t.mood === 'met' && !t.off;
+const NEXT = '<div class="answers" data-k="next"><button class="btn" data-words="goal" data-k="set-goal">Set the next goal</button></div>';
+/** The end of the coordinator's chat: how far the team is, what it needs from you, and whether the coordinator is answering. */
+export function endHTML(t, talk, unfold) {
+  const cards = cardsOf(t, t.asks, t.settled.filter(({ card }) => card.startsWith('a')));
+  return `${t.line ? `<p class="end" data-k="line" role="status">${whole(t.line)}</p>` : ''}${
+    t.trouble.map((line, i) => `<p class="end" data-k="trouble-${i}">${esc(line)}</p>`).join('')}${cardsHTML(t, cards, unfold)}${
+    canGo(t) && ![...talk.items.values()].some(({ who }) => who === 'report') ? NEXT : ''}${typing(talk, cards.some(({ card }) => card))}`;
 }
+export const typing = (talk, asks = false) => (talk.replying && !asks ? `<div class="typing" data-k="dots">${DOTS}</div>` : '');
+/** What the team says about a goal it met. The latest one leads on to the next goal. */
+export const metHTML = (t, { html }, latest) => `<p class="q">The goal is met</p><div class="rich">${html}</div>${latest && canGo(t) ? NEXT : ''}`;
 
 // ---------- an agent and a brief ----------
 const briefLink = (brief) => `<li data-k="go-${brief.id}"><button class="row link" data-brief="${brief.id}">${mark(brief.state)}<span class="t">${esc(brief.title)}</span>${arrow()}</button></li>`;
 const agentLink = (t, agent) => `<li data-k="go-${esc(agent.id)}"><button class="row link" data-agent="${esc(agent.id)}">${face(t, agent)}<span class="t">${esc(agent.name)}</span>${arrow()}</button></li>`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-export function agentHTML(t, a) {
+export function agentHTML(t, a, t3) {
   const brief = a.brief && briefOf(t, a.brief), n = a.steps.length, now = ['working', 'review', 'asks'].includes(a.mark) ? a.mark : 'done';
-  return `<header>${face(t, a)}<div><h1 tabindex="-1">${esc(a.name)}</h1><span class="st">${mark(a.mark)}${esc(capital(a.words))}</span></div></header>${
+  const cards = cardsOf(t, [...t.asks, ...t.restarts].filter(({ agent }) => agent === a.id), t.settled.filter(({ card }) => card === `r-${a.id}`), `${t.id} ${a.id}`);
+  return `<header>${face(t, a)}<div><h1 tabindex="-1">${esc(a.name)}</h1><span class="st">${mark(a.mark)}${esc(capital(a.words))}</span></div></header>${cardsHTML(t, cards, new Set())}${
     a.says ? `<p class="now" data-k="says">${esc(a.says)}</p>` : ''}${
     brief ? `<section data-k="brief"><h2>${brief.state === 'done' ? 'Last worked on' : a.role === 'verifier' ? 'Checks' : 'Works on'}</h2><ul class="links">${briefLink(brief)}</ul></section>` : ''}${
     n ? `<section data-k="latest"><h2>Latest</h2><ol class="steps">${a.steps.map((step, i) => { const state = i < n - 1 ? 'done' : now; return `<li class="${state}">${mark(state)}<span>${esc(step)}</span></li>`; }).join('')}</ol></section>` : ''}${
-    a.note ? `<section data-k="note"><h2>From its checker</h2><p>${esc(a.note)}</p></section>` : ''}`;
+    a.note ? `<section data-k="note"><h2>From its checker</h2><p>${esc(a.note)}</p></section>` : ''}${
+    t3 ? `<div data-k="t3"><a class="btn second" href="${esc(t3)}">Open in T3${arrow('out')}</a></div>` : ''}`;
 }
 const STATE = { working: 'Being worked on', asks: 'Waits for an answer', review: 'Being checked', next: 'Waiting for its turn', done: 'Done' };
 export function briefHTML(t, b) {

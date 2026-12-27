@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NotAllowed } from "../src/gate.ts";
 import { Store } from "../src/store.ts";
@@ -56,13 +56,14 @@ test("only a team on the list can be asked for, and only those are read", async 
   assert.equal(asked.length, before, "and it isn't read any more");
 });
 
-test("the key of a team's person never comes through, and is never opened", async (t) => {
+test("looking at a team never opens the key of its person", async (t) => {
   const { stand, door, add } = await setup(t), made = stand.make("one", { goal: "One.", agents: [{ name: "coordinator" }] }), id = add(made, "One");
   rmSync(join(made.dir, "person.key"));
   door.watch();
   await until("it's read without a key", () => door.of(id).team !== null);
-  assert.doesNotMatch(JSON.stringify(door.of(id)), /KEY|session/);
-  assert.doesNotMatch(readFileSync(new URL("../src/teams.ts", import.meta.url), "utf8") + readFileSync(new URL("../team/src/show.ts", import.meta.url), "utf8"), /person\.key/);
+  assert.doesNotMatch(JSON.stringify(door.of(id)), /KEY/);
+  assert.doesNotMatch(readFileSync(new URL("../team/src/show.ts", import.meta.url), "utf8"), /person\.key/);
+  for (const file of readdirSync(new URL("../src/", import.meta.url))) if (file !== "teams.ts") assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), /["'`]person\.key/, file);
 });
 
 test("one that can't be read says why, keeps what was last known, and holds up nobody", async (t) => {

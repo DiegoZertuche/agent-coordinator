@@ -1,0 +1,150 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { parts } from "../src/parts.ts";
+import { Store } from "../src/store.ts";
+import { PLAN } from "./made-teams.ts";
+import { StandTeams } from "./stand-teams.ts";
+import { Standin } from "./standin.ts";
+import { temp } from "./temp.ts";
+import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
+
+// What the page sends to a team, and what it gets of the conversations.
+async function setup(t: TestContext, hold = 100) {
+  const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
+  store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
+  const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }] }), id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
+  standin.folders = [{ id: "t3-trail", workspaceRoot: made.repo }];
+  const thread = (name: string) => { const one = new Thread().ask("[team runner] SECRET OF THE RUNNER", { from: "note" }).says(`${name} is ready.`).end(); one.projectId = "t3-trail"; standin.threads.set(`session-${name}`, one); return one; };
+  const lead = thread("coordinator"), engineer = thread("engineer-1");
+  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, teamEvery: 20, every: 5, talkEvery: 5, hold, noteWait: 3_600_000, delay: () => pause(5) });
+  const base = await app.web.listen();
+  app.start();
+  t.after(async () => { await app.stop(); await stand.close(); store.close(); });
+  const signin = await fetch(`${base}/api/signin`, { method: "POST", body: JSON.stringify({ code: new URL(app.web.signInLink()).hash.slice(1) }) });
+  const headers = { "x-page-token": (await signin.json() as { token: string }).token };
+  const post = async (action: string, body: object, team = id) => { const response = await fetch(`${base}/api/teams/${team}/${action}`, { method: "POST", headers, body: JSON.stringify(body) }); return [response.status, response.status === 204 ? "" : (await response.json() as { error: string }).error]; };
+  const stop = new AbortController(), lines: string[] = [], teams = new Map<string, any>(), talks = new Map<string, any>();
+  t.after(() => stop.abort());
+  const live = await fetch(`${base}/api/live`, { headers, signal: stop.signal });
+  (async () => {
+    let rest = "";
+    for await (const chunk of live.body!) {
+      const all = (rest + Buffer.from(chunk).toString()).split("\n");
+      rest = all.pop()!;
+      for (const line of all.filter(Boolean)) {
+        lines.push(line);
+        const now = JSON.parse(line);
+        for (const team of now.teams) teams.set(team.id, team);
+        for (const { items, order, ...about } of now.talks) {
+          const talk = talks.get(about.id) ?? { items: new Map(), order: [] };
+          talks.set(about.id, Object.assign(talk, about));
+          for (const item of items) talk.items.set(item.id, item);
+          if (order) talk.order = order;
+        }
+      }
+    }
+  })().catch(() => {});
+  const says = (name: string) => { const talk = talks.get(`${id}/${name}`); return talk ? talk.order.map((one: string) => { const { text, html, waiting } = talk.items.get(one); return `${text ?? html.replace(/<[^>]+>|\n/g, "")}${waiting ? " (unread)" : ""}`; }) : []; };
+  await until("the team and its coordinator are there", () => teams.get(id)?.goal && says("coordinator").includes("coordinator is ready."));
+  return { stand, standin, store, made, id, lead, engineer, base, headers, post, teams, talks, says, lines, app };
+}
+const say = (text: string, more: object = {}) => ({ id: "a-message-of-mine", agent: "coordinator", text, about: null, ...more });
+
+test("a message goes to the agent once, waits until it's read, and the answer comes live from T3", async (t) => {
+  const { post, says, made, lead, standin, stand } = await setup(t);
+  assert.deepEqual(await post("say", say("How far are you?")), [204, ""]);
+  assert.deepEqual(await post("say", say("How far are you?")), [204, ""], "the same one again");
+  await until("it waits", () => says("coordinator").at(-1) === "How far are you? (unread)");
+  assert.equal(made.hears("coordinator").length, 1);
+  lead.now = Date.now();
+  lead.ask("[team runner] From your person: How far are you?", { from: "note" }).says("Half of it.").end();
+  standin.push("session-coordinator");
+  await until("it's answered", () => says("coordinator").slice(-2).join(" | ") === "How far are you? | Half of it.");
+  assert.deepEqual([standin.taken, standin.notes, stand.calls.length], [[], [], 2]);
+});
+
+test("only the button approves a plan, whatever is typed", async (t) => {
+  const { post, made, teams, id } = await setup(t), first = made.plan(PLAN), tasks = () => made.keeps.all("select 1 from tasks").length;
+  await until("the plan", () => teams.get(id).asks[0]?.id === `a${first}`);
+  for (const [i, text] of ["yes", "ok", "approve"].entries()) assert.equal((await post("say", say(text, { id: `a-message-${i}` })))[0], 204);
+  assert.equal(tasks(), 0);
+  assert.equal(teams.get(id).asks.length, 1, "it still waits");
+  assert.equal((await post("say", say("yes", { id: "some-changes", about: `a${first}` })))[0], 204);
+  assert.equal(tasks(), 0);
+  const second = made.plan(PLAN);
+  await until("the next plan", () => teams.get(id).asks[0]?.id === `a${second}`);
+  assert.deepEqual(await post("answer", { card: `a${first}`, pick: 0 }), [410, "not there any more"]);
+  assert.deepEqual(await post("answer", { card: `a${second}`, pick: 0 }), [204, ""]);
+  assert.deepEqual(await post("answer", { card: `a${second}`, pick: 0 }), [204, ""]);
+  await until("it's held", () => teams.get(id).settled[0]?.undo === true && teams.get(id).asks.length === 0);
+  await until("it's approved", () => tasks() === 3 && teams.get(id).settled.length === 0);
+});
+
+test("approving works while T3 is away", async (t) => {
+  const { post, made, standin, teams, id, says } = await setup(t), ask = made.plan(PLAN);
+  await until("the plan", () => teams.get(id).asks.length === 1);
+  standin.problem = new Error("cut");
+  standin.drop();
+  assert.equal((await post("answer", { card: `a${ask}`, pick: 0 }))[0], 204);
+  assert.equal((await post("say", say("Also use tabs.")))[0], 204);
+  await until("both are there", () => made.keeps.all("select 1 from tasks").length === 3 && says("coordinator").includes("Also use tabs. (unread)"));
+  assert.ok(says("coordinator").includes("coordinator is ready."), "what was known stays");
+});
+
+test("a goal follows the one on the screen, and no other", async (t) => {
+  const { post, teams, id, made } = await setup(t);
+  assert.equal(teams.get(id).goalId, 0);
+  assert.equal((await post("say", say("Show it offline.", { about: "goal:0" })))[0], 204);
+  await until("it's there", () => teams.get(id).goal === "Show it offline." && teams.get(id).goalId > 0);
+  assert.deepEqual(await post("say", say("Another one.", { id: "another-goal", about: "goal:0" })), [410, "dealt with elsewhere"]);
+  assert.equal(made.keeps.get("goal"), "Show it offline.");
+});
+
+test("what can't be sent says why and leaves nothing behind", async (t) => {
+  const { post, made, stand, teams, id } = await setup(t), ask = made.ask("Which size?");
+  assert.equal((await post("say", say("x", { agent: "nobody" })))[0], 409);
+  for (const body of [say(" "), say("x", { id: "short" }), say("x", { about: "t1" }), say("x", { about: 5 }), { ...say("x"), text: 5 }, { ...say("x"), agent: 5 }]) assert.equal((await post("say", body))[0], 400);
+  assert.equal((await post("say", say("x".repeat(100_001))))[0], 413);
+  assert.equal((await post("say", say("x"), "nothing"))[0], 404);
+  assert.equal((await post("say", say("x"), "mine"))[0], 404, "a project isn't a team");
+  assert.equal((await post("send", say("x")))[0], 404);
+  assert.equal((await post("constructor", {}))[0], 404);
+  await until("the question", () => teams.get(id).asks.length === 1);
+  made.answered(ask);
+  assert.deepEqual(await post("say", say("Small", { about: `a${ask}` })), [410, "dealt with elsewhere"]);
+  stand.cut = ["before"];
+  assert.equal((await post("say", say("x")))[0], 502);
+  made.stop();
+  assert.deepEqual(await post("say", say("x")), [409, "stopped"]);
+  assert.deepEqual(made.hears("coordinator"), []);
+});
+
+test("an agent's conversation comes once someone opens it, and only a real one can be opened", async (t) => {
+  const { post, talks, says, id } = await setup(t);
+  assert.equal(talks.has(`${id}/engineer-1`), false);
+  assert.equal((await post("open", { agent: "nobody" }))[0], 404);
+  assert.equal((await post("open", { agent: "engineer-1" }))[0], 204);
+  await until("it's there", () => says("engineer-1").includes("engineer-1 is ready."));
+  assert.equal(talks.get(`${id}/engineer-1`).t3, "t3code://threads/env-1/session-engineer-1");
+  assert.equal((await post("older", { agent: "engineer-1" }))[0], 204);
+  assert.equal((await post("older", { agent: "nobody" }))[0], 404);
+});
+
+test("the page never gets the key, what the program told an agent, or a thread's ID outside a link to T3", async (t) => {
+  const { post, lines, says, made } = await setup(t);
+  await post("open", { agent: "engineer-1" });
+  await post("say", say("Hello"));
+  await until("all of it is there", () => says("engineer-1").length > 0 && says("coordinator").includes("Hello (unread)"));
+  const all = lines.join("\n").replace(/t3code:\/\/threads\/env-1\/session-[\w-]+/g, "");
+  for (const word of ["THE-KEY", "SECRET OF THE RUNNER", "session-", made.repo, made.place]) assert.equal(all.includes(word), false, word);
+});
+
+test("a threads page of a project still can't be written to through a team", async (t) => {
+  const { post, base, headers, id } = await setup(t);
+  assert.equal((await fetch(`${base}/api/projects/${id}/send`, { method: "POST", headers, body: JSON.stringify({ id: "a-message-of-mine", text: "x" }) })).status, 404);
+  assert.equal((await fetch(`${base}/api/teams/${id}/say`, { method: "POST", body: JSON.stringify(say("x")) })).status, 401);
+  assert.equal((await fetch(`${base}/api/teams/${id}/say`, { headers })).status, 404);
+  assert.equal((await post("undo", { id: "nothing-here" }))[0], 410);
+});

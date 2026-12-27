@@ -52,6 +52,34 @@ const isLong = (text: string) => /\S\s*\n[^\S\n]*\n\s*\S/.test(text);
 
 /** Everything the page shows of a thread, from T3's own copy of it. `delivered` is what the app itself brought from other coordinators, by T3's ID. */
 export function chatOf(state: any, delivered: ReadonlyMap<string, From> = new Map()): Chat {
+  return chatBy(state, (turn, run, byUser) => readTurn(turn, run, byUser, delivered));
+}
+
+/** T3 and a team may see the same moment at slightly different times. */
+const SLACK = 2_000;
+/**
+ * The conversation with an agent of a team. What the user wrote to it from this page isn't in T3 as theirs, because the team's program hands it over, so
+ * `reads` says when the agent got each message. What it says from then on shows, as an answer to the user. Of every other turn only the end does. What it
+ * said before `since` only set it up. `began` is when each item started, and `starts` when each turn did.
+ */
+export function talkOf(state: any, reads: number[], since: number): Chat & { began: Map<string, number>; starts: number[] } {
+  const at = (date: any): number => date?.epochMilliseconds ?? 0, began = new Map<string, number>(), starts = (run: any) => at(run.requestedAt ?? run.startedAt);
+  const runs: any[] = (state.projection?.runs ?? []).filter((run: any) => run.status !== "queued").toSorted((a: any, b: any) => starts(a) - starts(b)), heard = new Map<string, number[]>();
+  for (const read of reads) {
+    const run = runs.findLast((one) => starts(one) <= read + SLACK);
+    if (run) heard.set(run.id, [...(heard.get(run.id) ?? []), read]);
+  }
+  const chat = chatBy(state, (turn, run, byUser) => {
+    const last = turn.at(-1), ended = run && WORKING.has(run.status) ? Infinity : at(run?.completedAt ?? last.completedAt ?? last.updatedAt), mine = (run && heard.get(run.id)) ?? [], first = byUser ? 0 : Math.min(...mine) - SLACK;
+    if (ended < since && !byUser) return [];
+    const { answered, final } = lastOf(turn), ends = (item: Item) => answered.has(item.id) || (item.id === final && ended !== Infinity);
+    return readTurn(turn, run, byUser || mine.length > 0, NONE, mine).filter(([row, item]) => ends(item) || row.type === "dynamic_tool" || (mine.length > 0 || byUser ? at(row.startedAt ?? row.updatedAt) >= first : false));
+  }, began);
+  return { ...chat, began, starts: runs.map(starts) };
+}
+const NONE: ReadonlyMap<string, From> = new Map();
+
+function chatBy(state: any, of: (turn: any[], run: any, byUser: boolean) => [any, Item][], began = new Map<string, number>()): Chat {
   const p = state.projection;
   if (p === null) return { items: [], mood: "resting", runId: null, hasOlder: false, seenAt: null };
 
@@ -70,9 +98,12 @@ export function chatOf(state: any, delivered: ReadonlyMap<string, From> = new Ma
   for (const [runId, turn] of turns) {
     const run = runs.get(runId as string);
     const byUser = turn.some(isOwn) || isOwn(messages.get(run?.userMessageId));
-    for (const [row, item] of readTurn(turn, run, byUser, delivered)) shown.set(row, [...(shown.get(row) ?? []), item]);
+    for (const [row, item] of of(turn, run, byUser)) shown.set(row, [...(shown.get(row) ?? []), item]);
   }
-  for (const row of rows) items.push(...(shown.get(row) ?? []));
+  for (const row of rows) {
+    items.push(...(shown.get(row) ?? []));
+    for (const { id } of shown.get(row) ?? []) began.set(id, (row.startedAt ?? row.updatedAt).epochMilliseconds);
+  }
 
   // T3 keeps a waiting message out of the timeline until its turn starts.
   const waiting = p.runs.filter((run: any) => run.status === "queued");
@@ -93,10 +124,10 @@ export function chatOf(state: any, delivered: ReadonlyMap<string, From> = new Ma
 }
 
 /** The visible items of one turn, each with the row it belongs to. */
-function readTurn(turn: any[], run: any, byUser: boolean, delivered: ReadonlyMap<string, From>): [any, Item][] {
+function readTurn(turn: any[], run: any, byUser: boolean, delivered: ReadonlyMap<string, From>, reads: number[] = []): [any, Item][] {
   const out: [any, Item][] = [];
   const running = run !== undefined && WORKING.has(run.status);
-  const { says, entries, marked, answered, end, final } = lastOf(turn);
+  const { says, entries, marked, answered, end, final } = lastOf(turn, reads);
   // Each marked text ends a part of the turn. Until a part that the user didn't start has ended, nobody knows if it has anything for them.
   const isSilent = (row: any) => {
     const ending = marked.find((one) => says.indexOf(one) >= says.indexOf(row)) ?? (running ? undefined : end);
@@ -133,13 +164,17 @@ function readTurn(turn: any[], run: any, byUser: boolean, delivered: ReadonlyMap
  * What a turn says, and which message it ends with for the user. T3 can add something to a running turn, such as that a
  * thread has ended (since 0.1.18). If the agent has answered by then, T3 marks that answer, and what follows is about the addition.
  */
-function lastOf(turn: any[]) {
+function lastOf(turn: any[], reads: number[] = []) {
   const says = turn.filter((row) => row.type === "assistant_message" && row.text.trim() !== "");
-  const entries = turn.flatMap((row): any[] => {
+  const open = reads.toSorted((a, b) => a - b), began = (row: any) => (row.startedAt ?? row.updatedAt).epochMilliseconds + SLACK;
+  /** What the user wrote reached the agent before this row, in a way that T3 doesn't know as theirs. */
+  const joined = (row: any) => { const n = open.filter((read) => read <= began(row)).length; return open.splice(0, n).map(() => ({ kind: "steer" })); };
+  const entries = turn.flatMap((row) => [...joined(row), ...entryOf(row)]);
+  function entryOf(row: any): any[] {
     if (row.type === "user_message") return isOwn(row) && JOINED.has(row.inputIntent) ? [{ kind: "steer" }] : [];
     if (row.type !== "assistant_message") return [t3.turnItemFoldReplyEntry(row)];
     return row.text.trim() === "" ? [] : [{ kind: "assistant", id: row.id, text: row.text, phase: row.phase, delivery: row.delivery }];
-  });
+  }
   const marked = says.filter((row) => row.phase === "final_answer" && !row.streaming), answers = marked.filter((row) => !isNothing(row));
   const end = says.find((row) => row.id === entries[t3.findTerminalTurnFoldAssistantIndex(entries)]?.id);
   const final = end && isNothing(end) ? (answers.at(-1) ?? end) : end;

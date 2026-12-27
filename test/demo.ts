@@ -13,6 +13,7 @@ import { NAMES, homes, months, team, words } from "./samples.ts";
 import { proxy } from "./proxy.ts";
 import { StandTeams } from "./stand-teams.ts";
 import { Standin } from "./standin.ts";
+import { TeamLife } from "./team-life.ts";
 import { temp } from "./temp.ts";
 
 const dir = realpathSync(temp(null, { name: "coordinator-demo-" }));
@@ -28,10 +29,14 @@ tell(store, "long history", { stuck: "1" });
 suggest(store, "lantern", "ways", { new: "When something is ready, start with how I can try it.", under: "Talking to me", question: "Add a rule about trying things?", why: "Twice this week you had to ask me how to open what was ready." });
 standin.folders = store.projects().flatMap((project) => [{ id: project.t3ProjectId, workspaceRoot: work }, { id: project.threadProjectId!, workspaceRoot: join(places, project.id) }]);
 
-/** Teams as agent-team keeps them, without its program and without agents. One of them is at work, and one can't be read. */
+/** Teams as agent-team keeps them. A small server takes calls with agent-team's own rules, and made-up words answer. One of them is at work, and one can't be read. */
 const stand = await new StandTeams(dir).listen(), teams = madeTeams(stand);
 teams["Night Bus"] = stand.make("Night Bus", { goal: "Tell people when the last bus leaves." });
-for (const [name, { repo, place }] of Object.entries(teams)) store.addTeam({ name, repo, place });
+const life = new TeamLife(stand, standin);
+for (const [name, team] of Object.entries(teams)) {
+  store.addTeam({ name, repo: team.repo, place: team.place });
+  life.begin(team, name);
+}
 teams["Night Bus"].spoil();
 const rest = goesOn(teams["Weather Desk"]);
 
@@ -112,6 +117,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async ()
   stopping = true;
   unwatch();
   rest();
+  life.stop();
   await between.close();
   await app.stop();
   await stand.close();
@@ -127,8 +133,9 @@ Alerts can be turned on, but none is ever sent from here.
 Send "long" for a long answer, "ask" for a question in T3, "allow" for a permission request, "fail" for a turn that ends
 with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have the coordinator ask another project.
 A new project with "fail" in its name fails once. One coordinator suggests a change, and one file was changed outside the app.
-The teams are only what a team writes down. Weather Desk is at work, so what it shows changes every few seconds. Night Bus can't be read.
-To stop, start or break one, change its files in ${stand.home}.
+The teams answer with made-up words. Trail Map has a plan to approve or change, Recipe Box a question, and Choir Site met its goal, so it takes the
+next one. Weather Desk is at work, so what it shows changes every few seconds, and whoever is busy there reads a message after 5 seconds.
+Bike Shop is stopped, and Night Bus can't be read. To stop, start or break one, change its files in ${stand.home}.
 The coordinators' files are in ${places}.
 The coordinators' command: ${coord} --project Juniper
 As Juniper's coordinator: T3CODE_THREAD_ID=thread-juniper ${coord} tell Lantern "Hello"

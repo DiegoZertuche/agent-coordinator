@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { TeamTap } from "../src/store.ts";
 import type { Known, Member, TeamState, Work } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
 import { planText } from "./stand-teams.ts";
@@ -7,9 +8,9 @@ import { planText } from "./stand-teams.ts";
 const entry = { id: "team-1", name: "Trail Map", repo: "/r", place: "trail-00000000", seat: 8 };
 const member = (name: string, doing: Member["doing"] = "idle", more: Partial<Member> = {}): Member => ({ name, role: name === "coordinator" ? name : name.endsWith("-checker") ? "checker" : name.replace(/-\d+$/, ""), watches: null, doing, question: "", waits: null, steps: [], task: null, ...more });
 const work = (id: number, state: string, more: Partial<Work> = {}): Work => ({ id, title: `Brief ${id}`, role: "engineer", state, holder: null, reviewer: null, verify: false, needs: [], files: [], body: "Done when: it works", note: "", ...more });
-const state = (more: Partial<TeamState> = {}): TeamState => ({ goal: "Work without signal.", goal_state: "active", paused: false, branch: "team/result", asks: [], done: 0, total: 0, report: "", agents: [member("coordinator")], briefs: [], plan: null, notes: [], topics: 0, problems: [], ...more });
+const state = (more: Partial<TeamState> = {}): TeamState => ({ goal: "Work without signal.", goal_state: "active", paused: false, branch: "team/result", asks: [], done: 0, total: 0, report: "", agents: [member("coordinator")], briefs: [], plan: null, notes: [], topics: 0, problems: [], goal_id: 1, said: [], reports: [], talks: {}, ...more });
 const view = (team: Partial<TeamState> | null = {}, known: Partial<Known> = {}, shows = new TeamView(() => "env-1")) => shows.of(entry, { run: "up", problem: null, team: team && state(team), ...known });
-const asks = (kind: string, text: string, about = kind) => ({ asks: [{ id: 7, who: "coordinator", kind, about, text }] });
+const asks = (kind: string, text: string, about = kind, answers: string[] = []) => ({ asks: [{ id: 7, who: "coordinator", kind, about, text, answers }] });
 
 test("a team's state is said in plain words, with whoever needs you first", () => {
   const crew = [member("coordinator"), member("engineer-1", "working"), member("engineer-1-checker", "working", { watches: "engineer-1" }), member("engineer-2", "review"), member("researcher-1")];
@@ -135,12 +136,11 @@ test("a desk stays someone's own while others come and go", () => {
   assert.deepEqual(slots("engineer-2", "engineer-3", "researcher-1"), { coordinator: null, "engineer-2": 1, "engineer-3": 0, "researcher-1": 2 });
 });
 
-test("the report is safe text, and what's the same isn't made again", () => {
-  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, team: state({ goal_state: "finished", report: "**Done.** <script>x</script>" }) };
-  const one = shows.of(entry, known);
-  assert.equal(one.report, "<p><strong>Done.</strong> &lt;script&gt;x&lt;/script&gt;</p>\n");
+test("what's the same isn't made again", () => {
+  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, team: state() }, one = shows.of(entry, known);
   assert.equal(shows.of(entry, { ...known }), one);
-  assert.notEqual(shows.of({ ...entry, name: "Other" }, known), one);
+  assert.notEqual(shows.of(entry, { ...known, team: state() }), one);
+  assert.notEqual(shows.of(entry, known, [tap("a7", "held")]), one);
 });
 
 test("how far it is, in one line", () => {
@@ -148,7 +148,51 @@ test("how far it is, in one line", () => {
   assert.equal(view({ agents, briefs: [work(1, "done"), work(2, "working")] }).line, "1 at work. 1 of 2 briefs is done.");
   assert.equal(view({ agents, briefs: [work(1, "done"), work(2, "done"), work(3, "working")] }).line, "1 at work. 2 of 3 briefs are done.");
   assert.equal(view({ briefs: [work(1, "ready")] }).line, "Nobody is at work right now. The one brief isn’t done yet.");
-  assert.match(view(asks("question", "Which one?")).line, /^It waits for your answer\. To give it, run team(-next)? office\.$/, "and where to answer, as long as this page can't");
+  assert.equal(view(asks("question", "Which one?")).line, "", "the question says it");
   assert.equal(view({ agents: [member("coordinator", "working")] }).line, "The coordinator is making a plan.");
   assert.deepEqual(view({ problems: ["limits: not changed. <b>"] }).trouble, ["limits: not changed. <b>"]);
+});
+
+const tap = (target: string, state: TeamTap["state"], more: Partial<TeamTap> = {}): TeamTap => ({ id: `tap-${target}`, teamId: "team-1", target, pick: 0, call: { cmd: "answer", args: {} }, label: "Both", state, why: null, due: 0, endedAt: null, ...more });
+test("each card says what can be tapped, and whether it takes words", () => {
+  const plan = { briefs: [{ key: "a", role: "engineer", title: "One", done: "it works" }] }, of = (...given: Parameters<typeof asks>) => { const { picks, words, agent } = view({ ...asks(...given), plan }).asks[0]; return [picks, words, agent]; };
+  assert.deepEqual(of("plan", "x"), [["Approve the plan"], "changes", null]);
+  assert.deepEqual(of("question", "Which one?", "question", ["Both", "Only the first"]), [["Both", "Only the first"], "answer", null]);
+  assert.deepEqual(of("question", "Which one?"), [[], "answer", null]);
+  assert.deepEqual(of("review", "x", "review:3"), [["Approve it"], "changes", null]);
+  assert.deepEqual(of("restart", "x", "agent:engineer-1"), [["Start it again"], null, "engineer-1"]);
+  assert.deepEqual(of("resume", "x", "hours"), [["Let the team go on"], null, null]);
+  assert.deepEqual(of("board", "x", "loop"), [["Let them go on"], null, null]);
+  assert.deepEqual(of("other", "x", "limit"), [["OK"], null, null]);
+  assert.deepEqual(of("other", "x", "quiet"), [[], "answer", null]);
+});
+test("a session that waits in T3 leads there, and its thread's ID is nowhere else", () => {
+  const [card] = view({ ...asks("session", "engineer-1 is waiting for you in its own session: x", "session:engineer-1"), talks: { "engineer-1": { session: "thread-7", since: 0 } } }).asks;
+  assert.deepEqual([card.picks, card.words, card.agent, card.t3], [[], null, "engineer-1", "t3code://threads/env-1/thread-7"]);
+});
+test("a tapped card makes room for what was tapped, and the team doesn't need you for it any more", () => {
+  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, team: state(asks("question", "Which one?", "question", ["Both"])) }, of = (...taps: TeamTap[]) => { const { asks, settled, mood } = shows.of(entry, known, taps); return [asks.length, settled, mood]; };
+  const line = { id: "tap-a7", card: "a7", text: "Both" };
+  assert.deepEqual(of(), [1, [], "needs"]);
+  assert.deepEqual(of(tap("a7", "held")), [0, [{ ...line, undo: true }], "resting"]);
+  assert.deepEqual(of(tap("a7", "sending")), [0, [{ ...line, undo: false }], "resting"]);
+  assert.deepEqual(of(tap("a7", "sent")), [0, [], "resting"]);
+  assert.deepEqual(of(tap("a7", "undone")), [1, [], "needs"]);
+  assert.deepEqual(of(tap("a7", "dropped", { why: "Not sent.", endedAt: Date.now() })), [1, [{ ...line, text: "Not sent.", undo: null }], "needs"]);
+  assert.deepEqual(of(tap("a7", "dropped", { why: "Not sent.", endedAt: Date.now() - 61_000 })), [1, [], "needs"]);
+});
+test("an agent that can't go on can be started from its own page, also if nothing asks about it", () => {
+  const stuck = view({ agents: [member("coordinator"), member("engineer-1", "stuck")] });
+  assert.deepEqual([stuck.asks.length, stuck.restarts.map(({ id, agent, picks }) => [id, agent, picks])], [0, [["r-engineer-1", "engineer-1", ["Start it again"]]]]);
+  assert.deepEqual(view({ agents: [member("coordinator"), member("engineer-1", "stuck")], ...asks("restart", "x", "agent:engineer-1") }).restarts, []);
+});
+test("what's said in a conversation is safe text, and what the user wrote stays plain", () => {
+  const shows = new TeamView(() => "env-1"), base = { at: "2026-12-01T09:00:00.000Z" };
+  const talk = { loaded: true, lost: false, replying: false, hasOlder: false, t3: null, items: [{ ...base, id: "1", who: "me" as const, text: "<b>hi</b>" }, { ...base, id: "2", who: "them" as const, text: "**Done.** <script>x</script> ![x](/tmp/a.png)" }, { ...base, id: "3", who: "report" as const, text: "*All*" }] };
+  const { items, ...about } = shows.talk("team-1", "coordinator", talk), all = items.map(({ json }) => JSON.parse(json));
+  assert.deepEqual(about, { id: "team-1/coordinator", team: "team-1", agent: "coordinator", loaded: true, lost: false, replying: false, hasOlder: false, t3: null });
+  assert.equal(all[0].text, "<b>hi</b>");
+  assert.match(all[1].html, /<strong>Done\.<\/strong> &lt;script&gt;/);
+  assert.doesNotMatch(all[1].html, /<img|data-picture/);
+  assert.equal(all[2].html, "<p><em>All</em></p>\n");
 });

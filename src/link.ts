@@ -3,7 +3,7 @@ import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
 import { WORKING, chatOf, endedOf, handledOf, pictureOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
-import { Gate, NotAllowed, type T3, type Verdict } from "./gate.ts";
+import { Gate, NotAllowed, type Member, type T3, type Verdict } from "./gate.ts";
 import { requestsOf } from "./requests.ts";
 import type { Setup } from "./pages.ts";
 import type { Project } from "./store.ts";
@@ -43,6 +43,8 @@ type Options = {
   active?: (projectId: string) => number[];
   /** What the board says about a thread whose tasks are all done. */
   due?: (threadId: string) => Due | undefined;
+  /** The thread of an agent of a team on the list. */
+  member?: (teamId: string, name: string) => Member | null;
   onProblem?: (linkId: number, problem: Linked["problem"]) => void;
   /** What the app brought a coordinator from others, by its ID in T3. Another map once there's more. */
   delivered?: (projectId: string) => Delivered;
@@ -115,7 +117,7 @@ export class Link extends EventEmitter {
       file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
       runs: (...args) => ask((t3) => t3.runs(...args)),
-    }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, now: options.now });
+    }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, member: options.member, now: options.now });
   }
 
   start() {

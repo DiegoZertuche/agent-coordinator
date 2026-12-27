@@ -10,6 +10,7 @@ import { home, project } from "./project.ts";
  *  It only reads: it never opens a key, asks a team for nothing, and ends when whoever started it does.
  *    {"id":1,"ask":"which","folder":"/a/repo"}         the team of a folder, and whether there is one
  *    {"id":2,"ask":"team","place":"demo-0123abcd"}     what that team keeps now, and how its program is
+ *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, and the port its program takes calls on, for whoever speaks for the person
  *  With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on. */
 
 /** up: it answers. starting: it was started a moment ago. stopped: its person stopped it. crashed: it ended without being told to. quiet: it takes calls and does not answer in time. */
@@ -51,28 +52,38 @@ async function team({ place, since }: { place: unknown; since?: unknown }, readi
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
     const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, topics = s.one("select count(distinct thread) n from posts")!.n as number;
     const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
-    return { run, stamp, team: { ...rest, asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), talks: talks(s) } };
+    return { run, stamp, team: { ...rest, asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
 /** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. passed, sent-back: they looked at a piece of work. */
-export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back"; to: string; text: string; at: number; about: string | null; read: boolean; once: string | null; unmerged: string[] };
+export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
 const KINDS: Record<string, Said["kind"]> = { goal: "goal", tell: "tell", answer: "answer", "plan.approved": "approved", "task.passed": "passed", "task.sent_back": "sent-back" }, LATEST = 150;
-/** What the person said to the team, and not what they wrote in a session itself. An agent has read it once the message was handed over. */
+/** What the person said to the team, and not what they wrote in a session itself. `read` is when the message was handed over to the agent, or null while it waits. */
 function said(s: Store): Said[] {
   const lead = s.agents().find((a) => a.role === "coordinator"), calls = new Map(s.one("select 1 from sqlite_master where name='once'") ? s.all("select log, id from once where log is not null").map((o) => [o.log as number, o.id as string]) : []);
+  const started = s.one("select max(at) at from log where kind='agent.active' and json_extract(data,'$.name')=?", lead?.name ?? "")?.at ?? 0;
   return s.all(`select * from log where actor='you' and kind in (${Object.keys(KINDS).map(() => "?").join()}) order by id desc limit ${LATEST}`, ...Object.keys(KINDS)).reverse().map((l) => {
     const d = JSON.parse(l.data), ask = l.kind === "answer" && s.one("select text, kind from asks where id=?", d.ask), task = l.kind.startsWith("task.") && s.task(d.id);
     const wake = d.wake && s.one("select delivered from wakes where id=?", d.wake);
     return { id: l.id, kind: ask && ask.kind === "plan" ? "changes" : KINDS[l.kind], to: d.to ?? lead?.name ?? "coordinator", text: l.kind === "task.passed" ? "" : d.text ?? d.note ?? "", at: l.at, about: task ? task.title : ask && ask.kind !== "plan" ? ask.text : null,
-      read: wake ? wake.delivered !== null : l.kind !== "goal" || lead?.state === "active", once: calls.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
+      read: wake ? wake.delivered : l.kind !== "goal" || lead?.state === "active" ? Math.max(l.at, l.kind === "goal" ? started : 0) : null, once: calls.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
   });
 }
+/** What was reported about the latest goals. */
+const reports = (s: Store) => s.all("select id, at, data from log where kind='report' order by id desc limit 5").reverse().map((l) => ({ id: l.id as number, at: l.at as number, text: String(JSON.parse(l.data).text ?? "") }));
 /** The session of each agent, and when it began to work there. What was said before that only set it up. */
 function talks(s: Store) {
   const since = new Map(s.all("select json_extract(data,'$.name') name, max(at) at from log where kind='agent.active' group by 1").map((l) => [l.name as string, l.at as number]));
   return Object.fromEntries(s.agents().filter((a) => a.session && a.state !== "stopped").map((a) => [a.name, { session: a.session!, since: since.get(a.name) ?? null }]));
 }
 export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>["team"];
+
+async function where({ place }: { place: unknown }) {
+  const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null;
+  if (!dir || !existsSync(join(dir, "team.db"))) return { problem: "gone" as Problem };
+  const run = await runs(dir);
+  return { run, dir, port: run === "up" ? Number(read(join(dir, "port"))) : null };
+}
 
 function which(folder: unknown) {
   try { const p = project(resolve(String(folder))), place = basename(p.dir); return { repo: p.repo, name: p.name, place, there: existsSync(join(p.dir, "team.db")) }; }
@@ -81,7 +92,7 @@ function which(folder: unknown) {
 
 const say = (id: number, what: object) => process.stdout.write(`${JSON.stringify({ id, ...what })}\n`);
 async function answer(q: any): Promise<object> {
-  try { return q.ask === "team" ? await team(q, () => say(q.id, { now: "reading" })) : q.ask === "which" ? which(q.folder) : { problem: "unknown" }; }
+  try { return q.ask === "team" ? await team(q, () => say(q.id, { now: "reading" })) : q.ask === "where" ? await where(q) : q.ask === "which" ? which(q.folder) : { problem: "unknown" }; }
   catch { return { problem: "unreadable" }; }
 }
 const lines = createInterface({ input: process.stdin });

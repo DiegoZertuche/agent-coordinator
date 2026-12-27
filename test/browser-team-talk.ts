@@ -1,0 +1,341 @@
+// Talking to a team and answering it on the page: its chat, its agents, the plan, questions and goals. The teams are made up, with agent-team's own rules.
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import type { Page } from "playwright-core";
+import { isPhone, sideways } from "./look.ts";
+import { PLAN } from "./made-teams.ts";
+import { start } from "./page-teams.ts";
+import { button, open, pause, picture, tap, until } from "./page.ts";
+import { Thread } from "./threads.ts";
+
+const SIZES = ["wide", "phone"] as const;
+type App = Awaited<ReturnType<typeof start>>;
+const msg = (app: App, text: string) => app.view.locator(".msg", { hasText: text });
+async function write(app: App, words: string) {
+  await app.box.fill(words);
+  await app.page.locator("#send").click();
+}
+/** One team with nothing said and nobody at work. */
+const small = (t: TestContext, options: Parameters<typeof start>[1] = {}) => start(t, { names: [], solo: false, ...options, extra: (stand) => ({ Lab: stand.make("lab", { goal: "Measure it.", agents: [{ name: "coordinator" }, { name: "engineer-1", busy: true }] }), ...options.extra?.(stand) }) });
+const tasks = (app: App, name = "Lab") => app.made[name].keeps.all("select 1 from tasks").length;
+const row = async (app: App, name: string) => { await app.row(name).click(); await app.box.waitFor(); };
+
+for (const size of SIZES) test(`a message goes to the coordinator, waits to be read, and its answer comes from T3 (${size})`, async (t) => {
+  const app = await start(t, { size }), { page, made, life, standin, stand, says } = app, desk = made["Weather Desk"];
+  await row(app, "Weather Desk");
+  assert.equal(await app.box.getAttribute("placeholder"), "Message Weather Desk");
+  await says("Good. How far are we?").waitFor();
+  assert.equal((await app.view.textContent())!.includes("team runner"), false);
+  await write(app, "Is snow easy to tell from rain?");
+  await msg(app, "Is snow easy").getByText("Waiting to be read").waitFor();
+  assert.equal(await app.box.inputValue(), "");
+  await picture(page, `team-unread-${size}`);
+  assert.match(life.reads(desk, "coordinator").join(), /Is snow easy to tell from rain\?/);
+  await until("it was read", async () => (await msg(app, "Is snow easy").textContent()) === "Is snow easy to tell from rain?");
+  life.says(desk, "coordinator", "Not yet. **Engineer 1** is on it.");
+  await says("Not yet. Engineer 1 is on it.").waitFor();
+  assert.equal(await msg(app, "Is snow easy").count(), 1);
+  assert.deepEqual([stand.calls.map(({ cmd }) => cmd), standin.taken.filter(({ threadId }) => threadId.includes("weather")), standin.notes], [["tell"], [], []]);
+  // What the user writes in T3 itself shows too, once.
+  const thread = life.thread(desk, "coordinator");
+  thread.now = Date.now();
+  thread.steer("And at night?");
+  standin.push(desk.session("coordinator"));
+  await says("And at night?").waitFor();
+  assert.equal(await msg(app, "And at night?").count(), 1);
+});
+
+for (const size of SIZES) test(`an agent has a chat of its own (${size})`, async (t) => {
+  const app = await start(t, { size }), { page, made, life, says, stand } = app, desk = made["Weather Desk"];
+  await app.row("Weather Desk").click();
+  await app.box.fill("For the coordinator");
+  if (isPhone(size)) await page.getByRole("tab", { name: "Room" }).click();
+  else await button(page, "Go to the room").click();
+  await app.who("engineer-1").click();
+  await until("the box is the agent’s", async () => (await app.box.getAttribute("placeholder")) === "Message Engineer 1");
+  assert.equal(await app.box.inputValue(), "", "each has its own words");
+  await app.view.getByText("Picking the icons").waitFor();
+  await says("I’ve read the brief and what’s there already. Starting now.").waitFor();
+  await write(app, "Use small stars for snow.");
+  await msg(app, "Use small stars").getByText("Waiting to be read").waitFor();
+  assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.agent]), [["tell", "engineer-1"]]);
+  life.reads(desk, "engineer-1");
+  life.says(desk, "engineer-1", "Got it, stars.");
+  await says("Got it, stars.").waitFor();
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `agent-chat-${size}`);
+  await page.locator(isPhone(size) ? "#back" : "#tochat").click();
+  if (isPhone(size)) await page.getByRole("tab", { name: "Chat" }).click();
+  await until("the coordinator’s words are back", async () => (await app.box.inputValue()) === "For the coordinator");
+  assert.equal(await says("Got it, stars.").count(), 0);
+});
+
+for (const size of SIZES) test(`a plan is approved with its button, once, and Undo takes it back (${size})`, async (t) => {
+  const app = await small(t, { size }), { page, view, made, pass, stand } = app;
+  made.Lab.plan(PLAN);
+  await row(app, "Lab");
+  await tap(button(view, "Approve the plan"));
+  await view.locator(".settled", { hasText: "You approved the plan" }).waitFor();
+  assert.equal(stand.calls.length, 0, "it waits for Undo");
+  await tap(button(view, "Undo"));
+  await button(view, "Approve the plan").waitFor();
+  await pass();
+  assert.equal(tasks(app), 0);
+  await tap(button(view, "Approve the plan"));
+  await button(view, "Undo").waitFor();
+  await pass();
+  await until("the work begins", () => tasks(app) === 3);
+  await view.locator(".log .end", { hasText: "You approved the plan" }).waitFor();
+  assert.equal(await view.locator(".ask, .settled").count(), 0);
+  assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.yes]), [["answer", true]]);
+  if (isPhone(size)) await page.getByRole("tab", { name: "Briefs" }).click();
+  await page.locator("#lists").getByText(PLAN.briefs[0].title).waitFor();
+});
+
+test("words never approve a plan, in the chat or under “Ask for changes”", async (t) => {
+  const app = await small(t), { page, view, made, life, stand } = app;
+  made.Lab.plan(PLAN);
+  await row(app, "Lab");
+  await button(view, "Approve the plan").waitFor();
+  for (const words of ["yes", "Approve"]) { await write(app, words); await msg(app, words).waitFor(); }
+  assert.equal(await button(view, "Approve the plan").count(), 1);
+  await button(view, "Ask for changes").click();
+  await page.locator("#about", { hasText: "Changes to the plan" }).waitFor();
+  assert.equal(await app.box.getAttribute("placeholder"), "What should be different?");
+  await write(app, "ok");
+  await msg(app, "ok").getByText("Changes to the plan").waitFor();
+  await until("the card is gone", async () => (await view.locator(".ask").count()) === 0);
+  assert.equal(await page.locator("#about").isVisible(), false);
+  assert.equal(tasks(app), 0);
+  assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.yes]), [["tell", undefined], ["tell", undefined], ["answer", false]]);
+  assert.match(life.reads(made.Lab, "coordinator").join("\n"), /ok/);
+});
+
+test("a question is answered with a tap, or in the user’s own words", async (t) => {
+  const app = await small(t), { page, view, made, pass, stand } = app;
+  made.Lab.ask("Which size? I’d take small.", "question", "coordinator", ["Small", "Large"]);
+  await row(app, "Lab");
+  await tap(button(view, "Large"));
+  await view.locator(".settled", { hasText: "Large" }).waitFor();
+  await pass();
+  await until("it has the answer", () => made.Lab.keeps.one("select answer from asks")!.answer === "Large");
+  await msg(app, "Large").waitFor();
+  made.Lab.ask("Which colour?");
+  await button(view, "Answer in your own words").click();
+  await page.locator("#about", { hasText: "Answer to: Which colour?" }).waitFor();
+  await app.box.fill("Green, like");
+  await page.keyboard.press("Escape");
+  assert.deepEqual([await app.box.inputValue(), await page.locator("#about").isVisible()], ["", false]);
+  await button(view, "Answer in your own words").click();
+  assert.equal(await app.box.inputValue(), "Green, like", "what was typed is still there");
+  await write(app, "Green, like the logo.");
+  await msg(app, "Green, like the logo.").getByText("Answer to: Which colour?").waitFor();
+  assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.text]), [["answer", "Large"], ["answer", "Green, like the logo."]]);
+});
+
+test("a phone’s home answers a question, and opens the chat for the user’s own words", async (t) => {
+  const app = await start(t, { size: "phone" }), { page, made, pass } = app, card = page.locator(".need", { hasText: "Recipe Box" });
+  await tap(button(card, "Save both"));
+  await page.locator("#list .settled", { hasText: "Recipe Box: Save both" }).waitFor();
+  await tap(button(page.locator("#list"), "Undo"));
+  await button(card, "Answer in your own words").click();
+  await page.locator("#about", { hasText: "Answer to: Save both recipes?" }).waitFor();
+  await write(app, "Both, but ask first.");
+  await msg(app, "Both, but ask first.").waitFor();
+  await pass();
+  assert.equal(made["Recipe Box"].keeps.one("select answer from asks")!.answer, "Both, but ask first.");
+});
+
+for (const size of SIZES) test(`the next goal after one that’s met, and the first one of all (${size})`, async (t) => {
+  const app = await start(t, { size, names: ["Choir Site"], extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, view, made, stand } = app;
+  await row(app, "Choir Site");
+  await view.locator(".metcard").getByText("The goal is met").waitFor();
+  await button(view, "Set the next goal").click();
+  assert.equal(await app.box.getAttribute("placeholder"), "What do you want next?");
+  await write(app, "Remind singers the day before.");
+  await msg(app, "Remind singers").getByText("Goal").waitFor();
+  assert.equal(made["Choir Site"].keeps.get("goal"), "Remind singers the day before.");
+  await until("nothing offers another one", async () => (await button(view, "Set the next goal").count()) === 0);
+  assert.equal(await view.locator(".metcard").count(), 1);
+  if (isPhone(size)) await page.locator("#back").click();
+  await row(app, "Fresh");
+  assert.equal(await app.box.getAttribute("placeholder"), "What do you want done?");
+  await write(app, "Make a page.");
+  await until("it’s the goal", () => made.Fresh.keeps.get("goal") === "Make a page.");
+  await until("the box is for messages again", async () => (await app.box.getAttribute("placeholder")) === "Message Fresh");
+  assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["goal", "goal"]);
+});
+
+test("a tap on what was dealt with elsewhere does nothing and says so, and words for it stay", async (t) => {
+  const app = await small(t), { page, view, made, pass, stand } = app;
+  const first = made.Lab.plan(PLAN);
+  await row(app, "Lab");
+  await tap(button(view, "Approve the plan"));
+  await button(view, "Undo").waitFor();
+  const second = made.Lab.plan({ briefs: PLAN.briefs.slice(0, 1) });
+  await button(view, "Approve the plan").waitFor();
+  await pass();
+  await view.getByText("This was dealt with elsewhere, so nothing was sent.").waitFor();
+  assert.deepEqual([tasks(app), made.Lab.keeps.one("select answer from asks where id=?", second)!.answer], [0, null]);
+  assert.equal(made.Lab.keeps.one("select answer from asks where id=?", first)!.answer, "replaced by a new plan");
+  await button(view, "Ask for changes").click();
+  await app.box.fill("Smaller, please.");
+  made.Lab.answered(second);
+  await page.locator("#line", { hasText: "This was dealt with elsewhere, so nothing was sent. Your words are still here." }).waitFor();
+  assert.equal(await app.box.inputValue(), "Smaller, please.");
+  assert.equal(await page.locator("#about").isVisible(), false);
+  assert.equal(stand.calls.filter(({ cmd }) => cmd === "tell").length, 0);
+});
+
+test("two windows and two taps are one answer", async (t) => {
+  const app = await small(t), { page, view, made, web, context, pass, stand } = app;
+  made.Lab.plan(PLAN);
+  await row(app, "Lab");
+  const other: Page = await context.newPage();
+  await other.goto(web.signInLink());
+  await button(other.locator("#view"), "Approve the plan").waitFor();
+  await pause(500);
+  const both = [page, other].map((one) => button(one.locator("#view"), "Approve the plan"));
+  await both[0].dblclick();
+  await both[1].click({ timeout: 2000 }).catch(() => {}); // it may be gone already
+  await other.locator("#view .settled").waitFor();
+  await pass();
+  await until("it’s approved", () => tasks(app) === 3);
+  await pause(500);
+  assert.equal(stand.calls.length, 1);
+  // The same draft in both windows goes once, whoever sends it.
+  await write(app, "Only once");
+  await msg(app, "Only once").waitFor();
+  await until("and the other window has it", async () => (await other.locator("#view .msg", { hasText: "Only once" }).count()) === 1);
+  assert.equal(await other.locator("#text").inputValue(), "");
+  await other.close();
+});
+
+test("a team that’s stopped gets nothing, and what was typed stays", async (t) => {
+  const app = await small(t), { page, view, made, stand } = app;
+  made.Lab.ask("Which size?", "question", "coordinator", ["Small"]);
+  await row(app, "Lab");
+  await app.box.fill("Wait for me.");
+  made.Lab.stop();
+  await view.getByText("You can answer once the team runs again.").waitFor();
+  assert.equal(await button(view, "Small").count(), 0);
+  await page.locator("#send").click();
+  await page.locator("#line", { hasText: "The team isn’t running, so nothing was sent. Your words are still here." }).waitFor();
+  await page.reload();
+  await app.box.waitFor();
+  assert.equal(await app.box.inputValue(), "Wait for me.");
+  made.Lab.up();
+  await button(view, "Small").waitFor();
+  await page.locator("#send").click();
+  await msg(app, "Wait for me.").waitFor();
+  assert.equal(stand.calls.length, 1);
+});
+
+test("a lost connection sends a message once, or leaves it in the box", async (t) => {
+  const app = await small(t), { page, made, stand } = app;
+  await row(app, "Lab");
+  stand.cut = ["before"];
+  await write(app, "Are you there?");
+  await page.locator("#line", { hasText: "Not sent. Your message is still here." }).waitFor();
+  assert.equal(await app.box.inputValue(), "Are you there?");
+  await page.locator("#send").click();
+  await msg(app, "Are you there?").waitFor();
+  assert.equal(await app.box.inputValue(), "");
+  // Only the answer gets lost: the team has it, so the box is empty once that shows.
+  stand.cut = ["after"];
+  await write(app, "And now?");
+  await msg(app, "And now?").waitFor();
+  await until("the box is empty", async () => (await app.box.inputValue()) === "");
+  assert.deepEqual(made.Lab.hears("coordinator").length, 2);
+});
+
+for (const size of SIZES) test(`with T3 gone, answering works and the chat says what it can’t show (${size})`, async (t) => {
+  const app = await small(t, { size }), { page, view, made, standin, pass, life } = app;
+  made.Lab.plan(PLAN);
+  await row(app, "Lab");
+  life.says(made.Lab, "coordinator", "Here’s how I’d do it.");
+  await app.says("Here’s how I’d do it.").waitFor();
+  standin.problem = new Error("cut");
+  standin.drop();
+  await page.locator("#line", { hasText: "Until then no new answers show here, but what you send still gets there." }).waitFor();
+  await app.says("Here’s how I’d do it.").waitFor();
+  await tap(button(view, "Approve the plan"));
+  await button(view, "Undo").waitFor();
+  await pass();
+  await until("it’s approved", () => tasks(app) === 3);
+  await write(app, "Thanks!");
+  await msg(app, "Thanks!").getByText("Waiting to be read").waitFor();
+  life.reads(made.Lab, "coordinator");
+  life.says(made.Lab, "coordinator", "On it.");
+  standin.problem = null;
+  await app.says("On it.").waitFor();
+});
+
+test("everything else a team can ask has its way: work to approve, a failed agent, hours, a thread that rests, a limit, and a session that waits in T3", async (t) => {
+  const app = await small(t), { page, view, made, pass, stand } = app, { Lab } = made;
+  const work = Lab.brief({ title: "The ruler", who: "engineer-1", state: "review", reviewer: "you", done: "It measures." });
+  Lab.agent({ name: "engineer-1", state: "failed" });
+  Lab.keeps.set("paused", "hours");
+  await row(app, "Lab");
+  for (const [kind, name] of [["hours", "Let the team go on"], ["agent:engineer-1", "Start it again"], [`review:${work}`, "Approve it"], ["loop", "Let them go on"], ["limit", "OK"]]) {
+    const id = Lab.ask("A line about it.", kind, "runner");
+    await tap(button(view, name));
+    await button(view, "Undo").waitFor();
+    await pass();
+    await until(`${kind} was answered`, () => Lab.keeps.one("select answer from asks where id=?", id)!.answer !== null);
+    await until("the card is gone", async () => (await view.locator(".ask, .settled").count()) === 0);
+  }
+  assert.deepEqual([Lab.keeps.one("select state from tasks where id=?", work)!.state, Lab.keeps.get("paused")], ["done", null]);
+  assert.ok(stand.calls.every(({ cmd, args }) => cmd === "answer" && args.yes === true));
+  // Started again, it has a new session.
+  Lab.keeps.run("update agents set state='active', session='session-engineer-1' where name='engineer-1'");
+  Lab.ask("It asks for a permission.", "session:engineer-1", "runner");
+  assert.match((await view.locator(".ask").getByRole("link", { name: "Open in T3" }).getAttribute("href"))!, /^t3code:\/\/threads\/[^/]+\/session-engineer-1$/);
+  Lab.keeps.run("update asks set answer='gone' where kind like 'session:%'");
+  // An agent that can't go on, and nothing asks about it: its own page has the button.
+  Lab.agent({ name: "engineer-1", state: "failed" });
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.locator("#side").getByText("Engineer 1").click();
+  await view.getByText("Engineer 1 can’t go on").waitFor();
+  await tap(button(view, "Start it again"));
+  await pass();
+  await until("it was started again", () => stand.calls.at(-1)?.cmd === "retry");
+});
+
+test("what an agent writes in T3 is only text", async (t) => {
+  const BAD = `<img src=x onerror="document.title='broken'"><script>document.title='broken'</script>`;
+  const app = await small(t), { page, view, made, life } = app;
+  made.Lab.ask(`Which ${BAD}?`, "question", "coordinator", [`Yes ${BAD}`, "No"]);
+  await row(app, "Lab");
+  life.says(made.Lab, "coordinator", `Look ${BAD} [x](javascript:alert(1)) ![p](https://example.com/p.png)`);
+  await view.locator(".msg.them", { hasText: "Look" }).waitFor();
+  await button(view, `Yes ${BAD}`).waitFor();
+  await tap(button(view, `Yes ${BAD}`));
+  await view.locator(".settled").waitFor();
+  assert.equal(await page.locator("#app img, #app script, #app a[href^=javascript]").count(), 0);
+  assert.notEqual(await page.title(), "broken");
+});
+
+test("a new answer never moves what’s being read, and nothing in a project changed", async (t) => {
+  const app = await small(t), { view, made, life } = app, long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of it.`).join("\n\n");
+  await row(app, "Lab");
+  life.says(made.Lab, "coordinator", long);
+  await app.says("Line 60 of it.").waitFor();
+  await view.evaluate((el) => { el.scrollTop = 700; });
+  const top = () => view.getByText("Line 25 of it.").evaluate((el) => Math.round(el.getBoundingClientRect().top)), was = await top();
+  life.says(made.Lab, "coordinator", "Something new.");
+  made.Lab.ask("Which size?");
+  await app.says("Something new.").waitFor({ state: "attached" });
+  await view.locator(".ask").waitFor({ state: "attached" });
+  assert.ok(Math.abs((await top()) - was) <= 1);
+});
+
+test("a project with just a coordinator writes to T3 as before, next to a team", async (t) => {
+  const { page, box, says, sent, stand } = await open(t, { juniper: new Thread().ask("Hi.").says("Hello.").end() }, { teams: (stand) => ({ Lab: stand.make("lab", { goal: "Measure it." }) }) });
+  await page.locator("#groups .project", { hasText: "juniper" }).click();
+  await says("Hello.").waitFor();
+  await box.fill("For you only");
+  await page.locator("#send").click();
+  await until("T3 has it", () => sent().length === 1);
+  assert.deepEqual([sent()[0].text, stand.calls.length], ["For you only", 0]);
+});

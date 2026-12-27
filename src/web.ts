@@ -22,6 +22,8 @@ import { Refusal, type Setups } from "./setup.ts";
 import type { Store } from "./store.ts";
 import { BUILT_FOR, Declined } from "./t3.ts";
 import type { Reach } from "./tailscale.ts";
+import type { Talks } from "./talks.ts";
+import type { TeamAnswers } from "./team-answers.ts";
 import type { TeamView } from "./team-view.ts";
 import type { Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
@@ -70,6 +72,8 @@ const APP = names().app, NAMED = new Set(["/", "/sw.js", "/manifest.webmanifest"
 const BODY_LIMIT = 1024 * 1024;
 /** T3 refuses longer messages. */
 const TEXT_LIMIT = 120_000;
+/** The team puts some words of its own around it. */
+const TEAM_LIMIT = 100_000;
 /** Text can grow many times a second. The page doesn't need each step. */
 const PAUSE = 50;
 /** A page that stopped reading, such as one in a sleeping tab, is cut off and starts over. */
@@ -104,6 +108,8 @@ export class Web {
   #setups: Setups;
   #teams: Teams;
   #teamView: TeamView;
+  #teamAnswers: TeamAnswers;
+  #talks: Talks;
   #screen: Screen;
   #view: View;
   #port: number;
@@ -127,7 +133,7 @@ export class Web {
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, instructions, setups, teams, teamView, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teams: Teams; teamView: TeamView; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, instructions, setups, teams, teamView, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teams: Teams; teamView: TeamView; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
@@ -135,6 +141,8 @@ export class Web {
     this.#setups = setups;
     this.#teams = teams;
     this.#teamView = teamView;
+    this.#teamAnswers = teamAnswers;
+    this.#talks = talks;
     this.#push = push;
     this.#alerts = alerts;
     this.#screen = new Screen({ store, coord, environment: () => link.environmentId, unheard });
@@ -237,6 +245,12 @@ export class Web {
       return void res.writeHead(204).end();
     }
     if (path.startsWith("/api/pages/")) return this.#page(req, res, path, new URLSearchParams(query));
+    const [, teamId, does] = /^\/api\/teams\/([^/]+)\/(\w+)$/.exec(path) ?? [];
+    if (teamId !== undefined) {
+      if (req.method !== "POST" || !Object.hasOwn(this.#teamActions, does) || !this.#store.teams().some((team) => team.id === teamId)) throw new Failure(404, "not found");
+      await this.#teamActions[does](teamId, await readBody(req));
+      return void res.writeHead(204).end();
+    }
     const [, id, action] = /^\/api\/projects\/([^/]+)\/(\w+)$/.exec(path) ?? [];
     if (id === undefined || !this.#store.projects().some((project) => project.id === id)) throw new Failure(404, "not found");
     if (req.method === "GET" && action === "picture") return this.#picture(res, id, new URLSearchParams(query).get("path") ?? "");
@@ -307,6 +321,34 @@ export class Web {
       this.#alerts.visited(projectId, at);
       await this.#link.seen(projectId, at);
     },
+  };
+
+  #teamActions: Record<string, (teamId: string, body: any) => Promise<void>> = {
+    /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after. It never approves anything, whatever it says. */
+    say: async (teamId, { id, agent, text, about = null }) => {
+      const [, ask, goal] = /^(?:a(\d{1,15})|goal:(\d{1,15}))$/.exec(String(about)) ?? [];
+      if (!isId(id) || !isShort(agent) || typeof text !== "string" || text.trim() === "" || (about !== null && ask === undefined && goal === undefined)) throw new Failure(400, "bad message");
+      if (text.length > TEAM_LIMIT) throw new Failure(413, "too long");
+      if (ask !== undefined && this.#teamAnswers.taken(teamId).includes(`a${ask}`)) throw new Failure(410, "dealt with elsewhere");
+      const reply = await (ask !== undefined ? this.#teams.call(teamId, "answer", { id: Number(ask), text, yes: false, once: id })
+        : goal !== undefined ? this.#teams.call(teamId, "goal", { text, after: Number(goal), once: id })
+        : this.#teams.call(teamId, "tell", { agent, text, reads: true, once: id }));
+      if (reply.is === "down") throw new Failure(409, "stopped");
+      if (reply.is === "unknown") throw new Failure(502, "the team didn't answer");
+      if (reply.is === "refused") throw reply.gone ? new Failure(410, "dealt with elsewhere") : new Failure(409, "refused");
+    },
+    answer: async (teamId, { card, pick }) => {
+      if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
+      const result = this.#teamAnswers.tap(teamId, card, pick);
+      if (result === "other") throw new Failure(409, "already answered");
+      if (result === "down") throw new Failure(409, "stopped");
+      if (result === "changed") throw new Failure(410, "not there any more");
+    },
+    undo: async (teamId, { id }) => {
+      if (typeof id !== "string" || !this.#teamAnswers.undo(teamId, id)) throw new Failure(410, "already sent");
+    },
+    open: async (teamId, { agent }) => this.#talks.open(teamId, String(agent)),
+    older: async (teamId, { agent }) => this.#talks.older(teamId, String(agent)),
   };
 
   /** Only what the user typed is taken from the page. How the coordinator runs is decided by the app. */
@@ -438,9 +480,21 @@ export class Web {
     this.#teamView.keepOnly(list.map((team) => team.id));
     return list.flatMap((team) => {
       try {
-        return [this.#teamView.of(team, this.#teams.of(team.id))];
+        return [this.#teamView.of(team, this.#teams.of(team.id), this.#store.teamTaps(team.id))];
       } catch (error) {
         if (error instanceof NotAllowed) return []; // taken off the list just now
+        throw error;
+      }
+    });
+  }
+
+  /** The conversations that the page gets: with each team's coordinator, and with whoever was opened. */
+  #talksNow() {
+    return this.#store.teams().flatMap(({ id }) => {
+      try {
+        return this.#talks.shown(id).flatMap((agent) => { const talk = this.#talks.of(id, agent); return talk ? [this.#teamView.talk(id, agent, talk)] : []; });
+      } catch (error) {
+        if (error instanceof NotAllowed) return [];
         throw error;
       }
     });
@@ -449,7 +503,7 @@ export class Web {
   /** One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there. */
   #live(res: ServerResponse, { door, token, id }: Asker, agent: string) {
     res.writeHead(200, { "content-type": "application/x-ndjson" });
-    const before = { top: "", teams: new Map<string, unknown>(), projects: new Map<string, { about: Map<string, string>; order: string; items: Map<string, string> }>() };
+    const before = { top: "", teams: new Map<string, unknown>(), projects: news(), talks: news() };
     let timer: NodeJS.Timeout | null = null;
 
     const send = () => {
@@ -464,29 +518,17 @@ export class Web {
           throw error;
         }
       });
-      // The page forgets one that isn't on the list, so if it comes back, the page needs all of it.
-      for (const id of before.projects.keys()) if (!all.some((project) => project.id === id)) before.projects.delete(id);
       const teams = this.#teamsNow();
       for (const id of before.teams.keys()) if (!teams.some((team) => team.id === id)) before.teams.delete(id);
       const newTeams = teams.filter((team) => before.teams.get(team.id) !== team);
       for (const team of newTeams) before.teams.set(team.id, team);
-      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), teamList: teams.map((team) => team.id), pages: this.#screen.feed(), folder: this.#setups.startsWith(),
+      const shown = this.#talksNow(), talkIds = shown.map(({ id }) => id);
+      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(),
         setups: this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })) });
-      const projects = all.flatMap((project) => {
-        const { items, ...about } = project;
-        const last = before.projects.get(project.id) ?? { about: new Map<string, string>(), order: "", items: new Map<string, string>() };
-        const order = JSON.stringify(items.map((item) => item.of.id));
-        const now = { about: new Map(Object.entries(about).map(([name, value]) => [name, JSON.stringify(value)])), order, items: new Map(items.map((item) => [item.of.id, item.json])) };
-        const changed = items.filter((item) => last.items.get(item.of.id) !== item.json);
-        before.projects.set(project.id, now);
-        const news = [...now.about].filter(([name, json]) => last.about.get(name) !== json);
-        if (news.length === 0 && order === last.order && changed.length === 0) return [];
-        const parts = [`"id":${JSON.stringify(project.id)}`, ...news.filter(([name]) => name !== "id").map(([name, json]) => `"${name}":${json}`), `"items":[${changed.map((item) => item.json).join()}]`, ...(order === last.order ? [] : [`"order":${order}`])];
-        return [`{${parts.join()}}`];
-      });
-      if (top === before.top && projects.length === 0 && newTeams.length === 0) return;
+      const projects = before.projects(all), talks = before.talks(shown);
+      if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
       before.top = top;
-      res.write(`${top.slice(0, -1)},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}]}\n`);
+      res.write(`${top.slice(0, -1)},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}],"talks":[${talks.join()}]}\n`);
       if (res.writableLength > BACKLOG_LIMIT) res.destroy();
     };
     const changed = () => {
@@ -495,6 +537,7 @@ export class Web {
     this.#link.on("change", changed);
     this.#store.board.on("change", changed);
     this.#teams.on("change", changed);
+    this.#talks.on("change", changed);
     const leave = this.#teams.watch();
     this.#feeds.set(res, { id, changed });
     // An open page counts as used, and ends with its sign-in.
@@ -510,6 +553,7 @@ export class Web {
       this.#link.off("change", changed);
       this.#store.board.off("change", changed);
       this.#teams.off("change", changed);
+      this.#talks.off("change", changed);
       leave();
       if (timer) clearTimeout(timer);
     });
@@ -539,6 +583,27 @@ export class Web {
     if (picture === null) throw new Failure(404, "not found");
     res.writeHead(200, { "content-type": picture.type, "content-length": picture.body.length }).end(picture.body);
   }
+}
+
+type Chatty = { id: string; items: { of: { id: string }; json: string }[] };
+/** Tells what is new about conversations since the last time, as JSON. One that is all the same is left out. */
+function news(): (all: Chatty[]) => string[] {
+  const before = new Map<string, { about: Map<string, string>; order: string; items: Map<string, string> }>();
+  return (all) => {
+    // The page forgets one that isn't on the list, so if it comes back, the page needs all of it.
+    for (const id of before.keys()) if (!all.some((one) => one.id === id)) before.delete(id);
+    return all.flatMap(({ items, ...about }) => {
+      const last = before.get(about.id) ?? { about: new Map<string, string>(), order: "", items: new Map<string, string>() };
+      const order = JSON.stringify(items.map((item) => item.of.id));
+      const now = { about: new Map(Object.entries(about).map(([name, value]) => [name, JSON.stringify(value)])), order, items: new Map(items.map((item) => [item.of.id, item.json])) };
+      const changed = items.filter((item) => last.items.get(item.of.id) !== item.json);
+      before.set(about.id, now);
+      const fresh = [...now.about].filter(([name, json]) => last.about.get(name) !== json);
+      if (fresh.length === 0 && order === last.order && changed.length === 0) return [];
+      const parts = [`"id":${JSON.stringify(about.id)}`, ...fresh.filter(([name]) => name !== "id").map(([name, json]) => `"${name}":${json}`), `"items":[${changed.map((item) => item.json).join()}]`, ...(order === last.order ? [] : [`"order":${order}`])];
+      return [`{${parts.join()}}`];
+    });
+  };
 }
 
 const shut = (server: Server) => new Promise((resolve) => {

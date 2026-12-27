@@ -9,7 +9,7 @@ import { cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
-import { TABS, agentHTML, agentOf, briefHTML, briefOf, needHTML, needy, stateHTML, teamHTML, teamPanelHTML } from './teams.js';
+import { TABS, agentHTML, agentOf, briefHTML, briefOf, endHTML, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing } from './teams.js';
 
 /** This page was opened on a phone, through Tailscale. */
 const { door, build: BUILD } = document.documentElement.dataset, FAR = door === 'phone';
@@ -25,13 +25,15 @@ const S = {
   live: null, // { build, status, versionNote, builtFor }
   projects: new Map(),
   teams: new Map(), // the projects that have a team
+  talks: new Map(), // the conversations with their agents, by `<team>/<agent>`
+  words: null, // what the user's own words are for, if they aren't just a message: `{ on, about }`, a conversation and a card there or its next goal
   setups: new Map(), // projects that are being made
   making: null, // one the server has taken a moment ago, before the live data shows it
   folder: '', // where the next project's folder goes
   pid: localStorage.getItem('project'),
   main: 'projects', // or office
   inRoom: false, // the office shows the room of the open team, on a computer
-  view: 'home', // a team has chat (its goal page), list, room (on a phone), agent and brief. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
+  view: 'home', // a team has chat (with its coordinator), list, room (on a phone), agent and brief. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
   open: null, // the open task or thread
   trail: [], // the way back
   doc: null, // the page of instructions that is open
@@ -56,6 +58,21 @@ const S = {
 /** The open project, if it has just a coordinator. */
 const here = () => S.projects.get(S.pid);
 const team = () => S.teams.get(S.pid);
+/** The conversation with an agent of a team. It's empty until something is known of it. */
+const talkWith = (t, agent) => S.talks.get(`${t.id}/${agent}`) ?? { id: `${t.id}/${agent}`, team: t.id, agent, loaded: false, items: new Map(), order: [] };
+/** The conversation on the screen: a coordinator's, or one with an agent of a team. */
+function talkNow() {
+  const t = team(), view = viewNow();
+  return !t ? here() : view === 'chat' ? talkWith(t, leadOf(t)?.id ?? 'coordinator') : view === 'agent' && agentOf(t, S.open) ? talkWith(t, S.open) : undefined;
+}
+/** What the box writes for. Each has a draft of its own, so words for one thing never go out as another. */
+function boxNow() {
+  const talk = talkNow(), t = team();
+  if (!talk || !t) return talk?.id;
+  const about = S.words?.on === talk.id ? S.words.about : t.goal === null && !t.off && agentOf(t, talk.agent)?.role !== 'worker' ? `goal:${t.goalId}` : null;
+  return about === null ? talk.id : `${talk.id}#${about}`;
+}
+const aboutOf = (key) => key.split('#')[1] ?? null;
 function viewNow() {
   // Before a phone is in: how to put this on the home screen, the digits to type, or that the Mac can't be reached.
   if (BROWSER) return 'steps';
@@ -128,7 +145,7 @@ async function call(path, body, signal = AbortSignal.timeout(20_000)) {
   if (!response.ok) throw Object.assign(new Error(path), { status: response.status, ...await response.json().then(({ error, field }) => ({ says: error, field }), () => ({})) });
   return response;
 }
-const act = (pid, action, body = {}) => call(`/api/projects/${encodeURIComponent(pid)}/${action}`, body);
+const act = (pid, action, body = {}) => call(`/api/${S.teams.has(pid) ? 'teams' : 'projects'}/${encodeURIComponent(pid)}/${action}`, body);
 
 /** A project and a card to open as soon as they're there. An alert leads to one. */
 let wanted = null;
@@ -311,31 +328,34 @@ function setupDone() {
   if (S.view === 'setup' && S.projects.has(S.pid) && !S.setups.has(S.pid)) opened();
 }
 
-function take({ projects, list, teams = [], teamList = [], pages, setups, folder, ...live }) {
+function take({ projects, list, teams = [], teamList = [], talks = [], talkList = [], pages, setups, folder, ...live }) {
   renew(live.build); // first, in case this version can't show the rest
   const before = S.setups;
   Object.assign(S, { live, cut: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
   for (const id of S.projects.keys()) if (!list.includes(id)) S.projects.delete(id);
   const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
   S.teams = new Map(teamList.filter((id) => known.has(id)).map((id) => [id, known.get(id)]));
+  for (const id of S.talks.keys()) if (!talkList.includes(id)) S.talks.delete(id);
   const changed = new Set();
-  for (const { items, order, ...about } of projects) {
-    const p = S.projects.get(about.id) ?? { items: new Map(), order: [] };
-    S.projects.set(about.id, Object.assign(p, about));
+  for (const [all, { items, order, ...about }] of [...projects.map((one) => [S.projects, one]), ...talks.map((one) => [S.talks, one])]) {
+    const p = all.get(about.id) ?? { items: new Map(), order: [] };
+    all.set(about.id, Object.assign(p, about));
     for (const item of items) {
       // The first line of a new stream has everything, also what the page already shows.
       if (JSON.stringify(p.items.get(item.id)) === JSON.stringify(item)) continue;
       p.items.set(item.id, item);
-      if (about.id === S.pid) changed.add(item.id);
+      if (about.id === S.pid || about.id === S.shown) changed.add(item.id);
     }
     if (order) {
       p.order = order;
       for (const id of p.items.keys()) if (!order.includes(id)) p.items.delete(id);
     }
+    if (all === S.talks) { settleTalk(p); continue; }
     const draft = draftOf(p.id);
     if (arrived(p, draft.id)) delivered(p.id, draft);
     settle(p);
   }
+  for (const t of S.teams.values()) endWords(t);
   if (S.projects.has(S.making) || S.setups.has(S.making)) S.making = null;
   awaitHello(before);
   setupDone();
@@ -364,15 +384,17 @@ function lineNow() {
   if (S.signedOut) return 'This page isn’t signed in. Run npm start for a new link.';
   const { status, versionNote, builtFor } = S.live ?? { status: 'connecting' };
   if (S.cut) return FAR ? 'Can’t reach your Mac. Trying again.' : 'Not connected. Reconnecting.';
+  const t = team(), talk = t && ['chat', 'agent'].includes(viewNow()) ? talkNow() : undefined, key = boxNow();
+  if (S.failed.has(key) && (t || status === 'connected') && (!isPhone() || talking())) return S.failed.get(key);
   if (status !== 'connected') {
-    return {
+    return `${{
       offline: 'T3 isn’t running. Trying again.',
       'signed-out': 'T3 signed this page out. Run npm run pair.',
       'not-paired': 'Not connected to T3 yet. Run npm run pair.',
       refused: 'T3 has changed too much for this page. Use T3 for now.',
-    }[status] ?? 'Not connected. Reconnecting.';
+    }[status] ?? 'Not connected. Reconnecting.'}${talk && !t.off ? ' Until then no new answers show here, but what you send still gets there.' : ''}`;
   }
-  if (S.failed.has(S.pid) && (!isPhone() || talking())) return S.failed.get(S.pid);
+  if (talk?.lost) return `T3 can’t show this conversation right now. Trying again.${t.off ? '' : ' What you send still gets there.'}`;
   return versionNote ? `T3 is ${versionNote} now. This page was made for ${builtFor}.` : '';
 }
 
@@ -391,8 +413,10 @@ function draw(changed = new Set()) {
   // Who is being set up sits after the others, and keeps that seat.
   const seats = [...new Set([...S.projects.keys(), ...S.setups.keys()])], seat = (p) => seats.indexOf(p.id);
   const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && !bare && !room && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
-  const focused = document.activeElement?.closest('[data-k]')?.dataset.k;
-  if (view !== 'chat') leaveChat();
+  const focused = document.activeElement?.closest('[data-k]')?.dataset.k, on = !bare && view !== 'office' ? talkNow() : undefined;
+  if (S.words && S.words.on !== on?.id) S.words = null;
+  // Before anything else changes the page, or what was being read is measured wrong.
+  if (S.shown !== null && (S.shown !== on?.id || (p && view !== 'chat'))) leaveChat();
   if (!inRules(view)) rules.leave();
   gear.leave();
   if (view === 'home') S.place = null;
@@ -417,12 +441,12 @@ function draw(changed = new Set()) {
   };
   if (isPhone()) {
     order.forget();
-    still($('#list'), '.need, .settled, .project, .caller, .desks, .room', () => morph($('#groups'), view === 'office' ? floors() : `${homeline}<div class="first">${all.map((p) => homeHTML(p, seat(p))).join('')}${called.map(needHTML).join('')}</div><div class="rest">${
+    still($('#list'), '.need, .settled, .project, .caller, .desks, .room', () => morph($('#groups'), view === 'office' ? floors() : `${homeline}<div class="first">${all.map((p) => homeHTML(p, seat(p))).join('')}${teams.map(needHTML).join('')}</div><div class="rest">${
       all.filter((p) => !calls.includes(p)).map(row).join('')}${teams.filter((t) => !called.includes(t)).map(teamRow).join('')}${more}</div>`));
   } else {
     const rows = new Map([...all.map((p) => [p.id, () => row(p)]), ...teams.map((t) => [t.id, () => teamRow(t)])]);
     // Someone you just answered keeps the place while you can take it back.
-    const ids = order.arrange([...rows.keys()], [...calls, ...called].map(({ id }) => id), all.filter((p) => p.settled.some(({ undo }) => undo)).map(({ id }) => id));
+    const ids = order.arrange([...rows.keys()], [...calls, ...called].map(({ id }) => id), [...all, ...teams].filter((p) => p.settled.some(({ undo }) => undo)).map(({ id }) => id));
     order.put(() => still($('#list'), '.project', () => morph($('#groups'), `${order.calm && (all.length || teams.length) && !making.length && !rules.told() ? `<p class="calm${quiet ? '' : ' off'}" data-k="calm">Nothing needs you</p>` : ''}${ids.map((id) => rows.get(id)()).join('')}${more}`)));
   }
   const tabs = isPhone() ? $('#dock') : $('#maintabs'), tab = (id, name, inner) => `<button role="tab" data-main="${id}" data-k="main-${id}" aria-selected="${main === id}">${inner}${name}</button>`;
@@ -432,7 +456,9 @@ function draw(changed = new Set()) {
 
   // the middle
   $('#head').hidden = (!p && !t && !bare) || outside;
-  $('#box').hidden = !p || p.refused || !talk;
+  const key = boxNow(), about = t && key ? aboutOf(key) : null;
+  // A team that's stopped hears nobody. What was typed for it stays to be seen.
+  $('#box').hidden = t ? !on || (t.off && !draftOf(key).text) : !p || p.refused || !talk;
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
   $('#tochat span').textContent = backTo();
   $('#toroom').hidden = isPhone() || !t || room || bare;
@@ -442,29 +468,37 @@ function draw(changed = new Set()) {
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
   for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told());
-  if (p?.t3) $('#open-t3').href = p.t3;
+  const t3 = t3Now();
+  if (t3) $('#open-t3').href = t3;
   hold(() => {
     $('#line').textContent = ((p ?? t) && talk) || PAGES.includes(view) || view === 'setup' ? line : '';
-    $('#about').hidden = !item || Boolean(t);
-    $('#about').textContent = item && p ? `About ${item.title}` : '';
+    const what = S.words ? wordsFor(t, about) : null;
+    $('#about').hidden = t ? !what : !item;
+    $('#about').classList.toggle('mode', Boolean(what));
+    if (what) fill($('#about'), `<span class="t">${esc(what.title)}</span><button type="button" data-unword>Cancel</button>`);
+    else if (t) fill($('#about'), '');
+    else $('#about').was = undefined, $('#about').textContent = item && p ? `About ${item.title}` : '';
   });
   $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : 'Coordinator') : (p ?? t)?.name ?? '';
   fill($('#host'), !bare ? t ? (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
-  if (p) {
-    if (text.dataset.p !== p.id) {
-      text.dataset.p = p.id;
-      text.value = draftOf(p.id).text;
-      text.placeholder = `Message ${p.name}`;
-      text.setAttribute('aria-label', `Message the ${p.name} coordinator`);
+  if (p || on) {
+    if (text.dataset.p !== key) {
+      text.dataset.p = key;
+      text.value = draftOf(key).text;
     }
-    text.readOnly = S.sending.has(p.id);
-    $('#box').classList.toggle('sending', S.sending.has(p.id));
-    attach.draw(p.id, S.due.has(p.id));
+    const who = t && view === 'agent' ? item.name : t && room ? 'the coordinator' : (p ?? t).name;
+    text.placeholder = about ? wordsFor(t, about).place : `Message ${who}`;
+    text.setAttribute('aria-label', about ? wordsFor(t, about).title : t && view === 'agent' ? `Message ${who}` : `Message the ${(p ?? t).name} coordinator`);
+    text.readOnly = S.sending.has(key);
+    $('#box').classList.toggle('sending', S.sending.has(key));
+    $('#box').classList.toggle('plain', Boolean(t));
+    if (p) attach.draw(p.id, S.due.has(p.id));
+    else $('#added').hidden = $('#going').hidden = true;
     size();
   }
   $('#tabs').hidden = !isPhone() || !(p ?? t) || !['chat', 'list', 'room'].includes(view);
   if (p) morph($('#tabs'), tabsHTML(p, [['chat', 'Chat'], ['tasks', 'Tasks'], ['threads', 'Threads']], view === 'chat' ? 'chat' : S.tab, true));
-  if (t) morph($('#tabs'), tabsHTML({ cards: needy(t) ? t.asks : [] }, [['chat', 'Goal'], ['briefs', 'Briefs'], ['room', 'Room']], view === 'list' ? 'briefs' : view, true));
+  if (t) morph($('#tabs'), tabsHTML({ cards: needy(t) ? t.asks : [] }, [['chat', 'Chat'], ['briefs', 'Briefs'], ['room', 'Room']], view === 'list' ? 'briefs' : view, true));
   if (S.open !== null && !item && !bare && (p ?? t)) lost();
   if (bare) {
     S.item = null;
@@ -476,7 +510,7 @@ function draw(changed = new Set()) {
     else if (PAGES.includes(view)) gear.show(view);
     else if (setup) showSetup(middle, setup, seat(setup), isPhone());
     else middle.replaceChildren();
-  } else if (t) drawTeam(t, view, item);
+  } else if (t) drawTeam(t, view, item, changed);
   else if (item) drawItemPage(p, item);
   else if (S.open === null && view === 'chat' && p?.loaded && !p.refused) drawChat(p, changed);
   else if (S.open === null) {
@@ -501,7 +535,7 @@ function draw(changed = new Set()) {
     if (p && $('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
   }
 
-  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : view === 'chat' && !t ? {} : middle).scrollTop = S.goTop;
+  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent'].includes(view) ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
   keepFocus(focused);
   paint();
@@ -573,24 +607,41 @@ function drawItemPage(p, item) {
   }
 }
 // ---------- a team ----------
-/** Its goal page, a brief, an agent, or the room on a phone. */
-function drawTeam(t, view, item) {
+/** The chat with its coordinator, an agent with its own, a brief, or the room on a phone. */
+function drawTeam(t, view, item, changed) {
   if (S.open !== null && !item) return; // it may only be gone for a moment
+  if (view === 'chat' || view === 'agent') {
+    const talk = talkNow();
+    drawChat(talk, changed, { t, top: view === 'agent' ? () => agentHTML(t, item, talk.t3) : null, end: () => (view === 'agent' ? typing(talk) : endHTML(t, talk, S.unfold)) });
+    if (view === 'agent' && watched !== talk.id && !S.cut) {
+      watched = talk.id;
+      act(t.id, 'open', { agent: item.id }).catch(() => { watched = null; });
+    }
+    return;
+  }
+  if (!['brief', 'room'].includes(view)) {
+    // On a phone its lists and the home stand in place of this.
+    leaveChat();
+    S.item = null;
+    return void middle.replaceChildren();
+  }
   const key = `${t.id} ${view} ${S.open ?? ''}`, fresh = S.item !== key;
   if (fresh) {
     leaveChat();
     S.item = key;
-    article = view === 'room' ? middle : make(view === 'chat' ? '<div class="log team"></div>' : `<article class="${view === 'agent' ? 'thread' : 'task'} enter"></article>`);
+    article = view === 'room' ? middle : make('<article class="task enter"></article>');
     article.was = null;
     middle.replaceChildren(...(view === 'room' ? [] : [article]));
     middle.scrollTop = 0;
   }
-  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : view === 'agent' ? agentHTML(t, item) : view === 'brief' ? briefHTML(t, item) : teamHTML(t, S.unfold));
+  const change = () => morph(article, view === 'room' ? hallHTML(t, 'tall') : briefHTML(t, item));
   fresh || view === 'room' ? change() : still(middle, PARTS, change);
 }
 const leadOf = (t) => t.agents.find((agent) => agent.role === 'coordinator');
 /** Where the button above an open page leads. */
-const backTo = () => (!isPhone() && S.main === 'office' && !S.inRoom ? 'Back to the office' : S.inRoom && team() ? 'Back to the coordinator' : team() ? 'Back to the goal' : 'Back to chat');
+const backTo = () => (!isPhone() && S.main === 'office' && !S.inRoom ? 'Back to the office' : S.inRoom && team() ? 'Back to the coordinator' : 'Back to chat');
+/** Where T3 has what's open. A team's is its coordinator's thread. */
+const t3Now = () => { const t = team(); return t ? talkWith(t, leadOf(t)?.id ?? 'coordinator').t3 : here()?.t3; };
 /** Shows each picture once. On a card and in a thread's reply they have no message of their own. */
 function showPictures(pid, el) {
   for (const img of el.querySelectorAll('img[data-picture]:not([src])')) {
@@ -615,7 +666,10 @@ let rows = new Map();
 /** Earlier text that is open, with whether the page keeps it open only until it leaves the screen. */
 const unfolded = new Map();
 
-function drawChat(p, changed) {
+/** A conversation whose beginning nobody has seen yet, because it was still coming when its page opened. */
+let landing = null;
+/** `crew` is for one with an agent of a team: the team, what stands above the conversation, and what stands at its end. */
+function drawChat(p, changed, crew) {
   const fresh = S.shown !== p.id;
   if (fresh) {
     S.shown = p.id;
@@ -625,18 +679,25 @@ function drawChat(p, changed) {
     log.replaceChildren(tail);
     desk = undefined;
     tail.was = null;
-    middle.replaceChildren(log);
+    article = crew?.top ? make('<article class="thread enter"></article>') : null;
+    log.classList.toggle('under-page', article !== null);
+    middle.replaceChildren(...(article ? [article] : []), log);
+    middle.scrollTop = 0;
+    landing = p.order.length ? null : p.id;
     room = middle.clientHeight;
   }
-  const following = !fresh && atEnd();
+  const lands = !fresh && landing === p.id && p.order.length > 0 && middle.scrollTop === 0, following = !fresh && (atEnd() || lands);
+  if (p.order.length) landing = null;
   // A reply can take the page to its beginning if it's new at the end, or if its beginning is on the screen.
   const last = p.order.findLastIndex((id) => rows.has(id)), begins = last >= 0 && topOf(rows.get(p.order[last])) >= 0;
   const leads = (id, i) => last >= 0 && (i > last || (i === last && begins)) && changed.has(id) && p.items.get(id).who === 'them' && !p.items.get(id).earlier;
   /** The first thing a new coordinator says, before anything else was said. */
-  const isHello = (id) => p.order.length === 1 && p.items.get(id).who === 'them';
+  const isHello = (id) => !crew && p.order.length === 1 && p.items.get(id).who === 'them';
   let tall;
   const theEnd = () => (tall ? startOf(tall) : middle.scrollHeight);
+  const reports = p.order.filter((id) => p.items.get(id).who === 'report');
   const update = () => {
+    if (article) morph(article, crew.top());
     for (const [id, el] of rows) if (!p.items.has(id)) { el.remove(); rows.delete(id); }
     let next = log.firstElementChild;
     for (const id of p.order) {
@@ -647,13 +708,14 @@ function drawChat(p, changed) {
       }
       const item = p.items.get(id);
       // The robot of another project changes when the list does.
-      if (el.item !== item || item.who === 'from') drawItem(p, el, item, fresh);
+      if (item.who !== 'report' && (el.item !== item || item.who === 'from')) drawItem(p, el, item, fresh);
+      if (item.who === 'report') { el.className = 'metcard'; el.item = item; morph(el, metHTML(crew.t, item, id === reports.at(-1))); }
       if (el === next) next = next.nextElementSibling;
       else log.insertBefore(el, next);
     }
-    const asks = p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
+    const asks = !crew && p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
     const had = new Set([...tail.children].map((el) => el.dataset.slot));
-    morph(tail, waitingHTML(p, waiting(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
+    morph(tail, crew ? crew.end() : waitingHTML(p, waiting(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
     showPictures(p.id, tail);
     tail.hidden = tail.was === '';
     // The first thing a new coordinator says stands in a bubble. If it says more than a few words, they're text to read.
@@ -671,12 +733,12 @@ function drawChat(p, changed) {
     const place = S.place?.pid === p.id && rows.get(S.place.id);
     const unread = p.order.length === 1 ? p.order.find(isHello) : p.seenAt && p.order.find((id) => p.items.get(id).who === 'them' && p.items.get(id).at > p.seenAt);
     if (place) middle.scrollTop += topOf(place) - S.place.top;
-    else middle.scrollTop = unread ? startOf(rows.get(unread)) : theEnd();
+    else middle.scrollTop = unread ? startOf(rows.get(unread)) : article && !p.order.length ? 0 : theEnd();
     S.place = null;
   } else if (following || arrived(p, S.toEnd)) {
     // A reply longer than the screen stays at its beginning.
     update();
-    const reply = arrived(p, S.toEnd) ? null : p.order.find((id, i) => leads(id, i) || isHello(id));
+    const reply = arrived(p, S.toEnd) || lands ? null : p.order.find((id, i) => leads(id, i) || isHello(id));
     middle.scrollTop = reply ? Math.min(middle.scrollHeight, startOf(rows.get(reply))) : theEnd();
     if (arrived(p, S.toEnd)) S.toEnd = null;
   } else hold(update);
@@ -690,11 +752,11 @@ function drawItem(p, el, item, fresh) {
   if (item.who === 'note') return void (el.textContent = item.text);
   if (item.who === 'from') return drawFrom(el, item);
   const under = [
-    item.waiting && '<span>Waiting</span>',
+    item.waiting && `<span>${item.waiting === 'unread' ? 'Waiting to be read' : 'Waiting'}</span>`,
     item.waiting === 'held' && '<button data-resume>Send now</button>',
   ].filter(Boolean).join('');
   if (item.who === 'me') {
-    fill(el, `${item.about ? `<button class="quiet about" data-open="${item.about}">${esc(titleOf(p, item.about) ?? '')}</button>` : ''}${sentOf(p, item)}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under ? `<div class="under">${under}</div>` : ''}`);
+    fill(el, `${item.label ? `<span class="quiet for">${esc(item.label)}</span>` : ''}${item.about ? `<button class="quiet about" data-open="${item.about}">${esc(titleOf(p, item.about) ?? '')}</button>` : ''}${sentOf(p, item)}${item.text ? `<p>${esc(item.text)}</p>` : ''}${under ? `<div class="under">${under}</div>` : ''}`);
     return attach.show(el);
   }
 
@@ -799,7 +861,8 @@ function inPlace(change) {
     return;
   }
   const inView = (el) => el.getBoundingClientRect().height > 0 && topOf(el) + el.getBoundingClientRect().height > 0;
-  const row = [...log.children].find(inView), first = (row?.rich && [...row.rich.children].find(inView)) || row, was = first && topOf(first);
+  const row = [...(article?.isConnected ? article.querySelectorAll(PARTS) : []), ...log.children].find(inView);
+  const first = (row?.rich && [...row.rich.children].find(inView)) || (row === tail && [...tail.querySelectorAll('li, .planfoot, .answers, .settled, .rich > *, p')].find(inView)) || row, was = first && topOf(first);
   change();
   const still = first?.isConnected ? first : row;
   if (still?.isConnected && still.getBoundingClientRect().height > 0) middle.scrollTop += topOf(still) - was;
@@ -807,11 +870,11 @@ function inPlace(change) {
 
 let loading = false;
 async function older() {
-  const p = here();
-  if (loading || !p?.hasOlder || S.live?.status !== 'connected') return;
+  const p = talkNow();
+  if (loading || S.shown !== p?.id || !p.hasOlder || S.live?.status !== 'connected') return;
   loading = true;
   try {
-    await act(p.id, 'older');
+    await (p.team ? act(p.team, 'older', { agent: p.agent }) : act(p.id, 'older'));
     await wait(100); // the messages come over the live stream
   } catch {
     await wait(3000);
@@ -919,7 +982,80 @@ const attach = attachments({
 });
 /** A file by its name. The way to see it is T3. */
 const sentOf = (p, item) => attach.sentHTML(p, item, (name) => inT3(p.t3, esc(name), 'class="file"'));
+/** What the user's own words are for: the line above them, and what the empty box says. */
+function wordsFor(t, about) {
+  const card = t.asks.find(({ id }) => id === about);
+  if (about.startsWith('goal:')) return t.goal === null ? { title: 'The first goal', place: 'What do you want done?' } : { title: 'The next goal', place: 'What do you want next?' };
+  return card?.words === 'changes' ? { title: card.kind === 'plan' ? 'Changes to the plan' : 'What should be different', place: 'What should be different?' } : { title: `Answer to: ${card?.q ?? ''}`, place: 'Your answer' };
+}
+/** The next words answer a card, or are the next goal. */
+function openWords(about, pid) {
+  if (S.pid !== pid || viewNow() !== 'chat') openProject(pid);
+  const t = team(), talk = talkNow();
+  S.words = { on: talk.id, about: about === 'goal' ? `goal:${t.goalId}` : about };
+  draw();
+  text.focus({ preventScroll: true });
+  text.setSelectionRange(text.value.length, text.value.length);
+}
+function closeWords() {
+  const slot = S.words?.about;
+  S.words = null;
+  draw();
+  visibly(`[data-words="${CSS.escape(slot?.startsWith('goal:') ? 'goal' : slot ?? '')}"]`)?.focus({ preventScroll: true });
+}
+/** What they were for was dealt with elsewhere, so they stay as they are and go nowhere by themselves. */
+function endWords(t) {
+  const { on, about } = S.words ?? {}, key = `${on}#${about}`;
+  if (!on?.startsWith(`${t.id}/`) || S.sending.has(key) || (about.startsWith('goal:') ? about === `goal:${t.goalId}` : t.asks.some(({ id }) => id === about))) return;
+  const { text: left } = draftOf(key);
+  S.words = null;
+  if (!left.trim()) return;
+  keep(key, { text: '' });
+  S.failed.delete(key);
+  if (!draftOf(on).text.trim()) keep(on, { text: left });
+  failed(on, 'This was dealt with elsewhere, so nothing was sent. Your words are still here.');
+}
+/** Drafts for a conversation: a message, and words for its cards. */
+const draftsOf = (id) => Object.keys(localStorage).filter((key) => key === `draft:${id}` || key.startsWith(`draft:${id}#`)).map((key) => key.slice('draft:'.length));
+/** What the team has isn't left to send, also if its answer got lost. */
+function settleTalk(talk) {
+  for (const key of draftsOf(talk.id)) {
+    const draft = draftOf(key), there = (draft.tried ?? []).filter(({ id }) => arrived(talk, id));
+    if (arrived(talk, draft.id) || (!S.sending.has(key) && there.some((one) => one.text.trim() === draft.text.trim()))) wrote(key, draft);
+    else if (there.length && !S.sending.has(key)) keep(key, { ...draft, tried: draft.tried.filter((one) => !there.includes(one)) });
+  }
+}
+function wrote(key, draft) {
+  delivered(key, draft);
+  if (S.words && key === `${S.words.on}#${S.words.about}`) S.words = null;
+}
+/** Sends the user's words to a team. The same words for the same thing are the same message, so the team takes them once. */
+async function say(key) {
+  const [talk, about = null] = key.split('#'), [pid, agent] = talk.split('/');
+  if (draftOf(key).posted) edited(key);
+  const { tried = [] } = draftOf(key), now = { text: text.value, about }, before = tried.find((one) => same(one, now)), draft = { ...now, id: before?.id ?? crypto.randomUUID(), posted: true, tried: tried.filter((one) => one !== before) };
+  keep(key, draft);
+  failed(key, null);
+  S.sending.add(key);
+  S.toEnd = draft.id;
+  draw();
+  try {
+    await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about });
+    S.sending.delete(key);
+    wrote(key, draft);
+  } catch ({ status, says }) {
+    S.sending.delete(key);
+    if (draftOf(key).id === draft.id) failed(key, status === 410 ? 'This was dealt with elsewhere, so nothing was sent. Your words are still here.' : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
+      : says === 'stopped' ? 'The team isn’t running, so nothing was sent. Your words are still here.' : status === 409 ? 'The team didn’t take it. Your words are still here.' : NOT_SENT);
+    if (S.teams.has(pid)) endWords(S.teams.get(pid));
+  }
+  draw();
+}
 function send() {
+  if (team()) {
+    const key = boxNow();
+    return void (key && key === text.dataset.p && !S.sending.has(key) && text.value.trim() && say(key));
+  }
   const p = here();
   if (!p || S.sending.has(p.id) || !(text.value.trim() || attach.has(p.id))) return;
   // Files can still join it, so only `post` sees if it's one that was tried before.
@@ -1027,7 +1163,7 @@ function pickMain(id) {
   if (isPhone()) history.replaceState(stateNow(), '');
   draw();
 }
-/** The coordinator's own page is the team's goal and what it needs. */
+/** The coordinator's own page is the chat. */
 function openAgent(id) {
   if (agentOf(team(), id)?.role !== 'coordinator') return S.open === id ? toChat() : openItem(id, S.pid, 'agent');
   if (isPhone() && S.view !== 'room') return back((from) => ['chat', 'room'].includes(from.view));
@@ -1100,7 +1236,7 @@ function menu(button) {
   if (opens) {
     button.after(m);
     m.querySelector('[data-go=add]').hidden = FAR;
-    $('#open-t3').hidden = !here()?.t3 || (isPhone() && button.id !== 'headdots');
+    $('#open-t3').hidden = !t3Now() || (isPhone() && button.id !== 'headdots');
     m.firstElementChild.focus({ preventScroll: true });
   }
 }
@@ -1180,7 +1316,7 @@ async function press(button, action, body, pid = S.pid) {
     return true;
   } catch (error) {
     refocus = null;
-    note(body.card?.startsWith('s') && error.status === 410 ? 'This has changed. Look at it again.' : error.status === 409 ? 'Already answered.' : error.status !== 410 ? 'That didn’t work. Try again.' : action === 'undo' ? 'Too late. It’s been sent.' : 'This has changed. Nothing was sent.');
+    note(body.card?.startsWith('s') && error.status === 410 ? 'This has changed. Look at it again.' : error.says === 'stopped' ? 'The team isn’t running. Nothing was sent.' : error.status === 409 ? 'Already answered.' : error.status !== 410 ? 'That didn’t work. Try again.' : action === 'undo' ? 'Too late. It’s been sent.' : 'This has changed. Nothing was sent.');
   } finally {
     for (const el of all) el.disabled = false;
   }
@@ -1260,6 +1396,8 @@ document.addEventListener('click', (e) => {
   else if (d.open) S.open === d.open ? toChat() : openItem(d.open, d.of);
   else if (d.card) swap(b, 'answer', { card: d.card, pick: Number(d.pick) });
   else if (d.undo) swap(b, 'undo', { id: d.undo });
+  else if (d.words) openWords(d.words, d.of ?? S.pid);
+  else if ('unword' in d) closeWords();
   else if (d.start) press(b, 'start', { task: d.start, revision: Number(d.revision) });
   else if ('new' in d) openNew();
   else if (d.again) again(b);
@@ -1276,18 +1414,19 @@ document.addEventListener('click', (e) => {
     const { item } = b.parentElement;
     unfolded.has(item.id) ? unfolded.delete(item.id) : unfolded.set(item.id, false);
     const was = topOf(b);
-    drawItem(here(), b.parentElement, item);
+    drawItem(talkNow(), b.parentElement, item);
     middle.scrollTop += topOf(b) - was;
   }
 });
 document.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.id === 'addform') add(); else if (e.target.id === 'box') send(); });
 document.addEventListener('input', (e) => { if (e.target.id === 'addbox') adding.set(S.pid, e.target.value); });
 text.addEventListener('input', () => {
-  edited(S.pid);
-  keep(S.pid, { ...draftOf(S.pid), text: text.value });
-  attach.draw(S.pid, false);
-  if (S.failed.has(S.pid)) {
-    failed(S.pid, null);
+  const key = text.dataset.p;
+  edited(key);
+  keep(key, { ...draftOf(key), text: text.value });
+  if (here()) attach.draw(key, false);
+  if (S.failed.has(key)) {
+    failed(key, null);
     draw();
   }
   size();
@@ -1299,6 +1438,7 @@ document.addEventListener('keydown', (e) => {
       menu();
       button.focus();
     } else if (S.over) panel(false);
+    else if (S.words) closeWords();
     else if (S.open !== null || (inRules(S.view) && !rules.editing()) || PAGES.includes(S.view)) back();
     else if (inRoom()) leaveRoom();
   }
@@ -1318,7 +1458,7 @@ middle.addEventListener('scroll', () => {
   if (S.shown === null) return;
   if (middle.scrollTop < 400) older();
   const gone = [...unfolded].filter(([id, auto]) => auto && rows.has(id) && !onScreen(rows.get(id)));
-  if (gone.length) hold(() => { for (const [id] of gone) { unfolded.delete(id); drawItem(here(), rows.get(id), rows.get(id).item); } });
+  if (gone.length) hold(() => { for (const [id] of gone) { unfolded.delete(id); drawItem(talkNow(), rows.get(id), rows.get(id).item); } });
 }, { passive: true });
 document.addEventListener('visibilitychange', front);
 addEventListener('hashchange', () => { arrival(); listen(); });
@@ -1341,7 +1481,7 @@ addEventListener('storage', (e) => {
     // What's typed here is kept at once, so the draft is always right, also if this tab was too slow for one of its steps.
     const now = draftOf(text.dataset.p).text;
     if (text.value !== now) text.value = now;
-    attach.draw(text.dataset.p, S.due.has(text.dataset.p));
+    if (here()) attach.draw(text.dataset.p, S.due.has(text.dataset.p));
     size();
   }
   if (e.key?.startsWith('draft:')) attach.pump();

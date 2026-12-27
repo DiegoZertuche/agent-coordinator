@@ -82,11 +82,11 @@ test("the reader sees what a team changes while it runs", async (t) => {
 test("it says what the person told the team, whether it was read, and which call it came from", async (t) => {
   const x = await running(), s = shown(t), said = async (p: string) => { s.keep(p, x.store); return (await s.team(p)).team.said as any[]; }, call = (cmd: string, args: object) => command(x.t, you, cmd, args);
   x.engine.of("engineer-1").status.state = "busy"; await call("tell", { agent: "engineer-1", text: "use tabs", reads: true, once: "k1" });
-  let l = await said("one-0123abcd"); assert.deepEqual(l.map((m) => [m.kind, m.to, m.text, m.read, m.once]), [["goal", "coordinator", "ship it", true, null], ["tell", "engineer-1", "use tabs", false, "k1"]]); assert.ok(l[1].at >= l[0].at && l[1].id > l[0].id);
+  let l = await said("one-0123abcd"); assert.deepEqual(l.map((m) => [m.kind, m.to, m.text, m.read, m.once]), [["goal", "coordinator", "ship it", l[0].read, null], ["tell", "engineer-1", "use tabs", null, "k1"]]); assert.ok(l[0].read >= l[0].at); assert.ok(l[1].at >= l[0].at && l[1].id > l[0].id);
   await x.runner.hook({ event: "PostToolUse", cwd: "/w/engineer-1" }); await x.t.ask(lead, "Which one?"); await call("answer", { id: x.t.openAsks()[0].id, text: "Both", once: "k2" });
   await x.t.plan(lead, { briefs: [{ key: "a", role: "engineer", title: "one", done: "d", files: ["a.ts"], reviewer: "you" }] }); await call("answer", { id: x.t.openAsks()[0].id, text: "ok", yes: false });
   await x.t.plan(lead, { briefs: [{ key: "a", role: "engineer", title: "one", done: "d", files: ["a.ts"], reviewer: "you" }] }); await call("answer", { id: x.t.openAsks()[0].id, yes: true, once: "k3" });
-  l = await said("two-0123abcd"); assert.deepEqual(l.slice(1).map((m) => [m.kind, m.to, m.text, m.about, m.once]), [["tell", "engineer-1", "use tabs", null, "k1"], ["answer", "coordinator", "Both", "Which one?", "k2"], ["changes", "coordinator", "ok", null, null], ["approved", "coordinator", "", null, "k3"]]); assert.equal(l[1].read, true);
+  l = await said("two-0123abcd"); assert.deepEqual(l.slice(1).map((m) => [m.kind, m.to, m.text, m.about, m.once]), [["tell", "engineer-1", "use tabs", null, "k1"], ["answer", "coordinator", "Both", "Which one?", "k2"], ["changes", "coordinator", "ok", null, null], ["approved", "coordinator", "", null, "k3"]]); assert.ok(l[1].read >= l[1].at);
 });
 test("a piece of work that the person looked at is part of what they said", async (t) => {
   const x = await running(), s = shown(t); for (const title of ["one", "two"]) x.t.brief(lead, B(title, { files: [title], reviewer: "you" })); await x.runner.tick(); x.repo.changed = [];
@@ -101,4 +101,13 @@ test("it says which session an agent talks in and since when, which goal is set,
 test("a stopped team from before all this can still be shown", async (t) => {
   const x = await running(), s = shown(t); await x.t.ask(lead, "Which one?"); const dir = s.keep("demo-0123abcd", x.store), old = new Store(join(dir, "team.db")); old.db.exec("alter table asks drop column answers; drop table once"); old.close();
   const { team } = await s.team("demo-0123abcd"); assert.deepEqual(team.asks[0].answers, []); assert.equal(team.said[0].text, "ship it");
+});
+test("it says where a team is and which port answers, and only while that is really the team's", async (t) => {
+  const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), where = (place = "demo-0123abcd") => s.ask({ ask: "where", place });
+  assert.deepEqual(await where(), { run: "stopped", dir, port: null }); const port = await answers(t, 403, OURS); writeFileSync(join(dir, "port"), port); assert.deepEqual(await where(), { run: "up", dir, port: Number(port) });
+  writeFileSync(join(dir, "port"), await answers(t, 200, "another program")); assert.equal((await where()).port, null); assert.equal((await where("../projects/demo-0123abcd")).problem, "gone");
+});
+test("what was reported stays, also after the next goal", async (t) => {
+  const x = await running(), s = shown(t); x.store.log("coordinator", "report", { text: "All done." }); x.t.setGoal(you, "more"); s.keep("demo-0123abcd", x.store); const { team } = await s.team("demo-0123abcd");
+  assert.deepEqual(team.reports.map((r: any) => r.text), ["All done."]); assert.equal(team.report, "");
 });

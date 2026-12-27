@@ -1,26 +1,14 @@
 // Teams on the page: in the list, on their own pages, and in the office. The teams are made up, and what they keep is read by the real reader.
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { isPhone, sideways, type Size } from "./look.ts";
 import { MADE, madeTeams } from "./made-teams.ts";
-import { button, open, pause, picture, until } from "./page.ts";
-import { homes, team } from "./samples.ts";
-import type { StandTeam } from "./stand-teams.ts";
+import { start } from "./page-teams.ts";
+import { button, pause, picture, until } from "./page.ts";
 
-type Options = NonNullable<Parameters<typeof open>[2]>;
-/** The mockup's coordinators and teams, or only some of the teams. */
-async function start(t: TestContext, { names, extra, solo = true, ...options }: Options & { names?: string[]; extra?: (stand: Parameters<NonNullable<Options["teams"]>>[0]) => Record<string, StandTeam>; solo?: boolean } = {}) {
-  let made: Record<string, StandTeam> = {};
-  const { threads, board } = team({ two: false }), all = solo ? { board, fill: (store: any, user: string) => homes(store, user) } : {};
-  const app = await open(t, solo ? threads : {}, { ...all, ...options, teams: (stand) => (made = { ...madeTeams(stand, names), ...extra?.(stand) }) });
-  const { page, store } = app, ids = Object.fromEntries(store.teams().map(({ name, id }) => [name, id]));
-  const row = (name: string) => page.locator(`#groups [data-project="${ids[name]}"]`).first();
-  await until("every team was read", async () => (await page.locator("#groups").textContent())!.includes("Looking…") === false);
-  return { ...app, made, ids, row, order: () => page.locator("#groups .project .name").allTextContents(), who: (name: string) => page.locator(`.who[data-agent="${name}"]`), see: (text: string) => page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor() };
-}
 const back = (page: Page) => page.locator("#back").click();
-const NOT_YET = /approve the plan|ask for changes|start again|team settings|next goal|in your own words|coming soon|open in t3/i;
+const NOT_YET = /start again|start the team|stop the team|team settings|coming soon/i;
 
 test("the list has teams with the coordinators, and whoever needs you first", async (t) => {
   const { page, row, order } = await start(t);
@@ -62,8 +50,9 @@ for (const size of ["wide", "phone"] as const) test(`a team's page has its goal,
   assert.match((await view.locator(".planfoot").textContent())!, /team\/result.*It starts with 2 agents/s);
   await view.locator(".plan li").first().getByRole("button", { name: "All of it" }).click();
   await view.locator(".plan strong", { hasText: "how long" }).waitFor();
-  assert.match((await view.locator("[data-k=line]").textContent())!, /To give it, run team(-next)? office\./);
-  assert.equal(await page.locator("#box").isVisible(), false);
+  assert.deepEqual(await view.locator(".ask .answers .btn").allTextContents(), ["Approve the plan", "Ask for changes"]);
+  assert.doesNotMatch(await view.innerText(), /team(-next)? office/);
+  await page.locator("#box").waitFor();
   assert.doesNotMatch((await page.locator("#app").innerText()), NOT_YET);
   await picture(page, `team-plan-${size}`);
 });
@@ -83,7 +72,7 @@ test("on a computer: briefs, agents, and the way back", async (t) => {
   assert.match((await view.textContent())!, /Being checked.*Works on.*Get the numbers.*Latest.*Connected the service.*Handed it in/s);
   await page.keyboard.press("Escape");
   await view.getByRole("heading", { name: "Get the numbers for ten days" }).waitFor();
-  await button(page, "Back to the goal").click();
+  await button(page, "Back to chat").click();
   await see("5 at work. 1 of 6 briefs is done.");
   await side.getByRole("tab", { name: "Agents" }).click();
   assert.deepEqual(await side.locator(".row .side").allTextContents(), ["working", "working", "asks a colleague", "being checked", "working"]);
@@ -144,7 +133,7 @@ test("from the office, a coordinator opens in the list, and what a menu opens le
 test("a phone: two tabs below, a team's three tabs, and the phone's own way back", async (t) => {
   const { page, row, view, who, see } = await start(t, { size: "phone" }), dock = page.locator("#dock");
   await row("Weather Desk").tap();
-  assert.deepEqual(await page.locator("#tabs [role=tab]").allTextContents(), ["Goal", "Briefs", "Room"]);
+  assert.deepEqual(await page.locator("#tabs [role=tab]").allTextContents(), ["Chat", "Briefs", "Room"]);
   await page.getByRole("tab", { name: "Briefs" }).tap();
   await page.locator("#lists").getByText("Draw the ten days").tap();
   await see("Ten days fit on a phone without scrolling.");
@@ -167,7 +156,7 @@ test("a phone: two tabs below, a team's three tabs, and the phone's own way back
   assert.deepEqual(await high(), were);
   await page.locator(".room", { hasText: "Choir Site" }).tap();
   await page.locator("#view > .hall").waitFor();
-  await page.getByRole("tab", { name: "Goal" }).tap();
+  await page.getByRole("tab", { name: "Chat" }).tap();
   await view.getByText("The goal is met").waitFor();
   await back(page);
   await page.locator(".rooms").waitFor();
@@ -226,7 +215,7 @@ for (const size of ["wide", "phone"] as const) test(`a team that dies while it's
   await until("another project is open", () => page.evaluate((id) => !document.querySelector(`[data-project="${id}"]`), ids["Weather Desk"]));
 });
 
-test("an open brief of a team whose work was thrown away leads back to the goal", async (t) => {
+test("an open brief of a team whose work was thrown away leads back to the chat", async (t) => {
   const { page, row, view, made } = await start(t, { names: ["Weather Desk"], solo: false });
   await row("Weather Desk").click();
   await page.locator("#side").getByText("Work without a connection").click();

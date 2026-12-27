@@ -117,7 +117,7 @@ test("send, stop, resume and seen are the only commands for a coordinator that's
     { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
   ]);
   const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
-  assert.deepEqual(methods, ["check", "constructor", "drop", "exists", "folders", "follow", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload"]);
+  assert.deepEqual(methods, ["agentHistory", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload"]);
 });
 
 test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {

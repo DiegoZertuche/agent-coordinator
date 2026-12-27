@@ -1,0 +1,126 @@
+// Brings the made-up teams to life in the stand-in T3: every agent has a thread there, reads what it gets, and answers with made-up words. No model.
+import type { Standin } from "./standin.ts";
+import type { Plan, StandTeam, StandTeams } from "./stand-teams.ts";
+import { Thread } from "./threads.ts";
+
+const MINUTE = 60_000;
+/** What was said so far, after the goal, by whom, and how many minutes after it. */
+const CHATS: Record<string, [who: "me" | "them", text: string, after: number][]> = {
+  "Trail Map": [["them", "I’ve read the project. One thing first: do you want the work in one branch, or in several?", 4], ["me", "One is fine.", 9], ["them", "Good. Then this is how I’d do it.", 14]],
+  "Recipe Box": [["me", "Go ahead with the plan. Keep the photo next to the recipe.", 20], ["them", "Will do. Reading a photo works for printed recipes now. Handwriting is next.", 24]],
+  "Weather Desk": [["them", "You get it in two branches: the page, and the numbers behind it.", 6], ["me", "Good. How far are we?", 100], ["them", "The numbers are in, and a verifier is checking them now. The page is half done. It should all be ready to look at tonight.", 102]],
+  "Choir Site": [["them", "We’ve started. It’s one page, and it’ll be in one branch.", 5]],
+  "Bike Shop": [["them", "The list is sorted. Next is the reminder for bikes that are late.", 40]],
+};
+const AGENT: [who: "me" | "them", text: string, after: number][] = [["them", "I’ve read the brief and what’s there already. Starting now.", 30]];
+
+const nameOf = (agent: string) => { const [, role, n] = /^(.+?)-(\d+)$/.exec(agent) ?? [, agent, ""]; return `${role!.charAt(0).toUpperCase()}${role!.slice(1)} ${n}`.trim(); };
+const planFor = (goal: string): Plan => ({ briefs: [
+  { key: "find", role: "researcher", title: "Find out what it needs", done: "There’s a short list, with the reason for each point.", files: [], body: `The goal: ${goal}` },
+  { key: "build", role: "engineer", title: "Build the first part", done: "You can open it and try it.", files: ["src/**"] },
+  { key: "finish", role: "engineer", title: "Finish it and try all of it", done: "A verifier goes through it from start to end.", files: ["src/**"], needs: ["find", "build"], verify: true },
+] });
+
+export class TeamLife {
+  #standin: Standin;
+  /** How long an agent takes: `reads` until it gets a message at rest, `busy` in the middle of its work, and `says` for its answer. */
+  #pace: { reads: number; busy: number; says: number };
+  #threads = new Map<string, Thread>();
+  #timers = new Set<NodeJS.Timeout>();
+
+  constructor(stand: StandTeams, standin: Standin, pace = { reads: 700, busy: 5000, says: 1800 }) {
+    this.#standin = standin;
+    this.#pace = pace;
+    stand.onCall = (team, cmd, args) => this.#called(team, cmd, args);
+  }
+
+  /** Puts its agents' threads where T3 has those of its folder, with what was said so far. */
+  begin(team: StandTeam, name = "") {
+    const projectId = `t3-${team.place}`, start = (team.keeps.one("select at from log where kind='goal'")?.at as number | undefined) ?? Date.now() - 3 * 60 * MINUTE;
+    if (!this.#standin.folders.some(({ id }) => id === projectId)) this.#standin.folders.push({ id: projectId, workspaceRoot: team.repo });
+    for (const { name: agent, role } of team.keeps.agents()) {
+      if (role === "checker") continue;
+      const thread = this.thread(team, agent);
+      for (const [who, text, after] of role === "coordinator" ? (CHATS[name] ?? []) : AGENT) {
+        const at = start + after * MINUTE;
+        if (who === "me") team.told(agent, text, at);
+        else { thread.now = at - 2 * MINUTE; thread.ask("[team runner] What this one is for.", { from: "note" }); thread.now = at - MINUTE; thread.says(text).end(); }
+      }
+      if (team.keeps.get(`activity:${agent}`) === "busy") { thread.now = start + 110 * MINUTE; thread.ask("[team runner] The next step.", { from: "note" }).tool(); }
+    }
+  }
+  thread(team: StandTeam, agent: string): Thread {
+    const id = team.session(agent);
+    let thread = this.#threads.get(id);
+    if (!thread) {
+      this.#threads.set(id, (thread = new Thread()));
+      Object.assign(thread, { projectId: `t3-${team.place}`, title: agent });
+      this.#standin.threads.set(id, thread);
+    }
+    return thread;
+  }
+
+  /** It gets what waits for it: in the middle of its turn, or as the start of the next one. */
+  reads(team: StandTeam, agent: string): string[] {
+    const all = team.hears(agent), thread = this.thread(team, agent), works = thread.runs.at(-1)?.status === "running";
+    for (const text of all) {
+      thread.now = Date.now() - (works ? MINUTE : 0);
+      works || thread.runs.at(-1)?.status === "running" ? thread.steer(`[team runner] ${text}`, { from: "note" }) : thread.ask(`[team runner] ${text}`, { from: "note" });
+    }
+    if (all.length) this.#push(team, agent);
+    return all;
+  }
+  /** It says this, and goes back to its work or rests. */
+  says(team: StandTeam, agent: string, text: string) {
+    const thread = this.thread(team, agent), works = team.keeps.get(`activity:${agent}`) === "busy";
+    thread.now = Date.now() - MINUTE;
+    if (thread.runs.at(-1)?.status !== "running") thread.ask("[team runner] Go on.", { from: "note" });
+    thread.now = Date.now() - MINUTE;
+    thread.says(text);
+    works ? thread.tool() : thread.end();
+    this.#push(team, agent);
+  }
+  #push(team: StandTeam, agent: string) { this.#standin.push(team.session(agent)); }
+  #later(ms: number, act: () => void) {
+    const timer = setTimeout(() => { this.#timers.delete(timer); act(); }, ms);
+    this.#timers.add(timer);
+  }
+  stop() { for (const timer of this.#timers) clearTimeout(timer); }
+
+  #called(team: StandTeam, cmd: string, args: any) {
+    if (this.#pace.says === Infinity) return;
+    const lead = "coordinator", agent = cmd === "tell" || cmd === "retry" ? String(args.agent) : lead, busy = team.keeps.get(`activity:${agent}`) === "busy", { reads, busy: later, says } = this.#pace, wait = busy ? later : reads;
+    const { keeps } = team, plan = keeps.one("select id from asks where kind='plan' and answer is null"), asks = keeps.one("select id from asks where answer is null"), answered = cmd === "answer" ? keeps.one("select kind, text from asks where id=?", args.id) : undefined;
+    const then = (text: string, more = () => {}) => {
+      this.#later(wait, () => this.reads(team, agent));
+      this.#later(wait + says, () => { this.says(team, agent, text); more(); });
+    };
+    if (cmd === "tell" && agent !== lead) return then(busy ? "Got it. I’ll take that in before I hand in my work." : "Got it. I’m free right now, so I’ll look at it straight away.");
+    if (cmd === "tell") return then(plan && /\b(approve|approved|yes|go ahead|start|ok|okay)\b/i.test(args.text) ? "A message doesn’t count as your yes, so nobody has started. Tap “Approve the plan” below, and we begin."
+      : asks ? `Got it. My ${plan ? "plan" : "question"} still waits for you below.` : keeps.get("goal_state") === "finished" ? "Glad to hear from you. Set the next goal whenever you like, and I’ll make a plan for it." : "Got it. I’ll pass it on to whoever it’s about, and tell you here when there’s news.");
+    if (cmd === "goal") return then("Good. I’ve read what’s there, and this is how I’d do it.", () => { team.plan(planFor(args.text)); });
+    if (cmd === "retry" || answered?.kind.startsWith("agent:")) {
+      const name = cmd === "retry" ? agent : answered!.kind.split(":")[1];
+      return this.#later(wait, () => { team.agent({ name, busy: true, steps: ["Reading where it was"] }); });
+    }
+    if (answered?.kind === "plan" && args.yes) return this.#starts(team, then);
+    if (answered?.kind === "plan") return then("That makes sense. I’ve changed the plan.", () => { const { briefs } = planFor(""); team.plan({ briefs: [{ ...briefs[0], title: "What you asked for", done: args.text, body: undefined }, ...briefs.slice(1).map((brief) => ({ ...brief, needs: brief.needs?.filter((key) => key !== "build") }))] }); });
+    if (answered?.kind === "question") return then(`Good, thanks. I’ve told everyone at work: “${args.text}”.`);
+  }
+
+  /** The plan is approved: its first briefs get someone, and those begin. */
+  #starts(team: StandTeam, then: (text: string, more?: () => void) => void) {
+    const { keeps } = team, first = keeps.tasks().filter((task: any) => task.state === "ready" && task.needs.length === 0), count = new Map<string, number>();
+    const who = first.map((task: any) => { const n = (count.get(task.role) ?? 0) + 1; count.set(task.role, n); return { id: task.id as number, name: `${task.role}-${n}` }; });
+    then(`Thanks. ${who.map(({ name }) => nameOf(name)).join(" and ")} ${who.length === 1 ? "is" : "are"} starting now. I’ll come to you when something needs you.`);
+    for (const [i, { id, name }] of who.entries()) this.#later(this.#pace.reads + i * 900, () => {
+      team.agent({ name, busy: true, steps: ["Reading the project"] });
+      team.move(id, "working", name);
+      const thread = this.thread(team, name);
+      thread.now = Date.now();
+      thread.ask("[team runner] A brief for you.", { from: "note" });
+      thread.now = Date.now() - MINUTE;
+      thread.tool();
+    });
+  }
+}

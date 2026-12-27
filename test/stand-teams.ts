@@ -5,14 +5,23 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { FakeMessages } from "../team/src/connectors/messages/fake.ts";
+import type { Code } from "../team/src/core/code.ts";
+import { command } from "../team/src/core/commands.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { Refused, Team } from "../team/src/core/team.ts";
+import { DEFAULT_LIMITS } from "../team/src/core/types.ts";
 
 export type Brief = { title: string; role?: string; who?: string; state?: "ready" | "working" | "blocked" | "review" | "done"; done: string; body?: string; reviewer?: string; verify?: boolean; needs?: number[]; files?: string[]; note?: string; evidence?: string };
 export type Agent = { name: string; busy?: boolean; state?: string; steps?: string[]; watches?: string; note?: string };
 export type Plan = { roles?: { name: string; text: string }[]; briefs: { key: string; role: string; title: string; done: string; body?: string; files: string[]; needs?: string[]; verify?: boolean; reviewer?: "you"; branch?: string }[] };
-export type Made = { goal?: string | null; state?: "none" | "active" | "finished"; report?: string; briefs?: Brief[]; agents?: Agent[]; topics?: string[]; plan?: Plan; question?: string; run?: "up" | "stopped" | "crashed" };
+export type Made = { goal?: string | null; state?: "none" | "active" | "finished"; report?: string; briefs?: Brief[]; agents?: Agent[]; topics?: string[]; plan?: Plan; question?: string; answers?: string[];
+  /** When its goal was set. Without it, nobody knows. */
+  begun?: number;
+  /** What its agents' threads in T3 are called, with the agent's name after it. */
+  sessions?: string; run?: "up" | "stopped" | "crashed" };
 
-const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
+export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
 const roleOf = (name: string) => (name === "coordinator" ? name : name.endsWith("-checker") ? "checker" : name.replace(/-\d+$/, ""));
 /** The words agent-team itself puts around a plan. */
 export function planText({ roles = [], briefs }: Plan, models = "") {
@@ -22,12 +31,19 @@ export function planText({ roles = [], briefs }: Plan, models = "") {
     "Everything goes into one branch, `team/result`.", "", `It starts with ${briefs.filter((brief) => !brief.needs?.length).length} agents.`].join("\n");
 }
 
+/** Stands in for git, where a made-up team's results would go. */
+const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], land() {} };
+
 /** One made-up team. `keeps` is its database, for whatever else a test wants to change. */
 export class StandTeam {
   readonly repo: string;
   readonly place: string;
   readonly dir: string;
   readonly keeps: Keeps;
+  /** What takes a call, with agent-team's own rules. */
+  readonly team: Team;
+  /** What its person's calls have to come with. */
+  readonly key: string;
   #port: () => number;
 
   constructor(home: string, folders: string, name: string, port: () => number) {
@@ -37,8 +53,13 @@ export class StandTeam {
     this.place = `${slug(name)}-${createHash("sha256").update(this.repo).digest("hex").slice(0, 8)}`;
     this.dir = join(home, "projects", this.place);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(this.dir, "person.key"), "THE-KEY-OF-THE-PERSON", { mode: 0o600 });
+    this.key = `THE-KEY-OF-THE-PERSON-${this.place}`;
+    writeFileSync(join(this.dir, "person.key"), this.key, { mode: 0o600 });
     this.keeps = new Keeps(join(this.dir, "team.db"));
+    const board = new FakeMessages();
+    for (const name of ["runner", "coordinator"]) board.members.add(name);
+    this.team = new Team(this.keeps, board, DEFAULT_LIMITS, noCode as unknown as Code);
+    this.team.setPersonKey(this.key);
     this.#port = port;
   }
   up() { writeFileSync(join(this.dir, "port"), String(this.#port())); return this; }
@@ -46,23 +67,33 @@ export class StandTeam {
   /** Its program is gone, and what it wrote down about itself is still there. */
   crash() { writeFileSync(join(this.dir, "port"), "1"); return this; }
 
-  fill({ goal = null, state = goal === null ? "none" : "active", report, briefs = [], agents = [], topics = [], plan, question, run = "up" }: Made) {
-    const s = this.keeps;
+  fill({ sessions = this.#sessions, begun, answers = [], goal = null, state = goal === null ? "none" : "active", report, briefs = [], agents = [], topics = [], plan, question, run = "up" }: Made) {
+    const s = this.keeps, first = <T>(at: number | undefined, kind: string, data: object) => { s.log(kind === "goal" ? "you" : "coordinator", kind, data); if (at) s.run("update log set at=? where id=(select max(id) from log)", at); };
+    this.#sessions = sessions;
     s.tx(() => {
+      if (begun !== undefined && goal !== null) first(begun, "goal", { text: goal, unmerged: [] });
       s.set("goal", goal);
       s.set("goal_state", state);
-      if (report !== undefined) s.log("coordinator", "report", { text: report });
+      if (report !== undefined) first(begun && begun + 50 * 60_000, "report", { text: report });
       for (const agent of agents) this.agent(agent);
       for (const brief of briefs) this.brief(brief);
       for (const text of topics) this.post("engineer-1", text);
     });
     if (plan) this.plan(plan);
-    if (question !== undefined) this.ask(question);
+    if (question !== undefined) this.ask(question, "question", "coordinator", answers);
     return run === "up" ? this.up() : run === "crashed" ? this.crash() : this;
+  }
+  #sessions = "session";
+  session(name: string) { return `${this.#sessions}-${name}`; }
+  /** The user said this to one of them a while ago, and it was read at once. */
+  told(agent: string, text: string, at: number) {
+    const wake = Number(this.keeps.run("insert into wakes(agent,text,kind,at,delivered) values(?,?,'you',?,?)", agent, text, at, at).lastInsertRowid);
+    this.keeps.log("you", "tell", { to: agent, text, wake });
+    this.keeps.run("update log set at=? where id=(select max(id) from log)", at);
   }
   agent({ name, busy = false, state = "active", steps = [], watches, note }: Agent) {
     const s = this.keeps;
-    if (!s.agent(name)) s.run("insert into agents(name,role,watches,key_hash,session,workdir,state) values(?,?,?,?,?,?,?)", name, roleOf(name), watches ?? null, "HASH-OF-A-KEY", `session-${name}`, null, state);
+    if (!s.agent(name)) s.run("insert into agents(name,role,watches,key_hash,session,workdir,state) values(?,?,?,?,?,?,?)", name, roleOf(name), watches ?? null, "HASH-OF-A-KEY", this.session(name), null, state);
     else s.run("update agents set state=? where name=?", state, name);
     s.set(`activity:${name}`, busy ? "busy" : "idle");
     for (const step of steps) this.step(name, step);
@@ -75,8 +106,14 @@ export class StandTeam {
   }
   move(id: number, state: string, who?: string) { this.keeps.run("update tasks set state=?, holder=coalesce(?,holder) where id=?", state, who ?? null, id); }
   post(by: string, text: string) { const n = this.keeps.one("select count(*) n from posts")!.n + 1; this.keeps.run("insert into posts values(?,?,?,?,?)", `p${n}`, `t${n}`, by, text, Date.now()); }
-  ask(text: string, kind = "question", agent = "coordinator"): number { return Number(this.keeps.run("insert into asks(agent,text,thread,kind,at) values(?,?,?,?,?)", agent, text, "t1", kind, Date.now()).lastInsertRowid); }
+  ask(text: string, kind = "question", agent = "coordinator", answers: string[] = []): number { return Number(this.keeps.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, "t1", kind, Date.now(), JSON.stringify(answers)).lastInsertRowid); }
   plan(plan: Plan, models?: string) { this.keeps.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null"); this.keeps.set("plan", JSON.stringify(plan)); return this.ask(planText(plan, models), "plan"); }
+  /** It gets everything that waits for it, as at its next step. Gives what that was. */
+  hears(name: string): string[] {
+    const waits = this.keeps.all("select id, text from wakes where agent=? and delivered is null order by id", name);
+    if (waits.length) this.keeps.tx(() => { for (const { id } of waits) this.keeps.run("update wakes set delivered=? where id=?", Date.now(), id); });
+    return waits.map(({ text }) => text as string);
+  }
   answered(id: number) { this.keeps.run("update asks set answer='yes' where id=?", id); }
   close() { if (!this.#spoiled) this.keeps.close(); }
   #spoiled = false;
@@ -96,6 +133,12 @@ export class StandTeams {
   #server: Server | null = null;
   /** Takes calls and says nothing, as a team's program does that is very busy. */
   silent = false;
+  /** Every call that came in, without its key. */
+  calls: { place: string; cmd: string; args: any }[] = [];
+  /** Breaks off the next calls: `before` the team has them, or `after`, so that only the answer is lost. */
+  cut: ("before" | "after")[] = [];
+  /** Runs when a team has taken a call. */
+  onCall: (team: StandTeam, cmd: string, args: any) => void = () => {};
 
   constructor(dir: string) {
     this.home = join(dir, "teams");
@@ -103,7 +146,24 @@ export class StandTeams {
     mkdirSync(this.home, { recursive: true });
   }
   async listen() {
-    this.#server = createServer((_req, res) => { if (!this.silent) res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "not allowed" })); });
+    this.#server = createServer((req, res) => {
+      const say = (code: number, body: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+      if (this.silent) return;
+      if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return void say(403, { error: "not allowed" });
+      let all = "";
+      req.setEncoding("utf8").on("data", (part) => { all += part; }).on("end", async () => {
+        const { key, cmd, args } = JSON.parse(all), team = this.all.find((one) => one.key === key), cut = this.cut.shift();
+        if (cut === "before" || !team) return void (cut ? res.destroy() : say(409, { error: "I do not know this key" }));
+        this.calls.push({ place: team.place, cmd, args });
+        try {
+          const text = await command(team.team, { name: "you", role: "person" }, cmd, args);
+          this.onCall(team, cmd, args);
+          cut ? res.destroy() : say(200, { text });
+        } catch (error) {
+          say(error instanceof Refused ? 409 : 500, { error: (error as Error).message, ...(error instanceof Refused && error.gone ? { gone: true } : {}) });
+        }
+      });
+    });
     await new Promise<void>((resolve) => this.#server!.listen(0, "127.0.0.1", resolve));
     return this;
   }

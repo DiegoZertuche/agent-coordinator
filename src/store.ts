@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Board, DONE_TABLES, TABLES } from "./board.ts";
 import { DEVICE_TABLES, Devices } from "./devices.ts";
 import { PAGE_TABLES, Pages, seed } from "./pages.ts";
+import type { Cmd } from "./teams.ts";
 
 /** `threadId` is the coordinator's thread. It can sit in another T3 project than the one its workers use. */
 export type Project = { id: string; name: string; t3ProjectId: string; threadId: string; threadProjectId: string };
@@ -12,8 +13,14 @@ export type Project = { id: string; name: string; t3ProjectId: string; threadId:
 /** A team someone added. `repo` is where it works, `place` its folder's name among what agent-team keeps, and `seat` its coordinator's face. */
 export type TeamEntry = { id: string; name: string; repo: string; place: string; seat: number };
 
+/** A tap on a team's card. `call` is what the team gets, and `why` says why it got nothing. */
+export type TeamTap = { id: string; teamId: string; target: string; pick: number; call: { cmd: Cmd; args: Record<string, unknown> }; label: string; state: "held" | "sending" | "sent" | "undone" | "dropped"; why: string | null; due: number; endedAt: number | null };
+
 const TEAM_TABLES = `
-CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo TEXT NOT NULL, place TEXT NOT NULL UNIQUE, seat INTEGER NOT NULL, addedAt INTEGER NOT NULL) STRICT;`;
+CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo TEXT NOT NULL, place TEXT NOT NULL UNIQUE, seat INTEGER NOT NULL, addedAt INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS teamTaps (id TEXT PRIMARY KEY, teamId TEXT NOT NULL, target TEXT NOT NULL, pick INTEGER NOT NULL, call TEXT NOT NULL, label TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('held', 'sending', 'sent', 'undone', 'dropped')), why TEXT, due INTEGER NOT NULL, endedAt INTEGER) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS one_tap ON teamTaps (teamId, target) WHERE state IN ('held', 'sending');`;
 const FACES = 9;
 
 /** Shown on the page and by `npm start` as long as the list is empty. */
@@ -114,7 +121,25 @@ export class Store {
   }
   /** Only from this app's list. The team goes on as it is. */
   removeTeam(name: string): boolean {
-    return this.pages.write(() => this.pages.run("DELETE FROM teams WHERE name = ?", name)) > 0;
+    return this.pages.write(() => {
+      this.pages.run("DELETE FROM teamTaps WHERE teamId IN (SELECT id FROM teams WHERE name = ?)", name);
+      return this.pages.run("DELETE FROM teams WHERE name = ?", name);
+    }) > 0;
+  }
+
+  teamTaps(teamId?: string): TeamTap[] {
+    return this.#db.prepare("SELECT * FROM teamTaps WHERE teamId = coalesce(?, teamId) ORDER BY due, id").all(teamId ?? null).map((row) => ({ ...row, call: JSON.parse(row.call as string) })) as TeamTap[];
+  }
+  /** Stored before anything is sent. It takes the place of an earlier one on the same card. */
+  holdTeamTap({ id, teamId, target, pick, call, label, due }: Omit<TeamTap, "state" | "why" | "endedAt">) {
+    this.pages.write(() => {
+      this.pages.run("DELETE FROM teamTaps WHERE teamId = ? AND target = ? AND state NOT IN ('held', 'sending')", teamId, target);
+      this.pages.run("INSERT INTO teamTaps (id, teamId, target, pick, call, label, state, due) VALUES (?, ?, ?, ?, ?, ?, 'held', ?)", id, teamId, target, pick, JSON.stringify(call), label, due);
+    });
+  }
+  /** False if it isn't in that state any more. */
+  moveTeamTap(id: string, from: TeamTap["state"], to: TeamTap["state"], why: string | null = null): boolean {
+    return this.pages.write(() => this.pages.run("UPDATE teamTaps SET state = ?, why = ?, endedAt = ? WHERE id = ? AND state = ?", to, why, to === "sending" ? null : Date.now(), id, from)) > 0;
   }
 
   /** The ID a coordinator's thread has here, also after its project was taken off the list. */

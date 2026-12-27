@@ -11,8 +11,9 @@ import { Store } from "../src/store.ts";
 import { problemsOf, windowOf, type Size } from "./look.ts";
 import { proxy } from "./proxy.ts";
 import { NAMES } from "./samples.ts";
-import { StandTeams } from "./stand-teams.ts";
+import { StandTeams, type StandTeam } from "./stand-teams.ts";
 import { Standin } from "./standin.ts";
+import { TeamLife } from "./team-life.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
 import { LIMIT, pause, until } from "./until.ts";
@@ -81,13 +82,15 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
   post?: typeof fetch;
   alertWait?: number;
   /** Makes the teams that are on the list, by their names. */
-  teams?: (stand: StandTeams) => Record<string, { repo: string; place: string }>;
+  teams?: (stand: StandTeams) => Record<string, StandTeam>;
+  /** How quickly their agents answer. Without it they say only what a test has them say. */
+  pace?: ConstructorParameters<typeof TeamLife>[2];
   /** How often it looks for threads of done tasks. */
   settleEvery?: number;
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, teams }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, teams, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -96,15 +99,18 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   copyFileSync(PICTURE, join(dir, "work", "the new page.png"));
   standin.folders = Object.keys(threads).map((id) => ({ id: `t3-${id}`, workspaceRoot: join(dir, "work") }));
   board?.(store.board, standin);
-  const stand = await new StandTeams(dir).listen();
-  for (const [name, { repo, place }] of Object.entries(teams?.(stand) ?? {})) store.addTeam({ name, repo, place });
+  const stand = await new StandTeams(dir).listen(), life = new TeamLife(stand, standin, pace);
+  for (const [name, team] of Object.entries(teams?.(stand) ?? {})) {
+    store.addTeam({ name, repo: team.repo, place: team.place });
+    life.begin(team, name);
+  }
   const time = { shift: 0 }, user = join(dir, "user");
   mkdirSync(user);
   fill?.(store, user);
   const between = away || reach ? await proxy(() => app.web.phonePort) : null;
   const app = parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
-    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, teamEvery: 100,
+    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, teamEvery: 100, talkEvery: 50,
     delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
   }), { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;
@@ -137,6 +143,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     await context.close();
     unwatch();
     await between?.close();
+    life.stop();
     await app.stop();
     await stand.close();
     store.close();
@@ -148,7 +155,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   const heard = () => page.evaluate(() => (window as any).heard as number);
   const view = page.locator("#view"), box = page.locator("#text"), line = page.locator("#line");
   return {
-    page, context, app, user, stand, between: between!, standin, store, link, web, base, dir, view, box, line, time,
+    page, context, app, user, stand, life, between: between!, standin, store, link, web, base, dir, view, box, line, time,
     says: (text: string) => page.locator(".msg", { hasText: text }),
     /** Where something is, measured from the top of the conversation. */
     top: (text: string) => page.evaluate((text) => {
@@ -157,7 +164,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     }, text),
     /** The time for Undo goes by, for every tap until now. The app looks for what's due every 200 ms at most. */
     async pass() {
-      for (const table of ["answers", "suggestions"]) store.pages.run(`UPDATE ${table} SET due = due - ?`, hold);
+      for (const table of ["answers", "suggestions", "teamTaps"]) store.pages.run(`UPDATE ${table} SET due = due - ?`, hold);
       await pause(450);
     },
     /**

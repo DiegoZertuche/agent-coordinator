@@ -64,8 +64,12 @@ type Options = {
   setups?: () => Setup[];
   /** Whether all tasks of a thread are done, and the app hasn't dealt with that yet. */
   due?: (threadId: string) => Due | undefined;
+  /** Whose thread it is, if that's an agent of a team on the list. */
+  member?: (teamId: string, name: string) => Member | null;
   now?: () => number;
 };
+/** An agent of a team: its thread, and the folder its team works in. */
+export type Member = { repo: string; threadId: string };
 
 /** What T3 keeps for a message that's still to come. T3 clears it away after a day. */
 type Kept = { attachment: { type: "image" | "file"; id: string; name: string; mimeType: string; sizeBytes: number }; at: number };
@@ -75,6 +79,7 @@ const KEPT_FOR = 23 * 3600_000;
  * The only door to T3. T3's own permission covers every project on this Mac, so this is what keeps the
  * app to the allowed ones. Callers name a project by the app's own ID and never see or pass a thread ID.
  * A linked thread is named by its link. It can be read, its requests answered, T3 kept quiet about it for some minutes, and settled once its tasks are done, and nothing else.
+ * An agent of a team is named by its team and its name. Its conversation can only be read.
  */
 export class Gate {
   #t3: T3;
@@ -93,13 +98,17 @@ export class Gate {
   /** What was taken off, and when, because that can overtake the file itself. */
   #off = new Map<string, number>();
   #now: () => number;
+  #member: (teamId: string, name: string) => Member | null;
+  /** The threads of agents that T3 is showing to sit in the T3 project of their team's folder. */
+  #agents = new Set<string>();
 
-  constructor(t3: T3, projects: () => Project[], { links = () => [], setups = () => [], due = () => undefined, now = Date.now }: Options = {}) {
+  constructor(t3: T3, projects: () => Project[], { links = () => [], setups = () => [], due = () => undefined, member = () => null, now = Date.now }: Options = {}) {
     this.#t3 = t3;
     this.#projects = projects;
     this.#links = links;
     this.#setups = setups;
     this.#due = due;
+    this.#member = member;
     this.#now = now;
   }
 
@@ -301,6 +310,29 @@ export class Gate {
     }
   }
 
+  /** The conversation of an agent, to read. Whose thread it is and where it sits is checked again with every item. */
+  async followAgent(teamId: string, name: string, onItem: (item: any) => void): Promise<void> {
+    const { threadId, repo } = this.#agent(teamId, name), key = JSON.stringify([teamId, name, threadId]), homes = await this.#t3Projects(repo);
+    this.#agent(teamId, name);
+    try {
+      await this.#t3.follow(threadId, undefined, (item) => {
+        if (this.#agent(teamId, name).threadId !== threadId) throw new NotAllowed("This agent has another thread now.");
+        const at = item.kind === "snapshot" ? item.projection.thread.projectId : item.event?.payload?.projectId;
+        if (at !== undefined && !homes.includes(at)) throw new NotAllowed("This thread sits in another T3 project.");
+        if (item.kind === "snapshot") this.#agents.add(key);
+        onItem(item);
+      });
+    } finally {
+      this.#agents.delete(key);
+    }
+  }
+  /** Only while its conversation is followed. */
+  async agentHistory(teamId: string, name: string, cursor: string): Promise<any> {
+    const { threadId } = this.#agent(teamId, name);
+    if (!this.#agents.has(JSON.stringify([teamId, name, threadId]))) throw new NotAllowed("T3 hasn't confirmed this thread's project.");
+    return this.#t3.history(threadId, cursor);
+  }
+
   /** Answers a request of the coordinator, or of a linked thread that is being followed. The same `id` answers once. */
   async respond(projectId: string, linkId: number | null, requestId: string, reply: Reply, id: string): Promise<void> {
     const threadId = this.#confirmedFor(projectId, linkId);
@@ -318,8 +350,8 @@ export class Gate {
 
   /** The T3 project of a new project's folder, or of its coordinator's. T3 doesn't see that two paths lead to the same folder, so that's checked here. */
   async t3Project(setupId: string, which: "folder" | "home"): Promise<string> {
-    const setup = this.#setup(setupId), folder = setup[which], id = idOf(folder);
-    const find = async () => (await this.#t3.projects(true)).find((entry) => { try { return idOf(entry.workspaceRoot) === id; } catch { return false; } })?.id;
+    const setup = this.#setup(setupId), folder = setup[which];
+    const find = async () => (await this.#t3Projects(folder))[0];
     const before = await find();
     if (before !== undefined) return before;
     const projectId = `coordinator-ui-${setup.id}-${which}`;
@@ -373,6 +405,17 @@ export class Gate {
   /** A coordinator's own thread never is, whoever linked it. */
   #dueFor(threadId: string): Due | undefined {
     return this.#projects().some((project) => project.threadId === threadId) ? undefined : this.#due(threadId);
+  }
+
+  /** T3's projects for a folder. It doesn't see that two paths lead to the same one. */
+  async #t3Projects(folder: string): Promise<string[]> {
+    const id = idOf(folder);
+    return (await this.#t3.projects(true)).filter((entry) => { try { return idOf(entry.workspaceRoot) === id; } catch { return false; } }).map((entry) => entry.id);
+  }
+  #agent(teamId: string, name: string): Member {
+    const member = this.#member(teamId, name);
+    if (!member) throw new NotAllowed("This isn't an agent of a team on the list.");
+    return member;
   }
 
   #setup(id: string): Setup {

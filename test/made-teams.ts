@@ -1,5 +1,5 @@
 // The made-up teams of the mockup, for the browser checks, the pictures and the demo.
-import type { Made, Plan, StandTeam, StandTeams } from "./stand-teams.ts";
+import { slug, type Made, type Plan, type StandTeam, type StandTeams } from "./stand-teams.ts";
 
 export const PLAN: Plan = {
   briefs: [
@@ -26,7 +26,7 @@ export const MADE: Record<string, Made> = {
       { name: "researcher-1", busy: true, steps: ["Collected forty photos", "Sorting the ones that went wrong"] },
       { name: "engineer-2", steps: ["Built the page", "Checked it on a phone"] },
     ],
-    question: "Save both recipes? One photo out of ten shows two. I’d save both, because it’s easy to delete one.",
+    question: "Save both recipes? One photo out of ten shows two. I’d save both, because it’s easy to delete one.", answers: ["Save both", "Ask each time"],
   },
   "Weather Desk": {
     goal: "Show the next ten days on one page.",
@@ -71,7 +71,7 @@ export const MADE: Record<string, Made> = {
 
 /** Makes some of them, or all. */
 export function madeTeams(stand: StandTeams, names = Object.keys(MADE)): Record<string, StandTeam> {
-  return Object.fromEntries(names.map((name) => [name, stand.make(name, MADE[name])]));
+  return Object.fromEntries(names.map((name) => [name, stand.make(name, { ...MADE[name], begun: Date.now() - 3 * 3_600_000, sessions: `thread-${slug(name)}` })]));
 }
 
 /** What goes on in the weather team while someone looks: work is checked and done, the next brief begins, and then it all starts again. */

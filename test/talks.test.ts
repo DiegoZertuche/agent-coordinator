@@ -1,0 +1,120 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { NotAllowed } from "../src/gate.ts";
+import { Link } from "../src/link.ts";
+import { Store } from "../src/store.ts";
+import { Talks, memberOf } from "../src/talks.ts";
+import { Teams } from "../src/teams.ts";
+import { Standin } from "./standin.ts";
+import { StandTeams } from "./stand-teams.ts";
+import { temp } from "./temp.ts";
+import { Thread } from "./threads.ts";
+import { pause, until } from "./until.ts";
+
+// How the app reads what the agents of a team say in T3.
+async function setup(t: TestContext) {
+  const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
+  const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }] });
+  const id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
+  standin.folders = [{ id: "t3-trail", workspaceRoot: made.repo }, { id: "t3-other", workspaceRoot: dir }];
+  /** An agent's own thread, in the T3 project of the team's folder. */
+  const talks = (name: string, thread: Thread, projectId = "t3-trail") => { thread.projectId = projectId; standin.threads.set(`session-${name}`, thread); return thread; };
+  const teams = new Teams({ store, home: stand.home, every: 20 }), link = new Link({ connect: standin.connect, projects: () => store.projects(), delay: () => pause(5), member: memberOf(store, teams) });
+  const all = new Talks({ store, teams, link, every: 5, wait: () => 10 });
+  const leave = teams.watch();
+  link.start();
+  all.start();
+  t.after(async () => { all.stop(); leave(); await link.stop(); await teams.stop(); await stand.close(); store.close(); });
+  const says = (name: string) => all.of(id, name)?.items.map(({ text }) => text) ?? null, followed = () => standin.calls.filter(([what]) => what === "follow").map(([, thread]) => thread);
+  await until("the team is read and T3 is there", () => teams.of(id).team !== null && link.status === "connected");
+  return { stand, standin, store, made, id, talks, teams, link, all, says, followed };
+}
+const brief = () => new Thread().ask("[team runner]", { from: "note" });
+
+test("the coordinator's conversation is followed by itself, an agent's once someone opens it", async (t) => {
+  const { talks, says, followed, all, id, standin } = await setup(t), lead = talks("coordinator", brief().says("Here’s a plan.").end());
+  talks("engineer-1", brief().says("Handed in.").end());
+  await until("the coordinator's", () => says("coordinator")?.includes("Here’s a plan."));
+  assert.deepEqual([...new Set(followed())], ["session-coordinator"]);
+  all.open(id, "engineer-1");
+  await until("the agent's", () => says("engineer-1")?.includes("Handed in."));
+  const before = followed().length;
+  lead.ask("From the board", { from: "agent" }).says("Going on.").end();
+  standin.push("session-coordinator");
+  await until("what's new", () => says("coordinator")?.includes("Going on."));
+  assert.equal(followed().length, before, "over the same stream");
+});
+
+test("only agents of a team on the list can be opened", async (t) => {
+  const { all, id, store, link, talks, says, standin } = await setup(t), thread = talks("coordinator", brief().says("One.").end());
+  for (const [team, name] of [[id, "nobody"], ["nothing", "coordinator"], [id, "__proto__"], [id, "session-coordinator"]] as const) assert.throws(() => all.open(team, name), NotAllowed);
+  await assert.rejects(link.gate.followAgent(id, "nobody", () => {}), NotAllowed);
+  await assert.rejects(link.gate.agentHistory(id, "engineer-1", "1"), NotAllowed, "nobody has checked that one");
+  await until("it's there", () => says("coordinator")?.includes("One."));
+  store.removeTeam("Trail Map");
+  thread.ask("x", { from: "note" }).says("SECRET").end();
+  standin.push("session-coordinator");
+  await pause(60);
+  assert.throws(() => all.of(id, "coordinator"), NotAllowed);
+  await assert.rejects(link.gate.agentHistory(id, "coordinator", "1"), NotAllowed);
+});
+
+test("a thread that sits in another T3 project is never shown, also if it moves there", async (t) => {
+  const { talks, says, all, id, standin } = await setup(t), lead = talks("coordinator", brief().says("SECRET").end(), "t3-other");
+  await until("it was refused", () => all.of(id, "coordinator")?.lost);
+  assert.equal(all.of(id, "coordinator")!.loaded, false);
+  lead.projectId = "t3-trail";
+  await until("it's back", () => says("coordinator")?.includes("SECRET"));
+  assert.equal(all.of(id, "coordinator")!.lost, false);
+  lead.projectId = "t3-other";
+  standin.push("session-coordinator");
+  await until("it's gone again", () => all.of(id, "coordinator")?.loaded === false);
+});
+
+test("a new session of the same agent takes the place of the old one", async (t) => {
+  const { talks, says, made, standin } = await setup(t);
+  talks("coordinator", brief().says("The old one.").end());
+  await until("the old one", () => says("coordinator")?.includes("The old one."));
+  const next = brief().says("The new one.").end();
+  next.projectId = "t3-trail";
+  standin.threads.set("session-again", next);
+  made.keeps.run("update agents set session='session-again' where name='coordinator'");
+  made.step("coordinator", "x");
+  await until("the new one", () => says("coordinator")?.includes("The new one."));
+  assert.equal(says("coordinator")!.includes("The old one."), false);
+});
+
+test("after a lost connection the conversation stays, and goes on where it was", async (t) => {
+  const { talks, says, standin, link } = await setup(t), lead = talks("coordinator", brief().says("Before.").end());
+  await until("it's there", () => says("coordinator")?.includes("Before."));
+  standin.problem = new Error("cut");
+  standin.drop();
+  await until("it's lost", () => link.status !== "connected");
+  assert.deepEqual(says("coordinator"), ["Before."]);
+  lead.ask("x", { from: "note" }).says("Meanwhile.").end();
+  standin.problem = null;
+  await until("it's back", () => says("coordinator")?.includes("Meanwhile."));
+});
+
+test("earlier parts load on request, and stay after a lost connection", async (t) => {
+  const { talks, says, all, id, standin } = await setup(t), lead = talks("coordinator", new Thread());
+  for (let i = 0; i < 60; i++) lead.ask("x", { from: "note" }).says(`Turn ${i}.`).end();
+  lead.from = 100;
+  await until("the end is there", () => says("coordinator")?.includes("Turn 59."));
+  assert.equal(says("coordinator")!.includes("Turn 0."), false);
+  for (let i = 0; i < 10 && all.of(id, "coordinator")!.hasOlder; i++) await all.older(id, "coordinator");
+  assert.equal(says("coordinator")!.length, 60);
+  standin.drop();
+  lead.ask("x", { from: "note" }).says("New.").end();
+  await until("it goes on", () => says("coordinator")?.includes("New."));
+  await until("the whole of it is there", () => says("coordinator")?.length === 61);
+});
+
+test("nothing of a team's threads is ever changed in T3", async (t) => {
+  const { talks, says, standin, stand, teams, id } = await setup(t), lead = talks("coordinator", brief().says("One.").end());
+  await until("it's there", () => says("coordinator")?.includes("One."));
+  await teams.call(id, "tell", { agent: "coordinator", text: "Hello", reads: true, once: "a-message" });
+  assert.equal(stand.calls.length, 1);
+  assert.deepEqual([standin.taken, standin.notes, lead.seen], [[], [], null]);
+});
