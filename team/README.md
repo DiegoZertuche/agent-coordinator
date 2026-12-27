@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/DiegoZertuche/agent-team/actions/workflows/test.yml"><img src="https://github.com/DiegoZertuche/agent-team/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/DiegoZertuche/agent-coordinator/actions/workflows/test.yml"><img src="https://github.com/DiegoZertuche/agent-coordinator/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f5bd0" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/runs%20on-macOS-1f2a44" alt="Runs on macOS">
-  <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.18-1f7a55" alt="Node 22.18 or newer">
+  <img src="https://img.shields.io/badge/node-22.20%2B%20or%2024.7%2B-1f7a55" alt="Node 22 from 22.20 on, or Node 24.7 or newer">
   <img src="https://img.shields.io/badge/npm%20packages%20needed-0-a86a00" alt="Needs no npm packages">
 </p>
 
@@ -27,6 +27,8 @@ You tell a coordinator what you want. It asks what it needs to know, comes back 
   <sub>The real office page, with a made-up team.</sub>
 </p>
 
+**It's part of [agent-coordinator](../README.md),** the page where you talk to all your projects. There you can make a team, answer it and set it without any of the commands below, also from your phone. This page is about agent-team by itself: its command and its own office, which work without the app.
+
 - **You talk to one agent, or to any of them.** The coordinator is the only one that comes to you. You can still walk up to anyone, and it cannot hand in work before it has heard you.
 - **They work like colleagues.** They post what they find on a board, ask each other, and agree on who changes what. You can read all of it and join in.
 - **Someone always looks along.** A checker follows each agent and speaks up when something looks wrong. A verifier that has seen none of the history can test finished work.
@@ -38,7 +40,7 @@ You tell a coordinator what you want. It asks what it needs to know, comes back 
 
 ## Start
 
-You need a Mac, git, Node 22.18 or newer, and [Claude Code](https://code.claude.com/docs), signed in.
+You need a Mac, git, Node (22 from 22.20 on, or 24.7 or newer), and [Claude Code](https://code.claude.com/docs), signed in.
 
 **1. Install [T3 Code](https://github.com/pingdotgg/t3code)**, which runs the agents.
 
@@ -54,12 +56,12 @@ Open it once, so that it sets up its `t3` command (Settings → About). In its s
 curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh
 ```
 
-**3. Install agent-team.** Keep the folder, because the command runs from there.
+**3. Install agent-team.** It comes with the app. Keep the folder, because the command runs from there.
 
 ```sh
-git clone https://github.com/DiegoZertuche/agent-team.git
-cd agent-team
-npm install -g .
+git clone https://github.com/DiegoZertuche/agent-coordinator.git
+cd agent-coordinator
+npm install -g ./team
 ```
 
 **4. Start a team** in the folder it should work in, new or existing.

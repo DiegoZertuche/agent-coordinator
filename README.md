@@ -13,13 +13,14 @@
 <p align="center">
   <a href="#start">Start</a> ·
   <a href="#what-it-can-do">What it can do</a> ·
+  <a href="#teams">Teams</a> ·
   <a href="#what-it-reads-and-keeps">What it reads and keeps</a> ·
   <a href="docs/using-it.md">Using it</a> ·
   <a href="docs/how-it-works.md">How it works</a> ·
   <a href="docs/SECURITY.md">Security</a>
 </p>
 
-You run several projects with Claude in [T3 Code](https://github.com/pingdotgg/t3code). Each one has a **coordinator**: the one agent you talk to, which plans the work, starts other agents and checks what they did. T3 shows all of that as a list of chats. This is one page on your Mac that shows **which projects need you**, and lets you answer with one tap.
+You run several projects with Claude in [T3 Code](https://github.com/pingdotgg/t3code). Each one has a **coordinator**: the one agent you talk to, which plans the work, starts other agents and checks what they did. T3 shows all of that as a list of chats. This is one page on your Mac that shows **which projects need you**, and lets you answer with one tap. For a big goal, a project can have a whole [team](#teams) instead.
 
 <p align="center">
   <img src="docs/images/in-use.webp" alt="The page on a computer: a coordinator asks a question, one tap answers it, the work goes on, and you can write to any of the others" width="100%">
@@ -70,11 +71,13 @@ npm install
 npm start
 ```
 
-**4. Tap "New project",** type a name and what it's for. The app makes a folder, a project in T3 and a coordinator, which then says hello. If you have a coordinator already, [add it instead](docs/using-it.md#add-a-coordinator-you-already-have).
+**4. Tap "New project",** choose just a coordinator, and type a name and what it's for. The app makes a folder, a project in T3 and a coordinator, which then says hello. If you have a coordinator already, [add it instead](docs/using-it.md#add-a-coordinator-you-already-have).
 
 A coordinator is a Claude agent. It runs commands by itself, in T3's `auto` mode, and uses your Claude plan, by default with Claude Opus 5.6 at high effort. The threads it starts use your plan too. You can change the model under **… → Instructions**.
 
-[Using it](docs/using-it.md) goes on from there: the phone, alerts, starting with the Mac, and what to do when something is off.
+**5. For your phone,** tap **… → Add a phone**. It needs [Tailscale](https://tailscale.com/download) on both, and [these steps](docs/using-it.md#on-your-phone).
+
+[Using it](docs/using-it.md) goes on from there: alerts, starting with the Mac, and what to do when something is off.
 
 ### Update
 
@@ -84,7 +87,12 @@ npm install
 npm start
 ```
 
-If the app runs in a terminal, stop it there with Ctrl+C first. In the background, `npm start` restarts it with the new code. Your projects, tasks and instructions stay: they're in `~/.coordinator`, not in this folder, and a newer version goes on with them as they are.
+If the app runs in a terminal, stop it there with Ctrl+C first. In the background, `npm start` restarts it with the new code. It never updates by itself.
+
+Your projects, tasks and instructions stay: they're in `~/.coordinator`, not in this folder, and a newer version goes on with them as they are. So do your phone and its alerts. An older version can still open them too.
+
+- **From a version without teams:** if the app starts with your Mac, also run `npm run autostart -- on` once, so that it finds what teams need. Each coordinator gets a short note about its new instructions.
+- **From [agent-team](https://github.com/DiegoZertuche/agent-team) by itself:** it's part of this app now, and your teams stay as they are. [How to move](docs/using-it.md#if-you-used-agent-team-by-itself).
 
 ## What it can do
 
@@ -99,15 +107,37 @@ If the app runs in a terminal, stop it there with Ctrl+C first. In the backgroun
 - **Coordinators can ask each other.** "Ask Postcard which day the January issue goes out", and the answer comes back in the same chat.
 - **It looks out for stuck work.** If a thread fails, waits or goes silent, its coordinator is told.
 - **Pictures and files go along with a message,** from the Mac and from the phone, just as in T3.
-- **Give bigger work to a team.** [A team of agents](docs/using-it.md#your-teams) plans it, does it and checks itself, run by [agent-team](team/README.md). Make one, start and stop it on the page, chat with any agent, approve a plan or answer with one tap, and see in the office who's doing what.
 - **On your phone** it's an app on the home screen. It reaches your Mac through [Tailscale](https://tailscale.com/download), never over the public internet.
+
+## Teams
+
+<p align="center">
+  <img src="docs/images/office.png" alt="The office on a computer, with who needs you at your desk and a room for each team, and a team's plan to approve on a phone" width="100%">
+</p>
+
+Give a team one goal. Its coordinator comes back with a plan and waits for your yes. Then researchers and engineers work on it at the same time, each in a copy of the project's folder, check each other, and hand in finished work in a branch.
+
+- **You start, stop and set it on the page,** and nobody else can: how many agents at most, which models, and whether it may open pull requests.
+- **You approve a plan with its button,** and answer questions with one tap. A "yes" in a chat approves nothing.
+- **You can write to any of them,** and read what they say to each other on their board.
+- **The office shows who's doing what.** Whoever needs you stands at your desk.
+- **It goes on without the app.** If it needs you while the app is closed, a notification on the Mac says so.
+
+Teams also need [Openboard](https://github.com/ozten/openboard), where the agents talk to each other:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh
+```
+
+Then tap **New project → A team**. A team uses a lot more of your Claude plan than one coordinator does, so [begin with a small goal](docs/using-it.md#your-first-team). The part that runs teams is called agent-team. It also has [a command and an office of its own](team/README.md).
 
 ## What it reads and keeps
 
 - **To connect to T3, it needs a powerful key.** T3 can't limit it to a few projects, and whoever has it can run commands on your Mac. The app keeps it in a file only you can read, and itself touches only the projects on its list.
 - **Chats and the files in them aren't stored.** They always come from T3. What the app does keep is in `~/.coordinator`: the list of projects, their tasks, questions, answers and decisions, your instructions, what coordinators told each other, the signed-in devices and the alerts it sent.
 - **The page loads nothing from the internet.** Only if you turn alerts on, they go encrypted through the push service of your browser, from Apple, Google, Mozilla or Microsoft.
-- **You can end it any time:** in T3, under Settings → Sharing & access, revoke "Coordinator".
+- **You can end it any time:** in T3, under Settings → Sharing & access, revoke "Coordinator". If you connected your teams to T3, they have an access of their own there, "agent-team".
+- **Teams keep what's theirs** in `~/.agent-team`, and [their safety rules](team/docs/safety.md) stop mistakes, not an agent that sets out to break them.
 
 [All of it, file by file](docs/using-it.md#what-it-keeps), and [what the app can't protect you from](docs/SECURITY.md#risks-that-are-fine).
 
@@ -119,10 +149,6 @@ If the app runs in a terminal, stop it there with Ctrl+C first. In the backgroun
 - **Serve several people,** or be opened from the public internet.
 - **Run on Linux or Windows.** Nobody has tried it there.
 - **Go dark.**
-
-## The other one
-
-[agent-team](https://github.com/DiegoZertuche/agent-team) gives one goal in one repo to a whole team of agents that work on it together and check each other, while this app gives you one page for the coordinators of all your projects.
 
 ## Help build it
 

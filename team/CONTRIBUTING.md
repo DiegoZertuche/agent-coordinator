@@ -1,22 +1,21 @@
 # Help build agent-team
 
-Thanks for having a look. Bug reports, ideas and pull requests are all welcome. For anything bigger than a fix, open an issue first, so that we can agree on it before you do the work.
+This is the part of agent-coordinator that runs teams. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to get it and send a change. From here on it is only about this folder.
 
-## Run it from your copy
+## Its tests
+
+In the folder above this one, after `npm install`:
 
 ```sh
-git clone https://github.com/DiegoZertuche/agent-team.git
-cd agent-team
-npm install      # only for the type check. The program itself needs no packages
-npm test
-npm run types
+npm test --workspace team
+npm run types --workspace team
 ```
 
-Node runs the TypeScript files as they are, so there is no build step.
+The program itself needs no packages, only the type check does.
 
 - The end-to-end test runs the real command, board, worktrees and hooks with scripted agents. It costs nothing, and is skipped if `openboard` is not installed.
 - The tests of the office page need Google Chrome, and are skipped without it.
-- **If a team of yours is running,** work in another copy of the repo. Its agents read their instructions, and call the command, from the folder that you installed.
+- **If a team of yours is running,** work in another copy of the repo, not the one that it runs from. Its agents read their instructions, and call the command, from that folder.
 
 ## Where things are
 

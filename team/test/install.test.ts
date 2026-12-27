@@ -8,8 +8,8 @@ import { COPY } from "../src/copy.ts";
 
 const ROOT = join(import.meta.dirname, ".."), TEAM = COPY ? `team-${COPY}` : "team", readme = readFileSync(join(ROOT, "README.md"), "utf8");
 test("the install step in the README puts a working `team` command on the path", () => {
-  assert.match(readme, /^npm install -g \.$/m);
+  assert.match(readme, /^npm install -g \.\/team$/m);
   const to = mkdtempSync(join(tmpdir(), "team-install-")), at = (cwd: string, cmd: string, ...a: string[]) => execFileSync(cmd, a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PATH: `${join(to, "bin")}:${process.env.PATH}` } });
-  at(ROOT, "npm", "install", "-g", ".", "--prefix", to, "--offline", "--no-audit", "--no-fund");
+  at(join(ROOT, ".."), "npm", "install", "-g", "./team", "--prefix", to, "--offline", "--no-audit", "--no-fund");
   assert.equal(at(tmpdir(), "sh", "-c", `command -v ${TEAM}`).trim(), join(to, "bin", TEAM)); assert.match(at(to, TEAM, "help"), /a coordinator and the agents it briefs/);
 });

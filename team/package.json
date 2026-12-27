@@ -4,9 +4,9 @@
   "private": true,
   "description": "Give a goal to a team of coding agents. Watch them work, and talk to any of them.",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/DiegoZertuche/agent-team.git" },
+  "repository": { "type": "git", "url": "git+https://github.com/DiegoZertuche/agent-coordinator.git", "directory": "team" },
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": { "node": ">=22.20 <23 || >=24.7" },
   "bin": { "team": "bin/team" },
   "scripts": {
     "test": "node --no-warnings test/run.ts 'test/*.test.ts'",

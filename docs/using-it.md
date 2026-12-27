@@ -7,11 +7,12 @@
 - [Pictures and files](#pictures-and-files)
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
-- [Your teams](#your-teams)
+- [Your teams](#your-teams), [your first one](#your-first-team), and [if you used agent-team by itself](#if-you-used-agent-team-by-itself)
 - [Archive a project](#archive-a-project)
 - [Coordinators can ask each other](#coordinators-can-ask-each-other)
 - [On your phone](#on-your-phone)
 - [Alerts](#alerts)
+- [Done threads](#done-threads)
 - [Stuck work](#stuck-work)
 - [Start with the Mac](#start-with-the-mac)
 - [The `coord` command](#the-coord-command)
@@ -84,7 +85,7 @@ A team is a coordinator with agents of its own for each kind of work. It's run b
 
 The team's coordinator then looks at the folder and comes back with a plan. If a step fails or the Mac turns off in between, the app goes on from there, and nothing is made twice.
 
-It needs [openboard](https://github.com/ozten/openboard), where the agents talk to each other, and T3's own command.
+It needs [Openboard](../README.md#teams), where the agents talk to each other, and T3's own command. In T3's settings, the default permission mode for new threads has to be auto or something stricter. An agent with full access gets no work.
 
 A team stands in the list with three robots, and has a room under **Office**. Its page shows the goal, the briefs, the agents, and what it needs from you, such as a plan or a question. All of it changes by itself.
 
@@ -105,13 +106,35 @@ A team stands in the list with three robots, and has a room under **Office**. It
 
 Only you can change these, start or stop a team, or approve a plan. No agent can.
 
-A team that you started with agent-team's own command can come on the page too: make a project with its folder, or run this:
+### Your first team
 
-```sh
-npm run add -- --name <name> --team <the folder of its repo>
-```
+Take something small, in a new folder. For example, name it "Hello page" and give it this goal:
 
-That command, its board and its office still work as before. Only teams you make here or add are shown. `npm run remove -- --name <name>` takes one off the list and leaves the team and its files alone.
+> One file, index.html, that says hello and shows today's date. No libraries. Keep the team as small as you can: one engineer.
+
+- **What it costs:** the coordinator and the engineer each have a checker that reads along, so even this takes four sessions of your Claude plan, and one more if somebody checks the result. Under **Team settings → Upper limits** you can keep it from growing. [More about costs](../team/docs/settings.md#what-it-costs).
+- **Connect it to T3** in Team settings while the coordinator makes its plan. Without that, T3 alerts you each time an agent pauses.
+- **If the plan is more than one or two briefs,** tap **Ask for changes** and say "smaller".
+- **Finished work is in a branch of its own,** so your folder doesn't show it yet. The team's report names the branch, usually `team/result`: run `git switch team/result` in the folder. Merging it is up to you.
+
+**To take a team away,** stop it, and run `npm run remove -- --name <name>`. Then delete its project in T3 with its threads. The agents worked in copies of the folder, which are in a folder with its name in `~/.t3/worktrees`. What the team kept is in a folder with its name in `~/.agent-team/projects`.
+
+### If you used agent-team by itself
+
+It's part of this app now, in the folder `team`. Your teams, their boards, their access to T3 and your office stay as they are, because all of that is in `~/.agent-team` and in your repos.
+
+1. **[Install or update this app](../README.md#start).**
+2. **Let the `team` command come from here.** In this app's folder: `npm install -g ./team`. Without this, `team up` goes on starting the old version. If you only use the page, you don't need the command: `npm uninstall -g agent-team`.
+3. **Put each team on the page:** make a project with its folder, or run `npm run add -- --name <name> --team <the folder of its repo>`. This changes nothing about the team. Only teams you make here or add are shown.
+4. **A team that runs goes on with the old version** and says "It can't hear you yet". **Start again** stops it and starts the new one, which goes on where it was, also in the middle of work. `team down` and `team up` in its repo do the same.
+
+**Keep the old agent-team folder until each team that was running has been started again.** After that nothing needs it, and you can delete it.
+
+The command, the board and agent-team's own office work as before, next to the page. `npm run remove -- --name <name>` takes a team off the list and leaves the team and its files alone.
+
+**To go back,** stop the team, run `npm install -g .` in the old folder, and `team up` in its repo. The old version goes on with the same team. This app's folder has to stay for that, with this version in it, because the agents that are there already call their commands in it.
+
+### When something is off with a team
 
 - **"Can't be read":** what the team keeps is broken, or was written by another version of agent-team. The app tries again by itself.
 - **"Can't be found":** what the team keeps is gone, for example because it was deleted.
@@ -235,8 +258,9 @@ Outside that folder, the app writes only a few files in coordinators' folders: t
 
 ## Take it off your Mac
 
-1. `npm run phone -- off` and `npm run autostart -- off`, if you used them. Otherwise stop the app with Ctrl+C.
-2. In T3, under Settings → Sharing & access, revoke "Coordinator".
-3. Delete `~/.coordinator` and the folder you cloned.
+1. If you have teams, stop each one and disconnect them from T3, both under **Team settings**. If you opened agent-team's own office, close it with `team office stop`.
+2. `npm run phone -- off` and `npm run autostart -- off`, if you used them. Otherwise stop the app with Ctrl+C.
+3. In T3, under Settings → Sharing & access, revoke "Coordinator".
+4. Delete `~/.coordinator`, `~/.agent-team` and the folder you cloned. If you installed the `team` command, run `npm uninstall -g agent-team`.
 
-Your projects, their coordinators' folders in `~/Coordinators` and their chats in T3 stay. The coordinators' files still mention `coord`, which is gone then.
+Your projects, their coordinators' folders in `~/Coordinators` and their chats in T3 stay. The coordinators' files still mention `coord`, which is gone then. In a team's repo, `.team/` and `.claude/settings.json` stay too, and the rules in the second one hold for your own Claude sessions there until you take them out.

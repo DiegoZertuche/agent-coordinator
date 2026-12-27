@@ -14,9 +14,15 @@ npm test                 # the parts and the server, without T3, and the teams
 npm run test:browser     # the page in Chrome, against a stand-in for T3
 ```
 
-Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, `~/.coordinator` or your teams, and only `--phone` touches your Tailscale: it adds one entry of its own and takes it away when you press Ctrl+C. If the demo was killed, `npm run demo -- --phone off` takes away what it left.
+Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, `~/.coordinator` or your teams, also while your own app runs, and only `--phone` touches your Tailscale: it adds one entry of its own and takes it away when you press Ctrl+C. If the demo was killed, `npm run demo -- --phone off` takes away what it left.
 
-**`npm start` is the real start.** In this copy it has data and ports of its own, and no T3 until you name one with `COORDINATOR_T3_HOME=<its data folder>`. Name only a throwaway one, as `test/live/` does. [AGENTS.md](AGENTS.md) says what else is kept apart, and why. To start with empty data, add `COORDINATOR_DIR=<an empty folder> COORDINATOR_HOMES=<another one> COORDINATOR_PORT=4847 COORDINATOR_PHONE_PORT=4848`.
+**`npm start` is the real start,** with your own data, teams and T3. If you use the app yourself, work in another folder than the one it runs from: its coordinators and teams call their commands there. To start it with empty data and no teams, next to your own:
+
+```sh
+COORDINATOR_DIR=<an empty folder> COORDINATOR_HOMES=<another> AGENT_TEAM_HOME=<another> COORDINATOR_PORT=4847 COORDINATOR_PHONE_PORT=4848 npm start
+```
+
+It still connects to your T3. `COORDINATOR_T3_HOME=<its data folder>` names another one, which you start with `t3 serve --base-dir <that folder> --port <a free port>`.
 
 `test/live/` holds checks against a throwaway T3 that they start themselves, with its own data. They need the `t3` command, and some of them call a model, which uses your Claude plan. The `verify` skill in [`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md) says which one to run after which change, and the first lines of each say what it does, how long it takes and whether it calls a model. What they showed is in [docs/findings.md](docs/findings.md).
 

@@ -12,3 +12,10 @@ The app holds a key that can run commands on your Mac, through T3 Code. [docs/SE
 - text in a chat runs as code, or loads something from the internet
 - a message or an answer goes out in your name that you didn't write or tap
 - the instructions change without your tap
+
+For teams, these aren't either. [team/docs/safety.md](team/docs/safety.md) says what their guardrails don't cover.
+
+- someone who isn't you sets a goal, approves a plan, or answers in your name
+- agent-team's own office answers a device or a web page that you didn't let in
+- a team pushes, sends or deletes something outside its repo that you didn't allow, or puts a branch online that it didn't make
+- an agent gets work while its guardrails aren't running

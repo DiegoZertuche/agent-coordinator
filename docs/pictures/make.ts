@@ -1,4 +1,4 @@
-// Makes the pictures in docs/images again: `node docs/pictures/make.ts`, or only some of them: `… cards devices film`.
+// Makes the pictures in docs/images again: `node docs/pictures/make.ts`, or only some of them: `… cards devices office film`.
 // It needs Google Chrome, and `img2webp` for the film (brew install webp). It takes about a minute.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
@@ -32,12 +32,24 @@ const makes: Record<string, () => Promise<void>> = {
     const [mac, phone] = await Promise.all([stage(browser), stage(browser, { phone: true })]), shots: Buffer[] = [];
     for (const st of [mac, phone]) {
       await st.asks("juniper", "remind", QUESTION, "The email is written.");
-      if (st === mac) await st.page.locator(".project", { hasText: "Juniper" }).click();
+      if (st === mac) {
+        await st.page.locator(".project", { hasText: "Juniper" }).click();
+        await st.page.mouse.move(700, 500); // the list stays as it was while someone points at it
+      }
       await st.page.getByText(QUESTION.text).first().waitFor();
       await pause(1200);
       shots.push(await st.page.screenshot());
     }
     save("devices", await draw(mac.page, devices(shots[0], shots[1]), 2));
+    await Promise.all([mac.close(), phone.close()]);
+  },
+  async office() {
+    const [mac, phone] = await Promise.all([stage(browser, { teams: true }), stage(browser, { teams: true, phone: true })]);
+    await mac.page.getByText("Office", { exact: true }).first().click();
+    await phone.page.getByText("Trail Map", { exact: true }).first().click();
+    await phone.page.getByRole("button", { name: /Approve/ }).first().waitFor();
+    await pause(7000); // until everyone is where they work
+    save("office", await draw(mac.page, devices(await mac.page.screenshot(), await phone.page.screenshot()), 2));
     await Promise.all([mac.close(), phone.close()]);
   },
   async film() {

@@ -1,4 +1,4 @@
-// This copy is built while the real app and real teams run on the same Mac. Nothing it does by itself may reach them.
+// A copy with names of its own can run beside the real app and the real teams on the same Mac. Nothing it does by itself may reach them.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";

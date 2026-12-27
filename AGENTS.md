@@ -2,52 +2,31 @@
 
 A page on the user's own computer for talking to the coordinator of each project. It shows the same conversation as T3 Code. [README.md](README.md) says how to use it.
 
-**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code. The app looks at teams by running `team/src/show.ts`, makes, starts and sets them by running `team/src/act.ts`, and speaks to one as the user through the team's own program. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
+**`team/` is agent-team,** which runs teams of agents. It's a program of its own, with a `team` command: teams have to keep running without the app, so neither imports the other's code. The app looks at teams by running `team/src/show.ts`, makes, starts and sets them by running `team/src/act.ts`, and speaks to one as the user through the team's own program. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
 
 Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins when two good things conflict, [docs/SECURITY.md](docs/SECURITY.md) for what must never happen, and [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel. [docs/how-it-works.md](docs/how-it-works.md) has the whole design and the decisions behind it.
 
-**These pages describe the finished merged app, so parts of them aren't built yet.** Don't take a page for what the code does today. They count for the whole repo, `team/` included. "What must always work" in the `verify` skill is the same. The app gets there in five steps:
-
-1. Both apps in this repo, side by side, kept apart from the real ones.
-2. See your teams in the app.
-3. Talk to them and approve plans.
-4. Start and manage them from the page.
-5. Joined alerts, and a small real team. The alerts are there. The team is something only the user starts, with [docs/first-team.md](docs/first-team.md).
-
-How to read these pages where they leave a question open:
+Where these pages leave a question open:
 
 - **"Only the user's own tap" is about teams:** plans, limits, pull requests, starting and stopping. An OK to a coordinator in chat works as always. What agent-team already has for the person also stays: its command in their own terminal, its office and its board. An "approve" in the T3 chat still doesn't count.
 - **A plan approval has Undo.** It's held for a few seconds, then sent once.
 - **The app's office shows only teams made or added in it.** agent-team's own office still shows all of them.
 - **Robots may move a little where they are.** In the app's office, nobody walks around or gets coffee just for show.
 - **Green is both "working" and a goal that's met.** The tick and the words tell them apart.
-- **Still open:** whether a goal that's met sends an alert. It does for now, and `GOAL_MET` in `src/team-alerts.ts` turns it off. The user hasn't said yet.
+- **Still open:** whether a goal that's met sends an alert. It does for now, and `GOAL_MET` in `src/team-alerts.ts` turns it off.
 
-## This copy is kept apart from the real ones
+## The real app may run on the same Mac
 
-While the two apps are merged here, the real ones run on the same Mac, with the user's real data and teams. So here everything has another name, in [`src/copy.ts`](src/copy.ts) and [`team/src/copy.ts`](team/src/copy.ts):
+**Never touch what's the user's:** `~/.coordinator`, `~/Coordinators`, `~/.agent-team`, `~/.t3`, T3 on port 3773, the app on 4747 and 4748, their entries in Tailscale, their autostart, and the `team` command they installed. Their coordinators and teams may be at work right now.
 
-| | The real ones | This copy |
-|---|---|---|
-| The app's data | `~/.coordinator` | `~/.coordinator-next` |
-| New coordinators' folders | `~/Coordinators` | `~/Coordinators-next` |
-| The app's ports, for the Mac and for phones | 4747, 4748 | 4947, 4948 |
-| The phone's address in Tailscale, first port | 8444 | 8464 |
-| Its name on the page's tab, on a phone's home screen and in its alerts | Coordinators | Next Coordinators |
-| Its name when it starts with the Mac | `app.coordinator-ui` | `app.coordinator-ui.next` |
-| Teams, their keys, and the command their hooks call | `~/.agent-team` | `~/.agent-team-next` |
-| The office, first port | 4870 | 4970 |
-| The command, if installed | `team` | `team-next` |
-| T3 | the one that runs | none, until someone names one |
+- **Tests can't reach them.** `test/run.ts` and `team/test/run.ts` give every test a home folder of its own, and `team/test/apart.ts` refuses the real ports and stands in for commands such as `t3`, `launchctl` and `tailscale`. A run fails if a test tries. The live checks do the same in `test/live/throwaway.ts`. A test that's started without them isn't kept apart, so always go through `npm test` or `test/run.ts`.
+- **Naming the real T3 for something you try is only the user's to do.** For everything else, `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams name a throwaway one by its data folder.
 
-- **Never touch the real ones:** their folders above, `~/.t3`, or T3 on port 3773.
-- **T3 is named by its data folder,** with `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams. Name only a throwaway one, as `test/live/` does. Naming the real T3 is something only the user does, in step 5. For teams, this and `AGENT_TEAM_HOME` have to be full paths. `AGENT_TEAM_HOME` also says where the app looks for teams.
-- **Something new that both could share,** such as a file, a port or a name, gets its own name in `copy.ts`, and a line in `test/copy.test.ts` or `team/test/copy.test.ts`.
-- **To turn it back** when the merged app replaces the real one:
-  1. **First take down what this copy left running,** while it still has its own names. The user does this: `npm run autostart -- off` and `npm run phone -- off`, then `team-next office --phone off`, `team-next office stop`, `team-next down` in each repo with a team, and `npm uninstall -g agent-team-next`. Without the global command, it's `team/bin/team` in this folder. If this is skipped, its autostart stays behind and starts on the real app's ports, and `autostart -- off` then takes away the real app's instead.
-  2. Set `COPY` to `""` in both files, and take `-next` out of `name` and `bin` in `team/package.json`. The tests say if one was forgotten.
-  3. Run `npm install`. The tests don't notice if this was forgotten.
-  4. A repo that this copy set up keeps its hooks, in `.claude/settings.json`, and the real `team` refuses it until they're taken out.
+**A copy with names of its own** can run beside the real one, to try something big for days. Set `COPY` to a word such as `"next"` in [`src/copy.ts`](src/copy.ts) and [`team/src/copy.ts`](team/src/copy.ts), put it behind `name` and `bin` in `team/package.json`, and run `npm install`. Its folders, ports, autostart, command, and its name in T3 and on the phone are then others, and it has no T3 until someone names one. `test/copy.test.ts` and `team/test/copy.test.ts` check it.
+
+- **Something new that two copies could share,** such as a file, a port or a name, gets its own name in `copy.ts`, and a line in one of those tests.
+- **Before you change it back,** the user takes down what the copy left running, while it still has its own names: its teams, its office, `npm run autostart -- off` and `npm run phone -- off`. If that's skipped, its autostart starts on the real app's ports. A repo that a copy set up keeps that copy's hooks in `.claude/settings.json`, and the real `team` refuses it until they're taken out.
+- **It's never committed that way.** On `main`, `COPY` is `""`.
 
 ## Run and test
 
@@ -55,7 +34,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 - `npm run demo -- --phone` also opens the demo to the user's own phone (`test/demo-phone.ts`), with one entry in Tailscale on ports of its own: 8484 or the next free one, to 4958 on this Mac. Only the user runs it, and it refuses in an agent's session. Tests give it `test/stand-tailscale.ts`.
 - `npm test` runs the fast tests of the app and of the teams, and the teams' type check, in about 35 seconds. `npm run test:app` and `npm test --workspace team` run one side alone. `npm run test:browser` tests the app's page and takes about 100. It needs Chrome, and the teams' tests skip some without Chrome or `openboard`.
 - `test/live/` holds checks against a throwaway T3. [docs/findings.md](docs/findings.md) has what they showed.
-- `docs/look/` has the approved mockups and screens. `node docs/pictures/make.ts` makes the pictures in the README again, after a change to how the page looks.
+- `docs/look/` has the approved mockups and screens. `node docs/pictures/make.ts` makes the pictures in the README again, after a change to how the page looks, and `team/docs/pictures/make.ts` those of agent-team.
 
 **Run the `verify` skill before you say it's done.**
 

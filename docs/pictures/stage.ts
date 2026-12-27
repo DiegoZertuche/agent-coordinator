@@ -7,7 +7,9 @@ import { tell } from "../../src/changes.ts";
 import { parts } from "../../src/parts.ts";
 import { Store } from "../../src/store.ts";
 import { problemsOf } from "../../test/look.ts";
+import { madeTeams } from "../../test/made-teams.ts";
 import { proxy } from "../../test/proxy.ts";
+import { StandTeams } from "../../test/stand-teams.ts";
 import { Standin } from "../../test/standin.ts";
 import { temp } from "../../test/temp.ts";
 import { Thread } from "../../test/threads.ts";
@@ -47,10 +49,10 @@ function cast() {
   return { threads, fill, tasks };
 }
 
-export type Look = { phone?: boolean; width?: number; height?: number; scale?: number };
+export type Look = { phone?: boolean; width?: number; height?: number; scale?: number; /** With a few teams on the list as well. */ teams?: boolean };
 
 /** Opens the page. Everything that happens on it afterwards is told to it by the scene. */
-export async function stage(browser: Browser, { phone = false, width = phone ? 390 : 1440, height = phone ? 844 : 900, scale = phone ? 3 : 2 }: Look = {}) {
+export async function stage(browser: Browser, { phone = false, width = phone ? 390 : 1440, height = phone ? 844 : 900, scale = phone ? 3 : 2, teams = false }: Look = {}) {
   const dir = realpathSync(temp(null, { name: "coordinator-pictures-" })), user = join(dir, "user"), standin = new Standin(), store = new Store(join(dir, "data")), { threads, fill, tasks } = cast();
   mkdirSync(join(dir, "work"));
   mkdirSync(user);
@@ -58,10 +60,15 @@ export async function stage(browser: Browser, { phone = false, width = phone ? 3
   standin.folders = Object.keys(threads).map((id) => ({ id: `t3-${id}`, workspaceRoot: join(dir, "work") }));
   fill(store.board, standin);
   for (const id of Object.keys(threads)) tell(store, id, { stuck: "1" }); // or each gets the note for coordinators from before, and looks busy
+  const stand = teams ? await new StandTeams(dir).listen() : null;
+  if (stand) for (const [name, team] of Object.entries(madeTeams(stand))) {
+    if (team.keeps.one("select 1 from asks")) team.asksOnBoard();
+    store.addTeam({ name, repo: team.repo, place: team.place });
+  }
   const between = phone ? await proxy(() => app.web.phonePort) : null;
   const app = parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => ({ state: "on" }), publish: async () => ({ state: "on" }) } : undefined,
-    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", every: 20, tendEvery: 20,
+    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", every: 20, tendEvery: 20, ...(stand && { teamHome: stand.home, act: stand.act, t3Home: stand.t3Home, agentSession: false }),
     post: async () => new Response(null, { status: 201 }), // nothing is sent to a real push service
   }), { web } = app;
   const mac = await web.listen();
@@ -104,6 +111,7 @@ export async function stage(browser: Browser, { phone = false, width = phone ? 3
       unwatch();
       await between?.close();
       await app.stop();
+      await stand?.close();
       store.close();
       if (problems.length > 0) throw new Error(`The page had problems:\n${problems.join("\n")}`);
     },

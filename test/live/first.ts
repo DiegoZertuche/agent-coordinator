@@ -1,4 +1,4 @@
-// Every step of docs/first-team.md that needs no model, from nothing: the app as a user starts it, a team made on the page, its access to T3, a plan, a yes, a question,
+// A first team as in docs/using-it.md, from nothing and without a model: the app as a user starts it, a team made on the page, its access to T3, a plan, a yes, a question,
 // a stop and a start, a goal that's met, the alerts all along, and all of it taken away again. The home folder is made up, so everything lands where it would for the user.
 // The page is the real one in Chrome, and the team's agents run in a throwaway T3, where a stand-in answers for the model. So it costs nothing: about three minutes.
 //   node test/live/first.ts [folder]    with PICTURES=<folder> it saves each screen

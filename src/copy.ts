@@ -1,5 +1,5 @@
-/** This copy is built on a Mac where the real app runs. So all it keeps, opens or is called by has names of its own.
- *  "" makes it the real one. Do the same for teams in team/src/copy.ts, which says what else has to change with it. */
+/** "" is the real app. A word such as "next" makes a copy that can run beside it on the same Mac: all that it keeps, opens or is called by then has names of its own.
+ *  Do the same for teams in team/src/copy.ts, which says what else has to change with it. */
 export const COPY: string = "";
 
 export const names = (copy = COPY) => (copy ? {
@@ -19,7 +19,7 @@ export const names = (copy = COPY) => (copy ? {
   teams: `.agent-team-${copy}`,
   /** None until someone names one. */
   t3Url: null,
-  /** Folders of the real app and the real teams, in the home folder. This copy never writes there. */
+  /** Folders of the real app and the real teams, in the home folder. A copy never writes there. */
   theirs: [".coordinator", "Coordinators", ".agent-team"],
 } : {
   data: ".coordinator", homes: "Coordinators", port: 4747, phonePort: 4748, httpsPort: 8444, label: "app.coordinator-ui", inT3: "Coordinator", app: "Coordinators", team: "team", teams: ".agent-team", t3Url: "http://127.0.0.1:3773", theirs: [],

@@ -4,7 +4,7 @@ The whole design, for whoever builds here. [PRODUCT.md](PRODUCT.md) says what th
 
 **The approved look** is [`look/index.html`](look/index.html), [`look/instructions.html`](look/instructions.html) for the Instructions screen and suggestions, and [`mockup/index.html`](../mockup/index.html) for the two tabs, teams and the office. They open in a browser. Pictures of the finished screens are in [`look/screens/`](look/screens/). The older ones on a computer were taken before the two tabs, Projects and Office, were there.
 
-The app was built in four stages, and some tests and notes still name them: 1 the chat, 2 tasks, threads and answers, 3 New project and instructions, 4 the phone and alerts. Coordinators that ask each other came between 3 and 4. `test/earlier/` holds the few files of the older stages that show old data still opens.
+The app was first built in four stages, and some tests and notes still name them: 1 the chat, 2 tasks, threads and answers, 3 New project and instructions, 4 the phone and alerts. Coordinators that ask each other came between 3 and 4, and teams after 4. agent-team was a repo of its own until then. `test/earlier/` holds the few files of the older stages that show old data still opens.
 
 ## The idea
 
@@ -13,8 +13,9 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 1. One page with every project, its coordinator's chat, its tasks and its threads.
 2. The chat is the same conversation as in T3. The user can write in either place, and their messages count as theirs.
 3. "New project" makes the folder, the T3 project and its coordinator, instructions included.
-4. The user hears only when they're needed, and the alert says why.
-5. The same app works well on the phone.
+4. For a big goal, a project can have a team of agents instead of one coordinator.
+5. The user hears only when they're needed, and the alert says why.
+6. The same app works well on the phone.
 
 **What would make it a failure:** clutter, alerts for things that don't need the user, a task list that's wrong or behind, and touching projects that aren't on the list.
 
@@ -22,7 +23,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 ## Why it uses T3's live connection
 
-| | A. A local app on T3's live connection | B. T3's command and tools, as [`agent-team`](https://github.com/DiegoZertuche/agent-team) does | C. A changed copy of T3's own app |
+| | A. A local app on T3's live connection | B. T3's command and tools, as [agent-team](../team/README.md) does | C. A changed copy of T3's own app |
 |---|---|---|---|
 | The user's messages count as theirs | Yes | No, T3 marks them as not from the user | Yes |
 | Live replies and permission requests | Yes | Only by asking again and again, and no permission requests | Yes |

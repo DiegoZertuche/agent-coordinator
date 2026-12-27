@@ -20,13 +20,14 @@ body:
         - The page on the Mac
         - The app on a phone
         - Alerts
+        - A team, its office or the `team` command
         - A command in the terminal
   - type: textarea
     attributes:
       label: What the terminal says
-      description: The last lines after `npm start`, or of `~/.coordinator/app.log`. Never post a sign-in link, or anything else from that folder.
+      description: The last lines after `npm start`, or of `~/.coordinator/app.log`. For a team, `team status` and the last lines of `team log`, without the parts of your goal and code that are private. Never post a sign-in link, or anything else from `~/.coordinator` or `~/.agent-team`.
       render: text
   - type: input
     attributes:
       label: Versions
-      description: "macOS, browser, `node --version`, `t3 --version`, `claude --version`, and `git log -1 --format=%h` in the app's folder"
+      description: "macOS, browser, `node --version`, `t3 --version`, `claude --version`, `openboard --version` if you have teams, and `git log -1 --format=%h` in the app's folder"

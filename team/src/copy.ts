@@ -1,5 +1,5 @@
-/** This copy is built on a computer where the real agent-team runs. So all it keeps, opens or is called by has names of its own.
- *  "" makes it the real one: change it here, take `-next` out of `name` and `bin` in package.json, and do the same for the app in ../src/copy.ts. */
+/** "" is the real agent-team. A word such as "next" makes a copy that can run beside it on the same computer: all that it keeps, opens or is called by then has names of its own.
+ *  Change it here, put `-next` behind `name` and `bin` in package.json, do the same for the app in ../src/copy.ts, and run `npm install`. */
 export const COPY: string = "";
 
 /** In the home folder: the teams, their keys, and the command that the hooks call. */
