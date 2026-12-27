@@ -26,6 +26,7 @@ Node runs the TypeScript files as they are, so there is no build step.
 | `src/connectors` | what plugs into the core: `messages/` and `engine/` |
 | `src/guardrails` | the hooks and deny rules for Claude Code |
 | `src/office` | the page that shows your teams |
+| `src/show.ts` | shows teams to another program on the same computer, as lines of JSON. It only reads, and needs no key |
 | `playbook` | what the agents are told. Plain text, with a page for each role |
 | `docs/pictures` | makes the pictures: `node docs/pictures/make.ts` |
 

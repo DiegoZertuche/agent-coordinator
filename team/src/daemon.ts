@@ -20,6 +20,8 @@ const ROOT = resolve(import.meta.dirname, "..");
 const { repo, name, dir } = project(process.argv[2] ?? process.cwd());
 const cfg = config(repo);
 mkdirSync(join(dir, "agents"), { recursive: true, mode: 0o700 });
+/** There while it starts, with its process ID. So whoever looks at the team can tell that from one that is stopped. */
+const starting = join(dir, "starting"); writeFileSync(starting, String(process.pid), { mode: 0o600 }); process.on("exit", () => rmSync(starting, { force: true }));
 
 const ctx = (kind: "messages" | "engine") => {
   const d = join(dir, kind); mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -113,7 +115,7 @@ const server = createServer((req, res) => {
   });
 });
 const portFile = join(dir, "port");
-server.listen(0, "127.0.0.1", () => writeFileSync(portFile, String((server.address() as any).port), { mode: 0o600 }));
+server.listen(0, "127.0.0.1", () => { writeFileSync(portFile, String((server.address() as any).port), { mode: 0o600 }); rmSync(starting, { force: true }); });
 
 let stopping = false;
 async function stop() {
