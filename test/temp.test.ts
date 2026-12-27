@@ -49,7 +49,8 @@ test("a run that's stopped takes its folder along", async (t) => {
   const base = temp(t), at = temp(t), file = join(at, "one.test.mjs"), { NODE_TEST_CONTEXT: _, ...env } = process.env;
   writeFileSync(file, `import { test } from "node:test";\nimport { temp } from ${JSON.stringify(join(HERE, "temp.ts"))};\ntest("a", async (t) => { temp(t); await new Promise((resolve) => setTimeout(resolve, 60_000)); });\n`);
   const child = execFile(process.execPath, ["--disable-warning=ExperimentalWarning", join(HERE, "run.ts"), file], { env: { ...env, TMPDIR: base } }), ended = new Promise((resolve) => child.once("exit", resolve));
-  await until("the test runs", () => readdirSync(base).some((name) => readdirSync(join(base, name)).length > 0));
+  // Only what's in the run's own folder is from the test. The one with the stand-ins is there earlier, before the run listens for a signal.
+  await until("the test runs", () => readdirSync(base).some((name) => name.startsWith("coord-") && readdirSync(join(base, name)).length > 0));
   child.kill("SIGINT");
   await ended;
   assert.deepEqual([readdirSync(base), child.exitCode], [[], 130]);
