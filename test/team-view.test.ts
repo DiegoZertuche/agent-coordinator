@@ -10,7 +10,15 @@ const member = (name: string, doing: Member["doing"] = "idle", more: Partial<Mem
 const work = (id: number, state: string, more: Partial<Work> = {}): Work => ({ id, title: `Brief ${id}`, role: "engineer", state, holder: null, reviewer: null, verify: false, needs: [], files: [], body: "Done when: it works", note: "", ...more });
 const state = (more: Partial<TeamState> = {}): TeamState => ({ goal: "Work without signal.", goal_state: "active", paused: false, branch: "team/result", asks: [], done: 0, total: 0, report: "", agents: [member("coordinator")], briefs: [], plan: null, notes: [], topics: 0, problems: [], goal_id: 1, self: "0123456789abcdef", said: [], reports: [], talks: {}, ...more });
 const view = (team: Partial<TeamState> | null = {}, known: Partial<Known> = {}, shows = new TeamView(() => "env-1")) => shows.of(entry, { run: "up", problem: null, old: false, team: team && state(team), ...known });
+const goal = (at: number) => ({ id: 1, kind: "goal", to: "coordinator", text: "Work without signal.", at, about: null, read: at, once: null, unmerged: [] }) as TeamState["said"][number];
 const asks = (kind: string, text: string, about = kind, answers: string[] = []) => ({ asks: [{ id: 7, at: 5, who: "coordinator", kind, about, text, answers }] });
+
+test("a coordinator that has only just begun isn't said to rest, neither by the line nor on its own page", () => {
+  for (const [team, line, words] of [[{ agents: [member("coordinator", "arriving")] }, "The coordinator is starting.", "getting ready"], [{ said: [goal(100)] }, "The coordinator is reading your goal.", "getting ready"], [{}, "Nobody is at work right now.", "resting"]] as const) {
+    const shown = view(team as Partial<TeamState>);
+    assert.deepEqual([shown.line, shown.agents[0].words], [line, words]);
+  }
+});
 
 test("a team's state is said in plain words, with whoever needs you first", () => {
   const crew = [member("coordinator"), member("engineer-1", "working"), member("engineer-1-checker", "working", { watches: "engineer-1" }), member("engineer-2", "review"), member("researcher-1")];
@@ -22,6 +30,11 @@ test("a team's state is said in plain words, with whoever needs you first", () =
     [{ goal: null, goal_state: "none" }, {}, "resting", "No goal yet"],
     [{ goal: null, goal_state: "none", agents: [member("coordinator", "arriving")] }, {}, "resting", "No goal yet"], // a team starts its coordinator only with a goal
     [{}, {}, "resting", "Resting"],
+    // T3 has its thread and it has the goal, and nothing has come of that yet.
+    [{ said: [goal(100)] }, {}, "resting", "Getting ready"],
+    [{ said: [goal(100)], agents: [member("coordinator", "idle", { steps: [{ at: 50, text: "x" }] })] }, {}, "resting", "Getting ready"],
+    [{ said: [goal(100)], agents: [member("coordinator", "idle", { steps: [{ at: 150, text: "Looks around" }] })] }, {}, "resting", "Resting"],
+    [{ said: [goal(100)], briefs: [work(1, "ready")] }, {}, "resting", "Resting"],
     [{ goal_state: "finished", report: "Done." }, {}, "met", "Goal met"],
     [{ paused: true, agents: crew }, {}, "paused", "Paused"],
     [asks("plan", "x"), {}, "needs", "Has a plan for you"],

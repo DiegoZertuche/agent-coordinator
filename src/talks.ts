@@ -7,11 +7,15 @@ import type { Store } from "./store.ts";
 import { conversation, type Conversation } from "./team-chat.ts";
 import type { TeamState, Teams } from "./teams.ts";
 
-/** `lost`: T3 is there, but doesn't show this one. */
+/** `lost`: T3 is there, but doesn't show this one, and it isn't only being made. */
 export type Talk = Conversation & { lost: boolean; t3: string | null };
 const WAITS = [1000, 2000, 4000, 8000, 10_000], OLDER = 20;
+/** Until T3 has a new thread and says which project it's in. */
+const GRACE = 20_000;
 
 type Followed = {
+  /** Since when, and whether it was ever there. */
+  at: number; was: boolean;
   session: string; state: any; following: boolean; tries: number; again: number; lost: boolean; older: Promise<void> | null;
   /** Earlier parts are being loaded again after a break. Until then it stays as it was. */
   filling: boolean; memo: { of: unknown[]; is: Conversation } | null;
@@ -35,11 +39,12 @@ export class Talks extends EventEmitter<{ change: [] }> {
   #may: ReturnType<typeof memberOf>;
   #every: number;
   #wait: (tries: number) => number;
+  #grace: number;
   #timer: NodeJS.Timeout | undefined;
   #followed = new Map<string, Followed>();
   #opened = new Set<string>();
 
-  constructor({ store, teams, link, every = 500, wait = (tries) => WAITS[Math.min(tries, WAITS.length - 1)] }: { store: Store; teams: Teams; link: Link; every?: number; wait?: (tries: number) => number }) {
+  constructor({ store, teams, link, every = 500, wait = (tries) => WAITS[Math.min(tries, WAITS.length - 1)], grace = GRACE }: { store: Store; teams: Teams; link: Link; every?: number; wait?: (tries: number) => number; grace?: number }) {
     super();
     this.setMaxListeners(100);
     this.#store = store;
@@ -48,6 +53,7 @@ export class Talks extends EventEmitter<{ change: [] }> {
     this.#may = memberOf(store, teams);
     this.#every = every;
     this.#wait = wait;
+    this.#grace = grace;
   }
 
   start() {
@@ -69,7 +75,7 @@ export class Talks extends EventEmitter<{ change: [] }> {
     const { team } = this.#teams.of(teamId);
     if (!team || !team.agents.some((agent) => agent.name === name)) return null;
     const session = Object.hasOwn(team.talks, name) ? team.talks[name].session : null, entry = this.#entry(teamId, name, session);
-    return { ...this.#shown(team, name, entry), lost: entry?.lost ?? false, t3: session === null ? null : this.#link.threadLink(session) };
+    return { ...this.#shown(team, name, entry), lost: entry !== null && entry.lost && (entry.was || Date.now() - entry.at >= this.#grace), t3: session === null ? null : this.#link.threadLink(session) };
   }
   /** Whose conversation the page gets. */
   shown(teamId: string): string[] {
@@ -132,7 +138,7 @@ export class Talks extends EventEmitter<{ change: [] }> {
         let entry = this.#entry(id, name, session);
         const over = entry?.state.projection && !this.#may(id, name); // it's no agent's any more, also when nothing new is said there
         if (over) entry = null;
-        if (!entry) this.#followed.set(key, (entry = { session, state: client.initialThreadStreamState, following: false, tries: 0, again: 0, lost: false, older: null, filling: false, memo: null }));
+        if (!entry) this.#followed.set(key, (entry = { at: Date.now(), was: Boolean(over), session, state: client.initialThreadStreamState, following: false, tries: 0, again: 0, lost: false, older: null, filling: false, memo: null }));
         if (over) this.emit("change");
         if (!entry.following && this.#link.status === "connected" && Date.now() >= entry.again) void this.#follow(id, name, entry);
       }
@@ -149,7 +155,7 @@ export class Talks extends EventEmitter<{ change: [] }> {
         if (item.event?.type === "thread.deleted") throw new NotAllowed("This thread was deleted.");
         const had = item.kind === "snapshot" ? entry.state.projection?.visibleTurnItems[0]?.item.id : undefined;
         entry.state = client.applyThreadStreamItem(entry.state, item);
-        if (item.kind === "snapshot") Object.assign(entry, { tries: 0, lost: false });
+        if (item.kind === "snapshot") Object.assign(entry, { tries: 0, lost: false, was: true });
         if (had !== undefined) this.#refill(teamId, name, entry, had);
         this.emit("change");
       });

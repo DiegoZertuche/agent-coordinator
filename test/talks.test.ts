@@ -13,7 +13,7 @@ import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
 
 // How the app reads what the agents of a team say in T3.
-async function setup(t: TestContext) {
+async function setup(t: TestContext, { grace = 0 } = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }] });
   const id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
@@ -21,7 +21,7 @@ async function setup(t: TestContext) {
   /** An agent's own thread, in the T3 project of the team's folder. */
   const talks = (name: string, thread: Thread, projectId = "t3-trail") => { thread.projectId = projectId; standin.threads.set(`session-${name}`, thread); return thread; };
   const teams = new Teams({ store, session: false, home: stand.home, every: 20 }), link = new Link({ connect: standin.connect, projects: () => store.projects(), delay: () => pause(5), member: memberOf(store, teams) });
-  const all = new Talks({ store, teams, link, every: 5, wait: () => 10 });
+  const all = new Talks({ store, teams, link, every: 5, wait: () => 10, grace });
   const leave = teams.watch();
   link.start();
   all.start();
@@ -70,6 +70,21 @@ test("a thread that sits in another T3 project is never shown, also if it moves 
   lead.projectId = "t3-other";
   standin.push("session-coordinator");
   await until("it's gone again", () => all.of(id, "coordinator")?.loaded === false);
+});
+
+test("a conversation that's only being made isn't called lost, and one that can't be shown after a while is", async (t) => {
+  const { talks, says, all, id, standin } = await setup(t, { grace: 400 }), lead = talks("coordinator", brief().says("Hello.").end(), "t3-other"), tries = () => standin.calls.filter(([what]) => what === "follow").length;
+  const lost: boolean[] = [], look = () => { lost.push(all.of(id, "coordinator")!.lost); };
+  all.on("change", look);
+  await until("T3 has refused it some times", () => tries() > 3);
+  lead.projectId = "t3-trail";
+  await until("it's there", () => says("coordinator")?.includes("Hello."));
+  assert.deepEqual([...new Set(lost)], [false]);
+  const engineer = talks("engineer-1", brief().says("SECRET").end(), "t3-other");
+  all.open(id, "engineer-1");
+  await until("it's called lost", () => all.of(id, "engineer-1")!.lost);
+  engineer.projectId = "t3-trail";
+  await until("and no more once it's there", () => all.of(id, "engineer-1")!.loaded && !all.of(id, "engineer-1")!.lost);
 });
 
 test("a new session of the same agent takes the place of the old one", async (t) => {

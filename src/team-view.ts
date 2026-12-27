@@ -124,7 +124,7 @@ export class TeamView {
       : busy ? is("working", `${busy} at work`)
       : leads ? is("working", team!.briefs.length || team!.goal === null ? "Working" : "Making a plan")
       : team!.goal === null ? is("resting", "No goal yet")
-      : lead?.doing === "arriving" ? is("resting", "Getting ready")
+      : lead?.doing === "arriving" || begins(team!) ? is("resting", "Getting ready")
       : is("resting", "Resting");
     const briefs = team?.briefs.map((brief) => this.#brief(brief, crew)) ?? [];
     const restarts: ShownAsk[] = team ? stuckOf(team).filter((agent) => !taken.includes(`r-${agent}`)).map((agent) => ({ ...blank, id: `r-${agent}`, kind: "other", q: `${nameOf(agent)} can’t go on`, short: "", picks: ["Start it again"], agent, note: notes.get(`r-${agent}`) ?? "" })) : [];
@@ -197,19 +197,27 @@ const code = (text: string) => { const mark = "`".repeat(Math.max(0, ...[...text
 
 const isAtWork = ({ doing }: Member) => ["working", "review", "awaiting-fix", "asking-lead", "broke-off", "waiting"].includes(doing);
 
+/** The coordinator has the goal, and hasn't done anything about it yet. In T3 its first step takes some seconds. */
+function begins({ agents, briefs, asks, goal_state, said }: TeamState): boolean {
+  const lead = agents.find((agent) => agent.role === "coordinator"), goal = said.findLast((one) => one.kind === "goal");
+  return goal_state === "active" && goal !== undefined && lead?.doing === "idle" && briefs.length === 0 && asks.length === 0 && !lead.steps.some(({ at }) => at >= goal.at);
+}
+
 /** What asks for the user that isn't a question of the coordinator. */
 function headingOf(kind: string, about: string, name: string): string | null {
   return kind === "plan" ? "Here’s the plan. Shall we start?" : kind === "review" ? "Something is ready for you to look at" : kind === "session" ? `${name} waits for you in T3` : kind === "restart" ? `${name} can’t go on`
     : kind === "resume" ? "The team reached its time limit" : kind === "board" ? "A talk on the team’s board rests" : about === "limit" ? "Someone rests for an hour" : about === "quiet" ? "The team has gone quiet" : null;
 }
 
-function wordsOf({ doing, role }: Member, { paused, goal }: TeamState, { off, sure, up, met }: { off: boolean; sure: boolean; up: boolean; met: boolean }): { words: string; mark: Mark } {
+function wordsOf({ doing, role }: Member, team: TeamState, { off, sure, up, met }: { off: boolean; sure: boolean; up: boolean; met: boolean }): { words: string; mark: Mark } {
+  const { paused, goal } = team;
   if (off || !up) return { words: !sure ? "not known" : off ? "stopped" : "getting ready", mark: "next" };
   if (doing === "asking" || doing === "stuck") return { words: "needs you", mark: "needs" };
   if (doing === "working") return { words: "working", mark: "working" };
   if (paused) return { words: "paused", mark: "next" };
   if (goal === null) return { words: "resting", mark: "next" }; // nobody starts before there is one
   if (role === "coordinator" && met) return { words: "goal met", mark: "done" };
+  if (role === "coordinator" && begins(team)) return { words: "getting ready", mark: "next" };
   return ({
     review: { words: "being checked", mark: "review" }, "awaiting-fix": { words: "waits for a fix", mark: "asks" }, "asking-lead": { words: "asks a colleague", mark: "asks" },
     "broke-off": { words: "will try again", mark: "asks" }, waiting: { words: "waiting", mark: "asks" }, arriving: { words: "getting ready", mark: "next" },
@@ -250,5 +258,5 @@ function lineOf({ run, old, problem, team, busy, met, leads, asks, care }: { run
   if (met) return "";
   // What it asks says for itself what it waits for.
   if (asks) return `${busy ? `${busy} at work.` : ""}${far}`.trim();
-  return `${busy ? `${busy} at work.` : goal === null ? "The team has no goal yet." : leads ? (briefs.length ? "The coordinator is at work." : "The coordinator is making a plan.") : team!.agents.some((agent) => agent.role === "coordinator" && agent.doing === "arriving") ? "The team is getting ready." : "Nobody is at work right now."}${far}`;
+  return `${busy ? `${busy} at work.` : goal === null ? "The team has no goal yet." : leads ? (briefs.length ? "The coordinator is at work." : "The coordinator is making a plan.") : team!.agents.some((agent) => agent.role === "coordinator" && agent.doing === "arriving") ? "The coordinator is starting." : begins(team!) ? "The coordinator is reading your goal." : "Nobody is at work right now."}${far}`;
 }
