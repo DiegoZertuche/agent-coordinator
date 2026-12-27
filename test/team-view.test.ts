@@ -20,6 +20,14 @@ test("a coordinator that has only just begun isn't said to rest, neither by the 
   }
 });
 
+test("after you asked for changes to the plan, the coordinator is said to read those, until its next step", () => {
+  const said = [goal(100), { ...goal(200), id: 2, kind: "changes" as const, text: "Leave out the photos." }], after = (at: number) => view({ said, agents: [member("coordinator", "idle", { steps: [{ at, text: "Read the code" }] as Member["steps"] })] });
+  assert.deepEqual([view({ said }).line, view({ said }).agents[0].words], ["The coordinator is reading your changes.", "getting ready"]);
+  assert.equal(after(150).line, "The coordinator is reading your changes.", "what it did for the first plan says nothing about them");
+  assert.equal(after(250).line, "Nobody is at work right now.");
+  assert.equal(view({ said: [...said, { ...goal(300), id: 3 }] }).line, "The coordinator is reading your goal.", "a goal after that");
+});
+
 test("a team's state is said in plain words, with whoever needs you first", () => {
   const crew = [member("coordinator"), member("engineer-1", "working"), member("engineer-1-checker", "working", { watches: "engineer-1" }), member("engineer-2", "review"), member("researcher-1")];
   for (const [team, known, mood, words] of [
