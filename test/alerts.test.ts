@@ -515,11 +515,11 @@ test("a database that is locked for a moment doesn't end the app, and the alert 
   await pass();
   alerts.start();
   await pause(150);
-  await alerts.stop();
   store.pages.write = write;
   await pass();
   await pass(WAIT);
   assert.equal(texts().length, 1);
+  await alerts.stop();
 });
 
 test("not tried again once it's answered", async (t) => {

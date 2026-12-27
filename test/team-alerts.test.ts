@@ -17,6 +17,7 @@ import { Standin } from "./standin.ts";
 import { StandTeams, type Made, type StandTeam } from "./stand-teams.ts";
 import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
+import { pause } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, START = Date.UTC(2026, 11, 24, 10), WAIT = 5 * SECOND;
 const PHONE = "https://my-mac.example.ts.net:8444", PLAN = { briefs: [{ key: "a", role: "engineer", title: "Draw it", done: "it's drawn", files: [] }] };
@@ -270,6 +271,15 @@ test("someone is looking at it: none, for no device, and agent-team says nothing
   await pass();
   await pass(WAIT);
   assert.equal(texts().length, 4);
+});
+
+test("a page that goes while the app stops doesn't have it read teams again", async (t) => {
+  const { alerts, teams, devices, close } = await setup(t), watch = t.mock.method(teams, "watch");
+  await close();
+  alerts.gone(devices.phone);
+  await alerts.look();
+  await pause(200); // it would look a tenth of a second later
+  assert.equal(watch.mock.callCount(), 0);
 });
 
 for (const alerts of [true, false]) test(`what comes after alerts were turned on, but before the team could be read, is news${alerts ? "" : ", also if agent-team's own are off"}`, async (t) => {

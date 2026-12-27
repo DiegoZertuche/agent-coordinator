@@ -69,6 +69,8 @@ export class Alerts {
   #sending = new Map<string, Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
   #soon: NodeJS.Timeout | undefined;
+  /** From then on nothing starts any more, also if a page goes only after that. */
+  #stopped = false;
 
   constructor(options: Options) {
     const { now = Date.now, wait = WAIT, every = SECOND } = options;
@@ -82,6 +84,7 @@ export class Alerts {
     this.#o.teams?.on(this.#changed);
   }
   async stop() {
+    this.#stopped = true;
     clearInterval(this.#timer);
     clearTimeout(this.#soon);
     this.#o.link.off("change", this.#changed);
@@ -131,6 +134,7 @@ export class Alerts {
 
   /** Looks at what has changed, and sends what is due. Done once that is sent, or couldn't be. If the database is locked, the next look does it. */
   look(): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
     return this.#look().catch(() => {});
   }
   async #look() {

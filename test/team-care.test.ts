@@ -99,7 +99,7 @@ test("a team that stops after all, once the app gave up on it, has no problem an
   await still();
   assert.match(care.of(id).problem!, /may still be running/);
   stand.silent = false;
-  await teams.call(id, "down", { once: "stop-from-elsewhere", of: self });
+  await until("it took the stop", async () => ["done", "down"].includes((await teams.call(id, "down", { once: "stop-from-elsewhere", of: self })).is));
   await until("it's seen", () => teams.of(id).run === "stopped");
   assert.deepEqual(care.of(id), { doing: null, problem: null });
 });
