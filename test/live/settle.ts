@@ -151,7 +151,9 @@ const main = async () => {
         const waiting = await until("it to wait", () => W.view(id).runs.find((run: any) => run.status === "queued"));
         await W.command(id, type === "queued-run.cancel" ? { type, runId: waiting.id } : { type, queuedRunId: waiting.id, targetRunId: first.id });
         await until("all of it to end", () => W.view(id).runs.length > 1 && W.view(id).runs.every((run: any) => ["completed", "cancelled", "interrupted"].includes(run.status)));
-        const { latestRunId } = await listed(id), newest = (await connection.t3.whole(id)).runs.at(-1)!.id, was = await gateFor(id).settle("mine", 1, 0).catch((error) => error.message);
+        const { latestRunId } = await listed(id), newest = (await connection.t3.whole(id)).runs.at(-1)!.id;
+        // T3 may wake the thread by itself a moment later, for a command the steering cut off from its turn. The app looks again as well.
+        const was = await until("nothing to be open", async () => { const now = await gateFor(id).settle("mine", 1, 0).catch((error) => error.message); return now !== "open" && now; });
         check(`a waiting message was ${how}: the app settles the thread`, was === "settled" && (await listed(id)).settledOverride === "settled", `${was}, T3's list names ${latestRunId === newest ? "the newest run" : "an older run"}, ${JSON.stringify(W.view(id).runs.map((run: any) => run.status))}`);
       }
     },
