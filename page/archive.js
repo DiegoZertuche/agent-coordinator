@@ -3,9 +3,11 @@ import { esc, fill } from './dom.js';
 import { cast } from './robots.js';
 
 const FAILED = 'That didn’t work. Try again.', CHANGED = 'This has changed. Look at it again.';
+/** So long after the server took a tap, the page looks how it went, whatever it has heard until then. */
+const LATE = 4000;
 /** Whether the team has to be stopped, as far as the page knows. */
 const runs = (t) => ['up', 'starting', 'stopping'].includes(t.power.is);
-const first = (t) => (runs(t) ? 'The team is stopped first' : t.power.is === 'unsure' && !t.gone ? 'If the team is running, it’s stopped first' : '');
+const first = (t) => (runs(t) ? 'Stops the team. Whoever is working finishes' : t.power.is === 'unsure' && !t.gone ? 'If the team is running, it’s stopped first' : '');
 /** The app can't stop what a coordinator started in T3. */
 const goesOn = (p) => (p.mood === 'working' || p.threads.some(({ state }) => state === 'working') ? 'Work that’s running goes on in T3' : '');
 
@@ -18,10 +20,12 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
   async function away(id) {
     const t = S.teams.get(id), { name } = t ?? S.projects.get(id) ?? {};
     if (name === undefined) return note(CHANGED);
-    const one = asked = { id, name, team: Boolean(t), self: t?.self, ran: Boolean(t) && ['up', 'starting'].includes(t.power.is), was: t?.power.is, old: t?.power.problem, heard: false };
+    const one = asked = { id, name, team: Boolean(t), self: t?.self, ran: Boolean(t) && ['up', 'starting'].includes(t.power.is), old: t?.power.problem, heard: false };
     if (t && first(t)) note(`${name} is archived as soon as it has stopped.`, 6000);
     try {
       await does(one, 'archive', { of: one.self });
+      // Another tap can come so soon that no news ever says "stopping". By then whatever was on its way when the server took this one is here.
+      setTimeout(() => { if (asked === one) { one.heard = true; if (S.live && !S.cut) news(); } }, LATE);
     } catch (error) {
       if (asked === one) asked = null;
       note(error.status === 410 && all().some((other) => other.id === id) ? `${name} is archived.` : error.status === 404 || error.status === 410 ? CHANGED : error.status === 400 && error.says ? error.says : FAILED, 6000);
@@ -37,6 +41,30 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
       throw error;
     }
     if (undone && one.ran) await does(one, 'start', { of: one.self });
+  }
+
+  /** With each news. */
+  function news() {
+    if (offered && !all().some(({ id }) => id === offered.id)) { offered.end(); offered = null; }
+    if (asked) {
+      const one = asked, t = S.teams.get(one.id);
+      if (all().some(({ id }) => id === one.id)) {
+        asked = null;
+        offered = { id: one.id, end: offer(`${one.name} is archived.`, () => bring(one, true)) };
+        if (document.activeElement === document.body || document.activeElement.getClientRects().length === 0) focus(S.pid); // where it was is gone with the project
+      } else if (t?.power.is === 'stopping') one.heard = true;
+      else if (t?.power.problem && (one.heard || t.power.problem !== one.old)) { asked = null; note(t.power.problem, 8000); }
+      else if (!isThere(one.id)) asked = null; // it was taken off the list
+      // Another tap came in between, or the app itself ended. Right after that it still has to look.
+      else if (one.heard && t?.power.is !== 'unsure') { asked = null; if (t) note(`${one.name} ${t.power.is === 'stopped' ? 'has stopped, but it' : 'is running, so it'} isn’t archived.`, 8000); }
+    }
+    if (back && isThere(back.id)) {
+      const { id, name, undone, from } = back;
+      back = null;
+      if (!undone) note(`${name} is back on the list.`);
+      else if (!isPhone() && !isBare() && S.pid === from) open(id);
+      focus(id);
+    }
   }
 
   return {
@@ -60,29 +88,7 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
       if (one) note(`${one.name} is archived.`, 6000);
       return Boolean(one);
     },
-    /** With each news. */
-    news() {
-      if (offered && !all().some(({ id }) => id === offered.id)) { offered.end(); offered = null; }
-      if (asked) {
-        const one = asked, t = S.teams.get(one.id);
-        if (all().some(({ id }) => id === one.id)) {
-          asked = null;
-          offered = { id: one.id, end: offer(`${one.name} is archived.`, () => bring(one, true)) };
-          if (document.activeElement === document.body || document.activeElement.getClientRects().length === 0) focus(S.pid); // where it was is gone with the project
-        } else if (t?.power.is === 'stopping') one.heard = true;
-        else if (t?.power.problem && (one.heard || t.power.problem !== one.old)) { asked = null; note(t.power.problem, 8000); }
-        else if (!isThere(one.id)) asked = null; // it was taken off the list
-        // Another tap came in between, maybe before the page heard of the stop, or the app itself ended. Right after that it still has to look.
-        else if ((one.heard && t.power.is !== 'unsure') || (one.was === 'up' && ['starting', 'stopped'].includes(t.power.is))) { asked = null; note(`${one.name} ${t.power.is === 'stopped' ? 'has stopped, but it' : 'is running, so it'} isn’t archived.`, 8000); }
-      }
-      if (back && isThere(back.id)) {
-        const { id, name, undone, from } = back;
-        back = null;
-        if (!undone) note(`${name} is back on the list.`);
-        else if (!isPhone() && !isBare() && S.pid === from) open(id);
-        focus(id);
-      }
-    },
+    news,
     /** True if the tap was for this. */
     click(b) {
       const d = b.dataset;

@@ -72,7 +72,7 @@ for (const size of SIZES) test(`the group shows who is archived and how they are
 for (const size of SIZES) test(`a team that runs is stopped first, as the menu says, and Undo starts it again (${size})`, async (t) => {
   const { page, row, offers, item, group, undo, says, away, stand, ids, them, fold } = await start(t, { size }), downs = () => stand.calls.filter(({ cmd }) => cmd === "down").length;
   await row("Weather Desk").click();
-  assert.deepEqual(await offers(), [isPhone(size) ? "Archive" : "Archive Weather Desk", "The team is stopped first"]);
+  assert.deepEqual(await offers(), [isPhone(size) ? "Archive" : "Archive Weather Desk", "Stops the team. Whoever is working finishes"]);
   await picture(page, `archive-team-menu-${size}`);
   await item.click();
   await says("Weather Desk is archived.");
