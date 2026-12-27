@@ -104,7 +104,7 @@ test("a team that is started again while the last one still ends waits for it", 
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g");
   await p.until("it is in the middle of something", () => existsSync(slow));
   await p.team("down"); await p.until("it takes no more calls", async () => (await runs(p.dir)) === "stopped"); assert.equal((await p.pids()).length, 1, "it still ends what it began");
-  const up = p.team("up"); await p.until("the next one is there and waits", async () => (await p.pids()).length === 2 && (await runs(p.dir)) === "starting"); writeFileSync(`${slow}-go`, "");
+  const up = p.team("up"); await p.until("the next one is there and waits", async () => (await p.pids()).length === 2 && (await runs(p.dir)) === "starting"); await new Promise((r) => setTimeout(r, 1500)); assert.deepEqual([(await p.pids()).length, await runs(p.dir)], [2, "starting"], "it takes no calls while the first is at work"); writeFileSync(`${slow}-go`, "");
   assert.match(await up, /running/); assert.equal((await p.pids()).length, 1);
   const s = p.kept(); try { assert.equal(s.agents().filter((a) => a.name === "coordinator" && a.session).length, 1); assert.ok(Number(s.get("alive")) > 0); } finally { s.close(); }
 });
