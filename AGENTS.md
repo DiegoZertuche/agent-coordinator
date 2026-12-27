@@ -2,14 +2,14 @@
 
 A page on the user's own computer for talking to the coordinator of each project. It shows the same conversation as T3 Code. [README.md](README.md) says how to use it.
 
-**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code, and nothing connects them yet. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
+**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code. The app only looks at teams so far, by running `team/src/show.ts`. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
 
 Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins when two good things conflict, [docs/SECURITY.md](docs/SECURITY.md) for what must never happen, and [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel. [docs/how-it-works.md](docs/how-it-works.md) has the whole design and the decisions behind it.
 
 **These pages describe the finished merged app, so parts of them aren't built yet.** Don't take a page for what the code does today. They count for the whole repo, `team/` included. "What must always work" in the `verify` skill is the same. The app gets there in five steps:
 
 1. Both apps in this repo, side by side, kept apart from the real ones.
-2. See your teams in the app.
+2. See your teams in the app. This is where it stands now.
 3. Talk to them and approve plans.
 4. Start and manage them from the page.
 5. Joined alerts, and a small real team.
@@ -41,7 +41,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 | T3 | the one that runs | none, until someone names one |
 
 - **Never touch the real ones:** their folders above, `~/.t3`, or T3 on port 3773.
-- **T3 is named by its data folder,** with `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams. Name only a throwaway one, as `test/live/` does. Naming the real T3 is something only the user does, in step 5. For teams, this and `AGENT_TEAM_HOME` have to be full paths.
+- **T3 is named by its data folder,** with `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams. Name only a throwaway one, as `test/live/` does. Naming the real T3 is something only the user does, in step 5. For teams, this and `AGENT_TEAM_HOME` have to be full paths. `AGENT_TEAM_HOME` also says where the app looks for teams.
 - **Something new that both could share,** such as a file, a port or a name, gets its own name in `copy.ts`, and a line in `test/copy.test.ts` or `team/test/copy.test.ts`.
 - **To turn it back** when the merged app replaces the real one:
   1. **First take down what this copy left running,** while it still has its own names. The user does this: `npm run autostart -- off` and `npm run phone -- off`, then `team-next office --phone off`, `team-next office stop`, `team-next down` in each repo with a team, and `npm uninstall -g agent-team-next`. Without the global command, it's `team/bin/team` in this folder. If this is skipped, its autostart stays behind and starts on the real app's ports, and `autostart -- off` then takes away the real app's instead.
@@ -61,6 +61,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 ## Rules for the code
 
 - **`src/gate.ts` is the app's only way to T3.** Every command and every thread goes through its check of the list. Nothing else in the app may call T3. `team/` has a way of its own, with a key of its own.
+- **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It never opens `person.key`, the key that speaks as the user to a team. A step that needs it keeps it out of the page, logs and errors. What the page shows of a team is put together in `src/team-view.ts`.
 - **The key for T3 stays in `src/device.ts` and its file.** Never in a log, an error or anything the page gets.
 - **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. Once all its tasks are done, the app may also settle it, only while T3 shows nothing open or running there. No message, stop or other change, and only while T3 says it sits in the project.
 - **What the user answers goes only to what was on their screen.** A tap carries the ID of the exact card, and is sent once.
@@ -69,7 +70,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 - **What the app says to a coordinator by itself is a note,** sent with T3's `t3 thread send`, so it never looks like the user. `src/notes.ts` sends all of them, one at a time and only while the coordinator rests. Something new to say is another source for it.
 - **Coordinators talk only to coordinators on the list.** `coord tell` speaks as the project whose thread or own folder it runs in, never as another. On the page "From …" hangs on the ID T3 gave the message, never on its text.
 - **What a coordinator is told is in `texts/`.** These are the user's words, so don't reword them without their OK.
-- **Text from a chat is never trusted.** Replies become HTML only in `src/markdown.ts`. The page loads nothing from outside.
+- **Text from a chat is never trusted.** Replies, and what a team's agents write, become HTML only in `src/markdown.ts`. The page loads nothing from outside.
 - **This repo is public, and it's the project's only home.** Every pushed commit can be read by anyone at once. So nothing of one person's goes into any file, picture or commit message: no names, folders, IDs, addresses or real projects. The user is "you" or "the user". `test/private.test.ts` looks at every file that's tracked or could be committed next. Words that only this copy knows to be private, such as another project's name, go in `git config --add private.word "<word>"`, never in a file.
 - **On the page, change things in place and inside `hold()`,** so nothing being read moves.
 - **Write the test first,** and see it fail. Tests never touch the real T3 or `~/.coordinator`.

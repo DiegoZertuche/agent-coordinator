@@ -99,6 +99,7 @@ If the app runs in a terminal, stop it there with Ctrl+C first. In the backgroun
 - **Coordinators can ask each other.** "Ask Postcard which day the January issue goes out", and the answer comes back in the same chat.
 - **It looks out for stuck work.** If a thread fails, waits or goes silent, its coordinator is told.
 - **Pictures and files go along with a message,** from the Mac and from the phone, just as in T3.
+- **See your teams, too.** If you run teams of agents with [agent-team](team/README.md), add them, and they're in the same list, with an office that shows who's doing what. [For now you can only look](docs/using-it.md#see-your-teams).
 - **On your phone** it's an app on the home screen. It reaches your Mac through [Tailscale](https://tailscale.com/download), never over the public internet.
 
 ## What it reads and keeps

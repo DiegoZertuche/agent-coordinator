@@ -2,7 +2,7 @@
 
 The whole design, for whoever builds here. [PRODUCT.md](PRODUCT.md) says what the app is for, and [SECURITY.md](SECURITY.md) what must never happen. What was tried on a real T3, and what it showed, is in [findings.md](findings.md).
 
-**The approved look** is [`look/index.html`](look/index.html), and [`look/instructions.html`](look/instructions.html) for the Instructions screen and suggestions. Both open in a browser. Pictures of the finished screens are in [`look/screens/`](look/screens/).
+**The approved look** is [`look/index.html`](look/index.html), [`look/instructions.html`](look/instructions.html) for the Instructions screen and suggestions, and [`mockup/index.html`](../mockup/index.html) for the two tabs, teams and the office. They open in a browser. Pictures of the finished screens are in [`look/screens/`](look/screens/). The older ones on a computer were taken before the two tabs, Projects and Office, were there.
 
 The app was built in four stages, and some tests and notes still name them: 1 the chat, 2 tasks, threads and answers, 3 New project and instructions, 4 the phone and alerts. Coordinators that ask each other came between 3 and 4. `test/earlier/` holds the few files of the older stages that show old data still opens.
 
@@ -35,9 +35,9 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 ```text
  Mac browser ─┐                      ┌─ T3 Code: chats, threads, live state
-              ├─ the app's server ───┤
- phone ───────┘   (on the Mac)       └─ the app's own data: projects, tasks,
- (Tailscale)            ▲                questions, decisions
+              ├─ the app's server ───┼─ the app's own data: projects, tasks,
+ phone ───────┘   (on the Mac)       │   questions, decisions, which teams
+ (Tailscale)            ▲            └─ team/src/show.ts, which reads teams
                         │
              `coord` command, used by the coordinators
 ```
@@ -62,6 +62,8 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts` | Projects, tasks and questions, `coord`, and answers on their way |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
+| `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, and from a team to what the page shows |
+| `page/teams.js`, `page/office.js`, `page/order.js` | A team's pages, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
 | `src/alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, a quiet T3, and settling the threads of done tasks |
 | `src/autostart.ts`, `src/running.ts`, `src/build.ts`, `src/log.ts`, `src/starter.ts`, `src/command.ts` | Starting with the Mac, asking the app that runs, its version, its log, the small start scripts, and finding other programs |
@@ -221,6 +223,32 @@ What the app tells a coordinator by itself never looks like the user. Only what 
 - A project that was renamed or removed keeps the name it had. What hasn't arrived when one of the two is taken off the list is dropped.
 - Someone who doesn't want this for a project writes it on that project's page.
 
+## Teams
+
+A project has either a coordinator or a team of [agent-team](../team/README.md). So far the app only shows teams. Talking to them and approving plans, and starting and managing them, are steps of their own.
+
+```text
+ page ◄── src/web.ts ◄── src/team-view.ts ◄── src/teams.ts ◄─ lines of JSON ─► team/src/show.ts ─► a team's files
+          sends what's    plain words and      checks the                       agent-team's own,
+          new             safe HTML            list                             only reads
+```
+
+- **`npm run add -- --name <name> --team <folder>`** puts a team on the list that was started with agent-team, and changes nothing about it. `remove` takes it off. A folder without a team is refused.
+- **What the app keeps of a team** is one row in the table `teams`: an ID of the app's own, its name, its repo, its `place` and its robot. The place is the name of the team's folder where agent-team keeps all of them. Everything else is read from the team each time.
+- **One door.** Everything about a team goes through `src/teams.ts`, by the app's own ID. It looks that ID up in the list each time, and refuses a team that isn't there with the same error as `src/gate.ts`. The page never gets the place or the repo.
+- **agent-team reads its own files.** The app doesn't know how a team keeps its state, so it runs a small program of agent-team's and asks it. That program takes a place, never a path, opens the database only to read, and gives everything from one moment. It gets no more of the app's environment than it needs, and ends with the app.
+- **It never opens `person.key`,** which lets someone speak as the user to a team. Looking needs no key.
+- **A team can't hold up the app.** What hangs or breaks is that other program. After 10 seconds the app ends it, blames the team it was reading, and asks about the others again. A team that can't be read is tried less and less often, up to once a minute, and the page keeps what it last knew.
+- **Only while someone looks.** With a page open, each team is looked at once a second. If its files haven't changed, nothing is read. Otherwise nothing runs.
+- **How a team is:** running, starting, stopped by its person, stopped by itself, or not answering. A team leaves the file `port` while it runs and takes it away when it's stopped, so a `port` that nobody answers means that it ended by itself. While it starts there's a file `starting`. An open port counts only if agent-team's own program answers there.
+- **Text from agents** becomes HTML in `src/markdown.ts`, without pictures, or goes out as text that the page escapes. A page shows at most 4 MB of a team, and says so if there's more.
+- **T3 threads:** the app never sees a team's threads, so it never snoozes or settles one. agent-team tidies its own.
+- **No alerts for teams yet.** agent-team sends its own.
+
+**The office** draws only what the team keeps. Whoever works sits at a desk, whoever rests is in the lounge, whoever checks something is at the review table, whoever asks a colleague stands beside the desks, and a coordinator with something for the user stands at the user's desk. Someone walks only when that changes. With less motion asked for, they're just there.
+
+**The list** has whoever needs the user first: coordinators, then teams. On a computer it holds still while it's pointed at or used with the keyboard, and sorts itself a moment later. The red marks show at once.
+
 ## New project
 
 1. **Folder.** Make it if it doesn't exist, as a local git repo, so workers can get their own copies. T3 makes no worktree from a repo without a commit, so a new one starts with one empty commit. An existing folder is used as it is, and nothing is written there.
@@ -376,6 +404,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 - **The parts, `coord` and the server:** `npm test`.
 - **The page:** `npm run test:browser` clicks through it in Chrome against a stand-in for T3, at the seven sizes in `test/look.ts`.
+- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. `test/real-team.test.ts` runs the real `team` with scripted agents while the app is closed, cut off from T3, and back. It's skipped without `openboard`.
 - **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
 - **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
 - **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.
@@ -397,3 +426,12 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - one quiet line on an instructions page while a coordinator can't be told about it, such as "Juniper hasn't heard about this yet."
   - "From Juniper" in the chat
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
+
+From [the mockup with teams](../mockup/index.html):
+
+- **Not there yet, so left out:** message boxes for teams, approving a plan or asking for changes, answering a team's question, the next goal, Team settings, Start and Stop, connecting T3, and "Open in T3" for an agent. While a team waits for the user, one line names the command that answers it.
+- **A team's first tab is "Goal"** and not "Chat", because there's no chat yet. It has the goal, one line on how things stand, and what the team needs.
+- **The whole plan** also has each brief's own words and files, behind "All of it", and the branches and models below.
+- **A brief** also shows its own words and who checks it.
+- **The board in the office** shows how many threads it has, and isn't a button.
+- **More states,** because they happen: "Can't be read", "Can't be found", "Doesn't answer", "Stopped by itself", "Paused", "Starting" and "No goal yet".

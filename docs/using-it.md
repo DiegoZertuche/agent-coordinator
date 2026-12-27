@@ -6,6 +6,7 @@
 - [Pictures and files](#pictures-and-files)
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
+- [See your teams](#see-your-teams)
 - [Coordinators can ask each other](#coordinators-can-ask-each-other)
 - [On your phone](#on-your-phone)
 - [Alerts](#alerts)
@@ -55,6 +56,25 @@ npm run instructions -- --name <name> --for "<what the project is for>"
 `add` puts it on the app's list. Every other thread stays closed to the app. If the coordinator's builders work in another T3 project than its own thread, add `--project <T3 project ID>`. Running it again for the same thread corrects the name or the project. `npm run remove -- --name <name>` takes a project off the list and leaves its thread in T3 alone.
 
 `instructions` is optional. It gives that coordinator its files from the app, in the folder it runs in. Files with the same names, such as your own `AGENTS.md`, move into `kept/` in that folder first, and the command says which. `npm run instructions -- --name <name> --undo` brings them back.
+
+## See your teams
+
+A team of agents that you started with [agent-team](../team/README.md) can be on the page too:
+
+```sh
+npm run add -- --name <name> --team <the folder of its repo>
+```
+
+It then stands in the list with three robots, and has a room under **Office**. Its page shows the goal, the briefs, the agents, and what it needs from you, such as a plan or a question. All of it changes by itself.
+
+**For now you can only look.** To approve a plan, answer, or start and stop a team, use agent-team's own command or office, as before. The app changes nothing about a team, and the team works the same while the app is closed.
+
+Only teams you add are shown. `npm run remove -- --name <name>` takes one off the list and leaves the team alone.
+
+- **"Can't be read":** what the team keeps is broken, or was written by another version of agent-team. The app tries again by itself.
+- **"Can't be found":** what the team keeps is gone, for example because it was deleted.
+- **"Stopped by itself":** the team's program ended without being told to. Start it again in its repo, with the command that the page shows.
+- **If your teams are kept in a folder of your own,** start the app and run `add` with the same `AGENT_TEAM_HOME`.
 
 ## Coordinators can ask each other
 
@@ -132,7 +152,9 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 ## What it keeps
 
-What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects, their tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
+What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, the projects' tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
+
+Of a team, it keeps only its name, its robot and where it is. The rest is read from the team while you look, and never stored.
 
 The files you send go straight on to T3, which keeps them with the chat. The app never writes them to its folder. One that you uploaded but never sent is deleted by T3 after a day.
 

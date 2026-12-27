@@ -36,7 +36,7 @@ Node runs the TypeScript files as they are, so there is no build step. The brows
 
 [AGENTS.md](AGENTS.md) has all of them, for people and agents alike.
 
-1. **`src/gate.ts` is the only way to T3.** It checks the list of projects each time.
+1. **`src/gate.ts` is the only way to T3.** It checks the list of projects each time. `src/teams.ts` is the same for teams.
 2. **What the user types is never lost and never sent twice.**
 3. **A change comes with a test that failed before it.**
 4. **Calm over complete.** A new button or line on a screen needs a yes first, so ask in an issue, best with a picture.
