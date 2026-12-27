@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NAME } from "../src/copy.ts";
+import { COPY, NAME } from "../src/copy.ts";
 import { connectT3, disconnectT3, t3Access } from "../src/connectors/engine/t3-access.ts";
 
 const DAY = 86_400_000;
@@ -101,7 +101,7 @@ test("while T3 is closed the access is still known, and nothing is said about it
   writeFileSync(at, was); await disconnectT3(); rmSync(at); assert.equal(t3Access().is, "none");
 });
 test("without a T3 that someone named, or with one that is not there, nothing is asked of any", async (t) => {
-  const s = await t3(t); delete process.env.AGENT_TEAM_T3_HOME; await assert.rejects(connectT3(), /has no T3/); assert.equal(t3Access().is, "no-t3"); assert.equal(s.said(), "");
+  const s = await t3(t); if (COPY) { delete process.env.AGENT_TEAM_T3_HOME; await assert.rejects(connectT3(), /has no T3/); assert.equal(t3Access().is, "no-t3"); assert.equal(s.said(), ""); }
   process.env.AGENT_TEAM_T3_HOME = s.data; s.stop(); await assert.rejects(connectT3(), /does not answer/); assert.equal(existsSync(s.half), false); assert.equal(s.said(), "");
 });
 

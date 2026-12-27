@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 
 const folder = new URL("../vendor/t3-client/", import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, folder), "utf8");
@@ -15,7 +15,7 @@ test("client.js matches the SHA-256 in its README", () => {
 test("client.js has no paths or names from this Mac", () => {
   const code = read("client.js");
   // On GitHub's computers the user is just "runner", which is also a word in there.
-  for (const word of ["/Users/", "/private/", homedir(), ...(process.env.CI ? [] : [userInfo().username])]) {
+  for (const word of ["/Users/", "/private/", userInfo().homedir, ...(process.env.CI ? [] : [userInfo().username])]) {
     assert.equal(code.includes(word), false, word);
   }
 });

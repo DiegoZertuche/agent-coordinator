@@ -1,5 +1,5 @@
 {
-  "name": "agent-team-next",
+  "name": "agent-team",
   "version": "0.1.0",
   "private": true,
   "description": "Give a goal to a team of coding agents. Watch them work, and talk to any of them.",
@@ -7,9 +7,9 @@
   "repository": { "type": "git", "url": "git+https://github.com/DiegoZertuche/agent-team.git" },
   "type": "module",
   "engines": { "node": ">=22.18" },
-  "bin": { "team-next": "bin/team" },
+  "bin": { "team": "bin/team" },
   "scripts": {
-    "test": "node --no-warnings --test test/*.test.ts",
+    "test": "node --no-warnings test/run.ts 'test/*.test.ts'",
     "types": "tsc",
     "pictures": "node --no-warnings docs/pictures/make.ts"
   },

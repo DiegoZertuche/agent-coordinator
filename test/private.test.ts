@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { hidden, privateIn, type Known } from "./private.ts";
 
@@ -15,12 +15,14 @@ const content = (file: string) => {
   const path = join(root, file), about = lstatSync(path, { throwIfNoEntry: false });
   return !about ? Buffer.alloc(0) : about.isSymbolicLink() ? Buffer.from(readlinkSync(path)) : readFileSync(path);
 };
+/** The user's own, because the tests have a made-up home folder. */
+const { username, homedir: home } = userInfo();
 /** Nothing if it isn't set. */
-const setting = (...args: string[]) => { try { return git("config", ...args).toString().trim().split("\n").filter(Boolean); } catch { return []; } };
+const setting = (...args: string[]) => { try { return execFileSync("git", ["config", ...args], { cwd: root, env: { ...process.env, HOME: home } }).toString().trim().split("\n").filter(Boolean); } catch { return []; } };
 
 const owner = /^Copyright \(c\) \d{4} (.+)$/m.exec(readFileSync(join(root, "LICENSE"), "utf8"))![1];
 // On GitHub's computers the user is just "runner".
-const own = process.env.CI ? [] : [...setting("user.name"), ...setting("user.email"), userInfo().username, homedir()].filter((one) => one !== owner);
+const own = process.env.CI ? [] : [...setting("user.name"), ...setting("user.email"), username, home].filter((one) => one !== owner);
 
 test("no file has anything private: no names, addresses, folders, IDs, keys or hidden data in pictures", () => {
   const known: Known = { owner, own, words: setting("--get-all", "private.word") };

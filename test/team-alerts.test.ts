@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Alerts } from "../src/alerts.ts";
+import { names } from "../src/copy.ts";
 import { Instructions } from "../src/instructions.ts";
 import { Link } from "../src/link.ts";
 import { Push } from "../src/push.ts";
@@ -247,7 +248,7 @@ test("access to T3 that ends: once about a week before, once when it has ended w
   store.devices.use("hash phone", "phone", "iPhone", Date.now()); // or it's signed out after 30 days
   assert.deepEqual(texts(), []);
   await pass(DAY + HOUR, HOUR);
-  assert.deepEqual(texts(), [["phone", "Next Coordinators", "Your teams’ access to T3 ends in 7 days. Connect them again, so that T3 stays quiet."]]);
+  assert.deepEqual(texts(), [["phone", names().app, "Your teams’ access to T3 ends in 7 days. Connect them again, so that T3 stays quiet."]]);
   assert.equal(opens(service.shown[0].navigate), `${id}.t3`);
   made.stop();
   await pass(8 * DAY, 6 * HOUR);
@@ -255,7 +256,7 @@ test("access to T3 that ends: once about a week before, once when it has ended w
   made.up();
   await pass();
   await pass(HOUR, MINUTE);
-  assert.deepEqual(texts().slice(1), [["phone", "Next Coordinators", "Your teams’ access to T3 has ended, so T3 alerts you whenever an agent stops. Connect them again."]]);
+  assert.deepEqual(texts().slice(1), [["phone", names().app, "Your teams’ access to T3 has ended, so T3 alerts you whenever an agent stops. Connect them again."]]);
   stand.t3(30);
   await pass(DAY, HOUR);
   assert.equal(texts().length, 2);

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
+import { COPY } from "../src/copy.ts";
 
 const TEAM = [".claude/settings.json", ".team/config.json"];
 /** A computer of its own, with stand-ins for the programs that a team needs, and the program that acts for the person. */
@@ -63,7 +64,7 @@ test("only the team's two files are committed, whatever the repo's own hooks wou
 test("what is missing on the computer is named before anything is changed", async (t) => {
   const c = computer(t), set = (more = {}) => c.act({ do: "setup", folder: c.at }, more);
   rmSync(join(c.bin, "openboard")); assert.deepEqual([(await set()).no, (await set()).what], ["missing", ["openboard"]]); assert.deepEqual((await c.act({ do: "look", folder: c.at })).missing, ["openboard"]);
-  c.put(join(c.bin, "openboard"), "#!/bin/sh\n", 0o755); assert.equal((await set({ AGENT_TEAM_T3_HOME: "" })).no, "no-t3"); assert.equal(existsSync(join(c.at, ".git")), false);
+  c.put(join(c.bin, "openboard"), "#!/bin/sh\n", 0o755); if (COPY) assert.equal((await set({ AGENT_TEAM_T3_HOME: "" })).no, "no-t3"); assert.equal(existsSync(join(c.at, ".git")), false);
 });
 test("a team is started, goes on by itself, and a second start changes nothing", { timeout: 60_000 }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at });

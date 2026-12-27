@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
@@ -18,6 +18,6 @@ test("the shipped files hold nothing from anyone's own setup: no home folder, us
     assert.deepEqual((text.match(id) ?? []).filter((found) => /[^0-]/.test(found)), [], file);
     assert.deepEqual(text.match(home) ?? [], [], file);
     // On GitHub's computers the user is just "runner", which is also a word.
-    for (const word of [homedir(), ...(process.env.CI ? [] : [userInfo().username])]) assert.equal(text.includes(word), false, `${file} has ${word}`);
+    for (const word of [userInfo().homedir, ...(process.env.CI ? [] : [userInfo().username])]) assert.equal(text.includes(word), false, `${file} has ${word}`);
   }
 });

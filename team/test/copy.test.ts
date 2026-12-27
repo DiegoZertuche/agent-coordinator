@@ -54,7 +54,7 @@ test("a folder of the teams or of T3 has to be given in full, because a team wor
     const r = c.team({ AGENT_TEAM_T3_HOME: c.t3, ...more }, a); assert.equal(r.code, 1, r.said); assert.match(r.said, new RegExp(`^team: ${Object.keys(more)[0]} has to be a full path[^\\n]*\\n$`));
   }
   assert.match(c.team({ AGENT_TEAM_HOME: "state" }, "office").said, /^team: AGENT_TEAM_HOME has to be a full path/);
-  assert.deepEqual(readdirSync(c.at), []); assert.equal(c.calls(), ""); assert.equal(existsSync(join(c.home, FOLDER)), false);
+  assert.deepEqual(readdirSync(c.at), []); assert.equal(c.calls(), ""); assert.equal(c.real(), REAL); assert.equal(existsSync(join(c.home, FOLDER, "projects")), false);
 });
 test("the office of this copy opens at a port of its own", (t) => {
   const c = computer(t), told = `data:text/javascript,${encodeURIComponent('import { Server } from "node:net"; Server.prototype.listen = function (port) { console.log(port); process.exit(); };')}`; // it says the port instead of taking it

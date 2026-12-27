@@ -21,7 +21,7 @@ test("a phone reads the code in the terminal, however long the link is", { skip:
   const dir = mkdtempSync(join(tmpdir(), "team-qr-")), link = (n: number) => ("https://my-mac.example.ts.net:4870/#" + "aZ09-_kQ".repeat(30)).slice(0, n), links = [9, 14, 26, 42, 62, 80, 84, 100, 106, 120, 122, 150, 152, 178, 180].map(link);
   try {
     const files = links.map((l, i) => { const f = join(dir, `${i}.bmp`), dots = seen(qr(l)!); assert.equal(new Set(dots.map((d) => d.length)).size, 1); writeFileSync(f, bmp(dots)); return f; });
-    assert.deepEqual(JSON.parse(execFileSync("osascript", ["-l", "JavaScript", "-e", READ, ...files], { encoding: "utf8" })), links);
+    assert.deepEqual(JSON.parse(execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", READ, ...files], { encoding: "utf8" })), links);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test("the code has a light edge and its own colours, so it can also be read on a dark terminal", () => {

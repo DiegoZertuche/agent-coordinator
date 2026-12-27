@@ -1,0 +1,22 @@
+// What keeps the tests apart from the person's own T3, app and teams, which may run on the same computer. The app's tests use this too.
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** What tests are started with: a home folder of their own, nothing that says where the real ones are, and stand-ins for the commands that would reach them. */
+export function apart(from: NodeJS.ProcessEnv = process.env) {
+  const at = realpathSync(mkdtempSync(join(tmpdir(), "apart-"))), home = join(at, "home"), bin = join(at, "bin"), reached = join(at, "reached"); mkdirSync(home); mkdirSync(bin);
+  writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
+  for (const name of ["t3", "open", "osascript", "tailscale"]) writeFileSync(join(bin, name), `#!/bin/sh\n[ "$*" = --version ] || echo "${name} $*" >> '${reached}'\nexit 1\n`, { mode: 0o755 });
+  const kept = Object.entries(from).filter(([name]) => !/^(COORDINATOR|AGENT_TEAM|TEAM|T3|T3CODE|CLAUDECODE|GIT)(_|$)/.test(name));
+  const env: NodeJS.ProcessEnv = { ...Object.fromEntries(kept), HOME: home, PATH: `${bin}:${from.PATH}`, TEST_REACHED: reached, NODE_OPTIONS: [from.NODE_OPTIONS, `--import=${pathToFileURL(join(import.meta.dirname, "apart.mjs"))}`].filter(Boolean).join(" "),
+    COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(at, "LaunchAgents"), COORDINATOR_TAILSCALE: "/nowhere/tailscale", TEAM_TAILSCALE: "/nowhere/tailscale" };
+  /** Says what tried to reach the real ones, or put something where a person's own things are, and takes the folder away. */
+  const end = (): string[] => {
+    let tried: string[] = []; try { tried = [...new Set(readFileSync(reached, "utf8").trim().split("\n"))]; } catch {}
+    const put = readdirSync(home).filter((name) => ![".gitconfig", "Library", ".npm"].includes(name)).map((name) => `~/${name}`); // the browser and npm use those two
+    rmSync(at, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); return [...tried.map((what) => `it tried to reach ${what}`), ...put.map((what) => `it put something at ${what}`)];
+  };
+  return { env, end };
+}

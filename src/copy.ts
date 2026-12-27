@@ -1,6 +1,6 @@
 /** This copy is built on a Mac where the real app runs. So all it keeps, opens or is called by has names of its own.
  *  "" makes it the real one. Do the same for teams in team/src/copy.ts, which says what else has to change with it. */
-export const COPY: string = "next";
+export const COPY: string = "";
 
 export const names = (copy = COPY) => (copy ? {
   /** In the home folder: the app's data, and the folders of new coordinators. */
