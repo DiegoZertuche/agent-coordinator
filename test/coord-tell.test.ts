@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../src/coord.ts";
 import { Messages } from "../src/messages.ts";
@@ -170,6 +170,27 @@ test("in an archived project coord says in one line that the user sees it once i
   assert.ok(!(await ok(["--all"])).includes(says));
   store.bringBack("postcard");
   assert.doesNotMatch((await lines([])).join("\n"), /archived/);
+});
+
+test("when everything comes at once, coord says what's wrong with this question first, then what else is open, then the reminder, and in an archived project nothing about an answer now", async (t) => {
+  const { store, ok } = setup(t), says = "The user has archived this project, so they see this once it's back.", { board } = store, base = store.folders("postcard").home!;
+  for (const title of ["Emails", "Logo", "Phones"]) board.addTask("postcard", { title, state: "working" });
+  for (const [task, text] of [[1, "When?"], [2, "Blue?"]] as const) board.ask("postcard", task, { text, why: "w", answers: ["Yes", "No"] });
+  board.link("postcard", 3, "worker", "Try them.");
+  const picture = join(base, "..", "outside.png");
+  writeFileSync(picture, "x");
+  store.archive("postcard");
+  const parts = async (args: string[]) => (await ok(args, POSTCARD)).split("\n\n");
+  const asked = await parts(["ask", "t3", "Old ones?", "--why", "w", "--answer", "Yes", "--answer", "No", "--picture", picture]);
+  assert.equal(asked[0].split("\n")[0], `Asked as q3. ${says}`);
+  assert.match(asked[3], /^The page can only show pictures inside /);
+  assert.deepEqual(asked.slice(4), ["Ask one thing at a time. Still open, but no longer in the chat: q1, q2 (left just now).", "If you've checked the work of its thread, say so, and T3 stops listing it: coord checked worker"]);
+  const again = await parts(["ask", "q1"]);
+  assert.deepEqual([again[0].split("\n")[0], again.at(-1)], [`q1 is back in the chat, as it was asked. ${says}`, "Still open, but no longer in the chat: q2, q3 (left just now)."]);
+  assert.match(await ok([], POSTCARD), /\nStill open, but no longer in the chat: q2, q3\.\n/);
+  store.bringBack("postcard");
+  assert.match(await ok([], POSTCARD), /\nStill open, but no longer in the chat: q2, q3\. Only if you need an answer now: coord ask q2\n/);
+  assert.equal((await parts(["ask", "q2"]))[0].split("\n")[0], "q2 is back in the chat, as it was asked.");
 });
 
 test("the one that wrote to you is archived, and another project has its name now", async (t) => {

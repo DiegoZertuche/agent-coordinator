@@ -321,3 +321,48 @@ test("an archived project isn't in the office", async (t) => {
   await page.locator(`[data-room-of="${ids["Weather Desk"]}"]`).waitFor({ state: "detached" });
   assert.equal((await page.locator("#office").textContent())!.includes("Lantern"), false);
 });
+
+for (const size of SIZES) test(`a question that left the chat, with its red dot and that of the menu, goes with its project and is where it was after Undo and Bring back (${size})`, async (t) => {
+  const { page, store, row, offers, item, group, fold, undo, says } = await start(t, { size }), phone = isPhone(size), { board } = store;
+  const asks = page.locator("#view .ask .q"), told = page.locator(`${phone ? "#headdots" : "#listdots"}.told`), red = () => page.locator(phone ? "#tabs [role=tab]:has(.dot)" : "#toggle:has(.dot:not([hidden]))").allInnerTexts();
+  const OLD = "When should reminders go out?", NEW = "Which phone first?";
+  board.ask("juniper", 2, { text: NEW, why: "Both work.", answers: ["New", "Old"] });
+  await row("juniper").click();
+  if (!phone && await page.locator("#shut").isVisible()) await page.locator("#shut").click();
+  const shows = (question: string, name: string) => until(`${name}: “${question}” is in the chat, and the other one only under its task`, async () => (await asks.allTextContents()).join() === question && (await red()).join() === "Tasks");
+  await shows(NEW, "asked");
+  assert.equal(await told.count(), 0);
+  store.pages.run("INSERT INTO outside (projectId, page, name, body, seenAt, state) VALUES ('juniper', 'project', NULL, 'x', ?, 'open')", Date.now());
+  board.emit("change");
+  await told.waitFor();
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `archive-dots-${size}`);
+
+  const gone = async () => {
+    await offers();
+    await picture(page, `archive-dots-menu-${size}`);
+    await item.click();
+    await says("Juniper is archived.");
+    await group.waitFor();
+    await until("no mark is left of it", async () => (await page.locator("#listdots.told").count()) === 0 && (await page.locator("#groups").innerText()).includes(OLD) === false);
+    if (!phone) assert.deepEqual(await red(), []);
+  };
+  await gone();
+  await undo.click();
+  await row("juniper").waitFor();
+  if (phone) await row("juniper").click();
+  await shows(NEW, "undone");
+  await told.waitFor();
+
+  await gone();
+  board.bringBack("juniper", 1); // its coordinator, with coord ask q1
+  await fold.click();
+  await button(group, "Bring back Juniper").click();
+  await row("juniper").waitFor();
+  await row("juniper").click();
+  await shows(OLD, "brought back");
+  await told.waitFor();
+  await page.locator(phone ? "#tabs [data-tab=tasks]" : "#toggle").click();
+  await page.locator("#lists").getByText("Checkout on phones").click();
+  await until("the newer one is under its task", async () => (await asks.allTextContents()).join() === NEW);
+});

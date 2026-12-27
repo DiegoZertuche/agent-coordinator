@@ -261,3 +261,31 @@ test("an earlier version opens data with archived projects and shows them as bef
   assert.deepEqual([...again.archived()], ["two"], "a new name brings nothing back");
   again.close();
 });
+
+/** What each of three changes added. They were built side by side, so any of these may be missing in someone's data. */
+const ADDED = { checked: ["checked"], chat: ["passed", "shownAgain", "lastWrote"], archived: ["archived"] };
+for (const has of [null, "checked", "chat", "archived"] as const) test(`data ${has === null ? "from before checks, one question in the chat and archiving" : `that only knows "${has}"`} opens with all three, and what it knew stays`, async () => {
+  const dir = join(temp(), "data"), before = new Store(dir), { board } = before;
+  for (const project of projects) before.addProject(project);
+  for (const title of ["Emails", "Logo"]) board.addTask("one", { title, state: "working" });
+  board.link("one", 1, "worker", "Write it.");
+  for (const task of [1, 2]) board.ask("one", task, { text: `Question ${task}?`, why: "w", answers: ["Yes", "No"] }), await new Promise((resolve) => setTimeout(resolve, 3));
+  if (has === "checked") board.check("one", "worker");
+  if (has === "chat") board.bringBack("one", 1), board.wrote("one", Date.now() + 5);
+  if (has === "archived") before.archive("one");
+  const was = boardOf(before);
+  before.close();
+  const db = new DatabaseSync(join(dir, "coordinator.db"));
+  for (const [name, tables] of Object.entries(ADDED)) if (name !== has) for (const table of tables) db.exec(`DROP TABLE ${table}`);
+  db.close();
+
+  const store = new Store(dir);
+  assert.deepEqual(boardOf(store), was);
+  assert.deepEqual({ checked: store.board.checks("one").size, away: [...store.board.away("one")], archived: [...store.archived()] },
+    { checked: has === "checked" ? 1 : 0, away: has === "chat" ? [1, 2] : [1], archived: has === "archived" ? ["one"] : [] });
+  store.board.check("one", "worker"), store.board.bringBack("one", 2), store.archive("two");
+  store.close();
+  const again = new Store(dir);
+  assert.deepEqual([again.board.checks("one").size, again.board.away("one").has(2), again.isArchived("two")], [1, false, true]);
+  again.close();
+});

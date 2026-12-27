@@ -191,12 +191,12 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
       const say = (question: Question) => `End your reply with exactly this line, so it's in T3 too:\n\n${lineOf(question)}\n\nThere's no answer yet. When the user answers, you get a message such as "${board.tasks(id).find((entry) => entry.id === question.taskId)!.title}: ${question.answers[0]}".`;
       if (again) {
         if (given.texts.length > 1 || Object.keys(given.one).some((option) => option !== "project") || given.many.answer) throw wrong(`A question never changes. To change ${given.texts[0]}, close it and ask again.`);
-        const question = board.bringBack(id, number(given.texts[0], "q", "question")), left = leftOf(board.away(id), name, before);
+        const question = board.bringBack(id, number(given.texts[0], "q", "question")), left = leftOf(store, id, name, before);
         return `q${question.id} is back in the chat, as it was asked.${store.isArchived(id) ? ` ${LATER}` : ""}\n${say(question)}${left && `\n\n${left}`}`;
       }
       const [on, text] = texts(["a task, such as t1", "a question"]), which = number(on, "t", "task");
       const question = board.ask(id, which, { text, why: needs("why"), answers: given.many.answer ?? [], link: given.one.link, picture: given.one.picture && pictureAt(resolve(io.cwd, given.one.picture)) });
-      const away = board.away(id), left = leftOf(away, name, before), two = [...away].some((one) => !before.has(one));
+      const left = leftOf(store, id, name, before), two = [...board.away(id)].some((one) => !before.has(one));
       return `Asked as q${question.id}. ${store.isArchived(id) ? LATER : "The card is on the user's page."}\n${say(question)}${unseen(store.folders(id), question, name)}${left && `\n\n${two ? "Ask one thing at a time. " : ""}${left}`}${unchecked(board, id, which, name)}`;
     }
     case "close": {
@@ -342,10 +342,10 @@ function find(store: Store, { cwd }: Io, name: string | undefined, command: stri
   throw new Problem(`This folder doesn't belong to a project on the list (${names}). ${which ?? "Say which one: coord --project <name>"}`);
 }
 
-/** The open questions that aren't in the chat any more, in one line. `before` are those that weren't there already. */
-function leftOf(away: Set<number>, name: string, before = away): string {
-  const [first, ...more] = away;
-  return first === undefined ? "" : `Still open, but no longer in the chat: ${[...away].map((id) => `q${id}${before.has(id) ? "" : " (left just now)"}`).join(", ")}. Only if you need ${more.length ? "an" : "its"} answer now: ${name} ask q${first}`;
+/** The open questions that aren't in the chat any more, in one line. `before` are those that weren't there already. Nobody can answer now what the user put away. */
+function leftOf(store: Store, projectId: string, name: string, before?: Set<number>): string {
+  const away = store.board.away(projectId), [first, ...more] = away, how = store.isArchived(projectId) ? "" : ` Only if you need ${more.length ? "an" : "its"} answer now: ${name} ask q${first}`;
+  return first === undefined ? "" : `Still open, but no longer in the chat: ${[...away].map((id) => `q${id}${before === undefined || before.has(id) ? "" : " (left just now)"}`).join(", ")}.${how}`;
 }
 
 function pictureAt(path: string): string {
@@ -430,7 +430,7 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
     ["NEEDS THE USER", open.map((question) => {
       const answer = onTheWay.get(`q${question.id}`);
       return `q${question.id}  ${lineOf(question)}\n    For ${titled(question)}. Asked ${minute(question.askedAt)}. ${answer === undefined ? "No answer yet." : `The user has just answered "${answer}". Their message is on its way.`}\n    Why: ${under(question.why)}`;
-    }).concat(leftOf(board.away(project.id), name) || [])],
+    }).concat(leftOf(store, project.id, name) || [])],
     ["CHANGED BY HAND", kept.map((one) => `k${one.id}  ${one.name}. The changed text is in ${one.file}. Bring in what's missing, then: ${name} remove k${one.id}`)],
     ["SUGGESTED CHANGES", (all ? suggestions : latest(suggestions)).map((one) => `s${one.id}  ${one.question} (${titleOf(one.page, project.name)}) ${ENDED[one.state]}`)],
     [all ? "ANSWERS" : "LATEST ANSWERS", answers.map((question) => `q${question.id}  ${question.text} → ${question.answer === null ? "closed without an answer" : `"${under(question.answer)}"`} (${titled(question)}, ${minute(question.endedAt!)})`)],

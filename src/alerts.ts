@@ -215,6 +215,8 @@ export class Alerts {
     for (const [key, reason] of reasons) {
       const { kind, body, since, asked, quiet, news } = reason, before = rows.get(key);
       if (before && isBack(before, reason)) {
+        // It came back before its alerts began anew, as with anything else from then.
+        if (start === undefined && !news && reason.back! <= from) { work.push(() => this.#run("UPDATE alerts SET at = ? WHERE id = ?", at, before.id)); continue; }
         // One that's still on its way comes after that anyway.
         if (before.state === "waiting" || (before.state === "sent" && this.#isDue(before))) work.push(() => this.#run("UPDATE alerts SET at = ? WHERE id = ?", at, before.id));
         else work.push(() => { forget(before); add(key, kind, body, "waiting"); });

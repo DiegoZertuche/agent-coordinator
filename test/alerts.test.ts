@@ -1040,3 +1040,88 @@ test("nothing was known about it when it was archived: what came up meanwhile is
   await pass(MINUTE);
   assert.deepEqual(texts(), []);
 });
+
+/** A question that alerted, and then a newer one that did too and took its place in the chat. */
+async function leftTheChat(t: TestContext, options = {}) {
+  const app = await setup(t, options), { ask, pass, store } = app;
+  ask();
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  another(app);
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  assert.deepEqual([said(app), [...store.board.away("one")]], [[WHEN, "Blue?"], [1]]);
+  return app;
+}
+for (const undone of [true, false]) test(`archived and ${undone ? "undone" : "brought back"}, a question that had left the chat is where it was and doesn't alert again, and once it's asked again it does`, async (t) => {
+  const app = await leftTheChat(t), { store, pass, alerts, devices } = app, { board } = store;
+  store.archive("one");
+  await pass(undone ? 3 * SECOND : DAY);
+  assert.deepEqual(alerts.open(devices.phone), []);
+  store.bringBack("one", { undone });
+  await pass();
+  await pass(WAIT);
+  await pass(HOUR);
+  assert.deepEqual([said(app), [...board.away("one")]], [[WHEN, "Blue?"], [1]]);
+  assert.equal(alerts.open(devices.phone).length, undone ? 2 : 0);
+  board.bringBack("one", 1);
+  await pass();
+  await pass(WAIT);
+  await pass(HOUR);
+  assert.deepEqual([said(app), [...board.away("one")]], [[WHEN, "Blue?", WHEN], [2]]);
+});
+
+for (const undone of [true, false]) test(`asked again with coord ask while it's archived: ${undone ? "undone, it alerts once" : "brought back, it's in the chat and gives no alert, as with anything that came up meanwhile"}`, async (t) => {
+  const app = await leftTheChat(t), { store, pass } = app, { board } = store;
+  store.archive("one");
+  await pass(2 * SECOND);
+  board.bringBack("one", 1);
+  await pass(undone ? 3 * SECOND : HOUR);
+  store.bringBack("one", { undone });
+  await pass();
+  await pass(WAIT);
+  for (let i = 0; i < 3; i++) await pass(HOUR);
+  assert.deepEqual([said(app), [...board.away("one")]], [[WHEN, "Blue?", ...(undone ? [WHEN] : [])], [2]]);
+  // From here on it's as with any other.
+  board.bringBack("one", 2);
+  await pass();
+  await pass(WAIT);
+  await pass(HOUR);
+  assert.equal(said(app).at(-1), "Blue?");
+  assert.equal(said(app).length, undone ? 4 : 3);
+});
+
+test("an answer that T3 refused while its project was archived is no news once it's back", async (t) => {
+  const app = await setup(t), { store, ask, pass } = app, { board } = store;
+  ask();
+  await pass();
+  await pass(WAIT);
+  board.hold({ id: "tap", projectId: "one", target: "q1", what: { text: "x" }, label: "That morning", due: Date.now() });
+  store.archive("one");
+  await pass(SECOND);
+  board.move("tap", "held", "sending"), board.move("tap", "sending", "refused", "no");
+  await pass(HOUR);
+  store.bringBack("one");
+  await pass();
+  for (let i = 0; i < 3; i++) await pass(HOUR);
+  assert.deepEqual(said(app), [WHEN]);
+});
+
+test("two that came right after each other while it was archived: brought back neither alerts, undone both do, once", async (t) => {
+  for (const undone of [true, false]) await t.test(undone ? "undone" : "brought back", async (t) => {
+    const app = await setup(t), { store, ask, pass } = app;
+    store.archive("one");
+    await pass(SECOND);
+    ask();
+    await pass(SECOND);
+    another(app);
+    await pass(SECOND);
+    store.bringBack("one", { undone });
+    await pass();
+    await pass(WAIT);
+    for (let i = 0; i < 3; i++) await pass(HOUR);
+    assert.deepEqual(said(app).sort(), undone ? ["Blue?", WHEN] : []);
+  });
+});

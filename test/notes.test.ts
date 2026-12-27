@@ -317,6 +317,23 @@ test("an app update names the file to read again", async (t) => {
   assert.equal(standin.notes[0][1], `${START}Read this file in your folder again now: AGENTS.md.${END}`);
 });
 
+test("an app update with several new rules is one note, also for a coordinator that was archived meanwhile, once it's back", async (t) => {
+  const { standin, run, store, later } = await setup(t);
+  // The settling, the one question and the archiving came one after the other, and each was there for a while on some computer.
+  store.pages.run("UPDATE told SET mark = 'older' WHERE page = 'fixed'");
+  store.archive("one");
+  run();
+  await later();
+  await until("the other one has it", () => standin.notes.length === 1);
+  await later();
+  store.bringBack("one");
+  await later();
+  await until("its own", () => standin.notes.length === 2);
+  await later();
+  await later();
+  assert.deepEqual(standin.notes, ["two", "one"].map((id) => [`thread-${id}`, `${START}Read this file in your folder again now: AGENTS.md.${END}`]));
+});
+
 const said = (standin: Standin, id: string) => standin.notes.filter(([thread]) => thread === `thread-${id}`).map(([, text]) => /not from the user:\n\n([^]*?)\n\nThis is/.exec(text)?.[1] ?? text);
 const rest = (standin: Standin, id: string) => { const thread = standin.threads.get(`thread-${id}`)!; if (thread.runs.at(-1)?.status === "running") { thread.says("Nothing for you.").end(); standin.push(id); } };
 

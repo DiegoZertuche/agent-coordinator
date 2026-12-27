@@ -836,6 +836,36 @@ test("a check goes with its link: a thread that's linked again has to be checked
   assert.deepEqual([sent(), [...store.board.checks("one")]], [[], []]);
 });
 
+test("a checked thread of an archived project is settled too, and one that got more work while it was archived counts as unchecked once it's back", async (t) => {
+  const { pass, checked, settled, store, worker, more, standin } = await setup(t);
+  store.board.link("one", 1, standin.work("one", "reviewer", new Thread().ask("Look").says("Fine.").end()), "Look at it.");
+  checked("reviewer");
+  store.archive("one");
+  checked();
+  await pass();
+  assert.deepEqual(settled().sort(), ["thread-reviewer", "thread-worker"]);
+  more(worker);
+  standin.push("worker");
+  await until("the check is taken back", async () => { await pass(); return store.board.checks("one").size === 1; });
+  store.bringBack("one");
+  await pass(10 * MINUTE);
+  const [link, reviewer] = store.board.links("one");
+  assert.deepEqual([[...store.board.checks("one").keys()], link.threadId, settled().length], [[reviewer.id], "thread-worker", 2], "the other check is as good as before");
+  checked();
+  await pass(MINUTE);
+  assert.deepEqual(settled().filter((id) => id === "thread-worker").length, 2);
+});
+
+test("checked before it was archived, and then more work before the app could settle it: that check settles nothing, archived or back", async (t) => {
+  const { pass, checked, settled, store, worker, more, restart } = await setup(t);
+  checked();
+  await restart(() => { store.archive("one"); more(worker); });
+  await pass(10 * MINUTE);
+  store.bringBack("one");
+  await pass(10 * MINUTE);
+  assert.deepEqual([settled(), store.board.checks("one").size], [[], 0]);
+});
+
 test("the running app settles a thread without a phone, after coord changed the task from outside", async (t) => {
   const dir = temp(t), store = new Store(join(dir, "data")), standin = new Standin();
   store.addProject({ ...standin.add("one", new Thread().ask("Go").says("Nothing for you.").end()), name: "Juniper" });

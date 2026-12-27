@@ -371,6 +371,20 @@ test("written past, a question doesn't come back into the chat: not after the re
   other.close();
 });
 
+test("what the user wrote in T3 while the project was archived counts too, and otherwise its questions are where they were", async (t) => {
+  const { chat, cards, now, store, link } = await asked(t), watch = new Left({ store, link });
+  watch.start();
+  t.after(() => watch.stop());
+  store.archive("a");
+  store.bringBack("a");
+  assert.deepEqual([chat(), cards()], [["q2"], BOTH]);
+  store.archive("a");
+  now((chat) => chat.ask("How is the build?").says("Green.").end());
+  while (store.board.away("a").size < 2) await pause(2);
+  store.bringBack("a");
+  assert.deepEqual([chat(), cards()], [[], BOTH]);
+});
+
 test("what the user wrote in T3 while the app was off counts, also if it's further back than T3 sends", async (t) => {
   const { chat, now, thread, standin, link, store } = await asked(t);
   standin.problem = new Error("off");
