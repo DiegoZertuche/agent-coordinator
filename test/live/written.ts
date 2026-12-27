@@ -83,6 +83,28 @@ try {
   await until("it to be back", () => inChat() === "Which colour?", 5_000);
   check("coord says which ones aren't in the chat, and brings one back", said1.includes("no longer in the chat: q1, q2.") && said2.startsWith("q1 is back in the chat"), said2.split("\n").at(-1));
 
+  // Asked while a message of the user waits for its turn. Then so much happens that T3 no longer sends that turn after a start.
+  const ended = W.ended(thread).length;
+  await t3.t3("thread", "send", thread, "WORK-UNTIL-three");
+  await until("the turn to work", () => fake.asked.some(({ last }) => last.includes("WORK-UNTIL-three")), 40_000);
+  await W.queue(thread, "WAITS-ITS-TURN");
+  await app.coord(place, "add", "Shop");
+  await ask("t3", "Which shelf?");
+  await until("the new one", () => cards() === "Which shelf?", 5_000);
+  await sleep(1_000);
+  go("three");
+  await rest(ended + 2);
+  await until("the others under their tasks", () => cards().includes("size"), 5_000);
+  check("asked while the user's message waited for its turn, a question stays in the chat", inChat() === "Which shelf?", cards());
+  await stopApp("SIGKILL");
+  for (let i = 0; i < 12; i++) await t3.t3("thread", "send", thread, `Note ${i}`), await until("its turn", () => W.ended(thread).length > ended + 2 + i && !W.running(thread), 20_000);
+  await open();
+  await sleep(2_000);
+  check("also after a restart, when T3 no longer sends that turn", inChat() === "Which shelf?" && !(await app.coord(place)).text.includes("q3."), cards());
+  await app.coord(place, "close", "q3");
+  await app.coord(place, "ask", "q1");
+  await until("the first one again", () => inChat() === "Which colour?", 5_000);
+
   const before = W.ended(thread).length, frames = page!.raw.length;
   await page!.send(id, "CLOSE-Q1");
   await rest(before + 1);

@@ -487,6 +487,35 @@ describe("cards", { concurrency: 4 }, () => {
     await shows(NEW);
   });
 
+  for (const size of ["small", "wide"] as const) test(`${size}: with the panel closed, "Tasks" has the red dot while a question is only under its task`, async (t) => {
+    const { threads, board } = team(), { page, store, standin, box, view, says } = await open(t, threads, { board, size }), { juniper } = threads;
+    if (size === "wide") await page.locator("#shut").click();
+    const dot = page.locator("#toggle .dot"), asks = view.locator(".ask .q"), row = page.locator("#list [data-project=juniper]");
+    await asks.waitFor();
+    assert.equal(await dot.isVisible(), false, "it's in the chat");
+    // The pointer stays on the list, so that keeps still.
+    await row.click();
+    await box.focus();
+    await page.keyboard.type("Is the sign-in link done?");
+    await page.keyboard.press("Enter");
+    await until("it made room", async () => (await asks.count()) === 0);
+    await pause(100);
+    assert.equal(await dot.isVisible(), false, "the coordinator is busy with it");
+    juniper.says("Yes, since this morning.").end();
+    standin.push("juniper");
+    await dot.waitFor();
+    assert.deepEqual([await asks.count(), await row.locator(".says").count()], [0, 0]);
+    assert.equal(await dot.getAttribute("aria-label"), "needs you");
+    await picture(page, `${size}-one-question-7-dot`);
+    await page.locator("#toggle").click();
+    assert.equal(await dot.isVisible(), false);
+    await page.locator("#lists").getByText("Reminder emails").click();
+    assert.deepEqual(await asks.allTextContents(), ["When should reminders go out?"]);
+    store.board.close("juniper", 1);
+    await until("it's gone", async () => (await asks.count()) === 0);
+    assert.equal(await dot.isVisible(), false);
+  });
+
   for (const size of ["wide", "phone"] as const) test(`${size}: the coordinator brings a question back below its reply, once, and it's the only one there`, async (t) => {
     const { threads, board } = team();
     const { page, store, standin, box, view, says } = await open(t, threads, { board, size }), { juniper } = threads, asks = view.locator(".ask .q");

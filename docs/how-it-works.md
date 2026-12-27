@@ -162,13 +162,13 @@ If the user writes instead of tapping, here or in T3, the coordinator closes the
 
 **The chat shows one question of `coord ask` at most:** the newest, and only until the talk moves on. It has moved on once the user wrote something or answered another question, or the coordinator asked a newer one. The card then leaves the chat for good, also after a reload or a restart, and on every device.
 
-- **It isn't lost.** It stays open for `coord` and `status.md`, and the user answers it under its task, or on a phone's home. On the phone's tabs the red dot is where the card is: on Tasks for one that has left the chat. Its alert stays, and leads to its task. In the chat its line is plain text again, as T3 shows it.
+- **It isn't lost.** It stays open for `coord` and `status.md`, and the user answers it under its task, or on a phone's home. On the phone's tabs the red dot is where the card is: on Tasks for one that has left the chat. On a computer with the panel closed, the button "Tasks" has that dot. Its alert stays, and leads to its task. In the chat its line is plain text again, as T3 shows it.
 - **Where a project shows only one,** in the list on a computer and in the office, it's the first one in the chat. If none is there, it's the first one that's open.
-- **Closing or answering the newer one doesn't bring the older one back.** Undo brings back the one whose answer was taken back, and the one that had left because of that answer.
-- **The coordinator brings one back with `coord ask q1`,** when it needs the answer now. It keeps its number and its words, so there's no second card and no second alert. One that stands in the chat leaves for it.
+- **Closing or answering the newer one doesn't bring the older one back.** Undo brings back the one whose answer was taken back, or the one that had left because of that answer. If a newer one was asked meanwhile, that one stays, and the other is open under its task.
+- **The coordinator brings one back with `coord ask q1`,** when it needs the answer now. It keeps its number and its words, so there's no second card. One that stands in the chat leaves for it. The user gets one more alert for it, by the usual rules, because the coordinator is waiting for the answer. If it's in the chat already, there's none.
 - **`coord` says in one line** which questions are open but no longer in the chat: when it asks, when it brings one back, and when it runs alone.
 - **Permission requests, T3's own questions and suggested changes** are apart from this. They stay in the chat until they're answered, and answering one doesn't move on from a question.
-- **What is stored** (`passed` in the database) is why each question left. A newer question and an answer note it as they come. `src/left.ts` notes that the user wrote something, because T3 sends only the last turns of a chat after a restart. If the user wrote in T3 while the app was off, it reads further back.
+- **What is stored** (`passed` in the database) is why each question left. A newer question and an answer note it as they come. `src/left.ts` notes that the user wrote something, because T3 sends only the last turns of a chat after a restart. If the user wrote in T3 while the app was off, it reads further back. What counts is when they wrote it, not when it got its turn: a question asked while a message waited stays. For old turns T3 doesn't say when that was ([findings.md](findings.md#small-faults-from-daily-use)), so the app takes the earliest it can have been. `lastWrote` keeps the last such time and `shownAgain` when a question was brought back, never earlier than that. So it stays even if the clock was set back.
 - **A team's cards stay as they are.** Its coordinator waits for each answer, and they have no other place.
 
 ## A thread
@@ -382,12 +382,12 @@ T3 0.1.18 can add the end of a thread to a running turn, and then marks the answ
 **Each reason goes out once** to each device with alerts on, 5 seconds after it came up. It doesn't:
 
 - if it was answered or taken back by then
-- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
+- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. A question that has left the chat counts only where the page says that its words can be read. One that a newer question replaced within 5 seconds still alerts. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
 - if the chat was opened in T3 after it came up
 - for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night. A team's goal that's met still alerts then, if nobody has said it yet
 - for what was already there when alerts are turned on for the first time. What comes up right after that is news, also if its chat or team couldn't be read yet
 
-If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it needs the user again or is brought back. A device that its alert hadn't reached by then still gets it.
+If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it needs the user again, unless the coordinator brings it back. A device that its alert hadn't reached by then still gets it.
 
 **A tap that came to nothing** leaves its question open, although the user thinks they answered. So the question alerts once more on each device, whatever the reason: the Mac slept, or the team or T3 said no. An Undo doesn't, because that was the user.
 
@@ -568,7 +568,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 ## Where it differs from the mockups
 
-- On the phone, the red dot is only on the tab where a card is: Chat, or Tasks for a question that has left the chat. In the mockup one question marks two tabs.
+- On the phone, the red dot is only on the tab where a card is: Chat, or Tasks for a question that has left the chat. In the mockup one question marks two tabs. On a computer the button "Tasks" has it too while the panel is closed.
 - Undo after an answer lasts 5 seconds. In the mockup it stays.
 - A chat opens at the first unread message, not always at the end.
 - Swiping back on the phone goes back one screen.

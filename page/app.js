@@ -482,6 +482,7 @@ function draw(changed = new Set()) {
   $('#toroom').hidden = $('#toset').hidden = isPhone() || !t || room || bare;
   $('#toggle').hidden = isPhone() || side || p?.refused === 'unread' || !(p ?? t) || room || bare || view === 'set';
   $('#toggle span').textContent = t ? 'Briefs' : 'Tasks';
+  $('#toggle .dot').hidden = !p?.cards.some((card) => card.away);
   $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
@@ -1342,9 +1343,14 @@ const wall = onWall({ call, draw: (changed) => draw(changed), settle: (one) => s
 const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
 const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
+/** The questions that aren't in their chat but can be read on the screen now: under their task, or where a project shows one or all. */
+const readable = (view) => [...S.projects.values()].flatMap((p) => p.cards.filter((card) => card.away && (
+  (p === here() && ['task', 'thread'].includes(view) && [card.task, ...p.threads.filter((thread) => thread.task === card.task).map(({ id }) => id)].includes(S.open))
+  || (isPhone() ? view === 'home' : mainNow() === 'projects' && order.open.has(p.id) && card === firstOf(p)) || (view === 'office' && card === firstOf(p))
+)).map((card) => `${p.id} ${card.id}`));
 const bell = alerts({
   FAR, call, draw: () => { if (S.view === 'devices') draw(); }, note,
-  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null } : null; },
+  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null, asks: readable(view) } : null; },
 });
 /** "Devices and alerts" and "Add a phone". */
 const gear = devices({ bell, S, FAR, middle, call, draw: () => draw(), note, left, added: () => openPage('devices') });

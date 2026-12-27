@@ -275,6 +275,42 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await until("they're back", () => reports.at(-1).active === true);
   });
 
+  for (const away of [true, false]) test(`the server hears where a question that has left the chat can still be read: ${away ? "phone" : "Mac"}`, async (t) => {
+    const { threads, board } = team(), { page, store, looking } = await start(t, threads, { away, board }), Q1 = "juniper q1";
+    const hears = (what: string, view: string, asks: string[]) => until(what, () => [...looking.values()].some((one: any) => one.view === view && one.asks.join() === asks.join()), 10_000);
+    if (!away) await page.locator("[data-project=postcard]").click();
+    await page.locator("[data-project=juniper]").first().click();
+    await hears("it's in the chat, which needs no word", "chat", []);
+    asks(store);
+    await page.locator("#view .ask", { hasText: BODY }).waitFor();
+    await pause(100);
+    await hears("only the newer one can be read", "chat", []);
+    if (away) {
+      await page.locator("#tabs").getByRole("tab", { name: "Tasks" }).click();
+      await hears("the list of tasks has only its title", "list", []);
+    }
+    await page.locator("#lists").getByText("Reminder emails").click();
+    await hears("it's under its task", "task", [Q1]);
+    await page.locator("#view .links [data-open^=h]").first().click();
+    await hears("and under the thread for it", "thread", [Q1]);
+    if (away) {
+      for (let i = 0; i < 3; i++) await page.locator("#back").click();
+      await hears("the phone's list has every card", "home", [Q1]);
+      await page.locator("[data-main=office]").click();
+      await hears("the office has the newer one", "office", []);
+    } else {
+      await page.locator("#tochat").click();
+      await hears("back in the chat", "chat", []);
+    }
+    store.board.close("juniper", 2);
+    await page.mouse.move(700, 500);
+    await hears("it's the one that the list or the office shows", away ? "office" : "chat", [Q1]);
+    if (!away) {
+      await page.locator("[data-main=office]").click();
+      await hears("the office too", "office", [Q1]);
+    }
+  });
+
   for (const [from, away] of [["home", true], ["another project", true], ["another project", false]] as const) test(`a tap with the page open goes to the card: from ${from}, ${away ? "phone" : "Mac"}`, async (t) => {
     const { threads, board } = team(), { page, service, store, hide, deliver, tapped, shown } = await start(t, threads, { away, board, size: away ? "short" : "wide" });
     await turnOn(page);

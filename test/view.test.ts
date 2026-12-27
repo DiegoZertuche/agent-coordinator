@@ -389,6 +389,27 @@ test("what the user wrote in T3 while the app was off counts, also if it's furth
   assert.ok(thread.from > 0);
 });
 
+test("a question asked while the user's message waited for its turn stays, also once T3 has that message only in the timeline", async (t) => {
+  const { chat, now, board, standin, thread, store, dir } = await asked(t);
+  now((chat) => { chat.ask("Something", { from: "note" }); chat.queue("How is the build?"); });
+  t.mock.method(Date, "now", () => thread.now + 1000);
+  board.addTask("a", { title: "Logo" });
+  board.ask("a", 3, { text: "Blue?", why: "x", answers: ["Yes", "No"] });
+  now((chat) => { chat.tool().says("Asked.").end().next(); });
+  assert.deepEqual(chat(), ["q3"]);
+  now((chat) => { chat.says("Green.").end(); const from = chat.items.length; for (let i = 0; i < 20; i++) chat.ask("Something", { from: "note" }).says("Nothing for you.").end(); chat.from = from; });
+  const again = new Link({ connect: standin.connect, projects: () => store.projects(), links: () => [], active: () => [] }), watch = new Left({ store, link: again });
+  t.after(async () => { watch.stop(); await again.stop(); });
+  watch.start();
+  again.start();
+  while (!again.ready("a", null) || !again.reaches("a", board.questions("a").at(-1)!.askedAt)) await pause(2);
+  await pause(120);
+  assert.deepEqual([...board.away("a")], [1, 2]);
+  const other = new Store(dir);
+  assert.deepEqual([...other.board.away("a")], [1, 2]);
+  other.close();
+});
+
 test("an answer to another question moves on from the one in the chat, and Undo brings that one back", async (t) => {
   const { chat, board, cards } = await asked(t);
   board.hold(tapped("tap-1", "q1", "The day before"));

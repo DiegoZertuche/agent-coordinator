@@ -185,8 +185,8 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
       }
       const [on, text] = texts(["a task, such as t1", "a question"]), which = number(on, "t", "task");
       const question = board.ask(id, which, { text, why: needs("why"), answers: given.many.answer ?? [], link: given.one.link, picture: given.one.picture && pictureAt(resolve(io.cwd, given.one.picture)) });
-      const left = leftOf(board.away(id), name, before);
-      return `Asked as q${question.id}. The card is on the user's page.\n${say(question)}${left && `\n\nAsk one thing at a time. ${left}`}${unseen(store.folders(id), question, name)}`;
+      const away = board.away(id), left = leftOf(away, name, before), two = [...away].some((one) => !before.has(one));
+      return `Asked as q${question.id}. The card is on the user's page.\n${say(question)}${left && `\n\n${two ? "Ask one thing at a time. " : ""}${left}`}${unseen(store.folders(id), question, name)}`;
     }
     case "close": {
       const question = board.close(id, number(texts(["a question, such as q1"])[0], "q", "question"), given.one.answer);

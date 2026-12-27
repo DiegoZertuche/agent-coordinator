@@ -9,7 +9,7 @@ import { Store } from "../src/store.ts";
 import { readThreadId } from "../src/thread-id.ts";
 import { temp } from "./temp.ts";
 
-const NOW = new Date(2026, 11, 24, 10, 32).getTime();
+const NOW = new Date(2026, 11, 24, 10, 32).getTime(), HOUR = 3_600_000;
 /** Two projects with their folders: Juniper's coordinator has a folder of its own, Postcard's sits in the project's. */
 function setup(t: TestContext) {
   const base = realpathSync(temp(t)), dir = join(base, "data"), store = new Store(dir);
@@ -108,6 +108,27 @@ Still open, but no longer in the chat: q2, q3 (left just now). Only if you need 
   assert.equal(left(await ok(["--all"])).length, 1);
   for (const id of ["q2", "q3"]) await ok(["close", id]);
   assert.deepEqual(left(await ok([])), []);
+});
+
+test("a coordinator that asks one thing at a time isn't told to, and one that brings back what's there hears that it is", async (t) => {
+  const { board, ok, no } = setup(t);
+  for (const title of ["Emails", "Logo"]) board.addTask("juniper", { title });
+  await ok(ASK("t1", "Send them?"));
+  assert.match(await no(ASK("t1", "Send them now?")), /^t1 already has an open question, q1\. To bring it back into the chat: coord ask q1\. To ask something else, close it first: coord close q1$/);
+  board.wrote("juniper", NOW + HOUR);
+  const said = await ok(ASK("t2", "Blue?"));
+  assert.doesNotMatch(said, /Ask one thing at a time/);
+  assert.match(said, /\n\nStill open, but no longer in the chat: q1\. Only if you need its answer now: coord ask q1$/);
+});
+
+test("with the clock set back, what coord says about the chat is true", async (t) => {
+  const { board, ok } = setup(t);
+  board.addTask("juniper", { title: "Emails" });
+  await ok(ASK("t1", "Send them?"));
+  board.wrote("juniper", NOW + HOUR);
+  assert.match(await ok(["ask", "q1"]), /^q1 is back in the chat/);
+  board.wrote("juniper", NOW + HOUR);
+  assert.doesNotMatch(await ok([]), /no longer in the chat/);
 });
 
 test("help ask says to ask one thing at a time, and when to bring one back", async (t) => {

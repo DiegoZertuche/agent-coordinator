@@ -59,13 +59,15 @@ export const DONE_TABLES = `
 
 /**
  * Why questions have left the chat: `words` that the user wrote, a newer `question`, or the ID of their answer to another one,
- * which counts only while that answer does. And when a coordinator brought one back.
+ * which counts only while that answer does. `shownAgain` has since when one is in the chat (`at`), if that's later than when it
+ * was asked, and when it was last brought back from outside the chat (`back`). `lastWrote` has when the user last wrote.
  */
 export const CHAT_TABLES = `
   CREATE TABLE IF NOT EXISTS passed (questionId INTEGER NOT NULL, cause TEXT NOT NULL, PRIMARY KEY (questionId, cause)) STRICT;
-  CREATE TABLE IF NOT EXISTS broughtBack (questionId INTEGER PRIMARY KEY, at INTEGER NOT NULL) STRICT;
-  INSERT OR IGNORE INTO passed SELECT id, 'question' FROM questions AS one WHERE state = 'open' AND id NOT IN (SELECT questionId FROM broughtBack)
-    AND EXISTS (SELECT 1 FROM questions WHERE projectId = one.projectId AND id > one.id);`;
+  CREATE TABLE IF NOT EXISTS shownAgain (questionId INTEGER PRIMARY KEY, at INTEGER NOT NULL, back INTEGER) STRICT;
+  CREATE TABLE IF NOT EXISTS lastWrote (projectId TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
+  INSERT OR IGNORE INTO passed SELECT id, 'question' FROM questions AS one WHERE state = 'open'
+    AND EXISTS (SELECT 1 FROM questions WHERE projectId = one.projectId AND id > one.id AND askedAt > coalesce((SELECT at FROM shownAgain WHERE questionId = one.id), 0));`;
 /** An answer to the question `one` is on its way. */
 const ANSWERING = "EXISTS (SELECT 1 FROM answers WHERE target = 'q' || one.id AND state IN ('held', 'sending'))";
 
@@ -186,7 +188,7 @@ export class Board extends EventEmitter {
       const task = this.#task(projectId, taskId);
       if (task.state === "done") throw new Problem(`t${taskId} is done. Open it again first: coord change t${taskId} --state working`);
       const open = this.#get("SELECT id FROM questions WHERE taskId = ? AND state = 'open'", taskId);
-      if (open) throw new Problem(`t${taskId} already has an open question, q${open.id}. Close it first: coord close q${open.id}`);
+      if (open) throw new Problem(`t${taskId} already has an open question, q${open.id}. To bring it back into the chat: coord ask q${open.id}. To ask something else, close it first: coord close q${open.id}`);
       const text = fit(given.text, "question", 300), why = fit(given.why, "reason for --why", 1000, { lines: true });
       const answers = given.answers.map((answer) => fit(answer, "answer", 60));
       if (answers.length < 2 || answers.length > 4) throw new Problem(`A question needs two to four --answer. You gave ${answers.length}.`);
@@ -196,6 +198,8 @@ export class Board extends EventEmitter {
       if (picture !== null && !isAbsolute(picture)) throw new Problem("The --picture has to be the full path of a file.");
       const asked = questionOf(this.#get("INSERT INTO questions (projectId, taskId, text, why, answers, link, picture, state, askedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) RETURNING *",
         projectId, taskId, text, why, JSON.stringify(answers), link, picture, Date.now()));
+      const wrote = this.#lastWrote(projectId);
+      if (wrote > asked.askedAt) this.#run("INSERT INTO shownAgain VALUES (?, ?, NULL)", asked.id, wrote);
       this.#pass(projectId, "question", asked.id);
       return asked;
     });
@@ -212,23 +216,34 @@ export class Board extends EventEmitter {
       const question = this.#question(projectId, id);
       if (question.state !== "open") throw new Problem(ended(question));
       this.#free(question, "it doesn't come back");
+      const at = this.#fromNow(projectId), back = this.away(projectId).has(id) ? at : this.backAt(id);
       this.#run("DELETE FROM passed WHERE questionId = ?", id);
-      this.#run("INSERT OR REPLACE INTO broughtBack VALUES (?, ?)", id, Date.now());
+      this.#run("INSERT OR REPLACE INTO shownAgain VALUES (?, ?, ?)", id, at, back);
       this.#pass(projectId, "question", id);
       return question;
     });
   }
   /** The user wrote to the coordinator at this time. What was asked before leaves the chat, unless they're just answering it. */
   wrote(projectId: string, at: number) {
+    if (at > 0 && at !== this.#lastWrote(projectId)) this.#write(() => {
+      this.#run("INSERT OR REPLACE INTO lastWrote VALUES (?, ?)", projectId, at);
+      // Nobody had noted this when one was brought back after it, because the app was off. So it did come from outside the chat.
+      this.#run("UPDATE shownAgain SET back = at WHERE at > ? AND questionId IN (SELECT id FROM questions WHERE projectId = ? AND state = 'open' AND max(askedAt, coalesce(back, 0)) < ?)", at, projectId, at);
+    });
     const away = this.away(projectId), past = this.questions(projectId).filter((one) => one.state === "open" && !away.has(one.id) && this.since(projectId, one) < at);
     if (past.length > 0) this.#write(() => { for (const { id } of past) this.#run(`INSERT OR IGNORE INTO passed SELECT id, 'words' FROM questions AS one WHERE id = ? AND NOT ${ANSWERING}`, id); });
   }
   /** From when on a question waits for the user: since it was asked or brought back, or since their answer was taken back or didn't get there. */
   since(projectId: string, { id, askedAt }: Question): number {
-    const back = this.#get("SELECT at FROM broughtBack WHERE questionId = ?", id)?.at ?? 0;
+    const shown = this.#get("SELECT at FROM shownAgain WHERE questionId = ?", id)?.at ?? 0;
     const again = this.#get("SELECT endedAt FROM answers WHERE projectId = ? AND target = ? AND state IN ('undone', 'refused', 'dropped') ORDER BY endedAt DESC", projectId, `q${id}`)?.endedAt ?? 0;
-    return Math.max(askedAt, back, again);
+    return Math.max(askedAt, shown, again);
   }
+  /** When the coordinator last brought this question back from outside the chat, or null. */
+  backAt = (id: number): number | null => this.#get("SELECT back FROM shownAgain WHERE questionId = ?", id)?.back ?? null;
+  #lastWrote = (projectId: string): number => this.#get("SELECT at FROM lastWrote WHERE projectId = ?", projectId)?.at ?? 0;
+  /** Now, but not before what the user last wrote, even if the clock was set back since. Or what's shown now would leave at once. */
+  #fromNow = (projectId: string) => Math.max(Date.now(), this.#lastWrote(projectId));
   /** Takes the other open questions out of the chat. One that the user is just answering goes only for a newer question. */
   #pass(projectId: string, cause: string, except: number) {
     this.#run(`INSERT OR IGNORE INTO passed SELECT id, ? FROM questions AS one WHERE projectId = ? AND state = 'open' AND id != ? AND (? = 'question' OR NOT ${ANSWERING})`, cause, projectId, except, cause);

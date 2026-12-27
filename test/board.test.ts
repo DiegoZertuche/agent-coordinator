@@ -81,7 +81,7 @@ test("a task has one open question, and closing it makes room for the next, unde
   const { board } = setup(t);
   board.addTask("a", { title: "One" });
   assert.equal(board.ask("a", 1, ask).id, 1);
-  assert.throws(() => board.ask("a", 1, ask), /t1 already has an open question, q1/);
+  assert.throws(() => board.ask("a", 1, ask), /t1 already has an open question, q1\. To bring it back into the chat: coord ask q1\. To ask something else, close it first: coord close q1$/);
   assert.equal(board.close("a", 1, "Green, but dark").answer, "Green, but dark");
   assert.deepEqual([board.questions("a")[0].state], ["answered"]);
   assert.throws(() => board.close("a", 1), /q1 is already closed/);
@@ -137,6 +137,57 @@ test("what the user wrote takes out what was asked before it, but not one they'r
   assert.deepEqual(away(), [1], "it waits again from then on");
   board.wrote("a", 2500);
   assert.deepEqual(away(), [1, 2]);
+});
+
+test("with the clock set back, a new question and one that's brought back still stand in the chat", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 10_000 });
+  const { board } = two(t), away = () => [...board.away("a")];
+  board.wrote("a", 20_000);
+  assert.deepEqual(away(), [1, 2]);
+  board.bringBack("a", 1);
+  board.wrote("a", 20_000);
+  assert.deepEqual(away(), [2]);
+  board.addTask("a", { title: "Three" });
+  board.ask("a", 3, ask);
+  board.wrote("a", 20_000);
+  assert.deepEqual(away(), [1, 2]);
+  board.wrote("a", 30_000);
+  assert.deepEqual(away(), [1, 2, 3]);
+});
+
+test("when a question was last brought back: only from outside the chat, also if nobody had noted yet that it left", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { board } = two(t), back = () => [1, 2].map((id) => board.backAt(id));
+  assert.deepEqual(back(), [null, null]);
+  t.mock.timers.tick(1000);
+  board.bringBack("a", 1);
+  assert.deepEqual(back(), [2000, null]);
+  t.mock.timers.tick(1000);
+  board.bringBack("a", 1);
+  board.wrote("a", 1500);
+  assert.deepEqual(back(), [2000, null], "it was there");
+  t.mock.timers.tick(1000);
+  board.bringBack("a", 1);
+  board.wrote("a", 3500);
+  assert.deepEqual(back(), [4000, null], "the user wrote before that, while the app was off");
+  board.wrote("a", 5000);
+  board.wrote("a", 5000);
+  assert.deepEqual([back(), [...board.away("a")]], [[4000, null], [1, 2]]);
+});
+
+test("a question asked by an earlier version after one was brought back takes its place at the next start", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { dir, store, board } = two(t);
+  t.mock.timers.tick(1000);
+  board.bringBack("a", 1);
+  t.mock.timers.tick(1000);
+  board.addTask("a", { title: "Three" });
+  store.pages.run("INSERT INTO questions (projectId, taskId, text, why, answers, state, askedAt) VALUES ('a', 3, 'x', 'x', '[]', 'open', ?)", Date.now());
+  for (let i = 0; i < 2; i++) {
+    const later = new Store(dir);
+    assert.deepEqual([...later.board.away("a")], [1, 2]);
+    later.close();
+  }
 });
 
 test("questions from before the app knew this: only the newest is in the chat, and it stays so", (t) => {

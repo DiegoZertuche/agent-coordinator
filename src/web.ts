@@ -242,9 +242,10 @@ export class Web {
     if (path === "/api/devices" || path.startsWith("/api/devices/")) return this.#devices(req, res, path, asker);
     if (path === "/api/alerts" && req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ open: this.#alerts.open(device.id) }));
     if (path === "/api/here" && req.method === "POST") {
-      const { page, view, project, active } = await readBody(req);
+      const { page, view, project, active, asks = [] } = await readBody(req);
+      if (!Array.isArray(asks) || asks.length > 500 || !asks.every((one) => typeof one === "string" && one.length <= 200)) throw new Failure(400, "bad request");
       if (!isId(page) || typeof view !== "string" || view.length > 20 || (project !== null && !isShort(project)) || typeof active !== "boolean") throw new Failure(400, "bad request");
-      this.#alerts.here(device.id, { page, view, project, active });
+      this.#alerts.here(device.id, { page, view, project, active, asks });
       return void res.writeHead(204).end();
     }
     if (path.startsWith("/api/alerts/")) return this.#turnAlerts(req, res, path, asker, address.origin);

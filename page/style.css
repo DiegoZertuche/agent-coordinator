@@ -44,6 +44,7 @@ svg path { stroke-linecap: round; stroke-linejoin: round; } .icon svg, .arrow, #
 /* the middle */
 #where { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; font-size: 14px; }
+#toggle .dot { margin: 0 0 12px -4px; }
 .enter { animation: in .22s ease-out; } @keyframes in { from { opacity: 0; } }
 #view { overflow: hidden auto; overscroll-behavior: contain; overflow-anchor: none; display: flex; flex-direction: column; } #view > * { width: 100%; max-width: 600px; margin: 0 auto; } #view > .log { margin-top: auto; }
 .log, .tail { display: flex; flex-direction: column; gap: 26px; }

@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { chatOf, endedOf, pictureOf } from "../src/chat.ts";
+import { chatOf, endedOf, handledOf, pictureOf, writtenOf } from "../src/chat.ts";
 import { Thread } from "./threads.ts";
 
 const LONG = "First paragraph.\n\nSecond paragraph.";
@@ -271,4 +271,35 @@ test("the app's own first message to a new coordinator isn't shown, and what goe
   assert.deepEqual(shown(thread), []);
   assert.deepEqual(shown(thread.end("failed")), ["note: This turn ended with an error."]);
   assert.deepEqual(shown(new Thread().ask("## Start now").says("Hello!").end()), ["me: ## Start now", "them: Hello!"]);
+});
+
+describe("when the user wrote something", () => {
+  /** "WAITED" waits behind a turn in which something happens a minute after it, and then gets its own. */
+  const waited = () => { const thread = new Thread().ask("One"), queued = thread.queue("WAITED").now; return { thread: thread.tool().says("Done.").end().next().says("Two.").end(), queued }; };
+  const latest = (thread: Thread) => writtenOf(thread.state())[0].at;
+  test("one that waited for its turn: when they wrote it, not when the turn began", () => {
+    const { thread, queued } = waited();
+    assert.equal(latest(thread), queued);
+  });
+  test("one that T3 has only in the timeline still: no later than the turn it waited for, as nothing says more", () => {
+    const { thread } = waited(), first = thread.items[0].item.startedAt.epochMilliseconds;
+    const state = thread.state();
+    Object.assign(state.projection, { runs: [], messages: [] });
+    assert.equal(writtenOf(state)[0].at, first);
+    assert.equal(writtenOf({ ...state, historyCursor: "1" })[0].at, 0, "the turn it waited for may be further back");
+  });
+  test("one that began a turn of its own a while after the last one didn't wait", () => {
+    const thread = new Thread().ask("One").says("Done.").end().ask("Two").says("Done.").end(), state = thread.state();
+    Object.assign(state.projection, { runs: [], messages: [] });
+    assert.equal(writtenOf(state)[0].at, thread.items[2].item.startedAt.epochMilliseconds);
+  });
+  test("one that waited and was then pushed into the running turn", () => {
+    const thread = new Thread().ask("One"), queued = thread.queue("WAITED").now;
+    thread.tool().push();
+    assert.equal(latest(thread), queued);
+    assert.equal(handledOf(thread.state()).at(-1)!.at, queued);
+    const state = thread.state();
+    Object.assign(state.projection, { runs: [], messages: [] });
+    assert.equal(writtenOf(state)[0].at, thread.items[0].item.startedAt.epochMilliseconds);
+  });
 });
