@@ -29,8 +29,8 @@ export interface T3 {
   /** All runs of a thread, also the ones its list leaves out, and all its messages. */
   whole(threadId: string): Promise<{ runs: Run[]; messages: Said[] }>;
 }
-type Run = { id: string; ordinal: number; status: string };
-type Said = { role: string; createdBy: string; creationSource: string; createdAt: string };
+type Run = { id: string; ordinal: number; status: string; startedAt?: Time; completedAt?: Time };
+type Said = { role: string; createdBy: string; creationSource: string; createdAt: Time; notification?: { source: { kind: string }; outcome: string } };
 export type NewProject = { commandId: string; projectId: string; title: string; folder: string };
 /** A file on its way to T3. `picture` is one that T3 shows the agent as a picture. */
 export type NewFile = { picture: boolean; name: string; type: string; size: number };
@@ -44,7 +44,7 @@ type Standings = {
   handoffBlocked: boolean; activityRunStatus: string | null; runningSubagentCount: number; pendingGuestMessageCount: number;
   lastErrorClass: string | null; usageLimitResetAt: Time; latestRunCompletedAt: Time; limitRecovery: { runId: string; autoResume: boolean } | null;
 };
-/** For a thread whose tasks are all done, or whose work is checked. `open`: something goes on or waits there, or the user keeps it. `left`: it's settled, the user has come back to it, or it got more work after it was checked. */
+/** For a thread whose tasks are all done, or whose work is checked. `open`: something goes on or waits there, or the user keeps it. `left`: it's settled, or the user has come back to it. */
 export type Standing = "free" | "open" | "left";
 export type Verdict = { verdict: "ok" | "elsewhere" | "gone"; title: string; busy: boolean };
 /** Allow once, deny, or the answer to each question by its ID. */
@@ -235,9 +235,9 @@ export class Gate {
   /**
    * Settles a linked thread whose tasks are all done, or whose work is checked. T3 would end what an agent left running there, and drop the messages of other agents,
    * without a word. So nothing may be open, and T3 gets the newest run seen here and says no if another one has come since.
-   * T3 does the same `attempt` for the same run only once.
+   * T3 does the same `attempt` for the same run only once. `workAt`: it worked on after it was checked, and nobody has checked that.
    */
-  async settle(projectId: string, linkId: number, attempt: number): Promise<"settled" | "open" | "left"> {
+  async settle(projectId: string, linkId: number, attempt: number): Promise<"settled" | "open" | "left" | { workAt: number }> {
     const look = async () => {
       this.#link(projectId, linkId);
       const threads = await this.#t3.threads(true), { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
@@ -247,15 +247,15 @@ export class Gate {
     };
     const first = await look();
     if (first.standing !== "free") return first.standing;
-    const { runs, messages } = await this.#t3.whole(first.threadId), newest = runs.toSorted((a, b) => a.ordinal - b.ordinal).at(-1);
+    const whole = await this.#t3.whole(first.threadId), { runs } = whole, newest = runs.toSorted((a, b) => a.ordinal - b.ordinal).at(-1);
     // Without a run to name, T3 couldn't notice another one.
     if (!newest || runs.some(({ status }) => BUSY.has(status))) return "open";
     // Once more, because a run may have come and gone since, and left something running. From here on nothing can change before the command is on its way.
     const { threadId, due, standing } = await look();
     if (standing !== "free") return standing;
     if (threadId !== first.threadId) return "open";
-    // Nobody has checked what it was told to do after that.
-    if (due.checkedAt !== null && messages.some((one) => isWork(one) && Date.parse(one.createdAt) >= due.checkedAt!)) return "left";
+    const workAt = due.checkedAt === null ? null : workSince(whole, due.checkedAt);
+    if (workAt !== null) return { workAt };
     await this.#t3.dispatch({ type: "thread.settle", commandId: `coordinator-ui:settle:${due.id}:${threadId}:${newest.id}:${attempt}`, threadId, expectedLatestRunId: newest.id });
     return "settled";
   }
@@ -466,8 +466,18 @@ const keyOf = (projectId: string, link: Linked) => JSON.stringify([projectId, li
 
 const timeOf = (time: Time | undefined): number => (time == null ? 0 : typeof time === "string" ? Date.parse(time) : time.epochMilliseconds);
 
-/** Whether someone told the thread something. T3 also writes to it by itself, for example when a command it left running has ended. */
-const isWork = ({ role, createdBy, creationSource }: Said) => role === "user" && !(createdBy === "agent" && (creationSource === "provider" || creationSource === "server"));
+/** A command that the thread left running has ended well, and T3 told it so. T3 wakes it for much else, such as failed tests or news of a pull request, and then it may work on. */
+const isQuiet = ({ createdBy, creationSource, notification }: Said) => createdBy === "agent" && (creationSource === "provider" || creationSource === "server")
+  && notification?.outcome === "completed" && (notification.source.kind === "command" || notification.source.kind === "background_command"); // one in T3's stream, the other in its other answers
+
+/** When a thread last got something to work on, or failed at it, if that was at `since` or later. What this app can't tell apart counts. */
+export function workSince({ runs, messages }: { runs: Run[]; messages: Said[] }, since: number): number | null {
+  const at = Math.max(
+    ...messages.filter((one) => one.role === "user" && !isQuiet(one)).map(({ createdAt }) => timeOf(createdAt)),
+    ...runs.filter(({ status }) => status === "failed").map(({ startedAt, completedAt }) => timeOf(completedAt ?? startedAt)),
+  );
+  return at >= since ? at : null;
+}
 
 function standingOf(thread: Listed, doneAt: number): Standing {
   // Also T3's own settling, and a message that took it out again.

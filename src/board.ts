@@ -140,7 +140,11 @@ export class Board extends EventEmitter {
       return this.#task(projectId, link.taskId);
     });
   }
-  /** When each linked thread of a project was last checked, by its link. */
+  /** A thread got more work at `at`, or failed at it. What was checked before that no longer counts, in any project. */
+  worked(threadId: string, at: number) {
+    this.#write(() => this.#run("DELETE FROM checked WHERE at <= ? AND linkId IN (SELECT id FROM links WHERE threadId = ?)", at, threadId));
+  }
+  /** When each linked thread of a project was last checked, by its link. Without those that have worked on since, as far as the app has seen. */
   checks(projectId: string): Map<number, number> {
     return new Map(this.#all("SELECT linkId, at FROM checked JOIN links ON links.id = checked.linkId WHERE projectId = ?", projectId).map(({ linkId, at }) => [linkId, at]));
   }

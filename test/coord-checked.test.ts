@@ -77,3 +77,44 @@ test("asking about a task reminds of its threads that nobody has checked yet, an
   assert.doesNotMatch(await ok(ask), /checked/);
   assert.deepEqual(board.due().map(({ threadId }) => threadId), ["builder", "reviewer"], "a question holds back nothing");
 });
+
+test("work after the check: it's no longer said to be checked, and asking reminds of it again", async (t) => {
+  const { ok, board } = setup(t);
+  await ok(["checked", "builder"]);
+  await ok(["checked", "reviewer"]);
+  board.dealt(board.due("builder")[0]);
+  // What the app notes once it sees the work.
+  board.worked("builder", NOW + 1000);
+  const all = await ok([]);
+  assert.match(all, /Thread builder: Write a reminder\.\n    Thread reviewer: Review it\.\n      Checked /);
+  assert.ok((await ok(["ask", "t1", "Ready to try?", "--why", "x", "--answer", "Yes", "--answer", "No"])).endsWith("say so, and T3 stops listing it: coord checked builder"));
+  // A check that came after it stands.
+  t.mock.timers.tick(2000);
+  await ok(["checked", "builder"]);
+  board.worked("builder", NOW + 1000);
+  assert.equal(board.checks("juniper").size, 2);
+});
+
+test("the reminder names no thread that T3 no longer has, or has elsewhere", async (t) => {
+  const { ok, board } = setup(t), ask = ["ask", "t1", "Ready to try?", "--why", "x", "--answer", "Yes", "--answer", "No"], [builder, reviewer] = board.links("juniper");
+  board.setProblem(builder.id, "gone");
+  assert.ok((await ok(ask)).endsWith("say so, and T3 stops listing it: coord checked reviewer"));
+  await ok(["close", "q1"]);
+  board.setProblem(reviewer.id, "elsewhere");
+  assert.doesNotMatch(await ok(ask), /checked/);
+});
+
+test("nothing is said about a check once the task is done", async (t) => {
+  const { ok } = setup(t);
+  await ok(["change", "t1", "--state", "done"]);
+  await ok(["checked", "builder"]);
+  assert.doesNotMatch(await ok(["--all"]), /Checked/);
+});
+
+test("the help says when to say it, and which commands work only for one's own project", async (t) => {
+  const { ok, no } = setup(t);
+  assert.match(await ok(["help", "checked"]), / Say it before you send the thread more work\./);
+  const [, listed] = /From another folder, add --project <name>\. That doesn't work with (.+), which are only for your own project\./.exec(await ok(["help"])) ?? [];
+  assert.equal(listed, "checked, suggest and tell");
+  for (const [name, ...texts] of [["checked", "builder"], ["suggest", "ways", "x"], ["tell", "Fern", "x"]]) assert.match(await no([name, ...texts, "--project", "Juniper"]), /has no --project\./);
+});

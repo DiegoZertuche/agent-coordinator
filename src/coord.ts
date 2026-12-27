@@ -36,7 +36,7 @@ export const USES: Record<string, Use> = {
   },
   checked: {
     form: "checked <thread ID or link>",
-    what: "Says that you've checked a thread's work and it's right. The app then settles the thread in T3 as soon as nothing is open there, so T3 stops listing it. Its task stays as it is until you change it. Say it for each thread, and again once you've checked more work.",
+    what: "Says that you've checked a thread's work and it's right. The app then settles the thread in T3 as soon as nothing is open there, so T3 stops listing it. Its task stays as it is until you change it. Say it for each thread, and again once you've checked more work. Say it before you send the thread more work.",
     example: "checked mcp:launch:8dcb",
     options: {},
   },
@@ -121,7 +121,7 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
   }
   if (command !== "" && !Object.hasOwn(USES, command)) throw unknown(command);
 
-  const given = await read(command === "" ? args : args.slice(1), { ...(["suggest", "tell", "checked"].includes(command) ? {} : { project: "one" }), ...(use ? use.options : { all: "flag" }) }, `coord${command && ` ${command}`}`, wrong, io);
+  const given = await read(command === "" ? args : args.slice(1), { ...(OWN.includes(command) ? {} : { project: "one" }), ...(use ? use.options : { all: "flag" }) }, `coord${command && ` ${command}`}`, wrong, io);
   const { board } = store, project = SPEAKS[command] ? speaker(store, io, SPEAKS[command]) : find(store, io, given.one.project, command), id = project.id;
   // A worker sits in the project's folder too, and another coordinator could go there.
   if (command === "suggest" && io.thread !== undefined && io.thread !== project.threadId) throw new Problem("Only this project's coordinator can suggest a change. If you work for it, tell it what you'd change.");
@@ -270,6 +270,8 @@ async function read(args: string[], options: Use["options"], command: string, wr
   return given;
 }
 
+/** These have no --project, so nobody uses them for another project. */
+const OWN = ["checked", "suggest", "tell"];
 /** What only a coordinator itself can say, so there's no other project to name. And what anyone else hears. */
 const SPEAKS: Record<string, string> = {
   tell: "Only a coordinator can write to another one, from its own thread or its own folder. If you work for one, tell it what you need.",
@@ -345,7 +347,7 @@ function unseen({ folder, home }: { folder: string | null; home: string | null }
 
 /** A reminder that costs no turn. Work that's ready for the user has been checked by then, and the question may also be about something else. */
 function unchecked(board: Board, projectId: string, taskId: number, name: string): string {
-  const checks = board.checks(projectId), left = board.links(projectId).filter((link) => link.taskId === taskId && !checks.has(link.id));
+  const checks = board.checks(projectId), left = board.links(projectId).filter((link) => link.taskId === taskId && link.problem === null && !checks.has(link.id));
   return left.length === 0 ? "" : `\n\nIf you've checked the work of ${left.length === 1 ? "its thread" : "one of its threads"}, say so, and T3 stops listing it: ${name} checked ${left.length === 1 ? left[0].threadId : "<thread ID>"}`;
 }
 
@@ -368,7 +370,7 @@ ${Object.values(USES).map((use) => `  ${name} ${use.form}\n      ${use.what}`).j
 
 IDs: t1 is a task, q1 a question, d1 a decision, s1 a suggested change. A thread has its ID from T3.
 Any one text can be -, which reads it from standard input. Use that for long text or text with quotes.
-The project is found by the folder you're in. From another folder, add --project <name>.
+The project is found by the folder you're in. From another folder, add --project <name>. That doesn't work with ${OWN.slice(0, -1).join(", ")} and ${OWN.at(-1)}, which are only for your own project.
 One command with an example: ${name} help ask`;
 }
 
@@ -398,7 +400,7 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
     ...(task.steps.length ? [`    Steps: ${task.stepsDone} of ${task.steps.length} done. ${task.steps.map((step, i) => (i < task.stepsDone ? `✓ ${step}` : step)).join(" · ")}`] : []),
     ...links.filter((link) => link.taskId === task.id).flatMap((link) => [
       `    Thread ${link.threadId}: ${link.asked}`,
-      ...(checks.has(link.id) ? [`      Checked ${minute(checks.get(link.id)!)}.`] : []),
+      ...(checks.has(link.id) && task.state !== "done" ? [`      Checked ${minute(checks.get(link.id)!)}.`] : []),
       ...(link.problem === "elsewhere" ? ["      Not on the page: T3 says this thread isn't in this project."] : link.problem === "gone" ? ["      Not on the page: T3 no longer has this thread."] : []),
     ]),
   ].join("\n");

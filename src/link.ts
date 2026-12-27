@@ -3,7 +3,7 @@ import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
 import { WORKING, chatOf, endedOf, handledOf, pictureOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
-import { Gate, NotAllowed, type Member, type T3, type Verdict } from "./gate.ts";
+import { Gate, NotAllowed, workSince, type Member, type T3, type Verdict } from "./gate.ts";
 import { requestsOf } from "./requests.ts";
 import type { Setup } from "./pages.ts";
 import type { Project } from "./store.ts";
@@ -167,6 +167,11 @@ export class Link extends EventEmitter {
     if (!entry || entry.verdict !== "ok") return null;
     if (entry.latest?.of !== entry.state) entry.latest = { of: entry.state, is: latestOf(entry.state) };
     return entry.latest!.is;
+  }
+  /** When a linked thread last got something to work on, or failed at it, if it's known and that was at `since` or later. */
+  workSince(projectId: string, linkId: number, since: number): number | null {
+    const projection = this.worker(projectId, linkId) && this.#linked(projectId, linkId)?.state.projection;
+    return projection ? workSince(projection, since) : null;
   }
   /** Whether the coordinator knows how that turn ended. Null if its chat isn't loaded that far back. */
   heardOf(projectId: string, linkId: number): boolean | null {

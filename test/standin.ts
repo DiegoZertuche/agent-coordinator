@@ -200,7 +200,10 @@ export class Standin {
           live();
           this.beforeRuns();
           const { runs, messages } = this.threads.get(threadId)!;
-          return { runs: runs.map(({ id, ordinal, status }) => ({ id, ordinal, status })), messages: messages.map(({ role, createdBy, creationSource, createdAt }) => ({ role, createdBy, creationSource, createdAt: iso(createdAt.epochMilliseconds)! })) };
+          return {
+            runs: runs.map(({ id, ordinal, status, startedAt, completedAt }) => ({ id, ordinal, status, startedAt: iso(startedAt?.epochMilliseconds), completedAt: iso(completedAt?.epochMilliseconds) })),
+            messages: messages.map(({ role, createdBy, creationSource, createdAt, notification }) => ({ role, createdBy, creationSource, createdAt: iso(createdAt.epochMilliseconds)!, notification })),
+          };
         },
         // As in T3, the latest run isn't one that waits on hold or was taken back. T3 does name one that was taken back after the turn had ended.
         threads: async (fresh) => { live(); await this.listing(fresh === true); live(); return [...[...this.threads].map(([id, thread]) => ({
