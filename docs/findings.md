@@ -11,6 +11,7 @@ Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/write-t
 - **A settled thread comes back** into T3's list with the message.
 - **With T3's answer lost and the app killed,** the same message sent again was there once, with one turn.
 - **A thread that waits for a permission** got nothing from the app and went on waiting. An archived one, and one that had moved to another T3 project, got nothing either.
+- **The coordinator got no turn.** T3 tells it when a thread it launched ends, but only for the turn it launched, not for the one the user started there.
 
 ## What T3 still says about a team
 

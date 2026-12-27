@@ -10,8 +10,11 @@ import { model } from "./model.ts";
 import { moveThread, newProject, newThread, ownFolder, report, sleep, until } from "./throwaway.ts";
 
 const base = ownFolder(), go = join(base, "go"), { note, check, end } = report();
+/** Where the coordinator launches a thread. */
+const project = { id: "" };
 const fake = await model(base, ({ last }) => {
   if (last.includes("RESULT")) return "Done with the work.";
+  if (last.includes("LAUNCH")) return { tool: "mcp__t3-code__t3_thread_launch", input: { projectId: project.id, title: "Launched", message: "Begin", notifyOnCompletion: true, runtimeMode: "full-access" } };
   if (last.includes("WORK")) return { tool: "Bash", input: { command: `while [ ! -e '${go}' ]; do sleep 0.2; done`, description: "Work" } };
   if (last.includes("ASK")) return { tool: "Bash", input: { command: "touch asked", description: "Make a file" } };
   return `Answer to: ${last.trim().split("\n").at(-1)}`;
@@ -36,9 +39,20 @@ try {
   await W.command(ids.archived, { type: "thread.archive" });
   await moveThread(t3, join(base, "app", "window"), ids.moved, elsewhere);
   note("the threads are there");
+  // One that the coordinator launched itself, so T3 tells it when that ends.
+  project.id = work;
+  await W.send(coordinator, "LAUNCH");
+  const { id: launched } = await until("the launched thread", async () => (await owner.t3.threads(true)).find((one: any) => one.title === "Launched"), 30_000) as { id: string };
+  names.push("launched");
+  await W.watch(ids.launched = launched);
+  await rests("launched", 1);
+  const told = () => W.view(coordinator).messages.filter((one: any) => one.role === "user" && one.text.startsWith("The thread you launched"));
+  await until("T3 to tell the coordinator", () => told().length === 1 && !W.running(coordinator), 30_000);
+  store.board.addTask(juniper, { title: "launched", state: "working" });
+  store.board.link(juniper, names.length, launched, "Work.");
   let page = await Page.open(await start(through));
   const write = (name: string, text: string, id: string = randomUUID()) => page.post(`projects/${juniper}/write`, { id, thread: h(name), text });
-  await until("the threads", () => (page.of(juniper)?.threads.length ?? 0) >= 4, 30_000);
+  await until("the threads", () => (page.of(juniper)?.threads.length ?? 0) >= 5, 30_000);
   note("the page has them");
   const turns = W.view(coordinator).runs.length;
 
@@ -67,6 +81,11 @@ try {
   const archived = await write("archived", "Are you there?"), moved = await write("moved", "And you?");
   check("an archived one says so, and gets nothing", archived.status !== 204 && mine("archived", "Are you there?").length === 0, JSON.stringify(archived));
   check("one in another T3 project isn't there for the app", moved.status === 404 && mine("moved", "And you?").length === 0, JSON.stringify(moved));
+
+  await write("launched", "A question for you");
+  await rests("launched", 2);
+  await sleep(5_000);
+  check("T3 tells the coordinator about the turn it launched, and not about the user's", told().length === 1 && W.view(coordinator).runs.length === turns);
 
   // T3 takes it, and the app never hears of that. Then the page tries the same message again.
   const id = randomUUID(), sent = line.loseAnswerTo("Only once"), lost = write("resting", "Only once", id);
