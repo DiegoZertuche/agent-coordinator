@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { FakeMessages } from "../team/src/connectors/messages/fake.ts";
 import type { Code } from "../team/src/core/code.ts";
-import { command } from "../team/src/core/commands.ts";
+import { command, TAKES } from "../team/src/core/commands.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
 import { Refused, Stays, Team } from "../team/src/core/team.ts";
 import { DEFAULT_LIMITS, type Model } from "../team/src/core/types.ts";
@@ -15,7 +15,7 @@ import { asking, greeting } from "../team/src/greeting.ts";
 import { setLimit } from "../team/src/limits.ts";
 import { setMay, setWish } from "../team/src/models.ts";
 import { allowPrs } from "../team/src/pr.ts";
-import { look, setup, within } from "../team/src/setup.ts";
+import { Blocked, look, onBranch, setup, within } from "../team/src/setup.ts";
 import type { Act, Acted, Looked } from "../src/teams.ts";
 
 export type Brief = { title: string; role?: string; who?: string; state?: "ready" | "working" | "blocked" | "review" | "done"; done: string; body?: string; reviewer?: string; verify?: boolean; needs?: number[]; files?: string[]; note?: string; evidence?: string };
@@ -159,6 +159,8 @@ export class StandTeams {
   silent = false;
   /** Their programs are from before they said what they understand. */
   old = false;
+  /** One word of what they say they understand that they leave out. */
+  forgets: string | null = null;
   /** What GitHub's command would say. */
   github: Pick<Acted, "gh" | "account"> = { gh: "ready", account: "made-up-name" };
   /** Every call that came in, without its key. */
@@ -200,7 +202,10 @@ export class StandTeams {
       if (what.do === "setup") {
         const seen = look(what.folder);
         if (seen.no) return { no: "in-the-way", why: seen.no };
-        if (seen.adds.length) await setup(seen.repo, { alone: true });
+        if (((what.repo as string | undefined) !== undefined && what.repo !== seen.repo) || (what.branch === null && seen.begun && seen.adds.length)) throw new Blocked({ why: "moved" });
+        const branch = what.branch ?? undefined;
+        if (seen.adds.length && seen.git) onBranch(seen.repo, branch);
+        if (seen.adds.length) await setup(seen.repo, { alone: true, branch });
         const team = of(realpathSync(seen.repo)) ?? this.#at(seen.repo);
         return { ok: true, repo: team.repo, place: team.place };
       }
@@ -223,14 +228,14 @@ export class StandTeams {
       if (what.do === "connect" || what.do === "disconnect") this.t3(what.do === "connect" ? 30 : null);
       return { ok: true };
     } catch (error) {
-      return { no: "refused", said: (error as Error).message };
+      return error instanceof Blocked ? { no: "in-the-way", why: error.no } : { no: "refused", said: (error as Error).message };
     }
   };
   /** Teams have access to that T3 for so many days from now, or none. */
-  t3(days: number | null) {
+  t3(days: number | null, origin = StandTeams.T3) {
     const file = join(this.home, "t3-access.json");
     if (days === null) rmSync(file, { force: true });
-    else writeFileSync(file, JSON.stringify({ origin: StandTeams.T3, client: "stand-in", token: "THE-KEY-OF-TEAMS-FOR-T3", until: Date.now() + days * 86_400_000 }));
+    else writeFileSync(file, JSON.stringify({ origin, client: "stand-in", token: "THE-KEY-OF-TEAMS-FOR-T3", until: Date.now() + days * 86_400_000 }));
   }
 
   constructor(dir: string) {
@@ -246,7 +251,7 @@ export class StandTeams {
     this.#server = createServer((req, res) => {
       const say = (code: number, body: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
       if (this.silent) return;
-      if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return void say(403, this.old ? { error: "not allowed" } : greeting(req.url, ...this.all.filter((team) => existsSync(team.dir)).map((team) => asking(team.dir))));
+      if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return void say(403, this.old ? { error: "not allowed" } : { ...greeting(req.url, ...this.all.filter((team) => existsSync(team.dir)).map((team) => asking(team.dir))), takes: TAKES.filter((word) => word !== this.forgets) });
       let all = "";
       req.setEncoding("utf8").on("data", (part) => { all += part; }).on("end", async () => {
         const { key, cmd, args } = JSON.parse(all), team = this.all.find((one) => one.key === key), cut = this.cut.shift();

@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { asking } from "./greeting.ts";
 
@@ -14,6 +15,13 @@ export function isStarting(dir: string): boolean {
   return Number.isSafeInteger(pid) && pid > 0 && alive(pid) && Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < START;
 }
 
+/** Whether a team's program lives. It holds this file for as long as it does, and nobody else can read it then. One from before there was such a file can't be asked. */
+function holds(dir: string): boolean {
+  let db: DatabaseSync | undefined;
+  try { db = new DatabaseSync(join(dir, "running.db"), { readOnly: true }); db.prepare("select count(*) from sqlite_master").get(); return false; }
+  catch { return true; } finally { db?.close(); }
+}
+
 /** How the program of the team that is kept in this folder is. It needs no key. `takes`: what a call can say to a program that is up. Nothing, for one from before it said so. */
 export async function stateOf(dir: string): Promise<{ run: Run; takes?: string[] }> {
   const port = readIn(join(dir, "port"));
@@ -22,7 +30,7 @@ export async function stateOf(dir: string): Promise<{ run: Run; takes?: string[]
       const r = await fetch(`http://127.0.0.1:${port}${asking(dir)}`, { signal: AbortSignal.timeout(1000), redirect: "manual" });
       const said = r.status === 403 ? await r.json() as { error?: string; team?: boolean; takes?: string[] } : void r.body?.cancel().catch(() => {});
       if (said?.error === "not allowed" && said.team !== false) return { run: "up", takes: said.takes ?? [] }; // anything else is another program or another team, which got the port after ours ended
-    } catch (e) { if ((e as Error).name === "TimeoutError") return { run: "quiet" }; } // busy is not gone
+    } catch (e) { if ((e as Error).name === "TimeoutError" && holds(dir)) return { run: "quiet" }; } // busy is not gone. But the port of one that crashed can be another program's by now
   }
   return { run: isStarting(dir) ? "starting" : port === null ? "stopped" : "crashed" };
 }

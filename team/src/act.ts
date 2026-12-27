@@ -10,14 +10,15 @@ import { setMay, setWish } from "./models.ts";
 import { allowPrs, remoteOf } from "./pr.ts";
 import { git, home, project, settings } from "./project.ts";
 import { runs } from "./runs.ts";
-import { engineOf, look, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
+import { Blocked, engineOf, look, onBranch, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
 import { end, inSession, prepare, start } from "./start.ts";
 import { join } from "node:path";
 
 /** Does for another program on this computer what the person may do with a team that need not run: set one up, start it, and change its settings. That program answers
  *  for the person having asked for it. It writes one line of JSON to the input and gets one back, and then this ends. A team that it started goes on.
  *    {"do":"look","folder":"/a/folder"}                                   what a team in this folder would mean. Changes nothing
- *    {"do":"setup","folder":"/a/folder"}                                  makes it a repo if it is none, and commits the team's two files
+ *    {"do":"setup","folder":"/a/folder"}                                  makes it a repo if it is none, and commits the team's two files.
+ *      With "repo" and "branch", as a look gave them, only if they still are the same. "branch" is null for a folder that was no repo.
  *    {"do":"start","repo":"/a/repo"}                                      starts the team, and is done when it takes calls
  *    {"do":"stop","repo":"/a/repo"}                                       stops one whose program is too old to be told so, without a key. Any other gets `down`
  *    {"do":"limit","repo":"/a/repo","name":"max_working","value":20}
@@ -33,13 +34,13 @@ import { join } from "node:path";
 type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed";
 class Not extends Error { no: No; more: object; constructor(no: No, said = "", more: object = {}) { super(said); this.no = no; this.more = more; } }
 
-const works = (bin: string, ...a: string[]) => { try { execFileSync(bin, a, { stdio: "ignore", timeout: 20_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "ETIMEDOUT"; } };
+const works = (bin: string, a = ["--version"], env = process.env) => { try { execFileSync(bin, a, { stdio: "ignore", timeout: 20_000, env: { ...env, GH_PROMPT_DISABLED: "1" } }); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "ETIMEDOUT"; } };
 /** What such a program says. Nothing if it fails, or doesn't answer soon: someone waits for it on a page. */
 const says = (bin: string, ...a: string[]) => { try { return execFileSync(bin, a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }).trim(); } catch { return ""; } };
 /** The programs that a team in this folder needs and that are not on this computer. */
 function missing(folder: string) {
   const at = existsSync(folder) ? folder : "/", uses = { git: true, openboard: messagesOf(at) === "openboard", t3: engineOf(at) === "t3" };
-  return Object.entries(uses).filter(([bin, needed]) => needed && !works(bin, "--version")).map(([bin]) => bin);
+  return Object.entries(uses).filter(([bin, needed]) => needed && !works(bin)).map(([bin]) => bin);
 }
 const messagesOf = (repo: string) => { try { return settings(repo).messages?.use ?? "openboard"; } catch { return "openboard"; } };
 const t3Named = () => { try { t3Home(); return true; } catch { return false; } };
@@ -50,7 +51,7 @@ function had(repo: string) {
   try { const s = new Store(file, true); try { return { goal: s.get("goal"), goal_id: goalOf(s), state: s.get("goal_state") ?? "none" }; } finally { s.close(); } } catch { return { goal: null, goal_id: 0, state: "none" }; }
 }
 async function seen(folder: string) {
-  if (!works("git", "--version")) return { there: existsSync(folder), missing: ["git"], t3: t3Named() }; // nothing more can be known
+  if (!works("git")) return { there: existsSync(folder), missing: ["git"], t3: t3Named() }; // nothing more can be known
   const more = { missing: missing(folder), t3: engineOf(existsSync(folder) ? folder : "/") !== "t3" || t3Named() };
   if (!existsSync(folder)) return { there: false, name: nameSet(), inside: within(folder), ...more };
   if (!statSync(folder).isDirectory()) throw new Not("gone", "not a folder");
@@ -80,7 +81,12 @@ async function act(q: any): Promise<object> {
     if (!s.t3) throw new Not("no-t3");
     if (!("repo" in s)) throw new Not("gone", "this folder is not there any more");
     if (s.no) throw new Not("in-the-way", "", { why: s.no });
-    if (s.adds.length) await setup(s.repo, { alone: true });
+    if (q.repo !== undefined && q.repo !== s.repo) throw new Blocked({ why: "moved" });
+    if (s.adds.length) {
+      if (q.branch === null && s.begun) throw new Blocked({ why: "moved" });
+      const branch = q.branch == null ? undefined : String(q.branch); if (s.git) onBranch(s.repo, branch);
+      await setup(s.repo, { alone: true, branch });
+    }
     placeCommand(); const { repo, dir } = project(s.repo); return { repo, place: dir.split("/").at(-1) };
   }
   if (q.do === "start") {
@@ -105,7 +111,7 @@ async function act(q: any): Promise<object> {
   }
   if (q.do === "connect" || q.do === "disconnect") {
     if (!t3Named()) throw new Not("no-t3");
-    if (!works("t3", "--version")) throw new Not("missing", "", { what: ["t3"] });
+    if (!works("t3")) throw new Not("missing", "", { what: ["t3"] });
     try { return { access: await (q.do === "connect" ? connectT3() : disconnectT3()) }; } catch (e) { throw new Not("t3", (e as Error).message, { access: t3Access() }); }
   }
   throw new Not("refused", "there is no such thing to do");
@@ -117,8 +123,12 @@ function kept<T>(repo: string, what: (s: Store) => T): T | null { const file = j
 /** What `openPr` would find. The name of the account goes only to whoever asks, and is asked for each time: GitHub's command can hold several, and takes the active one. */
 function github(repo: string) {
   const at = remoteOf(repo), remote = !!at, host = (at && hostOf(repo, at)) || "github.com";
-  if (!works("gh", "--version")) return { remote, gh: "missing" };
-  if (!works("gh", "auth", "token", "--hostname", host)) return { remote, gh: "signed-out" };
+  if (!works("gh")) return { remote, gh: "missing" };
+  // A repo can name any place. A key in the environment counts there as a sign-in, and GitHub's command would send it to that place, unless it is GitHub or the person named it as theirs.
+  const keys = host.endsWith(".ghe.com") ? ["GH_TOKEN", "GITHUB_TOKEN"] : ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"], rest = Object.fromEntries(Object.entries(process.env).filter(([name]) => !keys.includes(name)));
+  const theirs = host === "github.com" || host === process.env.GH_HOST;
+  if (!works("gh", ["auth", "token", "--hostname", host], theirs ? process.env : rest)) return { remote, gh: "signed-out" };
+  if (!theirs && keys.some((name) => process.env[name])) return { remote, gh: "ready", account: null }; // a pull request would come from that key's account
   const name = says("gh", "api", "user", "--hostname", host, "--jq", ".login");
   return { remote, gh: "ready", account: /^[\w-]{1,60}(\[bot\])?$/.test(name) ? name : null };
 }
@@ -130,5 +140,5 @@ function hostOf(repo: string, remote: string): string | null {
 
 let answer: object;
 try { answer = { ok: true, ...(await act(JSON.parse(readFileSync(0, "utf8")))) }; }
-catch (e) { answer = e instanceof Not ? { no: e.no, said: e.message, ...e.more } : { no: "failed", said: (e as Error).message }; }
+catch (e) { answer = e instanceof Not ? { no: e.no, said: e.message, ...e.more } : e instanceof Blocked ? { no: "in-the-way", why: e.no } : { no: "failed", said: (e as Error).message }; }
 process.stdout.write(`${JSON.stringify(answer)}\n`, () => process.exit(0));

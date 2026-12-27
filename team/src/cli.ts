@@ -13,7 +13,7 @@ import { setLimit, showLimits } from "./limits.ts";
 import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
 import { runs } from "./runs.ts";
-import { engineOf, onlyOurs, placeCommand, ready, setup } from "./setup.ts";
+import { engineOf, onlyOurs, placeCommand, ready, repoOf, setup } from "./setup.ts";
 import { hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
 
 const HELP = `team: a coordinator and the agents it briefs, on one repo
@@ -157,8 +157,10 @@ async function setupOnly() {
 async function up() {
   mayStartHere();
   const wishes = flags.check !== undefined || flags.protect !== undefined || flags.remote !== undefined, first = !ready(process.cwd());
-  if (!first && hadTeam(process.cwd())) personOnly(); // so no agent starts a team again that its person stopped
-  if (!first && ["up", "quiet"].includes(await runs(project(process.cwd()).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); return "already running"; }
+  // The branch that is checked out can be one from before the team, so neither of these asks whether the rules are there.
+  const here = repoOf(process.cwd());
+  if (here && hadTeam(here)) personOnly(); // so no agent starts a team again that its person stopped
+  if (here && ["up", "quiet"].includes(await runs(project(here).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); return "already running"; }
   if (process.env.TEAM_KEY) personOnly();
   if (wishes || first) console.log(await setUp());
   placeCommand();

@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadEngine } from "./connectors/index.ts";
-import { config, home, project } from "./project.ts";
+import { config, gitEnv, home, project } from "./project.ts";
 import { alive, readIn, runs } from "./runs.ts";
 
 /** Why it cannot be done here: an agent's session has the person's files at hand, so it could take the person's place by accident. */
@@ -20,7 +20,7 @@ export async function start(repo: string): Promise<boolean> {
   const { dir } = project(repo), now = await runs(dir); if (now === "up" || now === "quiet") return false;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = join(dir, "daemon.log"), out = openSync(log, "a", 0o600), from = statSync(log).size;
-  const child = spawn(realpathSync(process.execPath), ["--no-warnings", join(import.meta.dirname, "daemon.ts"), repo], { detached: true, stdio: ["ignore", out, out], cwd: repo });
+  const child = spawn(realpathSync(process.execPath), ["--no-warnings", join(import.meta.dirname, "daemon.ts"), repo], { detached: true, stdio: ["ignore", out, out], cwd: repo, env: gitEnv() });
   let ended: number | null | undefined; child.once("exit", (code) => (ended = code)); child.once("error", () => (ended = 1)); child.unref();
   for (const end = Date.now() + LONGEST; Date.now() < end; await wait(200)) {
     const is = await runs(dir); if (is === "up") return true;

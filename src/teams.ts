@@ -49,7 +49,9 @@ export type Access = { is: "on" | "ended" | "none" | "no-t3"; until: number | nu
 export type Seen = { there: boolean; missing: string[]; t3: boolean; name?: boolean; inside?: string | null; repo?: string; part?: boolean; git?: boolean; begun?: boolean; branch?: string | null; adds?: string[]; open?: number;
   no?: { why: string; what?: string[] } | null; place?: string | null; team?: { goal: string | null; goal_id: number; state: string } | null; run?: Run };
 /** What the small program that acts can be asked. */
-export type Act = { do: "look" | "setup"; folder: string } | (ForOne & { repo: string }) | { do: "connect" | "disconnect" };
+export type Act = { do: "look"; folder: string } | ({ do: "setup"; folder: string } & Told) | (ForOne & { repo: string }) | { do: "connect" | "disconnect" };
+/** Where the user was told that a team's files go: in which repo and on which branch. Without a branch, the folder was no repo then. They go nowhere else. */
+export type Told = { repo: string; branch: string | null };
 /** About one team. `of` is the team that was on the screen, and nothing is done to one that was started over in the same folder since. `stop` is for a program that's too old to be told. */
 export type ForOne = { of?: string } & ({ do: "start" | "stop" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean });
 /** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `over`: another team is in that folder now. `lost`: it ended without a word, or took too long. */
@@ -173,7 +175,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** What a team in this folder would mean. Changes nothing. */
   look = (folder: string) => this.#o.act({ do: "look", folder }) as Promise<Looked>;
   /** Makes a folder ready for a team, and says which team it is. It's on nobody's list by that. */
-  setUp = (folder: string): Promise<Acted> => this.#o.act({ do: "setup", folder }) as Promise<Acted>;
+  setUp = (folder: string, told: Told): Promise<Acted> => this.#o.act({ do: "setup", folder, ...told }) as Promise<Acted>;
 
   /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. One that runs an older program is stopped first when it's started. */
   async act(id: string, what: ForOne): Promise<Acted> {

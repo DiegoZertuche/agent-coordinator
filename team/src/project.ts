@@ -7,7 +7,10 @@ import { FOLDER } from "./copy.ts";
 import type { Limits } from "./core/types.ts";
 import { limitsOf } from "./limits.ts";
 
-export const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 << 20 });
+/** Names that lead git to another repo than the folder it is given. A program that was started from a git hook has them. */
+const ELSEWHERE = /^GIT_(DIR|WORK_TREE|IMPLICIT_WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX|SHALLOW_FILE|GRAFT_FILE|REPLACE_REF_BASE|CEILING_DIRECTORIES)$/;
+export const gitEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !ELSEWHERE.test(name)));
+export const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 << 20, env: gitEnv() });
 /** What git itself said when it failed. */
 export const gitSaid = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message).trim();
 export const inRepo = (dir: string): boolean => existsSync(join(dir, ".git")) || (dirname(dir) !== dir && inRepo(dirname(dir)));

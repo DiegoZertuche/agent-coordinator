@@ -4,6 +4,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 
 const TEAM = [".claude/settings.json", ".team/config.json"];
@@ -21,7 +22,7 @@ function computer(t: TestContext) {
   /** A board and agents that only record. */
   const recorded = (dir = at, more: object = {}) => {
     const fake = (kind: string, name: string) => ({ use: put(join(home, `${kind}.ts`), `import { ${name} } from ${JSON.stringify(join(import.meta.dirname, `../src/connectors/${kind}/fake.ts`))};\nexport default () => Object.assign(new ${name}(), { models: async () => [{ name: "big-2", label: "Big", aka: ["big"], efforts: ["low", "high"] }, { name: "small-2", label: "Small", aka: ["small"], efforts: [] }] });\n`) });
-    put(join(dir, ".team/config.json"), { messages: fake("messages", "FakeMessages"), engine: fake("engine", "FakeEngine"), alerts: false, tick_ms: 50, ...more }); return dir;
+    put(join(dir, ".team/config.json"), { messages: fake("messages", "FakeMessages"), engine: fake("engine", "FakeEngine"), alerts: false, tick_ms: 50, ...more }); if (existsSync(join(dir, ".git"))) { git(dir, "add", "--", ".team"); git(dir, "commit", "-qm", "recorded", "--allow-empty", "--", ".team"); } return dir; // a settings file of the person's own has to be committed before a team is made
   };
   /** What the program that only reads says about the team of a repo. */
   const shown = (q: object) => new Promise<any>((ok) => { const c = spawn(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/show.ts")], { env, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: c.stdout }).on("line", (l) => { const a = JSON.parse(l); if (a.now) return; c.stdin.end(); ok(a); }); c.stdin.write(JSON.stringify({ id: 1, ...q }) + "\n"); });
@@ -81,12 +82,15 @@ test("a program from before it said which team it is is stopped without getting 
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place); await c.act({ do: "start", repo: c.at }); await c.act({ do: "stop", repo: c.at });
   assert.deepEqual([await c.pids(), (await c.shown({ ask: "where", place })).run], [[], "stopped"], "one from now can be stopped like this too"); assert.equal((await c.act({ do: "stop", repo: c.at })).ok, true, "there is nothing to stop");
   // It keeps the team's own file open, answers as it always did, and writes down whatever it gets.
-  const old = (name: string, db: string) => { const file = c.put(join(c.home, `${name}.ts`), `import { createServer } from "node:http"; import { DatabaseSync } from "node:sqlite"; import { appendFileSync, writeFileSync, rmSync } from "node:fs";
+  const old = (name: string, db: string, at = join(dir, "port")) => { const file = c.put(join(c.home, `${name}.ts`), `import { createServer } from "node:http"; import { DatabaseSync } from "node:sqlite"; import { appendFileSync, writeFileSync, rmSync } from "node:fs";
 const db = globalThis.db = new DatabaseSync(${JSON.stringify(db)}); db.exec("create table if not exists x(a)"); process.on("SIGTERM", () => { rmSync(${JSON.stringify(join(dir, "port"))}, { force: true }); setTimeout(() => process.exit(0), 300); });
-createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)).on("end", () => { appendFileSync(${JSON.stringify(join(c.home, "got"))}, s); r.writeHead(403).end('{"error":"not allowed"}'); }); }).listen(0, "127.0.0.1", function () { writeFileSync(${JSON.stringify(join(dir, "port"))}, String(this.address().port)); });`); const p = spawn(process.execPath, ["--no-warnings", file], { stdio: "ignore" }); t.after(() => p.kill("SIGKILL")); return p; };
+createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)).on("end", () => { appendFileSync(${JSON.stringify(join(c.home, "got"))}, s); r.writeHead(403).end('{"error":"not allowed"}'); }); }).listen(0, "127.0.0.1", function () { writeFileSync(${JSON.stringify(at)}, String(this.address().port)); });`); const p = spawn(process.execPath, ["--no-warnings", file], { stdio: "ignore" }); t.after(() => p.kill("SIGKILL")); return p; };
   const until = async (what: string, f: () => unknown) => { for (let i = 0; i < 400; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error(`never: ${what}`); }, isUp = () => until("it is up", async () => (await c.shown({ ask: "where", place })).run === "up");
+  // Something else of the person's has the same file open and also listens, but not where the team does.
+  const beside = old("beside", join(dir, "team.db"), join(c.home, "beside-port")); await until("the other one is up", () => existsSync(join(c.home, "beside-port")));
   const mine = old("mine", join(dir, "team.db")); await isUp(); assert.equal((await c.act({ do: "stop", repo: c.at }, { CLAUDECODE: "1" })).no, "session"); assert.equal(mine.exitCode, null);
-  assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false }); assert.notEqual(mine.exitCode ?? (await new Promise((ok) => mine.once("exit", (code) => ok(code)))), null); assert.equal((await c.shown({ ask: "where", place })).run, "stopped");
+  assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false }); assert.deepEqual([beside.exitCode, beside.signalCode], [null, null]); assert.notEqual(mine.exitCode ?? (await new Promise((ok) => mine.once("exit", (code) => ok(code)))), null); assert.equal((await c.shown({ ask: "where", place })).run, "stopped");
+  beside.kill("SIGKILL");
   // Another program got the port that this team had.
   const other = old("other", join(c.home, "other.db")); await isUp(); const r = await c.act({ do: "stop", repo: c.at }); assert.deepEqual([r.no, other.exitCode], ["failed", null], JSON.stringify(r)); assert.equal(existsSync(join(c.home, "got")) ? readFileSync(join(c.home, "got"), "utf8") : "", "");
 });
@@ -129,4 +133,41 @@ test("the account that pull requests would come from is the active one, for the 
   c.git(c.at, "remote", "set-url", "origin", "git@work-alias:a/b.git"); assert.deepEqual(await is(), ["ready", "at-work"]);
   c.put(join(c.home, "git.example.com"), "<b>not a name</b>\n"); assert.deepEqual(await is(), ["ready", null]);
   assert.throws(() => execFileSync("grep", ["-rlE", "first-one|second-one|at-work", c.at, c.env.AGENT_TEAM_HOME!]), { status: 1 }, "it's written down nowhere");
+});
+/** The command itself, as a person or in an agent's session. */
+const team = (c: ReturnType<typeof computer>, more: NodeJS.ProcessEnv, ...a: string[]) => { try { return execFileSync(join(import.meta.dirname, "../bin/team"), a, { cwd: c.at, env: { ...c.env, TEAM_NODE: process.execPath, ...more }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { return `no: ${(e as { stderr: string }).stderr}`; } };
+const head = (c: ReturnType<typeof computer>, branch = "HEAD") => c.git(c.at, "rev-parse", branch).trim();
+test("no agent starts a team that its person stopped, also not on a branch without the rules", { timeout: 60_000 }, async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); c.git(c.at, "branch", "before"); await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at }); assert.equal((await c.pids()).length, 1); await c.act({ do: "stop", repo: c.at });
+  c.git(c.at, "checkout", "-q", "before"); const was = head(c);
+  for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const a of [[], ["--check", "true"]]) { assert.match(team(c, env, "up", ...a), /^no: [\s\S]*person/); assert.deepEqual([await c.pids(), head(c), c.git(c.at, "status", "--porcelain")], [[], was, ""]); }
+  assert.match(team(c, {}, "up"), /running/); assert.equal((await c.pids()).length, 1, "its person can");
+});
+test("`team up` changes nothing while the team runs, whatever branch is checked out", { timeout: 60_000 }, async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); c.git(c.at, "branch", "before"); await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at }); const pids = await c.pids();
+  c.git(c.at, "checkout", "-q", "before"); const was = head(c); assert.equal(team(c, {}, "up"), "already running\n"); assert.match(team(c, {}, "up", "--check", "true"), /already running[\s\S]*team down/);
+  assert.deepEqual([head(c), c.git(c.at, "status", "--porcelain"), await c.pids()], [was, "", pids]);
+});
+test("a team that crashed starts again, also when a program that says nothing has its old port", { timeout: 60_000 }, async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), run = async () => (await c.shown({ ask: "where", place })).run; await c.act({ do: "start", repo: c.at }); const [pid] = await c.pids();
+  const mute = createServer(() => {}); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); t.after(() => mute.close());
+  // While it still runs, a program that doesn't answer is a busy one.
+  const real = readFileSync(join(dir, "port"), "utf8"); writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port)); assert.equal(await run(), "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true });
+  writeFileSync(join(dir, "port"), real); process.kill(Number(pid), "SIGKILL"); for (let i = 0; i < 200 && (await c.pids()).length; i++) await new Promise((r) => setTimeout(r, 25));
+  writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port)); assert.equal(await run(), "crashed"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: false }); assert.equal(await run(), "up"); assert.equal((await c.pids()).length, 1);
+});
+test("GitHub's command is asked only about a place that it is signed in to, and a key in the environment goes to no other", async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); await c.act({ do: "setup", folder: c.at }); c.git(c.at, "remote", "add", "origin", "https://ghe.example.com/a/b.git"); const calls = join(c.home, "gh-calls");
+  // As GitHub's own: a key in the environment counts as a sign-in for every place, and another one for those of ghe.com.
+  c.put(join(c.bin, "gh"), `#!/bin/sh
+case "$1 $2" in "auth token") case "$4" in *.ghe.com) [ -n "$GH_TOKEN" ] && exit 0;; *) [ -n "$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN" ] && exit 0;; esac; [ -f "${c.home}/signed-in" ] && exit 0; exit 1;; "api user") echo "$4 key:$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN" >> "${calls}"; echo made-up-name;; esac
+`, 0o755);
+  const is = async (more: NodeJS.ProcessEnv) => { const { ok: _, ...r } = await c.act({ do: "github", repo: c.at }, more); return r; }, asked = () => (existsSync(calls) ? readFileSync(calls, "utf8") : "");
+  for (const name of ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) { assert.deepEqual(await is({ [name]: "SECRET" }), { remote: true, gh: "signed-out" }); assert.equal(asked(), ""); }
+  c.git(c.at, "remote", "set-url", "origin", "https://any.ghe.com/a/b.git"); assert.equal((await is({ GH_TOKEN: "SECRET" })).gh, "signed-out"); c.git(c.at, "remote", "set-url", "origin", "https://ghe.example.com/a/b.git");
+  // The person named that place themself. That's what the key is for.
+  assert.deepEqual(await is({ GH_ENTERPRISE_TOKEN: "SECRET", GH_HOST: "ghe.example.com" }), { remote: true, gh: "ready", account: "made-up-name" }); assert.equal(asked(), "ghe.example.com key:SECRET\n"); rmSync(calls);
+  c.put(join(c.home, "signed-in"), ""); assert.deepEqual(await is({}), { remote: true, gh: "ready", account: "made-up-name" }); assert.equal(asked(), "ghe.example.com key:\n"); rmSync(calls);
+  // A pull request would come from the key's account, and asking whose that is would show the key.
+  assert.deepEqual(await is({ GH_ENTERPRISE_TOKEN: "SECRET" }), { remote: true, gh: "ready", account: null }); assert.equal(asked(), "");
 });

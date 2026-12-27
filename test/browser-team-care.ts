@@ -111,6 +111,30 @@ test("a folder that can’t be used says why under the form, and nothing is made
   assert.deepEqual([app.acts(), existsSync(join(app.user, "Projects"))], [[], false]);
 });
 
+for (const size of SIZES) test(`a repo where no team can work says why, and it fits (${size})`, async (t) => {
+  const deep = "a-rather-long-name-for-a-folder-that-someone-has", app = await form(t, { size }, (user) => {
+    const at = (name: string) => { const folder = join(user, "Projects", name); mkdirSync(folder, { recursive: true }); return folder; };
+    git(at("plain.git"), "init", "-q", "--bare");
+    for (const name of [deep, "mine"]) { git(at(name), "init", "-q"); git(at(name), "commit", "-qm", "First", "--allow-empty"); }
+    writeFileSync(join(at(deep), ".git", "index.lock"), "");
+    mkdirSync(join(at("mine"), ".team"));
+    writeFileSync(join(at("mine"), ".team", "config.json"), "{}");
+  });
+  await app.write();
+  await app.page.locator("[data-where=have]").click();
+  assert.deepEqual((await app.page.locator("#n-folders .t").allTextContents()).sort(), ["Another folder", deep, "mine"].sort());
+  for (const [path, says] of [["~/Projects/plain.git", /bare repo/], ["~/Projects/mine", /You have changes in \.team\/config\.json/], [`~/Projects/${deep}`, /index\.lock/]] as const) {
+    await app.there(path);
+    await until(path, async () => says.test((await app.means.textContent())!));
+    assert.doesNotMatch((await app.means.textContent())!, /becomes a git repo/);
+    assert.equal(await app.go.isDisabled(), true, path);
+    assert.deepEqual(await sideways(app.page), [], path);
+  }
+  await app.means.scrollIntoViewIfNeeded();
+  await picture(app.page, `new-team-refused-${size}`);
+  assert.deepEqual(app.acts(), []);
+});
+
 test("a team that’s already in the folder only comes on the list", async (t) => {
   const app = await form(t), team = app.stand.make("other", { goal: "Sort the seeds.", agents: [{ name: "coordinator" }] }), head = () => git(team.repo, "status", "--porcelain");
   const was = head();

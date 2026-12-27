@@ -208,3 +208,108 @@ test("folders to choose from are those that no project works in", async (t) => {
   assert.deepEqual(setups.folders(), ["Club website", "Garden notes", "photo tools"].map((name) => ({ name, folder: `~/Projects/${name}` })));
   assert.deepEqual([store.teams(), stand.acts], [[], []]);
 });
+
+/** A git that fails at one of its commands, once. */
+function gitFails(t: TestContext, dir: string, cmd: string, does = "exit 1") {
+  const bin = join(dir, "bin"), once = join(dir, "once"), was = process.env.PATH, real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(once, "");
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = ${cmd} ] && [ -f "${once}" ] && { rm "${once}"; ${does}; }; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${was}`;
+  t.after(() => { process.env.PATH = was; });
+}
+
+test("a set-up that broke off inside git goes on with Try again, and nobody is told that they changed something", async (t) => {
+  for (const kind of ["new", "existing"]) for (const cmd of ["add", "commit"]) await t.test(`${kind}, ${cmd}`, async (t) => {
+    const { dir, store, app, git, at, repo, make } = await setup(t), { setups } = app();
+    if (kind === "existing") repo("weather");
+    gitFails(t, dir, cmd);
+    const { id } = await make(setups, "~/Projects/weather");
+    await until("it says that it didn't work", () => store.teamSetups()[0]?.problem);
+    assert.match(store.teamSetups()[0].problem!, /safety rules couldn’t be added/);
+    setups.again(id);
+    await until("it's made", () => store.teamSetups().length === 0);
+    assert.deepEqual([git(at("weather"), "log", "--format=%s"), git(at("weather"), "status", "--porcelain")], [kind === "new" ? "Set up the agent team" : "Set up the agent team\nFirst", ""]);
+  });
+});
+
+test("the commit goes on the branch that the user read about, also when it's tried again after a new start", async (t) => {
+  const { dir, store, app, git, repo, make } = await setup(t), first = app(), folder = repo("garden");
+  git(folder, "branch", "other");
+  gitFails(t, dir, "add");
+  const { id } = await make(first.setups, folder);
+  await until("it says that it didn't work", () => store.teamSetups()[0]?.problem);
+  git(folder, "checkout", "-q", "other");
+  first.setups.stop();
+  const { setups } = app();
+  setups.again(id);
+  await until("it says why", () => /goes on main, and this folder is on other now/.test(store.teamSetups()[0]?.problem ?? ""));
+  assert.deepEqual(["main", "other"].map((branch) => git(folder, "log", "--format=%s", branch)), ["First", "First"]);
+  git(folder, "checkout", "-q", "main");
+  setups.again(id);
+  await until("it's made", () => store.teamSetups().length === 0);
+  assert.deepEqual(["main", "other"].map((branch) => git(folder, "rev-list", "--count", branch)), ["2", "1"]);
+});
+
+test("a folder that became a part of another repo in the meantime isn't set up there", async (t) => {
+  const { store, app, git, at, make, user } = await setup(t), first = app("folder noted"), { id } = await make(first.setups, "~/Projects/weather");
+  await first.setups.idle();
+  git(join(user, "Projects"), "init", "-q", "-b", "main");
+  const { setups } = app();
+  setups.resume();
+  await until("it says why", () => /isn’t as it was/.test(store.teamSetups().find((setup) => setup.id === id)?.problem ?? ""));
+  assert.deepEqual([readdirSync(join(user, "Projects")).sort(), readdirSync(at("weather"))], [[".git", "weather"], []]);
+});
+
+test("the form names what's in the way in folders where no team can work, and those aren't offered", async (t) => {
+  const { app, git, at, repo, user } = await setup(t), { setups } = app(), no = async (path: string) => { const { no, says } = await setups.look(path); return `${no} ${says.join(" ")}`; };
+  mkdirSync(at("x.git"));
+  git(at("x.git"), "init", "-q", "--bare");
+  assert.match(await no(at("x.git")), /bare repo.*clone/);
+  assert.doesNotMatch(await no(at("x.git")), /becomes a git repo/);
+  assert.match(await no(join(at("x.git"), "new")), /inside the repo ~\/Projects\/x\.git/);
+  assert.deepEqual(setups.folders(), []);
+  const linked = repo("linked");
+  mkdirSync(join(user, "elsewhere"));
+  symlinkSync(join(user, "elsewhere"), join(linked, ".claude"));
+  assert.match(await no(linked), /\.claude is a link/);
+  const mine = repo("mine");
+  mkdirSync(join(mine, ".team"));
+  writeFileSync(join(mine, ".team", "config.json"), "{\"check\":\"echo private\"}");
+  assert.match(await no(mine), /You have changes in \.team\/config\.json that aren’t committed/);
+  const locked = repo("locked");
+  writeFileSync(join(locked, ".git", "index.lock"), "");
+  assert.match(await no(locked), /index\.lock/);
+  const flagged = repo("flagged");
+  mkdirSync(join(flagged, ".claude"));
+  writeFileSync(join(flagged, ".claude", "settings.json"), "{}");
+  git(flagged, "add", ".");
+  git(flagged, "commit", "-qm", "Settings");
+  git(flagged, "update-index", "--skip-worktree", ".claude/settings.json");
+  assert.match(await no(flagged), /told not to look at \.claude\/settings\.json/);
+  git(repo("part"), "sparse-checkout", "set", "x");
+  assert.match(await no(at("part")), /only a part of its files/);
+});
+
+test("a folder that a coordinator or another team got in the meantime is seen at the last moment, twice", async (t) => {
+  const { store, app, git, repo, solo, stand } = await setup(t), { setups, teams } = app(), folder = repo("garden"), { mark } = await setups.look(folder), form = (name: string) => ({ id: randomUUID() as string, name, goal: "Grow.", folder, mark });
+  // While the tap looks at the folder, before anything of it is written down.
+  const { setUp } = teams, has = store.pages.write.bind(store.pages);
+  store.pages.write = ((write: () => unknown) => { store.pages.write = has; solo("Fast", folder); return has(write); }) as typeof has;
+  await assert.rejects(setups.begin(form("Slow")), /Fast works in that folder/);
+  assert.deepEqual([store.teamSetups(), git(folder, "log", "--format=%s")], [[], "First"]);
+  store.removeProject("Fast");
+  // While the rules go into it.
+  teams.setUp = async (...what) => { const done = await setUp(...what); solo("Fast", folder); return done; };
+  await setups.begin(form("Slow"));
+  await until("it says why", () => /Fast works in that folder/.test(store.teamSetups()[0]?.problem ?? ""));
+  assert.deepEqual([store.teams(), stand.acts.some((what) => what.do === "start")], [[], false]);
+});
+
+test("the first goal is never put in the place of another one", async (t) => {
+  const { stand, store, app, make } = await setup(t), { setups } = app();
+  stand.onStart = (team) => void team.team.setGoal({ name: "you", role: "person" }, "Theirs.");
+  await make(setups, "~/Projects/weather");
+  await until("it says why", () => /already has another goal/.test(store.teamSetups()[0]?.problem ?? ""));
+  assert.equal(stand.all[0].keeps.get("goal"), "Theirs.");
+});

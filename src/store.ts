@@ -21,11 +21,12 @@ CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo 
 CREATE TABLE IF NOT EXISTS teamTaps (id TEXT PRIMARY KEY, teamId TEXT NOT NULL, target TEXT NOT NULL, pick INTEGER NOT NULL, call TEXT NOT NULL, label TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('held', 'sending', 'sent', 'undone', 'dropped')), why TEXT, due INTEGER NOT NULL, endedAt INTEGER) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS one_tap ON teamTaps (teamId, target) WHERE state IN ('held', 'sending');`;
-/** A team that is being made. `at` is when it began, `repo` and `place` which team it is once its folder is ready. */
+/** A team that is being made. `at` is when it began, `repo` and `place` which team it is once its folder is ready. `branch` is where the user was told that its files go, if the folder was a repo already. */
 const SETUP_TABLES = `
 CREATE TABLE IF NOT EXISTS teamSetups (id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT NOT NULL, folder TEXT NOT NULL, isNew INTEGER NOT NULL, step TEXT NOT NULL CHECK (step IN ('folder', 'rules', 'coordinator', 'done')),
-  problem TEXT, repo TEXT, place TEXT, at INTEGER NOT NULL) STRICT;`;
-export type TeamSetup = { id: string; name: string; goal: string; folder: string; isNew: boolean; step: "folder" | "rules" | "coordinator" | "done"; problem: string | null; repo: string | null; place: string | null; at: number };
+  problem TEXT, repo TEXT, place TEXT, at INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS teamSetupBranches (id TEXT PRIMARY KEY, branch TEXT NOT NULL) STRICT;`;
+export type TeamSetup = { id: string; name: string; goal: string; folder: string; isNew: boolean; step: "folder" | "rules" | "coordinator" | "done"; problem: string | null; repo: string | null; place: string | null; at: number; branch: string | null };
 const FACES = 9;
 
 /** Shown on the page and by `npm start` as long as the list is empty. */
@@ -138,7 +139,7 @@ export class Store {
 
   /** The teams that are being made. */
   teamSetups(): TeamSetup[] {
-    return this.pages.all("SELECT * FROM teamSetups WHERE step != 'done' ORDER BY rowid").map((row) => ({ ...row, isNew: row.isNew === 1 }));
+    return this.pages.all("SELECT teamSetups.*, branch FROM teamSetups LEFT JOIN teamSetupBranches USING (id) WHERE step != 'done' ORDER BY teamSetups.rowid").map((row) => ({ ...row, isNew: row.isNew === 1 }));
   }
   teamTaps(teamId?: string): TeamTap[] {
     return this.#db.prepare("SELECT * FROM teamTaps WHERE teamId = coalesce(?, teamId) ORDER BY due, id").all(teamId ?? null).map((row) => ({ ...row, call: JSON.parse(row.call as string) })) as TeamTap[];

@@ -1,7 +1,7 @@
 // New project with a team: a folder, the team's safety rules in it, and its coordinator with a goal. agent-team does the work, and every step can be repeated,
 // so it goes on after anything that stops it. What goes into the folder is said before the user's tap, and has to be the same when it happens.
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fit, Problem } from "./board.ts";
 import { NotAllowed } from "./gate.ts";
@@ -50,6 +50,7 @@ export class TeamSetups {
     return all.flatMap((name) => {
       const folder = join(parent, name);
       try { placeOf(this.#o, folder); } catch { return []; }
+      if (!existsSync(join(folder, ".git")) && ["HEAD", "objects", "refs"].every((part) => existsSync(join(folder, part)))) return []; // a bare repo has no files to work on
       return used.some((path) => isIn(settled(folder), path)) ? [] : [{ name, folder: short(folder, user) }];
     }).slice(0, MOST);
   }
@@ -57,7 +58,7 @@ export class TeamSetups {
   /** What making a team there would mean. Changes nothing. */
   async look(typed: string): Promise<Looked> { return (await this.#look(typed)).looked; }
 
-  async #look(typed: string): Promise<{ looked: Looked; folder: string; isNew: boolean; repo: string; place: string | null }> {
+  async #look(typed: string): Promise<{ looked: Looked; folder: string; isNew: boolean; repo: string; place: string | null; branch: string | null }> {
     const { teams, user } = this.#o, { folder, isNew } = placeOf(this.#o, typed), seen = await teams.look(folder);
     if (typeof seen.no === "string") throw new Problem(whyNot(seen as Acted, "This folder couldn’t be looked at."));
     const repo = seen.repo ?? folder, way = seen.no;
@@ -68,6 +69,7 @@ export class TeamSetups {
     if (seen.part) says.push(`This is a part of ${basename(repo)}, so the team works in all of ${short(repo, user)}.`);
     if (has) says.push("There’s already a team in this folder. It comes on your list and goes on as it is. Nothing in the folder changes.");
     else if (isNew) says.push("This makes a git repo there, with one commit: the team’s settings and its safety rules.");
+    else if (!seen.git && way) {} // it won’t become one
     else if (!seen.git) says.push("This folder becomes a git repo, with one commit: the team’s settings and its safety rules. None of your files are in it.");
     else if (adds.length) says.push(`The team’s settings and its safety rules go into the folder, in one commit${seen.branch ? ` on ${seen.branch}` : ""}: ${adds.join(" and ")}.`);
     else says.push("This folder already has a team’s safety rules, so nothing is added.");
@@ -75,7 +77,7 @@ export class TeamSetups {
     if (!has && !no) says.push("Nothing is put online.");
     const looked = { folder: short(folder, user), says, no, team: seen.team ? { goal: seen.team.goal } : null };
     const mark = createHash("sha256").update(JSON.stringify([folder, isNew, repo, no, has, adds, seen.git, seen.begun, seen.branch, open > 0])).digest("hex").slice(0, 16);
-    return { looked: { ...looked, mark }, folder, isNew, repo, place: seen.place ?? null };
+    return { looked: { ...looked, mark }, folder, isNew, repo, place: seen.place ?? null, branch: seen.branch ?? null };
   }
 
   /** A project has either a team or just a coordinator, and a folder only one project. */
@@ -111,6 +113,7 @@ export class TeamSetups {
       this.#free(where.repo); // another window may have been faster
       if (looked.team) return void store.addTeam({ id, name: called, repo: where.repo, place: where.place! });
       store.pages.run("INSERT INTO teamSetups VALUES (?, ?, ?, ?, ?, 'folder', NULL, NULL, NULL, ?)", id, called, goal.trim(), where.isNew ? where.folder : where.repo, where.isNew ? 1 : 0, Date.now());
+      if (where.branch !== null) store.pages.run("INSERT OR REPLACE INTO teamSetupBranches VALUES (?, ?)", id, where.branch);
     });
     if (!looked.team) this.#start(id);
   }
@@ -129,6 +132,7 @@ export class TeamSetups {
       if (!failed) return false;
       if (store.teams().some((team) => team.id === id)) store.removeTeam(failed.name);
       store.pages.run("DELETE FROM teamSetups WHERE id = ?", id);
+      store.pages.run("DELETE FROM teamSetupBranches WHERE id = ?", id);
       return true;
     });
   }
@@ -165,13 +169,14 @@ export class TeamSetups {
       return note("folder noted", "step = 'rules'");
     }
     if (setup.step === "rules") {
-      const { repo, place } = well(await teams.setUp(setup.folder), "The team’s safety rules couldn’t be added.");
+      const { repo, place } = well(await teams.setUp(setup.folder, { repo: setup.folder, branch: setup.branch }), "The team’s safety rules couldn’t be added.");
       reached("rules added");
       if (this.#stopped) return;
       this.#free(repo!, id);
       store.pages.write(() => {
         store.addTeam({ id, name: setup.name, repo: repo!, place: place! });
         store.pages.run("UPDATE teamSetups SET step = 'coordinator', repo = ?, place = ? WHERE id = ?", repo!, place!, id);
+        store.pages.run("DELETE FROM teamSetupBranches WHERE id = ?", id);
       });
       return reached("on the list");
     }

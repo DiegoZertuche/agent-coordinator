@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { git, saveSettings, settings } from "./project.ts";
+import { git, gitEnv, saveSettings, settings } from "./project.ts";
 
 /** Whether the team may put its own branches online and open pull requests for them. Only the person decides that. */
 export const mayOpenPrs = (repo: string) => { try { return settings(repo).pull_requests === true; } catch { return false; } };
@@ -17,7 +17,7 @@ const said = (e: unknown) => String((e as { stderr?: string }).stderr || (e as E
 /** Put one branch online and open a pull request for it, or bring the one that is open up to date. The `team` command does this
  *  itself, so agents need no way to push anything else. It never forces, so nothing that someone else put there is lost. */
 export function openPr(dir: string, o: { branch: string; title: string; body: string; base?: string; gh?: string }): string {
-  const { TEAM_KEY, ...env } = process.env, gh = o.gh ?? "gh", base = o.base ? ["--base", o.base] : [];
+  const { TEAM_KEY, ...env } = gitEnv(), gh = o.gh ?? "gh", base = o.base ? ["--base", o.base] : [];
   const run = (cmd: string, args: string[], input = "") => execFileSync(cmd, args, { cwd: dir, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } });
   const remote = remoteOf(dir);
   if (!remote) throw new Error("this repo has no remote, so there is nowhere to open a pull request");

@@ -67,7 +67,7 @@ A team is a coordinator with agents of its own for each kind of work. It's run b
 
 - One commit with two files, `.claude/settings.json` and `.team/config.json`. They're the team's settings and safety rules. A folder without git becomes a git repo first.
 - Your own files stay as they are, and nothing is put online. Agents get only what's committed, so the page tells you if some of your changes aren't.
-- If something is missing on your Mac or in the way in that folder, the page says what to do.
+- If something is missing on your Mac or in the way in that folder, the page says what to do. It doesn't work in some unusual repos, such as a bare one or a submodule. Choose a normal clone for those.
 
 The team's coordinator then looks at the folder and comes back with a plan. If a step fails or the Mac turns off in between, the app goes on from there, and nothing is made twice.
 

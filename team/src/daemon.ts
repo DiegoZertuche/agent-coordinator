@@ -28,8 +28,9 @@ const starting = join(dir, "starting"), portFile = join(dir, "port"), mine = () 
 const says = () => { if (mine() || !isStarting(dir)) writeFileSync(starting, String(process.pid), { mode: 0o600 }); }; says(); process.on("exit", () => { if (mine()) rmSync(starting, { force: true }); });
 /** Only one program runs a team. It holds this as long as it lives, and the system lets go of it however that ends. */
 const lock = new DatabaseSync(join(dir, "running.db"));
-for (const end = Date.now() + 120_000; ; await new Promise((r) => setTimeout(r, 200))) {
+for (let end = Date.now() + 120_000, tries = 0; ; await new Promise((r) => setTimeout(r, 200))) {
   try { lock.exec("begin exclusive"); break; } catch (e) { if (!/locked|busy/.test((e as Error).message)) throw e; }
+  if (!tries++) continue; // whoever looks whether a team runs holds this for a moment too
   if (existsSync(portFile) || !mine()) process.exit(0); // it runs already, or another one is about to
   if (Date.now() > end) { console.error("the one that ran before does not end"); process.exit(1); }
   says(); // the last one still ends what it was in the middle of

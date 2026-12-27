@@ -34,6 +34,20 @@ test("a message that is on its way when the team stops is written down as delive
   const rest = x.runner.rest(); go(); await rest;
   assert.equal(sent, 1); assert.deepEqual(wakes(x, "engineer-1"), []); assert.match(wakes(x, "engineer-2").join(), /two/);
 });
+/** Lets the first call of that name begin and not end, until `go`. */
+function holds<T extends object>(o: T, name: keyof T) { let go = () => {}, begun = 0; const slow = new Promise<void>((ok) => (go = ok)), was = (o[name] as Function).bind(o); o[name] = (async (...a: unknown[]) => { begun++; await slow; return was(...a); }) as T[keyof T]; return { go: () => go(), begun: async () => { while (!begun) await new Promise((r) => setImmediate(r)); } }; }
+test("a team that is told to stop while it reads the board gives out no work after that", async () => {
+  const x = await running(); x.t.brief(lead, B("one")); const board = holds(x.board, "since"), tick = x.runner.tick(); await board.begun(); const rest = x.runner.rest(); board.go(); await rest; await tick;
+  assert.deepEqual(x.store.tasks().map((k) => [k.state, k.holder]), [["ready", null]]);
+});
+test("a team that is told to stop while an agent gets its login begins no session for it", async () => {
+  const x = await team(); x.t.setGoal(you, "ship it"); let begun = 0; const start = x.engine.start.bind(x.engine); x.engine.start = async (a) => { begun++; return start(a); };
+  const board = holds(x.board, "setup"), tick = x.runner.tick(); await board.begun(); const rest = x.runner.rest(); board.go(); await rest; await tick; assert.equal(begun, 0);
+});
+test("nobody is woken once the team was told to stop", async () => {
+  const x = await running(), n = x.engine.of("engineer-1").inbox.length; x.t.tell(you, "engineer-1", "one"); await x.runner.rest();
+  await (x.runner as unknown as { deliver(a: unknown): Promise<void> }).deliver(x.store.agent("engineer-1")); assert.equal(x.engine.of("engineer-1").inbox.length, n); assert.match(wakes(x, "engineer-1").join(), /one/); // it waits for the next start
+});
 test("work that is being handed in when the team stops goes in, and does not wait for a checker any more", async () => {
   const x = await running({ seconds_for_checker: 60 }, ["engineer-1"]); x.t.brief(lead, B("one")); await x.runner.tick();
   x.t.addAgent("engineer-1-checker", "checker", "engineer-1"); x.store.run("update agents set state='active', session='c' where name='engineer-1-checker'");
@@ -107,6 +121,13 @@ test("an agent cannot start a team again that its person stopped, and hears what
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k", TEAM_DIR: p.dir }]) await assert.rejects(p.command(env, "up"), /inside an agent session/);
   const said = await new Promise<string>((ok) => execFile(own, ["tasks"], { cwd: p.repo, env: p.env }, (_e, _o, r) => ok(r))); assert.match(said, /has stopped\. Commit your work and end your turn/); assert.doesNotMatch(said, /team up/);
   assert.deepEqual(await p.pids(), []);
+});
+test("what an agent was saying when its person stopped the team is written down before the program ends", { timeout: 60_000 }, async (t) => {
+  const p = place(t); writeFileSync(join(p.home, "messages.ts"), `import { existsSync, writeFileSync } from "node:fs"; import { FakeMessages } from ${JSON.stringify(join(import.meta.dirname, "../src/connectors/messages/fake.ts"))};
+const made = new FakeMessages(), post = made.post.bind(made); made.post = async (...a) => { if (a[1].includes("which colour")) { writeFileSync(${JSON.stringify(join(p.home, "asking"))}, ""); while (!existsSync(${JSON.stringify(join(p.home, "go"))})) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 300)); } return post(...a); };\nexport default () => made;\n`);
+  await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own));
+  const said = new Promise<string>((ok) => execFile(own, ["ask", "which colour?"], { cwd: p.repo, env: p.env }, (_e, o, r) => ok(o + r))); await p.until("it is asking", () => existsSync(join(p.home, "asking"))); await p.team("down"); writeFileSync(join(p.home, "go"), "");
+  await p.until("it has ended", async () => (await p.pids()).length === 0); const s = p.kept(); try { assert.ok(s.all("select text from asks").some((a) => a.text === "which colour?"), await said); } finally { s.close(); }
 });
 test("a start that comes to nothing says why, and leaves nothing running", { timeout: 60_000 }, async (t) => {
   const p = place(t); await p.team("setup"); writeFileSync(join(p.home, "messages.ts"), "export default () => ({ setup: async () => { throw new Error('the board is broken'); }, close: async () => {} });\n");
