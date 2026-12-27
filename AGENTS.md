@@ -6,6 +6,14 @@ A page on the user's own computer for talking to the coordinator of each project
 
 Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins when two good things conflict, [docs/SECURITY.md](docs/SECURITY.md) for what must never happen, and [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel. [docs/how-it-works.md](docs/how-it-works.md) has the whole design and the decisions behind it.
 
+**These pages describe the finished merged app, so parts of them aren't built yet.** Don't take a page for what the code does today. They count for the whole repo, `team/` included. "What must always work" in the `verify` skill is the same. The app gets there in five steps:
+
+1. Both apps in this repo, side by side, kept apart from the real ones.
+2. See your teams in the app.
+3. Talk to them and approve plans.
+4. Start and manage them from the page.
+5. Joined alerts, and a small real team.
+
 ## This copy is kept apart from the real ones
 
 While the two apps are merged here, the real ones run on the same Mac, with the user's real data and teams. So here everything has another name, in [`src/copy.ts`](src/copy.ts) and [`team/src/copy.ts`](team/src/copy.ts):

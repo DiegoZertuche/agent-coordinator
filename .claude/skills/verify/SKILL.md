@@ -18,10 +18,12 @@ description: Use before calling any change to this app done, and before a commit
 
 ## What must always work
 
+The first seven hold for teams too.
+
 1. The chat is the same as in T3. Nothing is missing and nothing shows twice.
 2. What the user types is never lost and never sent twice, even if the connection drops.
-3. When a project needs the user, it's obvious at once, and one tap answers it.
-4. A project that isn't on the list can't be seen or touched.
+3. When a project needs the user, it's obvious at once, and one tap answers it. A plan is read before it's approved.
+4. A project or a team that isn't on the list can't be seen or touched.
 5. It works as well on the phone as on the Mac. To check:
    - Do everything from step 4 at 390×844 with touch, through the demo's link for a phone. Every page works at the seven sizes in `test/look.ts`, and nothing jumps when the keyboard opens or closes.
    - Lose the connection in the middle of a tap and of a message. Each is sent once, or stays in the box. Without the Mac, the app opens and says "Can't reach your Mac".
@@ -31,5 +33,13 @@ description: Use before calling any change to this app done, and before a commit
    - None for a thread that finished, a note, a message between coordinators, a turn that ends with `Nothing for you.`, or what the user is looking at.
    - T3 stays quiet only while a phone gets the app's alerts, and has its voice back within 5 minutes after that.
 7. A fresh copy works on another computer, with nothing of one person's in it. To check: `git clone . <empty folder>/copy`, and in there `npm ci`, step 1, and `node test/live/commands.ts <another empty folder>`, which starts with no data and goes through `add`, `start` and `remove`.
+8. Only the user's own tap approves a plan, and it counts once.
+   - Can be checked from step 3 of the merge.
+9. Teams keep working while the app is closed or cut off from T3.
+   - Can be checked from step 2 of the merge.
+10. The user's message reaches the agent they wrote to, and its answer shows in the app.
+    - Can be checked from step 3 of the merge.
+11. When the user stops a team, no new work starts. Starting it again loses nothing.
+    - Can be checked from step 4 of the merge.
 
 The whole list changes only with the user's OK.
