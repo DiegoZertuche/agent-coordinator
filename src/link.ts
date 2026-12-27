@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
-import { WORKING, chatOf, endedOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
+import { WORKING, answeredOf, chatOf, endedOf, exchangeOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
-import { Gate, NotAllowed, workSince, type Member, type T3, type Verdict } from "./gate.ts";
+import { Gate, NotAllowed, workSince, type Crew, type Member, type T3, type Verdict } from "./gate.ts";
 import { requestsOf } from "./requests.ts";
 import type { Setup } from "./pages.ts";
 import type { Project } from "./store.ts";
@@ -32,6 +32,7 @@ type Watched = {
   threadId: string; state: any; verdict: Verdict["verdict"] | null; title: string; busy: boolean; opened: boolean;
   /** `fresh` once this connection has shown its present state. */
   following: boolean; fresh: boolean; tries: number; again: number; memo: { of: any; is: Worker } | null; latest: { of: any; is: Latest | null } | null;
+  exchange?: { of: any; is: ReturnType<typeof exchangeOf> }; answered?: { of: any; is: (Ended & { text: string })[] };
 };
 type Options = {
   connect: () => Promise<Connection>;
@@ -45,6 +46,7 @@ type Options = {
   due?: (threadId: string) => Due | undefined;
   /** The thread of an agent of a team on the list. */
   member?: (teamId: string, name: string) => Member | null;
+  crew?: Crew;
   onProblem?: (linkId: number, problem: Linked["problem"]) => void;
   /** What the app brought a coordinator from others, by its ID in T3. Another map once there's more. */
   delivered?: (projectId: string) => Delivered;
@@ -117,7 +119,7 @@ export class Link extends EventEmitter {
       file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
       whole: (...args) => ask((t3) => t3.whole(...args)),
-    }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, member: options.member, now: options.now });
+    }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, member: options.member, crew: options.crew, now: options.now });
   }
 
   start() {
@@ -214,6 +216,32 @@ export class Link extends EventEmitter {
     return state?.projection?.thread.lastVisitedAt?.epochMilliseconds ?? 0;
   }
 
+  /** What the user and a linked thread said to each other. Null for one that nobody has opened, or that T3 doesn't confirm. */
+  exchange(projectId: string, linkId: number): (ReturnType<typeof exchangeOf> & { loaded: boolean; t3: string | null }) | null {
+    const entry = this.#linked(projectId, linkId), worker = this.worker(projectId, linkId);
+    if (!entry?.opened || !worker) return null;
+    if (entry.exchange?.of !== entry.state) entry.exchange = { of: entry.state, is: exchangeOf(entry.state) };
+    return { ...entry.exchange!.is, loaded: worker.loaded, t3: worker.t3 };
+  }
+  /** What a linked thread answered to what the user wrote to it in the app, the oldest first. */
+  answered(projectId: string, linkId: number): (Ended & { text: string })[] {
+    const entry = this.#linked(projectId, linkId);
+    if (!entry) return [];
+    const textOf = (id: string | null) => entry.state.projection.visibleTurnItems.find(({ item }: any) => item.id === id)?.item.text ?? "";
+    if (entry.answered?.of !== entry.state) entry.answered = { of: entry.state, is: answeredOf(entry.state).map((one) => ({ ...one, text: textOf(one.reply) })) };
+    return entry.answered!.is;
+  }
+  /** When the user last wrote to a linked thread, here or in T3, or 0. */
+  wroteTo(projectId: string, linkId: number): number {
+    const entry = this.#linked(projectId, linkId);
+    return entry ? writtenOf(entry.state)[0]?.at ?? 0 : 0;
+  }
+  /** Whether T3 shows a message in a linked thread. */
+  has(projectId: string, linkId: number, messageId: string): boolean {
+    const p = this.#linked(projectId, linkId)?.state.projection;
+    return Boolean(p) && (p.messages.some((one: any) => one.id === messageId) || p.visibleTurnItems.some(({ item }: any) => item.messageId === messageId));
+  }
+
   /** True if what's shown of it is what T3 has right now. */
   ready(projectId: string, linkId: number | null): boolean {
     // One look at the list is enough: another program can take the project off it at any moment.
@@ -268,6 +296,9 @@ export class Link extends EventEmitter {
   }
   send(projectId: string, message: { id: string; text: string; files?: string[] }) {
     return this.gate.send(projectId, message);
+  }
+  write(projectId: string, linkId: number, message: { id: string; text: string }) {
+    return this.gate.write(projectId, linkId, message);
   }
   /** A picture that a message on the page has, by its place there. Null if there's none, or T3 has it no more. */
   async picture(projectId: string, itemId: string, n: number, limit: number): Promise<Buffer | null> {
@@ -410,7 +441,7 @@ export class Link extends EventEmitter {
     let busy = false;
     const tend = async () => {
       for (const { id } of this.#projects()) {
-        const links = this.#links(id), list = JSON.stringify(links.map((link) => [link.id, link.threadId])), last = checked.get(id);
+        const links = this.#links(id), list = JSON.stringify(links.map((link) => [link.id, link.threadId, this.#options.crew?.has(link.threadId)])), last = checked.get(id);
         for (const link of links) this.#linked(id, link.id) ?? this.#watched.set(`${id} ${link.id}`, blank(link.threadId));
         // A stream that ended has to be confirmed again before it's followed again.
         const lost = links.some((link) => { const entry = this.#linked(id, link.id)!; return entry.verdict === null && Date.now() >= entry.again; });

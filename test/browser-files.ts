@@ -556,6 +556,7 @@ describe("files", { concurrency: 4 }, () => {
     await page.locator("#lists [data-open=t1]").click();
     await page.locator("#view [data-open=h1]").click();
     await page.locator("#view h1", { hasText: "Draw the logo" }).waitFor();
+    await page.getByRole("button", { name: "Write to the coordinator" }).click();
     const go = stuck();
     await add(file("sketch.txt"));
     await box.fill("Like this");

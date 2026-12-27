@@ -11,7 +11,7 @@ export type Task = {
 export type Linked = {
   id: number; taskId: number; threadId: string; asked: string;
   /** Why the page can't show it: T3 has it in another project, or no longer has it. */
-  problem: "elsewhere" | "gone" | null;
+  problem: "elsewhere" | "gone" | "team" | null;
 };
 /** Never changes once asked, so an answer always belongs to the words the user saw. */
 export type Question = {

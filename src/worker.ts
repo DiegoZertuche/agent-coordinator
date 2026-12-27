@@ -1,4 +1,4 @@
-import { isAwaited, NOTHING, WORKING } from "./chat.ts";
+import { FROM_APP, isAwaited, NOTHING, WORKING } from "./chat.ts";
 import { requestsOf } from "./requests.ts";
 
 export type Step = { text: string; state: "done" | "now" | "next" };
@@ -37,10 +37,15 @@ export function workerOf(state: any): Worker {
 export type Latest = { runId: string; state: "working" | "failed" | "ended"; startedAt: number; endedAt: number; changedAt: number; mark: string; awaits: string[] };
 const at = (date: any): number => date?.epochMilliseconds ?? 0;
 
-/** Null before its first turn, and while more waits to run. */
+/**
+ * Null before its first turn, and while more waits to run. A turn that the user started in the app, and that has ended well, was between them and the
+ * thread, so then it's the one before. Not if that one had failed: the user has got the thread going again, so that's no news for anyone.
+ */
 export function latestOf(state: any): Latest | null {
-  const p = state.projection, run = p?.runs.filter((one: any) => one.status !== "queued").at(-1);
-  if (!run) return null;
+  const p = state.projection, all: any[] = p?.runs.filter((one: any) => one.status !== "queued") ?? [], latest = all.at(-1);
+  const isOver = latest && !WORKING.has(latest.status) && latest.status !== "failed" && awaitedBy(p, latest).length === 0;
+  const run = isOver ? all.findLast((one) => !FROM_APP.test(one.userMessageId ?? "")) : latest;
+  if (!run || (run !== latest && run.status === "failed")) return null;
   const rows: any[] = p.visibleTurnItems.map((row: any) => row.item), own = rows.filter((row) => row.runId === run.id), agents: any[] = p.subagents ?? [];
   // It goes on once the work it handed to others is done.
   const handed = run.delegatedCompletion?.disposition === "open" && agents.some((one) => ["pending", "running", "waiting"].includes(one.status));

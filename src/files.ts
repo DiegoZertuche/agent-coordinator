@@ -99,7 +99,7 @@ export class Files {
       ["AGENTS.md", fixedText(facts)], ["CLAUDE.md", LOADER],
       ["ways-of-working.md", fileOf("ways", pages.current("ways")!.body)], ["checklists.md", fileOf("checklists", pages.current("checklists")!.body)],
       ["project.md", projectText(facts, pages.current("project", projectId)!.body)],
-      ["status.md", statusText(facts, { tasks: board.tasks(projectId), links: board.links(projectId), checks: board.checks(projectId), questions: board.questions(projectId), suggestions: pages.suggestions(projectId), kept: pages.kept(projectId) })],
+      ["status.md", statusText(facts, { tasks: board.tasks(projectId), links: board.links(projectId), checks: board.checks(projectId), questions: board.questions(projectId), suggestions: pages.suggestions(projectId), kept: pages.kept(projectId), written: this.#store.written.of(projectId) })],
       ["decisions.md", decisionsText(board.decisions(projectId))],
     ]);
   }

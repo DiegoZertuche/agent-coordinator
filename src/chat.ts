@@ -30,7 +30,7 @@ export type Chat = {
   seenAt: string | null;
 };
 
-/** Something a turn told the user. `reply` is the item of its text, or null if the turn failed. It began at `startedAt`, or where the reply before it ended. `read` is what the user wrote in that turn and the agent had read before it, and when. */
+/** Something a turn told the user. `reply` is the item of its text, or null if the turn failed. It began at `startedAt`, or where the reply before it ended. `read` is what the user wrote in that turn and the agent had read before it, and when, or all of it if the turn failed. */
 export type Ended = { key: string; reply: string | null; startedAt: number; endedAt: number; read: { id: string; at: number }[] };
 
 /** What a coordinator ends a turn with when it has nothing for the user. The last two are older wordings. */
@@ -78,6 +78,31 @@ export function talkOf(state: any, reads: number[], since: number): Chat & { beg
   return { ...chat, began, starts: runs.map(starts) };
 }
 const NONE: ReadonlyMap<string, From> = new Map();
+
+/** The messages that the user wrote to a linked thread in the app, by their ID in T3. */
+export const FROM_APP = /^coordinator-ui:[^:]+:message:h\d+:/;
+/**
+ * What the user and a linked thread said to each other, here or in T3: every turn with something of the user's in it, from there on. The rest is
+ * between the thread and its coordinator. `replying`: it's at work on what the user wrote.
+ */
+export function exchangeOf(state: any): Chat & { replying: boolean } {
+  const chat = chatBy(state, (turn, run, byUser) => {
+    const first = turn.findIndex(isOwn);
+    return byUser ? readTurn(turn, run, true, NONE).filter(([row]) => turn.indexOf(row) >= first) : [];
+  }), p = state.projection, live = new Set<string>((p?.runs ?? []).filter((run: any) => WORKING.has(run.status)).map((run: any) => run.id));
+  // Pictures in there are shown by T3.
+  const items = chat.items.map((item) => (item.files ? { ...item, files: item.files.map((file) => ({ ...file, picture: false })) } : item));
+  return { ...chat, items, replying: live.size > 0 && [...p.visibleTurnItems.map((row: any) => row.item), ...p.messages].some((one: any) => isOwn(one) && live.has(one.runId ?? p.runs.find((run: any) => run.userMessageId === one.id)?.id)) };
+}
+/** The answers to what the user wrote to a thread in the app: for each message the first that came once it was read, or that its turn failed. */
+export function answeredOf(state: any): Ended[] {
+  const known = new Set<string>();
+  return endedOf(state).filter(({ read }) => {
+    const fresh = read.filter(({ id }) => FROM_APP.test(id) && !known.has(id));
+    for (const { id } of fresh) known.add(id);
+    return fresh.length > 0;
+  });
+}
 
 function chatBy(state: any, of: (turn: any[], run: any, byUser: boolean) => [any, Item][], began = new Map<string, number>()): Chat {
   const p = state.projection;
@@ -204,7 +229,7 @@ export function endedOf(state: any): Ended[] {
     const ended: Ended[] = [];
     let startedAt = at(run.startedAt ?? run.requestedAt);
     const add = (key: string, reply: any, endedAt: number) => {
-      const read = own.map((row) => ({ id: row.messageId as string, at: readAt(row) })).filter((one) => reply !== null && one.at <= at(reply.startedAt ?? reply.updatedAt));
+      const read = own.map((row) => ({ id: row.messageId as string, at: readAt(row) })).filter((one) => reply === null || one.at <= at(reply.startedAt ?? reply.updatedAt));
       ended.push({ key, reply: reply?.id ?? null, startedAt, endedAt, read });
       startedAt = endedAt;
     };

@@ -46,7 +46,7 @@ type Standings = {
 };
 /** For a thread whose tasks are all done, or whose work is checked. `open`: something goes on or waits there, or the user keeps it. `left`: it's settled, or the user has come back to it. */
 export type Standing = "free" | "open" | "left";
-export type Verdict = { verdict: "ok" | "elsewhere" | "gone"; title: string; busy: boolean };
+export type Verdict = { verdict: "ok" | "elsewhere" | "gone" | "team"; title: string; busy: boolean };
 /** Allow once, deny, or the answer to each question by its ID. */
 export type Reply = { decision: "accept" | "decline" } | { answers: Record<string, string> };
 
@@ -58,6 +58,14 @@ const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 export class NotAllowed extends Error {}
 /** T3 has a message's files no more, or this app was started again since. The page still has them. */
 export class FilesGone extends Error {}
+/** Why a linked thread can't get the user's words now: something in it waits for an answer, it's archived in T3, or it's a coordinator's own or that of a team's agent. */
+export class Unwritable extends Error {
+  why: "asks" | "archived" | "own" | "team";
+  constructor(why: Unwritable["why"]) {
+    super(why);
+    this.why = why;
+  }
+}
 
 /** What else the gate goes by. What isn't given isn't there. */
 type Options = {
@@ -67,8 +75,11 @@ type Options = {
   due?: (threadId: string) => Due | undefined;
   /** Whose thread it is, if that's an agent of a team on the list. */
   member?: (teamId: string, name: string) => Member | null;
+  crew?: Crew;
   now?: () => number;
 };
+/** Whether a thread is that of an agent of any team on the list, as last read. `look` reads all of them now. */
+export type Crew = { has(threadId: string): boolean; look(): Promise<void> };
 /** An agent of a team: its thread, and the folder its team works in. */
 export type Member = { repo: string; threadId: string };
 
@@ -79,7 +90,8 @@ const KEPT_FOR = 23 * 3600_000;
 /**
  * The only door to T3. T3's own permission covers every project on this Mac, so this is what keeps the
  * app to the allowed ones. Callers name a project by the app's own ID and never see or pass a thread ID.
- * A linked thread is named by its link. It can be read, its requests answered, T3 kept quiet about it for some minutes, and settled once its tasks are done or its work is checked, and nothing else.
+ * A linked thread is named by its link. It can be read, its requests answered, T3 kept quiet about it for some minutes, and settled once its tasks are done or its work is checked.
+ * What the user writes on its page goes there as theirs, and nothing else does. The thread of a team's agent is never taken for a linked one, whoever linked it.
  * An agent of a team is named by its team and its name. Its conversation can only be read.
  */
 export class Gate {
@@ -100,16 +112,18 @@ export class Gate {
   #off = new Map<string, number>();
   #now: () => number;
   #member: (teamId: string, name: string) => Member | null;
+  #crew: Crew;
   /** The threads of agents that T3 is showing to sit in the T3 project of their team's folder. */
   #agents = new Set<string>();
 
-  constructor(t3: T3, projects: () => Project[], { links = () => [], setups = () => [], due = () => undefined, member = () => null, now = Date.now }: Options = {}) {
+  constructor(t3: T3, projects: () => Project[], { links = () => [], setups = () => [], due = () => undefined, member = () => null, crew = { has: () => false, look: async () => {} }, now = Date.now }: Options = {}) {
     this.#t3 = t3;
     this.#projects = projects;
     this.#links = links;
     this.#setups = setups;
     this.#due = due;
     this.#member = member;
+    this.#crew = crew;
     this.#now = now;
   }
 
@@ -161,6 +175,24 @@ export class Gate {
     }
     // The message has copies of its own.
     for (const { attachment } of kept) void this.#t3.discard(attachment.id).catch(() => {});
+  }
+
+  /**
+   * What the user wrote on a linked thread's page. T3 is asked right before if it still sits in the project, and the same `id` is one message there.
+   * While something in it waits for an answer nothing is sent: T3 would take it as that.
+   */
+  async write(projectId: string, linkId: number, { id, text }: { id: string; text: string }): Promise<void> {
+    this.#link(projectId, linkId);
+    const [threads] = await Promise.all([this.#t3.threads(true), this.#crew.look()]), { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId);
+    if (thread?.projectId !== this.#find(projectId).t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+    if (this.#isCrew(threadId)) throw new Unwritable("team");
+    if (this.#projects().some((project) => project.threadId === threadId)) throw new Unwritable("own");
+    if (thread.archivedAt != null) throw new Unwritable("archived");
+    if (thread.pendingRuntimeRequest) throw new Unwritable("asks");
+    await this.#t3.dispatch({
+      type: "message.dispatch", commandId: `coordinator-ui:${projectId}:write:h${linkId}:${id}`, messageId: writtenId(projectId, linkId, id), threadId,
+      createdBy: "user", creationSource: "web", text, attachments: [], deliveryIntent: "auto", dispatchMode: { type: "start_immediately" },
+    });
   }
 
   /** Hands T3 a file for the next message. `fileId` is the page's own. */
@@ -225,7 +257,7 @@ export class Gate {
   /** How T3 has each linked thread that is due to be settled. One that isn't in the project's own T3 project is left out. */
   async standing(projectId: string): Promise<Map<number, Standing>> {
     this.#find(projectId);
-    const threads = await this.#t3.threads(true), { t3ProjectId } = this.#find(projectId);
+    const [threads] = await Promise.all([this.#t3.threads(true), this.#crew.look()]), { t3ProjectId } = this.#find(projectId);
     return new Map(this.#links(projectId).flatMap(({ id, threadId }): [number, Standing][] => {
       const thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
       return due && thread?.projectId === t3ProjectId ? [[id, standingOf(thread, due.at)]] : [];
@@ -240,7 +272,7 @@ export class Gate {
   async settle(projectId: string, linkId: number, attempt: number): Promise<"settled" | "open" | "left" | { workAt: number }> {
     const look = async () => {
       this.#link(projectId, linkId);
-      const threads = await this.#t3.threads(true), { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
+      const [threads] = await Promise.all([this.#t3.threads(true), this.#crew.look()]), { threadId } = this.#link(projectId, linkId), thread = threads.find((entry) => entry.id === threadId), due = this.#dueFor(threadId);
       if (!due) throw new NotAllowed("This thread isn't due to be settled.");
       if (thread?.projectId !== this.#find(projectId).t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
       return { threadId, due, standing: standingOf(thread, due.at) };
@@ -283,14 +315,14 @@ export class Gate {
     const threads = new Map((await this.#t3.threads(fresh)).map((thread) => [thread.id, thread]));
     const project = this.#find(projectId);
     return new Map(this.#links(projectId).map((link): [number, Verdict] => {
-      const thread = threads.get(link.threadId), key = keyOf(projectId, link);
-      if (thread?.projectId === project.t3ProjectId) {
+      const thread = threads.get(link.threadId), key = keyOf(projectId, link), isCrew = this.#isCrew(link.threadId);
+      if (thread?.projectId === project.t3ProjectId && !isCrew) {
         this.#checked.add(key);
         return [link.id, { verdict: "ok", title: thread.title, busy: BUSY.has(thread.status) || Boolean(thread.pendingRuntimeRequest) || (thread.status !== "failed" && isAwaited(thread.pendingBackgroundTasks)) }];
       }
       this.#checked.delete(key);
       this.#shown.delete(key);
-      return [link.id, { verdict: thread ? "elsewhere" : "gone", title: "", busy: false }];
+      return [link.id, { verdict: isCrew ? "team" : thread ? "elsewhere" : "gone", title: "", busy: false }];
     }));
   }
 
@@ -302,6 +334,7 @@ export class Gate {
       await this.#t3.follow(link.threadId, after, (item) => {
         const { t3ProjectId } = this.#find(projectId);
         if (this.#link(projectId, linkId).threadId !== link.threadId) throw new NotAllowed("This link is another one now.");
+        if (this.#isCrew(link.threadId)) throw new NotAllowed("This is an agent of a team.");
         const at = item.kind === "snapshot" ? item.projection.thread.projectId : item.event?.payload?.projectId;
         if (at !== undefined && at !== t3ProjectId) throw new NotAllowed("This thread sits in another T3 project.");
         if (item.kind === "snapshot") this.#shown.add(key);
@@ -405,9 +438,14 @@ export class Gate {
     return { messageId: await this.#t3.note(threadId, text) };
   }
 
-  /** A coordinator's own thread never is, whoever linked it. */
+  /** Only its team gives it work, tidies it and keeps T3 quiet about it. */
+  #isCrew(threadId: string): boolean {
+    return this.#crew.has(threadId);
+  }
+
+  /** A coordinator's own thread never is, and neither is that of a team's agent, whoever linked it. */
   #dueFor(threadId: string): Due | undefined {
-    return this.#projects().some((project) => project.threadId === threadId) ? undefined : this.#due(threadId);
+    return this.#projects().some((project) => project.threadId === threadId) || this.#isCrew(threadId) ? undefined : this.#due(threadId);
   }
 
   /** T3's projects for a folder. It doesn't see that two paths lead to the same one. */
@@ -449,7 +487,7 @@ export class Gate {
   #confirmedFor(projectId: string, linkId: number | null): string {
     if (linkId === null) return this.#confirmedThread(projectId);
     const link = this.#link(projectId, linkId);
-    if (!this.#shown.has(keyOf(projectId, link))) throw new NotAllowed("T3 hasn't confirmed this thread's project.");
+    if (!this.#shown.has(keyOf(projectId, link)) || this.#isCrew(link.threadId)) throw new NotAllowed("T3 hasn't confirmed this thread's project.");
     return link.threadId;
   }
   #confirmedThread(projectId: string): string {
@@ -462,6 +500,8 @@ export class Gate {
 /** T3 lists the coordinator's own folder as a project too, so its name says which one it is. */
 const coordinatorOf = ({ name }: Setup) => `${name} (coordinator)`;
 const fileKey = (projectId: string, fileId: string) => JSON.stringify([projectId, fileId]);
+/** What T3 calls a message that the user wrote to a linked thread here. The page knows it by its end. */
+export const writtenId = (projectId: string, linkId: number, id: string) => `coordinator-ui:${projectId}:message:h${linkId}:${id}`;
 const keyOf = (projectId: string, link: Linked) => JSON.stringify([projectId, link.id, link.threadId]);
 
 const timeOf = (time: Time | undefined): number => (time == null ? 0 : typeof time === "string" ? Date.parse(time) : time.epochMilliseconds);

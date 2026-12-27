@@ -118,10 +118,20 @@ export class View {
     };
   }
 
+  /** What the user and each opened thread said to each other. */
+  talks(projectId: string) {
+    return this.#board.links(projectId).flatMap(({ id }) => {
+      const said = this.#link.exchange(projectId, id);
+      if (!said) return [];
+      const { items, replying, loaded, t3 } = said;
+      return [{ id: `${projectId}:h${id}`, project: projectId, thread: `h${id}`, loaded, replying, hasOlder: false, t3, items: this.#kept(`${projectId}:h${id}`, items) }];
+    });
+  }
+
   /** Local pictures that are on the page right now. */
   pictures(project: Project): Set<string> {
     const { items, cards, threads } = this.of(project);
-    return new Set([...items.flatMap((item) => item.pictures), ...cards.flatMap((card) => card.picture ?? []), ...threads.flatMap((thread) => this.#rendered.get(`${project.id} ${thread.id.slice(1)}`)?.pictures ?? [])]);
+    return new Set([...[...items, ...this.talks(project.id).flatMap((talk) => talk.items)].flatMap((item) => item.pictures), ...cards.flatMap((card) => card.picture ?? []), ...threads.flatMap((thread) => this.#rendered.get(`${project.id} ${thread.id.slice(1)}`)?.pictures ?? [])]);
   }
 
   /** The title a message is about, or undefined if there's no such task or thread in the project. */
@@ -139,12 +149,11 @@ export class View {
   }
 
   #items(projectId: string, items: Item[], asked: string[], left: string[], titled: { id: string; title: string }[]): Shown[] {
-    const { environmentId } = this.#link, old = this.#shown.get(projectId), shown = new Map<string, Shown>();
     const lines = asked.map(words), stay = left.map(words), titles = titled.toSorted((a, b) => b.title.length - a.title.length);
-    for (let item of items) {
+    return this.#kept(projectId, items.flatMap((item) => {
       if (item.who === "them" && lines.length > 0) {
         const text = withoutLines(item.text, lines, stay, item.live === true);
-        if (text === "" && !item.files) continue;
+        if (text === "" && !item.files) return [];
         if (text !== item.text.trimEnd()) item = { ...item, text };
       }
       if (item.who === "me" && item.text.startsWith("About ")) {
@@ -152,10 +161,17 @@ export class View {
         const about = titles.find(({ title }) => item.text.startsWith(`About ${title}: `) || (item.files && item.text === `About ${title}:`));
         if (about) item = { ...item, about: about.id, text: item.text.slice(`About ${about.title}: `.length) };
       }
+      return [item];
+    }));
+  }
+  /** Each as the page gets it, and the same object as before if nothing about it is new. */
+  #kept(key: string, items: Item[]): Shown[] {
+    const { environmentId } = this.#link, old = this.#shown.get(key), shown = new Map<string, Shown>();
+    for (const item of items) {
       const last = old?.get(item.id), same = last && last.environmentId === environmentId && JSON.stringify(last.of) === JSON.stringify(item);
       shown.set(item.id, same ? last : show(item, environmentId));
     }
-    this.#shown.set(projectId, shown);
+    this.#shown.set(key, shown);
     return [...shown.values()];
   }
 

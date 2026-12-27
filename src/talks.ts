@@ -1,7 +1,7 @@
 // Reads what the agents of the listed teams say in T3: each team's coordinator, and whoever someone has opened. It only ever reads.
 import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
-import { NotAllowed, type Member } from "./gate.ts";
+import { NotAllowed, type Crew, type Member } from "./gate.ts";
 import type { Link } from "./link.ts";
 import type { Store } from "./store.ts";
 import { conversation, type Conversation } from "./team-chat.ts";
@@ -31,6 +31,12 @@ export const memberOf = (store: Pick<Store, "teams" | "isTaken">, teams: Teams) 
   const threadId = talks[name].session, holders = all.flatMap(({ id }) => Object.values(teams.of(id).team?.talks ?? {})).filter(({ session }) => session === threadId);
   return holders.length > 1 || store.isTaken(threadId) ? null : { repo: entry.repo, threadId };
 };
+
+/** Which threads are agents' of a team on the list, archived ones too, because no app tidies those. A team that can't be read now counts as it was last seen. */
+export const crewOf = (store: Pick<Store, "teams">, teams: Teams): Crew => ({
+  has: (threadId) => store.teams().some(({ id }) => Object.values(teams.of(id).team?.talks ?? {}).some(({ session }) => session === threadId)),
+  look: async () => { await Promise.all(store.teams().map(({ id }) => teams.refresh(id).catch(() => {}))); },
+});
 
 export class Talks extends EventEmitter<{ change: [] }> {
   #store: Store;

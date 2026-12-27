@@ -12,6 +12,8 @@ type Listed = {
   tasks: Task[]; links: Linked[]; /** When a thread was last checked, by its link. */ checks: Map<number, number>; questions: Question[]; suggestions: Suggested[];
   /** Files someone changed by hand, whose text the coordinator hasn't dealt with yet. */
   kept: { id: number; name: string; file: string }[];
+  /** What the user wrote to its threads in the app. */
+  written?: { threadId: string; text: string; at: number }[];
 };
 
 const text = (name: string) => readFileSync(new URL(`../texts/${name}.md`, import.meta.url), "utf8");
@@ -92,8 +94,14 @@ const NOTICE = "<!-- The app writes this from what `coord` stores. A change by h
 const flat = (said: string) => said.replace(/\s*\n\s*/g, " ");
 const sentence = (said: string) => flat(said).replace(/([^.!?…:])$/, "$1.");
 
+/** How much a coordinator gets of what the user wrote to its threads. T3 has all of it. */
+export const WROTE = 5;
+export const clip = (text: string, most = 200) => (text.length <= most ? text : `${text.slice(0, most).trimEnd()}…`);
+/** The same, and where the rest of it is. */
+export const part = (text: string, rest: string, most?: number) => (clip(text, most) === text ? text : `${clip(text, most)} ${rest}`);
+
 /** What the coordinator would otherwise have to remember. Loaded again after each compaction. */
-export function statusText(facts: Facts, { tasks, links, checks, questions, suggestions, kept }: Listed): string {
+export function statusText(facts: Facts, { tasks, links, checks, questions, suggestions, kept, written = [] }: Listed): string {
   const open = questions.filter((question) => question.state === "open"), active = tasks.filter((task) => task.state !== "done");
   const about = (task: Task) => {
     const state = open.some((question) => question.taskId === task.id) ? "needs the user" : STATES[task.state], next = task.steps[task.stepsDone];
@@ -101,15 +109,16 @@ export function statusText(facts: Facts, { tasks, links, checks, questions, sugg
     const threads = links.filter((link) => link.taskId === task.id).map(({ id, threadId, asked }) => `\n  - Thread \`${threadId}\`: ${checks.has(id) ? `${sentence(asked)} Checked ${minute(checks.get(id)!)}.` : flat(asked)}`).join("");
     return `- **t${task.id} ${task.title}** [${state}].${task.now && ` ${sentence(task.now)}`}${steps}${threads}`;
   };
-  const part = (title: string, rows: string[]) => (rows.length ? [`## ${title}\n${rows.join("\n")}`] : []);
+  const section = (title: string, rows: string[]) => (rows.length ? [`## ${title}\n${rows.join("\n")}`] : []);
   return `${[
     `# Status\n\n${NOTICE}${kept.map(({ id, name, file }) => `\n- **k${id}:** \`${name}\` was changed by hand. The changed text is in \`${file}\`. Bring in what's missing with \`coord\`, then run \`coord remove k${id}\`.`).join("")}${kept.length ? "\n" : ""}
 - **Your thread ID:** \`${facts.threadId}\`
 - **This project's \`projectId\` in T3:** \`${facts.t3ProjectId}\`
 - **Your command:** \`${facts.coord}\`. Run it alone and it explains itself.`,
-    ...part("Waiting for the user", open.map((question) => `- q${question.id}, on t${question.taskId}: ${lineOf(question)}`)),
-    ...part("Open tasks", active.length ? active.map(about) : ["None yet."]),
-    ...part("Suggested changes", latest(suggestions).map((one) => `- s${one.id}, for ${titleOf(one.page, facts.name)}: ${one.question} ${ENDED[one.state]}`)),
+    ...section("Waiting for the user", open.map((question) => `- q${question.id}, on t${question.taskId}: ${lineOf(question)}`)),
+    ...section("Open tasks", active.length ? active.map(about) : ["None yet."]),
+    ...section("What the user wrote to your threads", written.slice(-WROTE).map((one) => `- \`${one.threadId}\`, ${day(one.at)}: ${part(flat(one.text), "All of it: `coord --all`")}`)),
+    ...section("Suggested changes", latest(suggestions).map((one) => `- s${one.id}, for ${titleOf(one.page, facts.name)}: ${one.question} ${ENDED[one.state]}`)),
   ].join("\n\n")}\n`;
 }
 

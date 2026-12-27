@@ -262,9 +262,9 @@ test("an earlier version opens data with archived projects and shows them as bef
   again.close();
 });
 
-/** What each of three changes added. They were built side by side, so any of these may be missing in someone's data. */
-const ADDED = { checked: ["checked"], chat: ["passed", "shownAgain", "lastWrote"], archived: ["archived"] };
-for (const has of [null, "checked", "chat", "archived"] as const) test(`data ${has === null ? "from before checks, one question in the chat and archiving" : `that only knows "${has}"`} opens with all three, and what it knew stays`, async () => {
+/** What each of four changes added. They were built side by side, so any of these may be missing in someone's data. */
+const ADDED = { checked: ["checked"], chat: ["passed", "shownAgain", "lastWrote"], archived: ["archived"], written: ["written"] };
+for (const has of [null, "checked", "chat", "archived", "written"] as const) test(`data ${has === null ? "from before checks, one question in the chat, archiving and writing to threads" : `that only knows "${has}"`} opens with all four, and what it knew stays`, async () => {
   const dir = join(temp(), "data"), before = new Store(dir), { board } = before;
   for (const project of projects) before.addProject(project);
   for (const title of ["Emails", "Logo"]) board.addTask("one", { title, state: "working" });
@@ -273,6 +273,8 @@ for (const has of [null, "checked", "chat", "archived"] as const) test(`data ${h
   if (has === "checked") board.check("one", "worker");
   if (has === "chat") board.bringBack("one", 1), board.wrote("one", Date.now() + 5);
   if (has === "archived") before.archive("one");
+  const linkId = board.links("one")[0].id, wrote = (store: Store, id: string) => { store.written.begin({ id, projectId: "one", linkId, text: `Words ${id}` }); store.written.arrived(id); };
+  if (has === "written") wrote(before, "a");
   const was = boardOf(before);
   before.close();
   const db = new DatabaseSync(join(dir, "coordinator.db"));
@@ -281,11 +283,12 @@ for (const has of [null, "checked", "chat", "archived"] as const) test(`data ${h
 
   const store = new Store(dir);
   assert.deepEqual(boardOf(store), was);
-  assert.deepEqual({ checked: store.board.checks("one").size, away: [...store.board.away("one")], archived: [...store.archived()] },
-    { checked: has === "checked" ? 1 : 0, away: has === "chat" ? [1, 2] : [1], archived: has === "archived" ? ["one"] : [] });
+  assert.deepEqual({ checked: store.board.checks("one").size, away: [...store.board.away("one")], archived: [...store.archived()], written: store.written.news("one").map(({ text }) => text) },
+    { checked: has === "checked" ? 1 : 0, away: has === "chat" ? [1, 2] : [1], archived: has === "archived" ? ["one"] : [], written: has === "written" ? ["Words a"] : [] });
+  wrote(store, "b");
   store.board.check("one", "worker"), store.board.bringBack("one", 2), store.archive("two");
   store.close();
   const again = new Store(dir);
-  assert.deepEqual([again.board.checks("one").size, again.board.away("one").has(2), again.isArchived("two")], [1, false, true]);
+  assert.deepEqual([again.board.checks("one").size, again.board.away("one").has(2), again.isArchived("two"), again.written.of("one").length], [1, false, true, has === "written" ? 2 : 1]);
   again.close();
 });

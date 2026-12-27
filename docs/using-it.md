@@ -3,6 +3,7 @@
 [Installing and updating](../README.md#start) is on the front page. This page is everything after that.
 
 - [Start a project](#start-a-project)
+- [Write to a thread](#write-to-a-thread)
 - [Pictures and files](#pictures-and-files)
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
@@ -29,6 +30,17 @@ For a coordinator, type a name and what it's for, and tap Create. The app makes 
 T3 lists two entries for it: the project, where the work happens, and "<name> (coordinator)", where its coordinator runs.
 
 Coordinators run in T3's `auto` mode: they can run commands by themselves, and Claude's own check asks you about the ones it isn't sure of.
+
+## Write to a thread
+
+Open a thread under **Threads**, and write in the box. It goes straight to that thread, as if you had typed it in T3. What you wrote and what the thread answers stand on the same page.
+
+The line above the box always says who it's for: "To" and the thread's name. **Write to the coordinator** turns it, for a word to the coordinator about this thread.
+
+- **Your coordinator sees what you wrote** the next time it looks at its tasks. It isn't woken for that. If it had checked the thread's work before, it has to check it again.
+- **When the thread has answered,** you get one alert if you aren't looking.
+- **If the thread waits for an answer,** tap its card first. A thread you archived in T3 has to be brought back there.
+- **Pictures and files** can't go to a thread from here. Use T3 for that, or send them to the coordinator.
 
 ## Pictures and files
 
@@ -147,7 +159,7 @@ The Mac has to be on and awake.
 
 Under **… → Devices and alerts**, tap **Turn on**, on each device. On an iPhone that works only in the app on the home screen.
 
-An alert comes for a question, a suggested change, a permission request, a turn that ended with an error, and a reply you haven't seen. A tap on it opens the right place. Nothing comes for work that needs nothing from you.
+An alert comes for a question, a suggested change, a permission request, a turn that ended with an error, a reply you haven't seen, and a thread's answer to what you wrote it here. A tap on it opens the right place. Nothing comes for work that needs nothing from you.
 
 **A team** alerts you for what's on its cards, such as a plan or a question, when its goal is met, when it stopped by itself or couldn't start, and when your Claude plan may be used up. You also hear when your teams' access to T3 is about to end.
 
@@ -205,7 +217,7 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 ## What it keeps
 
-What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, which of them are archived, the projects' tasks, questions, answers and decisions, what coordinators told each other, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
+What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, which of them are archived, the projects' tasks, questions, answers and decisions, what coordinators told each other, what you wrote to their threads from the app, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
 
 Of a team, it keeps only its name, its robot and where it is, and while it's being made its goal. The rest is read from the team while you look, and never stored.
 
@@ -217,7 +229,7 @@ Your browser keeps a few things too: its sign-in, which project was open, and me
 
 A project taken off the list keeps its tasks on file. They come back when you add it again.
 
-The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests, keep T3 quiet about it and settle it once its work is checked or its task is done, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
+The app only reads and writes the projects on its own list, and refuses everything else in T3. A thread the coordinator links is followed only while T3 says it sits in that project. The app can read it, answer its requests, pass on what you write to it, keep T3 quiet about it and settle it once its work is checked or its task is done, nothing more. It listens on this Mac only, and Tailscale brings the phone there. The page loads nothing from the internet. The app sends alerts, encrypted, through the push service of your browser: Apple, Google, Mozilla or Microsoft.
 
 Outside that folder, the app writes only a few files in coordinators' folders: the ones it made, and the ones you gave it with `npm run instructions`. With autostart on, there's also one file in `~/Library/LaunchAgents/`. In a project's folder it writes nothing, except the new git repo when it makes the folder. For a team, agent-team puts its two files there and commits them.
 

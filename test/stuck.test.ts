@@ -112,6 +112,37 @@ for (const how of ["failed", "completed"]) test(`T3's own message about the end 
   assert.equal(app.now(), null);
 });
 
+/** The user writes to the thread in the app, and its turn for that ends now. */
+const byUser = (app: Awaited<ReturnType<typeof setup>>, how = "completed") => {
+  const { worker } = app;
+  worker.now = Date.now();
+  worker.ask("Try again");
+  worker.runs.at(-1).userMessageId = worker.messages.at(-1).id = worker.items.at(-1).item.messageId = `coordinator-ui:one:message:h1:try-${worker.runs.length}`;
+  app.end(how);
+};
+test("it failed, and the user got it going again from its page: the coordinator isn't told that it failed, and gets no turn", async (t) => {
+  const app = await setup(t);
+  app.end("failed");
+  await app.pass(MINUTE);
+  byUser(app);
+  await app.pass(10 * MINUTE);
+  assert.equal(app.now(), null);
+  await app.restart();
+  await app.pass(10 * MINUTE);
+  assert.equal(app.now(), null);
+  // If it fails for the user too, somebody has to look at it. And the coordinator's own next turn there counts as always.
+  byUser(app, "failed");
+  assert.equal(app.now(), "soon");
+  await app.pass(2 * MINUTE);
+  assert.deepEqual(app.hear(), ["- “Checkout on phones” (thread-worker) failed."]);
+  app.worker.now = Date.now();
+  app.worker.ask("Go on", { from: "agent" });
+  app.end();
+  assert.equal(app.now(), "soon");
+  await app.pass(2 * MINUTE);
+  assert.deepEqual(app.hear(), ["- “Checkout on phones” (thread-worker) finished, and you haven't heard from it."]);
+});
+
 test("T3's message about an earlier turn isn't", async (t) => {
   const app = await setup(t), first = app.worker.runs.at(-1).id;
   app.end();
