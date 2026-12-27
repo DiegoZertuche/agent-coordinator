@@ -1,8 +1,9 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { randomInt } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { randomInt, X509Certificate } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { connect } from "node:tls";
 import type { Messages, Post } from "../../core/types.ts";
 import type { Context } from "../index.ts";
 
@@ -36,27 +37,52 @@ export default function openboard(ctx: Context): Messages {
   async function start() {
     if (server) return;
     mkdirSync(data, { recursive: true, mode: 0o700 });
-    const file = join(ctx.dir, "board-port"); // logins remember the address, so the port must not change
-    if (!existsSync(file)) writeFileSync(file, String(await freePort()));
-    const port = readFileSync(file, "utf8").trim(), log = openSync(join(ctx.dir, "board.log"), "a", 0o600);
-    await stopLeftover(Number(port));
-    server = spawn(bin, ["serve", "--network", "--data-dir", data, "--port", port], { stdio: ["ignore", log, log] });
-    writeFileSync(pidFile, String(server.pid ?? ""));
-    let gone = ""; server.once("error", (e) => (gone = e.message)); server.once("exit", (c) => { gone ||= `it stopped with code ${c}`; server = undefined; });
-    for (let i = 0; i < 100; i++) {
-      if (gone) throw new Error(`the board did not start: ${gone}. See ${join(ctx.dir, "board.log")}`);
-      if (await answers(Number(port))) return;
-      await new Promise((r) => setTimeout(r, 100));
+    await stopLeftover();
+    const file = join(ctx.dir, "board-port");
+    if (existsSync(join(ctx.dir, "logins")) && existsSync(file)) { // logins remember the address, so the port must not change
+      const port = Number(readFileSync(file, "utf8"));
+      try { return await serve(port); }
+      catch (e) {
+        if (await opens(port, "127.0.0.1")) throw e;
+        throw new Error(`another program uses port ${port}, and this team's board can't move, because its agents' logins remember that port. Stop the other program and start the team again. This shows which one it is: lsof -nP -iTCP:${port} -sTCP:LISTEN`);
+      }
     }
-    throw new Error("the board did not start within 10 seconds");
+    for (let left = 5; ; left--) { // another program can get the port just before the board does
+      const port = await freePort();
+      try { await serve(port); return writeFileSync(file, String(port)); } catch (e) { if (left <= 1) throw e; }
+    }
+  }
+
+  /** Start the board at this port, and wait until it is the one that answers there. */
+  async function serve(port: number) {
+    const log = join(ctx.dir, "board.log"), out = openSync(log, "a", 0o600);
+    const s = server = spawn(bin, ["serve", "--network", "--data-dir", data, "--port", String(port)], { stdio: ["ignore", out, out] }); closeSync(out);
+    writeFileSync(pidFile, String(s.pid ?? ""));
+    let gone = ""; const ended = new Promise<void>((r) => { const end = (why: string) => { gone ||= why; if (server === s) server = undefined; r(); };
+      s.once("error", (e) => end(e.message)); s.once("exit", (c) => end(`it stopped with code ${c}`)); });
+    for (const late = Date.now() + 10_000; Date.now() < late; await new Promise((r) => setTimeout(r, 100))) {
+      if (await Promise.race([isOurs(port), ended]) && !gone) return;
+      if (gone) throw new Error(`the board did not start: ${gone}. See ${log}`);
+    }
+    s.kill(); await ended; throw new Error(`the board did not start within 10 seconds. See ${log}`);
+  }
+
+  /** Whether this very board answers there. Only it has the key to its certificate, so no other program can pass for it. */
+  async function isOurs(port: number) {
+    let own: Buffer; try { own = new X509Certificate(readFileSync(join(data, "tls-cert.pem"))).raw; } catch { return false; } // a new board makes it when it starts
+    return new Promise<boolean>((ok) => {
+      const c = connect({ port, host: "127.0.0.1", rejectUnauthorized: false }), say = (yes: boolean) => { c.destroy(); ok(yes); };
+      c.once("secureConnect", () => say(own.equals(c.getPeerCertificate().raw ?? Buffer.alloc(0)))); c.once("error", () => say(false)); c.once("close", () => ok(false));
+      c.setTimeout(2000, () => say(false)); // a program that says nothing
+    });
   }
 
   /** If the runner was killed, its board is still running and nobody would ever stop it. */
-  async function stopLeftover(port: number) {
+  async function stopLeftover() {
     const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0; if (!pid) return;
-    let what = ""; try { what = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }); } catch {}
-    if (!what.includes(data)) return; // that number belongs to some other program by now
-    process.kill(pid); for (let i = 0; i < 50 && await answers(port); i++) await new Promise((r) => setTimeout(r, 100));
+    const runs = () => { try { return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(data); } catch { return false; } };
+    if (!runs()) return; // that number belongs to some other program by now
+    process.kill(pid); for (let i = 0; i < 50 && runs(); i++) await new Promise((r) => setTimeout(r, 100));
   }
 
   async function invitePerson(ttl: string) {
@@ -112,17 +138,17 @@ export default function openboard(ctx: Context): Messages {
   };
 }
 function safeJson(s: string): any { try { return JSON.parse(s); } catch { return undefined; } }
-/** Below the ports that a Mac or Linux hands out by itself. Another program could get one of those before the board has it, or while the board is off. */
+/** Free right now, below the ports that a Mac or Linux hands out by itself, and not one that the tests of this repo use. */
 async function freePort() {
   for (;;) {
-    const port = randomInt(20_000, 32_000);
-    if (await new Promise<boolean>((ok) => { const s = createServer(); s.once("error", () => ok(false)); s.listen(port, "127.0.0.1", () => s.close(() => ok(true))); })) return port;
+    const port = randomInt(10_000, 20_000);
+    if (await opens(port, "127.0.0.1") && await opens(port, "0.0.0.0") && await opens(port, "::")) return port;
   }
 }
-async function answers(port: number) {
-  const { connect } = await import("node:net");
-  return new Promise<boolean>((ok) => { const c = connect(port, "127.0.0.1", () => { c.destroy(); ok(true); }); c.once("error", () => ok(false)); });
-}
+/** One that is taken on all addresses still opens on a single one, so a new board asks for each. */
+const opens = (port: number, host: string) => new Promise<boolean>((ok) => {
+  const s = createServer().once("error", (e: NodeJS.ErrnoException) => ok(e.code === "EAFNOSUPPORT" || e.code === "EADDRNOTAVAIL")).listen(port, host, () => s.close(() => ok(true)));
+});
 /** A long text in parts of at most `max`, cut between paragraphs, else lines, else words. A break near the start does not count,
  *  because it would leave the first part almost empty. `more` ends every part but the last. */
 export function split(s: string, max: number, more: string): string[] {

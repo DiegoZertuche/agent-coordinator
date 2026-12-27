@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signInAsPerson } from "./person.ts";
@@ -102,5 +103,11 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
     assert.equal(JSON.parse(await team("status", "--json")).goal_state, "finished");
     await team("down"); await new Promise((r) => setTimeout(r, 500)); // nothing may be left running, not even the board of the runner that was killed
     assert.deepEqual((await post("/state", {}, key)).rooms, []); assert.throws(() => execFileSync("pgrep", ["-f", `data-dir ${home}`]), "a board is still running");
+
+    // Another program got the board's port meanwhile. The team doesn't talk to it, and says what is wrong.
+    const port = readFileSync(join(home, "state", readdirSync(join(home, "state"), { recursive: true }).map(String).find((f) => f.endsWith("board-port"))!), "utf8"), other = createServer((c) => c.destroy());
+    await new Promise<void>((r) => other.listen(Number(port), "127.0.0.1", r));
+    try { await assert.rejects(team("up"), (e: Error) => new RegExp(`^team: it did not start:\\n[^]*another program uses port ${port}`).test(e.message) && !/^\s+at |Node\.js v/m.test(e.message)); }
+    finally { await new Promise((r) => other.close(r)); }
   } finally { await team("down").catch(() => {}); await team("office", "stop").catch(() => {}); rmSync(home, { recursive: true, force: true }); }
 });

@@ -2,10 +2,11 @@
 import { randomInt } from "node:crypto";
 import { createServer } from "node:net";
 
-/** Free right now, and below those that macOS gives out by itself, so nothing that opens "any port" can take it meanwhile. */
+/** Free right now, and below those that macOS gives out by itself, so nothing that opens "any port" can take it meanwhile.
+ *  The tests of the teams run at the same time and have those from 20,000, and a team's board has those from 10,000. */
 export async function freePort(): Promise<number> {
   for (;;) {
-    const port = randomInt(20_000, 48_000);
+    const port = randomInt(30_000, 48_000);
     if (await opens(port, "127.0.0.1") && await opens(port, "0.0.0.0") && await opens(port, "::")) return port;
   }
 }

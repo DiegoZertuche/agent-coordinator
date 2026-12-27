@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import openboard, { split } from "../src/connectors/messages/openboard.ts";
@@ -15,7 +16,6 @@ test("the real Openboard: names, threads, mentions, bookmarks, a person, and a r
   let b = make();
   try {
     await b.setup(["runner", "ada", "ben"]);
-    assert.ok(Number(readFileSync(join(dir, "board-port"), "utf8")) < 32_768, "not one that a Mac or Linux hands out by itself, or another program can have it before the board does");
     const start = (await b.since(null)).bookmark;
     const p = await b.post("ada", "- hello @ben and @you");
     assert.equal((await b.post("ben", "got it", p.thread)).thread, p.thread);
@@ -34,6 +34,43 @@ test("the real Openboard: names, threads, mentions, bookmarks, a person, and a r
     await b.close!(); b = make(); await b.setup(["runner", "ada", "ben", "cy"]); // same board, one more agent
     await b.post("cy", "late but here"); assert.deepEqual((await b.since(two.bookmark)).posts.map((x) => x.author), ["cy"]);
   } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+/** Another program at that port. It takes every call and never says a word. */
+const hold = (port: number, host = "127.0.0.1") => new Promise<Server & { drop: () => Promise<void> }>((ok, bad) => {
+  const calls = new Set<any>(), s: any = createServer((c) => { calls.add(c); c.on("error", () => {}); });
+  s.drop = () => new Promise<void>((r) => { s.close(() => r()); for (const c of calls) c.destroy(); });
+  s.once("error", bad); s.listen(port, host, () => ok(s));
+});
+const until = async <T>(f: () => T | undefined | false) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) { const v = f(); if (v) return v; } throw new Error("gave up waiting"); };
+
+for (const host of ["127.0.0.1", "0.0.0.0"])
+  test(`a new board never takes a program that got its port first for itself (${host})`, { skip: missing }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "team-ob-")), asked = join(dir, "asked"), go = join(dir, "go"), bin = join(dir, "openboard");
+    // The real board, except that its first start waits until the other program is there.
+    writeFileSync(bin, `#!/bin/sh\nif [ "$1" = serve ] && [ ! -e '${asked}' ]; then\n  echo "$*" > '${asked}.new'; mv '${asked}.new' '${asked}'\n  while [ ! -e '${go}' ]; do sleep 0.05; done\n  sleep 0.5\nfi\nexec openboard "$@"\n`, { mode: 0o755 });
+    const b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }); let other: Awaited<ReturnType<typeof hold>> | undefined;
+    try {
+      const ready = b.setup(["runner", "ada"]); ready.catch(() => {});
+      const port = Number((await until(() => existsSync(asked) && readFileSync(asked, "utf8"))).match(/--port (\d+)/)![1]);
+      other = await hold(port, host); writeFileSync(go, "");
+      await ready;
+      const start = (await b.since(null)).bookmark; await b.post("ada", "here"); assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["here"]);
+      if (host === "127.0.0.1") assert.notEqual(Number(readFileSync(join(dir, "board-port"), "utf8")), port);
+    } finally { await b.close!(); await other?.drop(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+test("a board that already has its logins keeps its port, and says so when another program has it", { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} });
+  let b = make(), other: Awaited<ReturnType<typeof hold>> | undefined;
+  try {
+    await b.setup(["runner", "ada"]); const start = (await b.since(null)).bookmark; await b.post("ada", "before"); await b.close!();
+    const port = Number(readFileSync(join(dir, "board-port"), "utf8")); other = await hold(port); b = make();
+    await assert.rejects(b.setup(["runner", "ada"]), (e: Error) => e.message.includes(`another program uses port ${port}`));
+    await assert.rejects(b.setup(["runner", "ada"]), /another program uses port/, "also when it is asked again");
+    await other.drop(); other = undefined; assert.equal(Number(readFileSync(join(dir, "board-port"), "utf8")), port);
+    await b.setup(["runner", "ada"]); assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["before"]);
+  } finally { await b.close!(); await other?.drop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a post that is too long for the board goes in as a message with the rest below it", { skip: missing }, async () => {

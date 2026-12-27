@@ -73,7 +73,8 @@ const runner = new Runner(team, engine, {
   place: (a) => ({ base: team.startsAt(a.name), branch: code.free(`team/${a.name}`) }),
 });
 
-await messages.setup(["runner", ...store.agents().filter((a) => a.state !== "stopped").map((a) => a.name)]);
+try { await messages.setup(["runner", ...store.agents().filter((a) => a.state !== "stopped").map((a) => a.name)]); }
+catch (e) { console.error((e as Error).message); await messages.close?.().catch(() => {}); process.exit(1); } // `team up` shows this to the person
 if (store.get("bookmark") === null) store.set("bookmark", (await messages.since(null)).bookmark);
 
 /** Things that need a connector rather than a rule. */
