@@ -1,6 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Problem } from "../src/board.ts";
 import { NotAllowed } from "../src/gate.ts";
@@ -12,9 +13,9 @@ import { temp } from "./temp.ts";
 import { pause, until } from "./until.ts";
 
 // Starting, stopping, pausing and what the user sets, against made-up teams.
-async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}) {
+async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}, patience = 1500) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), store = new Store(join(dir, "data"));
-  const teams = new Teams({ store, home: stand.home, t3Home: stand.t3Home, act: stand.act, every: 20, patience: 1500, ...options }), care = new TeamCare({ teams, home: stand.home, patience: 1500 });
+  const teams = new Teams({ store, home: stand.home, t3Home: stand.t3Home, act: stand.act, every: 20, patience: 1500, ...options }), care = new TeamCare({ teams, home: stand.home, patience });
   const leave = teams.watch();
   t.after(async () => { care.stop(); leave(); await teams.stop(); await stand.close(); store.close(); });
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }] }), id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
@@ -25,7 +26,7 @@ async function setup(t: TestContext, options: Partial<ConstructorParameters<type
 }
 
 test("a team is stopped with one tap and started with one, whatever the number of taps", async (t) => {
-  const { care, teams, id, cmds, did, still, self } = await setup(t);
+  const { stand, care, teams, id, cmds, did, still, self } = await setup(t);
   for (let i = 0; i < 3; i++) care.turn(id, "down", self);
   assert.deepEqual(care.of(id), { doing: "stopping", problem: null });
   await still();
@@ -34,6 +35,8 @@ test("a team is stopped with one tap and started with one, whatever the number o
   assert.equal(care.of(id).doing, "starting");
   await still();
   assert.deepEqual([teams.of(id).run, did(), care.of(id).problem], ["up", ["start"], null]);
+  // Both said which team they were for, so one that's started over in the same folder gets neither.
+  assert.deepEqual([stand.calls[0].args.of, stand.acts.map((what) => "of" in what && what.of)], [self, [self]]);
 });
 
 test("the last tap counts: Undo right after a stop, and a stop during a slow start", async (t) => {
@@ -73,12 +76,16 @@ test("a start that doesn't work says why in plain words, and never in the team's
 });
 
 test("a team that doesn't answer a stop isn't said to be stopped, and a lost answer is no problem", async (t) => {
-  const { stand, care, teams, id, still, cmds, self } = await setup(t, { patience: 200 });
-  stand.silent = true;
+  // No answer comes at all, and the time that it has for that passes only when the test says so.
+  const { stand, care, teams, id, still, cmds, self } = await setup(t, { patience: 30_000 }, 60_000), { now } = Date;
+  let shift = 0;
+  t.mock.method(Date, "now", () => now() + shift);
+  stand.cut = Array(1000).fill("before");
   care.turn(id, "down", self);
+  await until("it tried more than once", () => stand.cut.length < 999);
+  shift = 60_000;
   await still();
   assert.match(care.of(id).problem!, /may still be running/);
-  stand.silent = false;
   stand.cut = ["after"];
   care.turn(id, "down", self);
   await still();
@@ -137,6 +144,7 @@ test("a team whose program is from an earlier version is stopped without a call,
   care.turn(id, "down", self);
   await still();
   assert.deepEqual([care.of(id).problem, teams.of(id).run, did()], [null, "stopped", ["stop"]]);
+  assert.deepEqual(stand.acts, [{ do: "stop", repo: stand.all[0].repo, of: self }]);
   care.turn(id, "up", self);
   await still();
   stand.old = true;
@@ -152,6 +160,22 @@ test("a team whose program is from an earlier version is stopped without a call,
   await still();
   assert.match(care.of(id).problem!, /didn’t start.*daemon\.log/);
   assert.equal(did().at(-1), "stop", "a second one isn't started beside it");
+});
+
+test("a program that doesn't understand every part of a call gets none", async (t) => {
+  const { stand, care, teams, id, self, still, did } = await setup(t);
+  for (const word of ["once", "of", "at", "yes", "after", "reads", "down"]) {
+    stand.forgets = word;
+    await until(`the app knows that it doesn't take "${word}"`, () => teams.of(id).old);
+    assert.deepEqual(await teams.call(id, "pause", { once: word, of: self }), { is: "old" });
+    stand.forgets = null;
+    await until("the app knows that it takes all", () => !teams.of(id).old);
+  }
+  stand.forgets = "down";
+  await until("the app knows", () => teams.of(id).old);
+  care.turn(id, "down", self);
+  await still();
+  assert.deepEqual([stand.calls, did()], [[], ["stop"]], "it's stopped without a call");
 });
 
 test("a stop that nobody answered isn't sent again once the computer was asleep", async (t) => {
@@ -221,6 +245,19 @@ test("teams are connected to T3 once at a time, and the page is told when that e
   care.connect(false);
   await until("it's gone", () => care.t3()!.is === "none" && care.t3()!.doing === null);
   assert.equal(care.t3()!.problem, null);
+  // An early renewal that didn't work changes nothing, and the page doesn't say that it did.
+  care.connect(true);
+  await until("it's connected", () => care.t3()!.doing === null && care.t3()!.is === "on");
+  stand.says.connect = { no: "t3", said: "SECRET" };
+  care.connect(true);
+  await until("that didn't work", () => care.t3()!.problem !== null);
+  assert.deepEqual([care.t3()!.is, care.t3()!.problem], ["on", "T3 didn’t answer as it should, so nothing was renewed. Your teams still have the access from before."]);
+  // T3 is at another port, and has something that nobody uses.
+  stand.t3(5, "http://127.0.0.1:2");
+  stand.says.disconnect = { no: "t3", said: "SECRET" };
+  care.connect(false);
+  await until("that didn't work either", () => /has ended/.test(care.t3()!.problem ?? ""));
+  assert.deepEqual([care.t3()!.is, care.t3()!.half, /may still have it/.test(care.t3()!.problem!)], ["none", true, true]);
   stand.t3(-1);
   await teams.lookAtT3();
   assert.equal(care.t3()!.is, "ended");
@@ -246,4 +283,24 @@ test("the real program refuses all of it in an agent's session, and says so in o
   for (const what of [{ do: "start" }, { do: "prs", on: true }, { do: "limit", name: "max_working", value: 9 }] as const) assert.equal((await teams.act(id, what)).no, "session");
   assert.equal((await teams.connect(true)).no, "session");
   assert.equal((await teams.call(id, "pause", { once: "x" })).is, "refused");
+});
+
+test("Ctrl+C on the app doesn't break off what it's doing to a team's folder", async (t) => {
+  const home = realpathSync(temp(t)), bin = join(home, "bin"), folder = join(home, "code"), at = (name: string) => join(home, name);
+  for (const dir of [bin, folder]) mkdirSync(dir);
+  writeFileSync(at(".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
+  for (const name of ["openboard", "t3"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+  // Its commit waits until the app is gone.
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && { touch "${at("commits")}"; while [ ! -f "${at("go")}" ]; do sleep 0.05; done; }; done\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
+  const { CLAUDECODE: _, TEAM_KEY: _k, ...env } = process.env, app = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", `import { acts } from ${JSON.stringify(join(import.meta.dirname, "../src/teams.ts"))}; await acts(${JSON.stringify({ do: "setup", folder, repo: folder, branch: null })}, { home: ${JSON.stringify(at("teams"))}, t3Home: ${JSON.stringify(at("t3"))} });`],
+    { env: { ...env, HOME: home, PATH: `${bin}:/usr/bin:/bin` }, stdio: "ignore", detached: true });
+  t.after(() => writeFileSync(at("go"), ""));
+  await until("it's about to commit", () => existsSync(at("commits")));
+  const ended = new Promise((resolve) => app.once("exit", resolve));
+  process.kill(-app.pid!, "SIGINT"); // as a terminal does it: everything in the app's group gets it
+  await ended;
+  await pause(300);
+  writeFileSync(at("go"), "");
+  await until("the commit is there", () => existsSync(join(folder, ".git/refs/heads/main")));
+  await until("its place is made ready too", () => existsSync(at("teams/bin/team")));
 });

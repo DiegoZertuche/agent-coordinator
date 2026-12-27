@@ -139,8 +139,8 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     this.emit("change");
     void this.#teams.connect(on).catch((): Acted => ({ no: "lost" })).then(async (done) => {
       await this.#teams.lookAtT3();
-      const left = !on && this.#teams.t3?.is !== "none" ? " Your teams may still have it." : "";
-      this.#t3 = { doing: null, problem: !done.no ? null : done.no === "t3" ? (on ? "T3 didn’t answer as it should, so your teams aren’t connected. Open T3 Code, then try again." : `T3 didn’t say that it has ended.${left} Open T3 Code, then try again.`) : whyNot(done, on ? "Your teams aren’t connected." : `It didn’t end.${left}`) };
+      const { is, half } = this.#teams.t3 ?? {}, left = !on && (is !== "none" || half) ? " Your teams may still have it." : "", kept = is === "on" ? "nothing was renewed. Your teams still have the access from before." : null;
+      this.#t3 = { doing: null, problem: !done.no ? null : done.no === "t3" ? (on ? `T3 didn’t answer as it should, so ${kept ?? "your teams aren’t connected. Open T3 Code, then try again."}` : `T3 didn’t say that it has ended.${left} Open T3 Code, then try again.`) : whyNot(done, on ? (kept ? "Nothing was renewed." : "Your teams aren’t connected.") : `It didn’t end.${left}`) };
       this.emit("change");
     });
   }

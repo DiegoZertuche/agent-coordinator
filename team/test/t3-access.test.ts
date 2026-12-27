@@ -1,7 +1,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NAME } from "../src/copy.ts";
@@ -12,21 +13,25 @@ const DAY = 86_400_000;
 async function t3(t: TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "team-access-"))), home = join(dir, "teams"), data = join(dir, "t3"), bin = join(dir, "bin"), book = join(dir, "book.json"), said = join(dir, "said");
   for (const d of [bin, join(data, "userdata")]) mkdirSync(d, { recursive: true });
-  type Book = { codes: { id: string; label: string; credential: string; ttl: string }[]; sessions: { sessionId: string; client: { label: string }; issuedAt: string; token: string }[] };
+  type Book = { stuck?: boolean; prints?: string; codes: { id: string; label: string; credential: string; ttl: string }[]; sessions: { sessionId: string; client: { label: string }; issuedAt: string; token: string }[] };
   const get = (): Book => JSON.parse(readFileSync(book, "utf8")), put = (b: Book) => writeFileSync(book, JSON.stringify(b)); put({ codes: [], sessions: [] });
   writeFileSync(join(bin, "t3"), `#!${process.execPath}
 const fs = require("fs"), a = process.argv.slice(2), f = ${JSON.stringify(book)}, b = JSON.parse(fs.readFileSync(f)), at = (n) => a[a.indexOf(n) + 1], show = (x) => console.log(JSON.stringify(x));
 fs.appendFileSync(${JSON.stringify(said)}, process.env.T3CODE_HOME + " " + a.join(" ") + "\\n");
 const what = a.slice(1, 3).join(" ");
+if (b.prints && what === b.prints.split("|")[0]) { const c = { id: "c9", label: at("--label"), credential: "SECRET-CODE-9", ttl: "" }; b.codes.push(c); fs.writeFileSync(f, JSON.stringify(b)); console.log(b.prints.split("|")[1]); process.exit(0); }
 if (what === "pairing create") { const c = { id: "c" + Math.random(), label: at("--label"), credential: "SECRET-CODE-" + Math.random(), ttl: at("--ttl") }; b.codes.push(c); show(c); }
 if (what === "pairing list") show(b.codes.map(({ credential, ...c }) => c));
 if (what === "pairing revoke") b.codes = b.codes.filter((c) => c.id !== a[3]);
 if (what === "session list") show(b.sessions.map(({ token, ...s }) => s));
-if (what === "session revoke") b.sessions = b.sessions.filter((s) => s.sessionId !== a[3]);
+if (what === "session revoke" && !b.stuck) b.sessions = b.sessions.filter((s) => s.sessionId !== a[3]);
 fs.writeFileSync(f, JSON.stringify(b));
 `); chmodSync(join(bin, "t3"), 0o755);
-  const x = { fail: "", asked: [] as any[], stuck: false, days: 30 }, grants = new Set<string>();
-  const server = createServer((req, res) => {
+  const x = { fail: "", asked: [] as any[], days: 30 }, grants = new Set<string>();
+  let server: Server, origin = "";
+  /** The same T3, with the same data, started again. It gets another port. */
+  const start = async () => { server = createServer(answer); await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); origin = `http://127.0.0.1:${(server.address() as any).port}`; writeFileSync(join(data, "userdata/server-runtime.json"), JSON.stringify({ origin })); };
+  const answer: RequestListener = (req, res) => {
     let body = ""; req.on("data", (d) => (body += d)); req.on("end", () => {
       const say = (code: number, o: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); }, path = req.url!, b = get();
       if (x.fail && path.endsWith(x.fail)) return say(500, { error: "broken" });
@@ -39,19 +44,18 @@ fs.writeFileSync(f, JSON.stringify(b));
       }
       if (path === "/oauth/mcp/token") {
         if (!grants.delete(new URLSearchParams(body).get("code")!)) return say(400, { error: "invalid_grant" });
-        const token = `SECRET-TOKEN-${Math.random()}`; put({ ...b, sessions: [...b.sessions, { sessionId: token.slice(-8), client: { label: NAME }, issuedAt: new Date().toISOString(), token }] });
+        const sessionId = randomUUID(), token = `${Buffer.from(JSON.stringify({ kind: "session", sid: sessionId })).toString("base64url")}.SECRET-TOKEN-${Math.random()}`; put({ ...b, sessions: [...b.sessions, { sessionId, client: { label: NAME }, issuedAt: new Date().toISOString(), token }] });
         return x.fail === "after" ? say(500, { error: "broken" }) : say(200, { access_token: token, expires_in: x.days * DAY / 1000 });
       }
-      if (path === "/oauth/mcp/revoke") { if (!x.stuck) put({ ...b, sessions: b.sessions.filter((s) => s.token !== new URLSearchParams(body).get("token")) }); return say(200, {}); }
+      if (path === "/oauth/mcp/revoke") { if (!b.stuck) put({ ...b, sessions: b.sessions.filter((s) => s.token !== new URLSearchParams(body).get("token")) }); return say(200, {}); }
       if (path === "/mcp") return say(b.sessions.some((s) => `Bearer ${s.token}` === req.headers.authorization) ? 200 : 401, {});
       say(404, {});
     });
-  });
-  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); const origin = `http://127.0.0.1:${(server.address() as any).port}`;
-  writeFileSync(join(data, "userdata/server-runtime.json"), JSON.stringify({ origin }));
+  };
+  await start();
   const was = { ...process.env }; Object.assign(process.env, { AGENT_TEAM_HOME: home, AGENT_TEAM_T3_HOME: data, T3CODE_HOME: "/another/t3", PATH: `${bin}:${process.env.PATH}` });
   t.after(() => { server.closeAllConnections(); server.close(); for (const k of ["AGENT_TEAM_HOME", "AGENT_TEAM_T3_HOME", "T3CODE_HOME", "PATH"]) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; rmSync(dir, { recursive: true, force: true }); });
-  return { x, get, put, home, data, file: join(home, "t3-access.json"), half: join(home, "t3-connecting.json"), said: () => (existsSync(said) ? readFileSync(said, "utf8") : ""), stop: () => { server.closeAllConnections(); server.close(); } };
+  return { x, get, put, home, data, file: join(home, "t3-access.json"), half: join(home, "t3-connecting.json"), said: () => (existsSync(said) ? readFileSync(said, "utf8") : ""), start, stop: () => { server.closeAllConnections(); server.close(); } };
 }
 const hides = (text: string) => assert.doesNotMatch(text, /SECRET/);
 
@@ -72,8 +76,8 @@ test("an access that ran out is named as one, and nothing renews it by itself", 
   assert.deepEqual(t3Access(), { is: "ended", until: 5, half: false }); assert.equal(s.said(), n);
 });
 test("it is taken back in T3 first, and gone here only when T3 says so", async (t) => {
-  const s = await t3(t); await connectT3(); s.x.stuck = true; await assert.rejects(disconnectT3(), (e: Error) => { hides(e.message); return /still takes the access/.test(e.message); }); assert.equal(t3Access().is, "on");
-  s.x.stuck = false; assert.deepEqual(await disconnectT3(), { is: "none", until: null, half: false }); assert.deepEqual(s.get().sessions, []); assert.equal(existsSync(s.file), false);
+  const s = await t3(t); await connectT3(); s.put({ ...s.get(), stuck: true }); await assert.rejects(disconnectT3(), (e: Error) => { hides(e.message); return /still takes the access/.test(e.message); }); assert.equal(t3Access().is, "on");
+  s.put({ ...s.get(), stuck: false }); assert.deepEqual(await disconnectT3(), { is: "none", until: null, half: false }); assert.deepEqual(s.get().sessions, []); assert.equal(existsSync(s.file), false);
   await connectT3(); s.stop(); await assert.rejects(disconnectT3(), /does not answer/); assert.equal(t3Access().is, "on", "it still works, so it still says so");
 });
 test("a try that breaks off leaves no code and no access behind", async (t) => {
@@ -98,4 +102,27 @@ test("while T3 is closed the access is still known, and nothing is said about it
 test("without a T3 that someone named, or with one that is not there, nothing is asked of any", async (t) => {
   const s = await t3(t); delete process.env.AGENT_TEAM_T3_HOME; await assert.rejects(connectT3(), /has no T3/); assert.equal(t3Access().is, "no-t3"); assert.equal(s.said(), "");
   process.env.AGENT_TEAM_T3_HOME = s.data; s.stop(); await assert.rejects(connectT3(), /does not answer/); assert.equal(existsSync(s.half), false); assert.equal(s.said(), "");
+});
+
+const has = (s: Awaited<ReturnType<typeof t3>>) => s.get().sessions.map((x) => x.sessionId), idOf = (file: string) => JSON.parse(Buffer.from(JSON.parse(readFileSync(file, "utf8")).token.split(".")[0], "base64url").toString()).sid as string;
+test("after T3 came back at another port, what it gave before is still known and still ended", async (t) => {
+  const s = await t3(t); await connectT3(); s.stop(); await s.start(); assert.deepEqual(t3Access(), { is: "none", until: null, half: true }, "teams can't use it there, and T3 still has it");
+  s.put({ ...s.get(), stuck: true }); await assert.rejects(disconnectT3(), /still takes the access/); assert.deepEqual([t3Access().half, existsSync(s.file)], [true, true]); s.put({ ...s.get(), stuck: false });
+  assert.deepEqual(await disconnectT3(), { is: "none", until: null, half: false }); assert.deepEqual([has(s), existsSync(s.file)], [[], false]);
+  await connectT3(); s.stop(); await s.start(); assert.equal((await connectT3()).is, "on"); assert.deepEqual(has(s), [idOf(s.file)], "connecting there ends the one from before too");
+});
+test("an access that was renewed early and that T3 keeps is said, until it's gone", async (t) => {
+  const s = await t3(t); await connectT3(); const old = idOf(s.file); s.put({ ...s.get(), stuck: true }); const now = await connectT3(); assert.deepEqual([now.is, now.half, t3Access().half], ["on", true, true]); assert.deepEqual(has(s), [old, idOf(s.file)]);
+  s.put({ ...s.get(), stuck: false }); const next = await connectT3(); assert.deepEqual([next.is, next.half, has(s)], ["on", false, [idOf(s.file)]]);
+});
+test("a try that doesn't work never ends an access that works", async (t) => {
+  const s = await t3(t); mkdirSync(s.home, { recursive: true }); const broke = (more: object = {}) => writeFileSync(s.half, JSON.stringify({ pid: 2 ** 30, at: Date.now() - 1000, ...more }));
+  // One try broke off, and the person then said yes on T3's own page. Or it broke off right after the new access was written down.
+  await connectT3(); const good = idOf(s.file);
+  for (const more of [{}, { before: "gone" }, { before: good }]) for (const fail of ["/register", "/decision", "/token", "after"]) { broke(more); s.x.fail = fail; await assert.rejects(connectT3(), (e: Error) => { hides(e.message); return true; }); assert.deepEqual([t3Access().is, t3Access().half, has(s)], ["on", false, [good]], `${fail} ${JSON.stringify(more)}`); }
+  s.x.fail = ""; s.put({ ...s.get(), sessions: [...s.get().sessions, { sessionId: "older", client: { label: NAME }, issuedAt: new Date(Date.now() - DAY).toISOString(), token: "x" }] }); broke({ before: "older" }); await connectT3(); assert.deepEqual(has(s), [idOf(s.file)], "what a broken one was about to end is ended");
+});
+test("nothing of what T3 says with a code in it gets into an error", async (t) => {
+  const s = await t3(t);
+  for (const says of ["Update ready. SECRET-CODE-9", '{"credential":"SECRET-CODE-9"', '"SECRET-CODE-9"', "null"]) { s.put({ ...s.get(), prints: `pairing create|${says}` }); await assert.rejects(connectT3(), (e: Error) => { hides(String(e.stack)); return /T3/.test(e.message); }); s.put({ ...s.get(), prints: "" }); assert.deepEqual([s.get().codes, existsSync(s.half)], [[], false]); }
 });

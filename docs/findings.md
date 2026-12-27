@@ -269,7 +269,7 @@ Not tested: days or weeks without the app.
 
 ### The access that teams share
 
-A tap on the page gets it from a throwaway T3 0.1.18, without T3's own page (`test/live/connect.ts`):
+A tap on the page gets it from a throwaway T3 0.1.18, without T3's own page (`test/live/connect.ts`). The key names its own session, and `t3 auth session` lists and ends that one by the data folder, also while T3 is closed or at another port:
 
 - `t3 auth pairing create` makes a code that works once. T3 lets it live for one second at least. The check uses the same 20 seconds as the app, and no code was left afterwards.
 - The access has the two permissions that `team connect` asks for, `orchestration:read` and `orchestration:operate`, and ends after 30 days. T3 can't limit it to some of its projects.

@@ -1,4 +1,4 @@
-// The app gives teams their access to a real T3 after a tap, says in time when it ends, and takes it away again. No model is asked: under a minute.
+// The app gives teams their access to a real T3 after a tap, says in time when it ends, and takes it away again. No model is asked: about a minute.
 //   node test/live/connect.ts [folder]
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -77,6 +77,36 @@ const main = async () => {
   await done();
   check("and the next one leaves nothing of it", now() === "on" && (await given()).length === 1 && (await codes()).length === 0, `${now()}, ${(await given()).length} access(es), ${(await codes()).length} code(s)`);
 
+  // Nothing of a try that fails touches the access that works.
+  writeFileSync(half, JSON.stringify({ pid: 999_999, at: Date.now() - 3_600_000 }));
+  const works = read().token as string;
+  await t3.stop();
+  await tap("connect");
+  await done();
+  await t3.start();
+  check("a try that fails leaves the one that works", read().token === works && (await given()).length === 1 && now().startsWith("on"), now());
+  await tap("connect");
+  await done();
+
+  // The same T3 at another port: the same data, and another address.
+  const kept = read().token as string;
+  await t3.stop();
+  const moved = await throwaway(join(base, "server"), 3787);
+  await moved.start();
+  // T3 answers a moment before it writes down where it is.
+  let elsewhere = "";
+  await until("it's seen at the other port", async () => (elsewhere = await looks()) !== "on", 10_000).catch(() => {});
+  const before = await given();
+  await tap("disconnect");
+  await done();
+  check("at another port the access is still known, and a tap ends it in T3", elsewhere === "none, half" && before.length === 1 && now() === "none" && (await given()).length === 0, `${elsewhere}, then ${now()}`);
+  await moved.stop();
+  await t3.start();
+  const gone = await fetch(`${t3.url}/mcp`, { method: "POST", headers: { authorization: `Bearer ${kept}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+  check("and T3 doesn't take it back at its old port either", gone.status === 401, `T3 says ${gone.status}`);
+  await tap("connect");
+  await done();
+
   const last = read().token as string;
   await t3.stop();
   await tap("disconnect");
@@ -93,7 +123,7 @@ const main = async () => {
   const found = [first, last].filter((key) => feed.includes(key) || holds(key));
   check("the key is in no page, log or repo, and nowhere once it ended", feed.includes("\"t3\"") && found.length === 0, `${readdirSync(stand.home).join(" ")}`);
 };
-const failed = await Promise.race([main().then(() => null, (error) => error), sleep(100_000).then(() => new Error("It took too long."))]);
+const failed = await Promise.race([main().then(() => null, (error) => error), sleep(150_000).then(() => new Error("It took too long."))]);
 if (failed) check("ran to the end", false, String(failed.stack ?? failed));
 stop();
 await app?.stop();
