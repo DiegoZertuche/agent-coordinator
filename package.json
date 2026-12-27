@@ -8,6 +8,9 @@
     "url": "git+https://github.com/DiegoZertuche/agent-coordinator.git"
   },
   "type": "module",
+  "workspaces": [
+    "team"
+  ],
   "engines": {
     "node": ">=22.20 <23 || >=24.7"
   },
@@ -20,7 +23,8 @@
     "phone": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts phone",
     "autostart": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts autostart",
     "pair": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts pair",
-    "test": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
+    "test": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/all.ts",
+    "test:app": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
     "demo": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/demo.ts",
     "test:browser": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts test/browser.ts test/browser-board.ts test/browser-rules.ts test/browser-new.ts test/browser-talk.ts test/browser-phone.ts test/browser-devices.ts test/browser-alerts.ts test/browser-files.ts"
   },
