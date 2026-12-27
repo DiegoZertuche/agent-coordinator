@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import openboard, { split } from "../src/connectors/messages/openboard.ts";
@@ -15,6 +15,7 @@ test("the real Openboard: names, threads, mentions, bookmarks, a person, and a r
   let b = make();
   try {
     await b.setup(["runner", "ada", "ben"]);
+    assert.ok(Number(readFileSync(join(dir, "board-port"), "utf8")) < 32_768, "not one that a Mac or Linux hands out by itself, or another program can have it before the board does");
     const start = (await b.since(null)).bookmark;
     const p = await b.post("ada", "- hello @ben and @you");
     assert.equal((await b.post("ben", "got it", p.thread)).thread, p.thread);

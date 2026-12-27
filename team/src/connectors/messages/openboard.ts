@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -111,8 +112,12 @@ export default function openboard(ctx: Context): Messages {
   };
 }
 function safeJson(s: string): any { try { return JSON.parse(s); } catch { return undefined; } }
-function freePort() {
-  return new Promise<number>((ok, bad) => { const s = createServer(); s.once("error", bad); s.listen(0, "127.0.0.1", () => { const p = (s.address() as any).port; s.close(() => ok(p)); }); });
+/** Below the ports that a Mac or Linux hands out by itself. Another program could get one of those before the board has it, or while the board is off. */
+async function freePort() {
+  for (;;) {
+    const port = randomInt(20_000, 32_000);
+    if (await new Promise<boolean>((ok) => { const s = createServer(); s.once("error", () => ok(false)); s.listen(port, "127.0.0.1", () => s.close(() => ok(true))); })) return port;
+  }
 }
 async function answers(port: number) {
   const { connect } = await import("node:net");
