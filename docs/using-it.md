@@ -128,7 +128,7 @@ It's part of this app now, in the folder `team`. Your teams, their boards, their
 3. **Put each team on the page:** make a project with its folder, or run `npm run add -- --name <name> --team <the folder of its repo>`. This changes nothing about the team. Only teams you make here or add are shown.
 4. **A team that runs goes on with the old version** and says "It can't hear you yet". **Start again** stops it and starts the new one, which goes on where it was, also in the middle of work. `team down` and `team up` in its repo do the same.
 
-**Keep the old agent-team folder until each team that was running has been started again.** After that nothing needs it, and you can delete it.
+**Keep the old agent-team folder until each team that was running has been started again,** and agent-team's own office too, if it's open (`team office` does that). After that nothing needs the folder, and you can delete it.
 
 The command, the board and agent-team's own office work as before, next to the page. `npm run remove -- --name <name>` takes a team off the list and leaves the team and its files alone.
 
