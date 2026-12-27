@@ -18,7 +18,8 @@ import { readIn, stateOf } from "./runs.ts";
  *    {"id":2,"ask":"team","place":"demo-0123abcd"}     what that team keeps now, and how its program is
  *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, the port its program takes calls on, and what a call can say to it, for whoever speaks for the person. With "once", also whether the team has the call with that ID
  *    {"id":4,"ask":"access"}                           whether the person gave teams access to T3, and until when
- *  With "repo", the repo of that team, "team" says too what the person set for it. With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on. */
+ *  With "repo", the repo of that team, "team" says too what the person set for it. With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on.
+ *  A program that tells the person itself what is in "alerts" says so to the team with the call `told`: {"for":180,"ids":[3],"phone":true}. Until then the team's own notifications wait for it. */
 
 /** gone: there is no such team. version: kept by another version of agent-team. long: more than anyone could show. */
 export type Problem = "gone" | "version" | "long" | "unreadable" | "no-repo" | "unknown";
@@ -55,7 +56,7 @@ async function team({ place, since, repo }: { place: unknown; since?: unknown; r
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
     const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, topics = s.one("select count(distinct thread) n from posts")!.n as number;
     const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
-    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), set: own && set(own, s) } };
+    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
 /** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. stopped, started: the whole team, and not its first start. passed, sent-back: they looked at a piece of work. */
@@ -72,6 +73,13 @@ function said(s: Store): Said[] {
       read: wake ? wake.delivered : l.kind !== "goal" || lead?.state === "active" ? Math.max(l.at, l.kind === "goal" ? started : 0) : null, once: known.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
   });
 }
+/** What the person has to hear of, as long as it is open or nobody has told them. `about` is `ask:` or `report:` with the number of that, or `notice` for what needs nothing from them.
+ *  told: here, by the team's own notification. there: by the program that said so. off: by nobody, because the person has turned those of the team off. null: not yet. */
+export type Alert = { id: number; about: string; told: "here" | "there" | "off" | null };
+function alerts(s: Store): Alert[] {
+  if (!s.one("select 1 from sqlite_master where name='alerts'")) return []; // a team from before they were written down
+  return s.all("select id, about, told, by from alerts where told is null or about in (select 'ask:'||id from asks where answer is null) or about=(select 'report:'||max(id) from log where kind='report') order by id").map((a) => ({ id: a.id, about: a.about, told: a.told === null ? null : a.by === "over" ? "there" : a.by }));
+}
 /** What was reported about the latest goals. */
 const reports = (s: Store) => s.all("select id, at, data from log where kind='report' order by id desc limit 5").reverse().map((l) => ({ id: l.id as number, at: l.at as number, text: String(JSON.parse(l.data).text ?? "") }));
 /** The session of each agent, and when it began to work there. What was said before that only set it up. */
@@ -84,7 +92,7 @@ export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>[
 async function where({ place, once }: { place: unknown; once?: unknown }) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null;
   if (!dir || !existsSync(join(dir, "team.db"))) return { problem: "gone" as Problem };
-  const now = await stateOf(dir);
+  const { since: _, ...now } = await stateOf(dir);
   return { ...now, dir, port: now.run === "up" ? Number(readIn(join(dir, "port"))) : null, ...(typeof once === "string" && { has: has(join(dir, "team.db"), once) }) };
 }
 function has(file: string, once: string): boolean {

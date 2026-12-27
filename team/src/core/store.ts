@@ -30,6 +30,7 @@ create table if not exists memory(id integer primary key autoincrement, text tex
 create table if not exists roles(name text primary key, text text not null, by text not null);
 create table if not exists models(role text primary key, model text not null, effort text not null default '');
 create table if not exists once(id text primary key, reply text, at integer not null, log integer);
+create table if not exists alerts(id integer primary key autoincrement, at integer not null, about text not null, text text not null, due integer not null, told integer, by text not null default '');
 create table if not exists log(id integer primary key autoincrement, at integer not null, actor text not null, kind text not null, data text not null);
 create table if not exists kv(key text primary key, value text not null);
 `;

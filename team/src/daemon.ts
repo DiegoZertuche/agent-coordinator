@@ -139,6 +139,8 @@ const server = createServer((req, res) => {
 });
 server.listen(0, "127.0.0.1", () => { writeFileSync(portFile, String((server.address() as any).port), { mode: 0o600 }); rmSync(starting, { force: true }); });
 
+// Not a part of the ticks, because one of those can take long. A database that is busy can be read the next time.
+setInterval(() => { try { if (!stopping) team.speak(); } catch (e) { console.error(e); } }, 1000).unref();
 let stopping = false;
 async function stop() {
   if (stopping) return; stopping = true;

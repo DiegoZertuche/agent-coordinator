@@ -129,7 +129,7 @@ export class Runner {
     if (b.tries && many && !s.get("broke-told")) {
       s.set("broke-told", "1");
       const text = `the last turns of ${all.length > 4 ? `${all.length} agents` : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`} broke off. The plan they run on may be used up, or the model cannot be reached. I add nobody until that is over, and try them again every 10 minutes. They keep their work and go on where they were, so there is nothing you have to do.`;
-      await this.team.messages.post("runner", text); this.team.alert(text);
+      await this.team.messages.post("runner", text); this.team.notice(text);
     }
     if (this.over || s.get("paused") || Date.now() - b.at < [1, 5, 10][Math.min(b.tries, 2)] * 60_000) return false;
     s.set(k, JSON.stringify({ at: Date.now(), tries: b.tries + 1, alone: many ? 0 : (b.alone ?? 0) + 1 }));
@@ -255,13 +255,13 @@ export class Runner {
     // The turn that sets an agent up can be over before anyone asked where it works. A turn that ends waits only a few seconds, so this starts as early as possible.
     if (!a) { const all = this.folders(); if (ev.event === "Stop") { await all; a = find(); } }
     if (!a) return "";
-    if (ev.event === "Stop" && !ev.inner && !s.get("calls:" + a.name)) await this.guard("hush " + a.name, async () => this.engine.hush?.(a.session!));
+    if (ev.event === "Stop" && !ev.inner && !this.team.rings(a.name)) await this.guard("hush " + a.name, async () => this.engine.hush?.(a.session!));
     if (ev.transcript && !ev.inner) s.set("transcript:" + a.name, ev.transcript);
     if (ev.forgot && a.state === "active" && !ev.inner) return this.team.again(a, this.opts.briefing(a));
     if (ev.event.startsWith("PostToolUse")) return a.state === "active" && !ev.inner ? this.team.notes(a) : "";
     if (ev.event === "PreToolUse") s.log(a.name, "action", { tool: ev.tool, input: ev.input });
     if (ev.event === "UserPromptSubmit" && ev.prompt && !ev.prompt.includes(STAMP) && this.engine.typed?.(ev.prompt) !== false && a.state === "active") {
-      s.log("you", "direct", { to: a.name, text: ev.prompt }); this.team.calls(a.name);
+      s.log("you", "direct", { to: a.name, text: ev.prompt }); this.team.calls(a.name, "talk");
       await this.team.say("runner", `your person told ${a.name} directly: ${ev.prompt}`, [a.name]);
     }
     return "";

@@ -48,6 +48,8 @@ const MEMORY = ".team/memory.md", DONE = "Done when: ";
 const BESIDE = 9000;
 /** The latest new posts that an agent hears of at once. */
 const HEADLINES = 15;
+/** Without a look for this long, the program did not run: the computer slept. */
+const ASLEEP = 30_000;
 /** Where the person reads what an agent answers them. It ends every message from them. */
 const where = (reads: boolean, thread?: string | null, more = "") => `\n\n(They ${reads ? "read this session, so an answer here reaches them." : `did not write this in your session, so they do not see what you say there. An answer reaches them with \`team post "…"${thread ? ` --thread ${thread}` : ""}\`.`}${more})`;
 /** Cut short, but not what `where` says. */
@@ -69,8 +71,8 @@ export class Team {
   check = "";
   /** Called with the keys of agents that just joined, so that they can be handed out before anyone starts. */
   onJoined: (keys: Joined[]) => void = () => {};
-  /** Gets the person's attention outside the board: something waits for them, or the goal is met. */
-  alert: (text: string) => void = () => {};
+  /** Gets the person's attention outside the board: something waits for them, or the goal is met. Undefined when they do not want that from here. */
+  alert?: (text: string) => void;
   /** What the person set about models. */
   wishes: Wishes = { roles: {} };
   /** Writes what the person chose for a role into the team's settings, and reads them again. */
@@ -222,10 +224,49 @@ export class Team {
   /** What an agent just heard ends its wait for an answer, when someone was talking to it. */
   answered(agent: string, heard: Record<string, any>[]) {
     if (heard.some((w) => ["you", "talk"].includes(w.kind)) && this.waits(agent)?.asked) this.store.set("wait:" + agent, null);
-    if (heard.some((w) => ["you", "pass"].includes(w.kind))) this.calls(agent);
+    if (heard.some((w) => ["you", "pass"].includes(w.kind))) this.calls(agent, heard.some((w) => w.kind === "you") ? "talk" : "alert");
   }
-  /** The person should hear when this agent's turn ends: it has something for them, or they were talking to it. Most turns are not worth their time. */
-  calls(agent: string) { this.store.set("calls:" + agent, "1"); }
+  /** The person should hear when this agent's turn ends: there is an alert about something in it, or they were talking to it. What came last counts. Most turns are not worth their time. */
+  calls(agent: string, why: "alert" | "talk") { this.store.set("calls:" + agent, why); }
+  /** Whether the engine should let the person's phone ring for the turn of this agent that ends now. An alert that another program brings to the phone would ring twice. */
+  rings(agent: string): boolean { const why = this.store.get("calls:" + agent), t = this.teller(); return !!why && !(why === "alert" && t?.phone); }
+
+  // ---- alerts ----
+
+  /** Another program of the person's that tells them what the team has for them, and until when that counts. */
+  private teller(now = Date.now()) { const t = JSON.parse(this.store.get("teller") ?? "null") as { until: number; phone: boolean } | null; return t && t.until > now ? t : undefined; }
+  /** Something the person should hear of. It is written down together with what it is about, so it is not lost, whatever ends in between. `speak` says it.
+   *  `ask:` and `report:` with a number say what it is about. */
+  private raise(about: string, text: string) { const now = Date.now(); this.store.run("insert into alerts(at,about,text,due) values(?,?,?,?)", now, about, text, this.teller(now)?.until ?? now); }
+  /** Something that needs nothing from them. */
+  notice(text: string) { this.raise("notice", text); this.speak(); }
+  private looked = 0;
+  /** Say what nobody else has told the person in time, and is still open. Called every second or so. */
+  speak(now = Date.now()) {
+    const s = this.store, slept = this.looked && now - this.looked > ASLEEP ? now - this.looked : 0; this.looked = now;
+    if (slept) this.later(slept);
+    for (const a of s.all("select * from alerts where told is null and due<=? order by id", now)) {
+      const [kind, id] = a.about.split(":"), over = (kind === "ask" && !s.one("select 1 from asks where id=? and answer is null", id)) || (kind === "report" && s.get("goal_state") !== "finished");
+      s.run("update alerts set told=?, by=? where id=?", now, over ? "over" : this.alert ? "here" : "off", a.id); if (!over) this.alert?.(a.text);
+    }
+  }
+  /** Nobody could tell anything meanwhile, so that time does not count. */
+  private later(ms: number) {
+    const s = this.store, t = JSON.parse(s.get("teller") ?? "null"); s.run("update alerts set due=due+? where told is null", ms); if (t) s.set("teller", JSON.stringify({ ...t, until: t.until + ms }));
+  }
+  /** Another program of the person's says that it tells them, for so many seconds from now, and which alerts it is done with. Whatever it does not name in time is told here after all.
+   *  0: it stops. `phone`: it reaches the person on their phone too. */
+  told(by: Actor, { for: secs, ids = [], phone }: { for?: unknown; ids?: unknown; phone?: unknown }) {
+    if (by.role !== "person") refuse("only your person can say who tells them");
+    if (!Number.isInteger(secs) || (secs as number) < 0 || (secs as number) > 300) refuse("for how many seconds? 300 at most, and 0 to stop");
+    if (!Array.isArray(ids) || !ids.every(Number.isInteger)) refuse("which alerts? Give a list of their numbers");
+    const now = Date.now(), s = this.store;
+    this.oneStep(() => {
+      for (const id of ids as number[]) s.run("update alerts set told=?, by='there' where id=? and told is null", now, id);
+      s.set("teller", secs ? JSON.stringify({ until: now + (secs as number) * 1000, phone: phone === true }) : null); if (!secs) s.run("update alerts set due=? where told is null and due>?", now, now);
+    });
+    this.speak(now); return "noted";
+  }
   /** Only what has to be heard before work is handed in or given out. */
   first(by: Actor) { return this.notes(by, ["you", "change"]); }
   /** The one thing a checker can do. */
@@ -306,16 +347,17 @@ export class Team {
     const p = await this.messages.post(agent, `question: @you ${withAnswers(text, answers)}`, thread), at = Date.now();
     try { this.oneStep(() => {
       also();
-      this.store.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, p.thread, kind, at, answers.length ? JSON.stringify(answers) : "");
+      const id = this.store.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, p.thread, kind, at, answers.length ? JSON.stringify(answers) : "").lastInsertRowid;
+      this.raise(`ask:${id}`, `${agent} needs you: ${short(text, 180)}`);
       // The program has no session, and only the end of an agent's turn rings the person's phone. When a session itself needs them, the engine says so.
       const c = this.store.agents().find((a) => a.role === "coordinator");
       if (agent === "runner" && !kind.startsWith("session:") && c?.state === "active") this.wake(c.name, `From the program that runs the team, for your person:\n${quote(text)}\n\nThey hear of it on their phone only when you say it. Tell them in a few words, with what you know that helps them decide, and end your turn.`, "pass", at);
-      this.store.log(agent, "ask", { text, kind }); this.calls(agent);
+      this.store.log(agent, "ask", { text, kind }); this.calls(agent, "alert");
     }); } catch (e) {
       try { await this.messages.post("runner", "this needs no answer: it did not go through. If it is asked again, that is a new question.", p.thread); } catch { /* what went wrong first counts */ }
       throw e;
     }
-    this.alert(`${agent} needs you: ${short(text, 180)}`);
+    this.speak();
   }
   openAsks() { return this.store.all("select * from asks where answer is null order by id"); }
   /** `yes` says what the person meant, for a program that knows. True: do what is asked, whatever it is. False: these are changes, even when they read like a yes. Without it, the text says it.
@@ -848,7 +890,7 @@ export class Team {
       this.set(id, by.name, "review", { state: "review", verify: 1, passed: "", evidence, commit_id: commit, base, reviewer });
     };
     if (reviewer === "you") {
-      await this.askPerson(this.coordinator().name, `please look at task ${id}, ${t.title}. \`${seeing(now)}\` shows it. Reply "approve", or say what to change.\n\n${quote(short(evidence, 1200))}`, "review:" + id, undefined, [], () => { hand(); this.calls(by.name); }); // the coordinator asks, but this is the turn that ends now
+      await this.askPerson(this.coordinator().name, `please look at task ${id}, ${t.title}. \`${seeing(now)}\` shows it. Reply "approve", or say what to change.\n\n${quote(short(evidence, 1200))}`, "review:" + id, undefined, [], () => { hand(); this.calls(by.name, "alert"); }); // the coordinator asks, but this is the turn that ends now
     } else this.oneStep(() => { hand(); if (reviewer) this.wake(reviewer, this.checkText(this.get(id)), "job"); });
     await this.announce(by.name, `done: task ${id}, ${t.title}. Commit ${commit.slice(0, 10) || "none"}. Next: ${reviewer === "you" ? "your person" : "a verifier"} checks it\n\n${quote(short(evidence, 1200))}`, reviewer ? [reviewer] : []);
     return `task ${id} is with ${reviewer === "you" ? "your person" : reviewer ?? "a new verifier"} now. End your turn; you are woken if it comes back`;
@@ -995,6 +1037,7 @@ export class Team {
     const last = Number(this.store.get("alive")), from = Number(this.store.get("started"));
     if (last && from) this.store.set("started", String(from + Math.max(0, now - Math.max(last, from))));
     if (last) {
+      this.later(Math.max(0, now - last)); this.looked = now;
       this.store.log("you", "up");
       for (const a of this.store.agents()) if (a.state === "checking") this.store.set("unheard:" + a.name, "1");
     }
@@ -1121,10 +1164,11 @@ export class Team {
       const models = this.picked().map((r) => `${r.role} on ${says(r.on, all)}`);
       const full = [text.trim(), this.result(!!together), this.checks(), models.length && `Models that the coordinator chose: ${models.join("; ")}`, added.length && `Files added to a brief after it was written:\n${added.join("\n")}`, noted.length && `What the team wrote down${on || !commit ? "" : " (not in a branch yet, it goes into the next goal's)"}:\n${noted.join("\n")}`].filter(Boolean).join("\n\n");
       this.store.set("memory_due", on || !commit ? null : this.memoryToSave() && "1"); this.store.set("memory_changes", null);
-      this.store.set("goal_state", "finished"); this.store.log(by.name, "report", { text: full }); this.calls(by.name);
+      this.store.set("goal_state", "finished"); this.store.log(by.name, "report", { text: full }); this.calls(by.name, "alert");
+      this.raise(`report:${this.store.one("select max(id) id from log")!.id}`, `The goal is finished. ${short(headline, 180)}`);
       return full;
     });
-    this.alert(`The goal is finished. ${short(headline, 180)}`);
+    this.speak();
     try { await this.messages.post(by.name, `summary: @you ${text}`); }
     catch (e) {
       const why = (e as Error).message; this.store.log("core", "error", { what: "report", message: why });

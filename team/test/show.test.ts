@@ -45,6 +45,12 @@ test("it shows a team as the office does, with what a brief says and the plan as
   assert.deepEqual(team.asks.map((a: any) => [a.kind, a.about]), [["plan", "plan"]]); assert.ok(!("posts" in team)); assert.equal(team.topics, 0);
   await x.t.ask(e1, "tabs or spaces?"); await x.runner.tick(); s.keep("more-0123abcd", x.store); assert.equal((await s.team("more-0123abcd")).team.topics, 2);
 });
+test("it shows what the person has to hear of, and who told them", async (t) => {
+  const x = await running(), s = shown(t); await x.t.ask(lead, "one?"); await command(x.t, you, "told", { for: 180 }); await x.t.ask(lead, "two?"); await x.t.ask(lead, "three?"); await command(x.t, you, "told", { for: 180, ids: [2] }); x.t.notice("nothing you have to do");
+  s.keep("demo-0123abcd", x.store); assert.deepEqual((await s.team("demo-0123abcd")).team.alerts, [{ id: 1, about: "ask:1", told: "off" }, { id: 2, about: "ask:2", told: "there" }, { id: 3, about: "ask:3", told: null }, { id: 4, about: "notice", told: null }]);
+  await x.t.answer(you, 1, "yes"); await x.t.report(lead, "It works."); s.keep("more-0123abcd", x.store); const { alerts, reports } = (await s.team("more-0123abcd")).team; assert.deepEqual(alerts.map((a: any) => a.about), ["ask:2", "ask:3", "notice", `report:${reports.at(-1).id}`]);
+  const old = new Store(join(s.keep("old-0123abcd", x.store), "team.db")); old.run("drop table alerts"); old.close(); assert.deepEqual((await s.team("old-0123abcd")).team.alerts, []);
+});
 test("it says how the team's program is", async (t) => {
   const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), run = async () => (await s.team("demo-0123abcd")).run, port = (p: string) => writeFileSync(join(dir, "port"), p), starting = (pid: number) => writeFileSync(join(dir, "starting"), String(pid));
   assert.equal(await run(), "stopped");
@@ -54,7 +60,7 @@ test("it says how the team's program is", async (t) => {
   port(await answers(t, 403, ours(s.keep("other-0123abcd", x.store)))); assert.equal(await run(), "crashed", "its port went to another team");
   port(await answers(t, 200, "another program")); assert.equal(await run(), "crashed", "its port went to someone else");
   port(await answers(t, null)); assert.equal(await run(), "quiet", "busy is not gone");
-  port("nonsense"); assert.equal(await run(), "crashed"); starting(process.pid); assert.equal(await run(), "starting", "it comes up again, and its old port is still there");
+  port("nonsense"); assert.equal(await run(), "crashed"); assert.ok(Math.abs((await s.team("demo-0123abcd")).since - Date.now()) < 60_000, "one end can be told from the next"); starting(process.pid); assert.equal(await run(), "starting", "it comes up again, and its old port is still there");
 });
 test("a team that can't be read says why, and the others are still shown", async (t) => {
   const x = await running(), s = shown(t); s.keep("fine-0123abcd", x.store); const at = (p: string) => { const d = join(s.home, "projects", p); mkdirSync(d); return d; };

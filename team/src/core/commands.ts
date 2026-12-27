@@ -16,8 +16,8 @@ const CHECKER = ["whoami", "status", "tasks", "show", "log", "read", "search", "
 
 /** What a call from the person can say here besides its text, so that another program knows it before it sends one. An earlier version of this program ignores what it does not know, and could take the word "ok" for a yes.
  *  once: its ID. of: which team it is for. at: when the question it answers was asked. yes: whether it approves. after: the goal it comes after. reads: whether the person sees the agent's session.
- *  down: that `down` goes by its ID and by which team it is for too, and ends what is under way first. */
-export const TAKES = ["once", "of", "at", "yes", "after", "reads", "down"];
+ *  down: that `down` goes by its ID and by which team it is for too, and ends what is under way first. told: the call `told`, with which that program says that it tells the person what the team has for them. */
+export const TAKES = ["once", "of", "at", "yes", "after", "reads", "down", "told"];
 
 /** The whole vocabulary of the `team` command. If it is not here, nobody can do it. A call from the person can have an ID in `once`, and then counts once. */
 export async function command(team: Team, by: Actor, cmd: string, a: Args = {}): Promise<string> {
@@ -82,6 +82,7 @@ async function run(team: Team, by: Actor, cmd: string, a: Args): Promise<string>
     case "approve": return team.approve(by);
     case "answer": return team.answer(by, Number(a.id), text(a), typeof a.yes === "boolean" ? a.yes : undefined, a.at, reads);
     case "tell": return team.tell(by, String(a.agent), text(a), reads);
+    case "told": return team.told(by, a);
     case "pause": return oneStep(() => team.pause(by));
     case "resume": return oneStep(() => team.resume(by));
     case "adopt": return oneStep(() => team.adopt(by, String(a.agent), String(a.session ?? "")));

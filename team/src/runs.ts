@@ -31,8 +31,8 @@ export async function programOf(dir: string, port: string, patience = 20_000): P
   return late ? null : undefined;
 }
 
-/** How the program of the team that is kept in this folder is. It needs no key. `takes`: what a call can say to a program that is up. Nothing, for one from before it said so. */
-export async function stateOf(dir: string): Promise<{ run: Run; takes?: string[] }> {
+/** How the program of the team that is kept in this folder is. It needs no key. `takes`: what a call can say to a program that is up. Nothing, for one from before it said so. `since`: when the one that ended without being told to had started, so one end can be told from the next. */
+export async function stateOf(dir: string): Promise<{ run: Run; takes?: string[]; since?: number }> {
   const port = readIn(join(dir, "port"));
   if (port !== null && /^\d+$/.test(port)) {
     try {
@@ -41,6 +41,7 @@ export async function stateOf(dir: string): Promise<{ run: Run; takes?: string[]
       if (said?.error === "not allowed" && said.team !== false) return { run: "up", takes: said.takes ?? [] }; // anything else is another program or another team, which got the port after ours ended
     } catch (e) { if ((e as Error).name === "TimeoutError" && (holds(dir) || (await programOf(dir, port, 3000)) !== undefined)) return { run: "quiet" }; } // busy is not gone. But the port of one that crashed can be another program's by now
   }
-  return { run: isStarting(dir) ? "starting" : port === null ? "stopped" : "crashed" };
+  if (isStarting(dir)) return { run: "starting" };
+  return port === null ? { run: "stopped" } : { run: "crashed", since: Math.round(statSync(join(dir, "port"), { throwIfNoEntry: false })?.mtimeMs ?? 0) };
 }
 export const runs = async (dir: string): Promise<Run> => (await stateOf(dir)).run;
