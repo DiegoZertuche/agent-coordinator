@@ -25,7 +25,8 @@ import { join } from "node:path";
  *    {"do":"model","repo":"/a/repo","role":"engineer","model":"…","effort":"low"}    without a model, the choice is taken back
  *    {"do":"may","repo":"/a/repo","models":["…"]}                         what the coordinator can choose from. null: anything
  *    {"do":"prs","repo":"/a/repo","on":true}
- *    {"do":"github","repo":"/a/repo"}                                     whether pull requests can work from this computer, and which account they would come from
+ *    {"do":"github","repo":"/a/repo"}                                     whether pull requests can work from this computer, and which account they would come from.
+ *      "key" if that depends on a key in the environment that nobody said is for this "host". It only has the name of the variable
  *    {"do":"connect"}, {"do":"disconnect"}                                the access to T3 that all teams share
  *  With "of", what is about one repo is only done if the team there still is that one, as `show.ts` names it in "self". Empty: it has no name yet.
  *  The answer has "ok", or "no" with a word for why. "said" is for a log or for whoever wants to know more. It never has a key in it.
@@ -128,7 +129,7 @@ function github(repo: string) {
   const keys = host.endsWith(".ghe.com") ? ["GH_TOKEN", "GITHUB_TOKEN"] : ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"], rest = Object.fromEntries(Object.entries(process.env).filter(([name]) => !keys.includes(name)));
   const theirs = host === "github.com" || host === process.env.GH_HOST;
   if (!works("gh", ["auth", "token", "--hostname", host], theirs ? process.env : rest)) return { remote, gh: "signed-out" };
-  if (!theirs && keys.some((name) => process.env[name])) return { remote, gh: "ready", account: null }; // a pull request would come from that key's account
+  if (!theirs && keys.some((name) => process.env[name])) return { remote, gh: "ready", account: null, key: { name: keys.find((name) => process.env[name]), host: /^[\w.-]+$/.test(host) ? host : null } }; // a pull request would come from that key's account
   const name = says("gh", "api", "user", "--hostname", host, "--jq", ".login");
   return { remote, gh: "ready", account: /^[\w-]{1,60}(\[bot\])?$/.test(name) ? name : null };
 }

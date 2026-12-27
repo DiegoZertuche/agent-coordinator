@@ -23,6 +23,7 @@ export function inTheWay({ why, what = [] }: NonNullable<Seen["no"]>): string {
   if (why === "repos") return `There are other repos in this folder: ${some(what)}. Choose one of those, or make a new folder.`;
   if (why === "other") return `This folder belongs to another copy of agent-team, the one that keeps its teams in ${what[0]}.`;
   if (why === "changed") return `You have changes in ${some(what)} that aren’t committed. The team puts its settings and safety rules there, so commit or undo your changes first.`;
+  if (why === "there") return `There’s already ${what.length > 1 ? some(what) : `a ${what[0]}`} in this folder. The team would change and commit ${what.length > 1 ? "them" : "it"}, and there’s no git here to get yours back. Move ${what.length > 1 ? "those files" : "that file"} somewhere else first, or make this folder a git repo and commit your files.`;
   if (why === "json") return `${some(what)} has a mistake in it, so the team can’t add anything there. Correct it first.`;
   if (why === "ignored") return `Git ignores ${some(what)} here, and agents only get what’s committed. Take that out of .gitignore first.`;
   if (why === "midway") return "Git is in the middle of something here, such as a merge. Finish that first.";
@@ -33,7 +34,8 @@ export function inTheWay({ why, what = [] }: NonNullable<Seen["no"]>): string {
   if (why === "link") return `${some(what)} is a link here, so what the team writes would end up somewhere else. Choose another folder, or put a real one in the link’s place.`;
   if (why === "sparse") return "Git shows only a part of its files in this folder (a sparse checkout), so agents wouldn’t get the rest. Turn that off first with: git sparse-checkout disable";
   if (why === "unseen") return `Git was told not to look at ${some(what)} here, so the team’s rules couldn’t be committed. Undo that first with: git update-index --no-skip-worktree --no-assume-unchanged ${what.join(" ")}`;
-  if (why === "branch") return `You read that the commit goes on ${what[0]}, and this folder is ${what[1] ? `on ${what[1]}` : "on no branch"} now. Nothing was committed. Switch back to ${what[0]} and try again, or take this off the list and make the project again.`;
+  const [told, now, ...left] = what;
+  if (why === "branch") return `You read that the commit goes on ${told}, and this folder is ${now ? `on ${now}` : "on no branch"} now. Nothing was committed.${left.length ? ` The team’s ${some(left)} ${left.length > 1 ? "are" : "is"} in this folder already, not committed. Your next commit here could take ${left.length > 1 ? "them" : "it"} along.` : ""} Switch back to ${told} and try again, or take this off the list and make the project again.`;
   if (why === "moved") return "This folder isn’t as it was when you read about it, so nothing was done. Take this off the list, and make the project again.";
   if (why === "detached") return "This folder isn’t on a branch right now, so there’s nothing to commit to. Switch to a branch first.";
   if (why === "name") return "Git doesn’t know your name yet, and it needs one for each commit. Run this in Terminal, with your own: git config --global user.name \"<name>\" && git config --global user.email \"<email>\"";

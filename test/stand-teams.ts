@@ -162,7 +162,7 @@ export class StandTeams {
   /** One word of what they say they understand that they leave out. */
   forgets: string | null = null;
   /** What GitHub's command would say. */
-  github: Pick<Acted, "gh" | "account"> = { gh: "ready", account: "made-up-name" };
+  github: Pick<Acted, "gh" | "account" | "key"> = { gh: "ready", account: "made-up-name" };
   /** Every call that came in, without its key. */
   calls: { place: string; cmd: string; args: any }[] = [];
   /** Breaks off the next calls: `before` the team has them, or `after`, so that only the answer is lost. */

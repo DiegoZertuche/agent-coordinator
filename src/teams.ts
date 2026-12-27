@@ -56,7 +56,7 @@ export type Told = { repo: string; branch: string | null };
 export type ForOne = { of?: string } & ({ do: "start" | "stop" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean });
 /** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `over`: another team is in that folder now. `lost`: it ended without a word, or took too long. */
 export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed" | "lost";
-export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: { why: string; what?: string[] }; access?: Access; repo?: string; place?: string; remote?: boolean; gh?: "ready" | "missing" | "signed-out"; account?: string | null };
+export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: { why: string; what?: string[] }; access?: Access; repo?: string; place?: string; remote?: boolean; gh?: "ready" | "missing" | "signed-out"; account?: string | null; key?: { name: string; host: string | null } };
 export type Looked = { no: No; what?: string[]; said?: string } | ({ ok: true } & Seen);
 /** `read` is when the agent got it, or null while it waits. `once` is the ID the call came with, `about` what it answers, and `unmerged` the branches of the result before it, if those aren't merged. */
 export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back" | "stopped" | "started"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };

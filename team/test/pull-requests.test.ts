@@ -24,6 +24,11 @@ test("a pull request puts only that branch online, and a second time it brings t
     assert.equal(openPr(o.main, { branch: "login", title: "Log in", body: "Better", base: "dev", gh: o.bin }), "https://example.com/pull/7"); assert.ok(o.there().includes(`login ${more}`)); assert.match(o.calls(), /^pr edit 7 --title Log in --body-file - --base dev$/m); assert.equal(o.calls().match(/pr create/g)!.length, 1); assert.equal(o.body(), "Better");
   } finally { o.end(); }
 });
+test("names in the environment lead a push to no other repo", () => {
+  const o = online(), other = repo(), was = process.env.GIT_DIR; try {
+    process.env.GIT_DIR = join(other.main, ".git"); assert.equal(openPr(o.main, { branch: "login", title: "t", body: "", gh: o.bin }), "https://example.com/pull/7"); assert.ok(o.there().includes(`login ${o.code.at("login")}`));
+  } finally { if (was === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = was; o.end(); other.end(); }
+});
 test("what someone else put online is never overwritten, and what is missing is said in plain words", () => {
   const o = online(); try {
     const other = o.code.at("main"); git(o.main, "push", "-q", "origin", "main:login"); git(o.main, "switch", "-q", "--orphan", "x"); o.put(o.main, "theirs.txt", "t"); git(o.main, "push", "-q", "--force", "origin", "x:login"); const theirs = o.there();

@@ -1,9 +1,9 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadEngine } from "./connectors/index.ts";
 import { config, gitEnv, home, project } from "./project.ts";
-import { alive, readIn, runs } from "./runs.ts";
+import { alive, programOf, readIn, runs } from "./runs.ts";
 
 /** Why it cannot be done here: an agent's session has the person's files at hand, so it could take the person's place by accident. */
 export const inSession = () => !!(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
@@ -38,8 +38,7 @@ export async function start(repo: string): Promise<boolean> {
  *  So it is only ended if it is the one that answers there and also has this team's own file open. It gets what a terminal sends to stop it. False: there was nothing to end. */
 export async function end(dir: string): Promise<boolean> {
   const now = await runs(dir), port = readIn(join(dir, "port")); if (now !== "up" && now !== "quiet") return false;
-  const pids = (...a: string[]) => { try { return execFileSync("lsof", ["-nP", "-t", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20_000, env: { ...process.env, PATH: `${process.env.PATH ?? ""}:/usr/sbin` } }).split("\n").filter(Boolean); } catch (e) { return String((e as { stdout?: string }).stdout ?? "").split("\n").filter(Boolean); } }; // it fails if there is none
-  const file = join(dir, "team.db"), it = pids(`-iTCP@127.0.0.1:${port}`, "-sTCP:LISTEN").map(Number).find((pid) => pids("-a", "-p", String(pid), file).length);
+  const it = await programOf(dir, port!);
   if (!it) throw new Error("the program that runs this team was not found");
   process.kill(it, "SIGTERM");
   for (const last = Date.now() + LONGEST; Date.now() < last; await wait(100)) if (!alive(it)) return true;

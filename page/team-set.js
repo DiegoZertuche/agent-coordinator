@@ -87,7 +87,7 @@ const SCREENS = {
 
   'set-prs'(t, { kept, hub }) {
     const { set } = t, then = 'Then open this page again.';
-    const needs = !hub ? '' : hub.gh === 'missing' ? `GitHub’s own command isn’t installed on this Mac. In Terminal: brew install gh && gh auth login. ${then}` : hub.gh === 'signed-out' ? `GitHub’s own command isn’t signed in on this Mac. In Terminal: gh auth login. ${then}` : !hub.account ? 'Your GitHub account couldn’t be looked up. Open this page again to try once more.'
+    const needs = !hub ? '' : hub.gh === 'missing' ? `GitHub’s own command isn’t installed on this Mac. In Terminal: brew install gh && gh auth login. ${then}` : hub.gh === 'signed-out' ? `GitHub’s own command isn’t signed in on this Mac. In Terminal: gh auth login. ${then}` : hub.key ? `This app was started with a GitHub key in ${hub.key.name}, and nothing says which address it’s for. ${hub.key.host ? `If it’s for ${hub.key.host}, start this app again with GH_HOST=${hub.key.host}. If not, start it again without the key.` : 'To go on, start this app again without it.'}` : !hub.account ? 'Your GitHub account couldn’t be looked up. Open this page again to try once more.'
       : set.prs && !hub.remote ? 'This folder has no address online yet, such as one at GitHub. Until it has one, there’s nowhere to open a pull request.' : '';
     // Whoever allows them has to know the account first. Taking it back always works.
     const as = !hub ? 'Looking up your GitHub account' : hub.account ? `Signed in to GitHub as ${hub.account}. They come from this account.` : '', off = kept.has(`${t.id} prs`) || set.broken || (!set.prs && !hub?.account);

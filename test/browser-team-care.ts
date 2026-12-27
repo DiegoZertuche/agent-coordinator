@@ -117,13 +117,15 @@ for (const size of SIZES) test(`a repo where no team can work says why, and it f
     git(at("plain.git"), "init", "-q", "--bare");
     for (const name of [deep, "mine"]) { git(at(name), "init", "-q"); git(at(name), "commit", "-qm", "First", "--allow-empty"); }
     writeFileSync(join(at(deep), ".git", "index.lock"), "");
-    mkdirSync(join(at("mine"), ".team"));
-    writeFileSync(join(at("mine"), ".team", "config.json"), "{}");
+    for (const name of ["mine", "no-git"]) {
+      mkdirSync(join(at(name), ".team"));
+      writeFileSync(join(at(name), ".team", "config.json"), "{\"check\":\"mine\"}");
+    }
   });
   await app.write();
   await app.page.locator("[data-where=have]").click();
-  assert.deepEqual((await app.page.locator("#n-folders .t").allTextContents()).sort(), ["Another folder", deep, "mine"].sort());
-  for (const [path, says] of [["~/Projects/plain.git", /bare repo/], ["~/Projects/mine", /You have changes in \.team\/config\.json/], [`~/Projects/${deep}`, /index\.lock/]] as const) {
+  assert.deepEqual((await app.page.locator("#n-folders .t").allTextContents()).sort(), ["Another folder", deep, "mine", "no-git"].sort());
+  for (const [path, says] of [["~/Projects/plain.git", /bare repo/], ["~/Projects/mine", /You have changes in \.team\/config\.json/], ["~/Projects/no-git", /already a \.team\/config\.json in this folder/], [`~/Projects/${deep}`, /index\.lock/]] as const) {
     await app.there(path);
     await until(path, async () => says.test((await app.means.textContent())!));
     assert.doesNotMatch((await app.means.textContent())!, /becomes a git repo/);
@@ -329,7 +331,7 @@ for (const size of SIZES) test(`pull requests can only be allowed once the page 
   await again();
   await view.getByText("GitHub as the-other-name").waitFor();
   assert.equal(await page.getByText("made-up-name").count(), 0, "it's looked up each time");
-  for (const [github, says] of [[{ gh: "ready", account: null }, "couldn’t be looked up"], [{ gh: "missing" }, "brew install gh"], [{ gh: "signed-out" }, "gh auth login"]] as const) {
+  for (const [github, says] of [[{ gh: "ready", account: null }, "couldn’t be looked up"], [{ gh: "ready", account: null, key: { name: "GH_ENTERPRISE_TOKEN", host: "ghe.example.com" } }, "start this app again with GH_HOST=ghe.example.com"], [{ gh: "ready", account: null, key: { name: "GH_ENTERPRISE_TOKEN", host: null } }, "start this app again without it"], [{ gh: "missing" }, "brew install gh"], [{ gh: "signed-out" }, "gh auth login"]] as const) {
     stand.github = github;
     await again();
     await view.getByText(says).waitFor();
@@ -337,6 +339,10 @@ for (const size of SIZES) test(`pull requests can only be allowed once the page 
     assert.deepEqual(await sideways(page), []);
   }
   await picture(page, `team-prs-signed-out-${size}`);
+  stand.github = { gh: "ready", account: null, key: { name: "GH_ENTERPRISE_TOKEN", host: "ghe.example.com" } };
+  await again();
+  await view.getByText("GH_HOST=ghe.example.com").waitFor();
+  await picture(page, `team-prs-key-${size}`);
   assert.notEqual(config().pull_requests, true);
   allowPrs(app.made.Lab.repo, true); // as `team prs on` does
   await until("it shows", async () => (await allow.getAttribute("aria-checked")) === "true");

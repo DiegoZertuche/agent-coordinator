@@ -124,11 +124,11 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     return turn;
   }
 
-  /** What pull requests need on this computer, and the account they would come from. It goes to the page that asked and is kept nowhere. */
-  async github(teamId: string): Promise<{ remote: boolean; gh: "ready" | "missing" | "signed-out"; account: string | null }> {
+  /** What pull requests need on this computer, and the account they would come from. `key`: a key in this app's environment, by its name, that may not be for the place this repo is at. It goes to the page that asked and is kept nowhere. */
+  async github(teamId: string): Promise<{ remote: boolean; gh: "ready" | "missing" | "signed-out"; account: string | null; key: Acted["key"] | null }> {
     const done = await this.#teams.act(teamId, { do: "github" });
     if (done.no) throw new Problem(whyNot(done, "That couldn’t be looked up."));
-    return { remote: done.remote!, gh: done.gh!, account: done.account ?? null };
+    return { remote: done.remote!, gh: done.gh!, account: done.account ?? null, key: done.key ?? null };
   }
 
   t3(): T3Now | null { return this.#teams.t3 && { ...this.#teams.t3, ...this.#t3 }; }

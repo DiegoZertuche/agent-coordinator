@@ -31,11 +31,13 @@ function oddOf(at: string): InTheWay | null {
   const ask = (dir: string, ...a: string[]) => { try { return git(dir, "rev-parse", "--path-format=absolute", ...a).trim(); } catch { return ""; } };
   const bare = bareAt(at), top = topOf(at); if (bare) return { why: "bare" };
   if (!top || holdsHome(top)) return null;
-  const around = ask(at, "--show-superproject-working-tree"); if (around) return { why: "submodule", what: [around] };
+  const around = ask(at, "--show-superproject-working-tree"); if (around && listed(around, top)) return { why: "submodule", what: [around] }; // after `git add .` in a repo, git takes any other one inside it for that too
   const common = ask(at, "--git-common-dir"), repo = common && dirname(common); // the folder that everything here takes for the repo
   if (common && ask(repo, "--show-toplevel") === repo && ask(repo, "--git-common-dir") === common) return null;
   return common ? { why: ask(top, "--is-bare-repository") === "true" && common === join(top, ".git") ? "bare" : "apart" } : { why: "unreadable" };
 }
+/** Whether a repo has this folder in its list of submodules. `git submodule update` there takes it off its branch. */
+const listed = (around: string, dir: string) => { try { return git(around, "config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$").split("\0").some((l) => resolve(around, l.slice(l.indexOf("\n") + 1)) === dir); } catch { return false; } };
 /** The first of the team's paths that is a link. What is written there would end up somewhere else. */
 const linkOf = (repo: string) => [".claude", ".team", ...FILES].find((f) => lstatSync(join(repo, f), { throwIfNoEntry: false })?.isSymbolicLink());
 const committed = (repo: string, file: string) => { try { return git(repo, "show", `HEAD:${file}`); } catch { return undefined; } };
@@ -71,8 +73,8 @@ const ODD = {
   submodule: "this folder is a submodule, so its history belongs to the repo around it. A team cannot work in one. Go into a clone of its own",
   apart: "git keeps the history of this folder somewhere else, as for a bare repo. A team cannot work here. Go into an ordinary clone",
 };
-/** What is in the way of a team in a folder. `what` names the files or folders it is about, or the branch that was told and the one it is. unseen: git was told not to look at them. moved, branch: it is not as the person was told. */
-export type InTheWay = { why: "home" | "repos" | "other" | "changed" | "json" | "ignored" | "midway" | "lock" | "detached" | "name" | "unreadable" | "bare" | "submodule" | "apart" | "link" | "sparse" | "unseen" | "moved" | "branch"; what?: string[] };
+/** What is in the way of a team in a folder. `what` names the files or folders it is about, or the branch that was told and the one it is. unseen: git was told not to look at them. there: the person has a file of the team's, in a folder without git. moved, branch: it is not as the person was told, and after the two branches come the team's files that are there and not committed. */
+export type InTheWay = { why: "home" | "repos" | "other" | "changed" | "there" | "json" | "ignored" | "midway" | "lock" | "detached" | "name" | "unreadable" | "bare" | "submodule" | "apart" | "link" | "sparse" | "unseen" | "moved" | "branch"; what?: string[] };
 export type Seen = {
   /** The folder that a team would work in, which is all of a repo, and whether the one that was asked for is only a part of it. */
   repo: string; part: boolean;
@@ -84,6 +86,8 @@ export type Seen = {
   open: number;
   no: InTheWay | null;
 };
+/** What the person has not committed here, apart from the team's two files. Without those locks git writes nothing, and runs none of the repo's hooks. */
+const open = (repo: string, untracked = "normal") => git(repo, "--no-optional-locks", "status", "--porcelain", "-z", `--untracked-files=${untracked}`, "--no-renames", "--", ".", ...FILES.map((f) => `:(exclude)${f}`)).split("\0").filter((l) => l && !l.endsWith(".DS_Store"));
 /** What setting up a team would do in a folder. It changes nothing. */
 export function look(folder: string): Seen {
   const at = realpathSync(folder), odd = oddOf(at); if (odd) return { repo: at, part: false, git: false, begun: false, branch: null, adds: [], open: 0, no: odd };
@@ -94,8 +98,7 @@ export function look(folder: string): Seen {
   const name = (who: string) => { try { return !!git(repo, "config", who).trim(); } catch { return false; } };
   if (own) {
     seen.begun = begun(repo); try { seen.branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD").trim(); } catch {}
-    // Without those locks git writes nothing here, and runs none of the repo's hooks.
-    seen.open = git(repo, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal", "--no-renames", "--", ".", ...FILES.map((f) => `:(exclude)${f}`)).split("\0").filter((l) => l && !l.endsWith(".DS_Store")).length;
+    seen.open = open(repo).length;
   }
   if (belongsTo(read(repo, SETTINGS))) return no("other", [belongsTo(read(repo, SETTINGS))!.replace("$HOME", "~")]);
   const link = linkOf(repo); if (link) return no("link", [link]);
@@ -105,15 +108,14 @@ export function look(folder: string): Seen {
   if (own) {
     const dir = join(repo, ".git"), lock = join(dir, "index.lock"); if (existsSync(lock)) return no("lock", [lock]);
     // sequencer: between two of several picks. The last one: files that clash, as after `git stash pop`.
-    if (["MERGE_HEAD", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "rebase-merge", "rebase-apply"].some((f) => existsSync(join(dir, f))) || git(repo, "ls-files", "-u")) return no("midway");
+    // A squash leaves only its message, which stays behind when the person drops it.
+    if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "rebase-merge", "rebase-apply"].some((f) => existsSync(join(dir, f))) || git(repo, "ls-files", "-u") || (existsSync(join(dir, "SQUASH_MSG")) && open(repo, "no").length)) return no("midway");
     if (name("core.sparseCheckout") && git(repo, "config", "--type=bool", "core.sparseCheckout").trim() === "true") return no("sparse");
   }
   const unseen = own ? git(repo, "ls-files", "-v", "--", ...FILES).split("\n").filter((l) => /^[^H]/.test(l)).map((l) => l.slice(2)) : []; if (unseen.length) return no("unseen", unseen);
-  const changed = theirs(repo, !!own); if (changed.length) return no("changed", changed);
-  if (own) {
-    if (!seen.branch) return no("detached");
-    const hidden = ignored(repo); if (hidden.length) return no("ignored", hidden);
-  }
+  const hidden = own ? ignored(repo) : []; if (hidden.length) return no("ignored", hidden); // git does not take those, so they can't be committed first either
+  const changed = theirs(repo, !!own); if (changed.length) return no(own ? "changed" : "there", changed);
+  if (own && !seen.branch) return no("detached");
   return known ? seen : no("name");
 }
 /** The repo that a folder would be in, if it was made. Null for none. */
@@ -122,9 +124,11 @@ const reposIn = (dir: string) => readdirSync(dir).filter((f) => existsSync(join(
 /** Those of the team's files that git would not take. It fails when there are none. */
 const ignored = (repo: string) => { try { return git(repo, "check-ignore", "--", ...FILES).trim().split("\n").filter(Boolean); } catch { return []; } };
 
+/** A file with only `{}` in it. */
+const empty = (text: string | undefined) => { try { return isDeepStrictEqual(JSON.parse(text!), {}); } catch { return false; } };
 /** What this program would put into one of its files, over what is in it. */
 function wanted(file: string, was: string | undefined, { check, protect = [] }: Wishes = {}): string {
-  const now = parsed(was), body = file === SETTINGS ? withGuardrails(now, protect) : { ...(was === undefined ? { messages: { use: "openboard" }, engine: { use: "t3" }, check: "", start: "auto", alerts: true, limits: {} } : now), ...(check !== undefined && { check }) };
+  const now = parsed(was), body = file === SETTINGS ? withGuardrails(now, protect) : { ...(was === undefined || empty(was) ? { messages: { use: "openboard" }, engine: { use: "t3" }, check: "", start: "auto", alerts: true, limits: {} } : now), ...(check !== undefined && { check }) };
   return was !== undefined && isDeepStrictEqual(now, body) ? was : JSON.stringify(body, null, 2) + "\n";
 }
 const inFolder = (repo: string, file: string) => (existsSync(join(repo, file)) ? readFileSync(join(repo, file), "utf8") : undefined);
@@ -136,7 +140,8 @@ function theirs(repo: string, own: boolean): string[] {
     const last = own ? committed(repo, file) : undefined, ours = wanted(file, last), here = inFolder(repo, file), next = own ? staged(repo, file) : undefined;
     // git can keep a file with other line ends than the folder has it.
     const same = () => here !== undefined && last !== undefined && git(repo, "hash-object", "--", file) === git(repo, "rev-parse", `HEAD:${file}`);
-    return !((here === last || here === ours || same()) && (next === last || next === ours));
+    const fine = (it: string | undefined) => it === last || it === ours || (last === undefined && empty(it)); // nothing is lost with an empty one
+    return !((fine(here) || same()) && fine(next));
   });
 }
 
@@ -172,7 +177,7 @@ function addFiles(repo: string, wish: Wishes) {
   const valid = (text: string | undefined, file: string) => { try { return JSON.parse(text ?? "{}"); } catch (e) { throw new Error(`${file} is not valid JSON: ${(e as Error).message}`); } };
   const rules = (text: string | undefined) => withGuardrails(valid(text, SETTINGS), wish.protect ?? []);
   if (!isDeepStrictEqual(rules(inFolder(repo, SETTINGS)), rules(committed(repo, SETTINGS)))) throw new Error(`${SETTINGS} has changes that are not committed. The team adds its rules to that file and commits it, so commit or undo your changes first, and then run this again`);
-  for (const file of FILES) if (![committed(repo, file), inFolder(repo, file), undefined].includes(staged(repo, file))) throw new Error(`${file} has changes that are staged, and others that are not. The team commits that file, and the staged ones would be lost. Commit or undo your changes first, and then run this again`);
+  for (const file of FILES) if (![committed(repo, file), inFolder(repo, file), undefined].includes(staged(repo, file)) && !(committed(repo, file) === undefined && empty(staged(repo, file)))) throw new Error(`${file} has changes that are staged, and others that are not. The team commits that file, and the staged ones would be lost. Commit or undo your changes first, and then run this again`);
   const hidden = ignored(repo);
   if (hidden.length) throw new Error(`git ignores ${hidden.join(" and ")} here, and agents only get files that are committed. Take that out of .gitignore, and then run this again`);
   const quiet = wish.alone ? ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"] : [];
@@ -187,7 +192,9 @@ function addFiles(repo: string, wish: Wishes) {
 /** The person can switch to another branch at any moment. */
 export function onBranch(repo: string, told: string | undefined) {
   let now = ""; try { now = git(repo, "symbolic-ref", "--short", "-q", "HEAD").trim(); } catch {}
-  if (told !== undefined && now !== told) throw new Blocked({ why: "branch", what: [told, now] }, `this folder is on ${now || "no branch"} now, and not on ${told}`);
+  if (told === undefined || now === told) return;
+  const own = theirs(repo, true), left = FILES.filter((f) => !own.includes(f) && git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", f)); // from this try, or from one before the switch
+  throw new Blocked({ why: "branch", what: [told, now, ...left] }, `this folder is on ${now || "no branch"} now, and not on ${told}`);
 }
 /** In one step, so a try that breaks off leaves all of a file or nothing. Until then it is in git's own folder, where nobody comes across it. */
 function write(repo: string, file: string, text: string) {

@@ -244,6 +244,7 @@ test("the commit goes on the branch that the user read about, also when it's tri
   const { setups } = app();
   setups.again(id);
   await until("it says why", () => /goes on main, and this folder is on other now/.test(store.teamSetups()[0]?.problem ?? ""));
+  assert.match(store.teamSetups()[0].problem!, /\.claude\/settings\.json and \.team\/config\.json are in this folder already, not committed\. Your next commit here could take them along/);
   assert.deepEqual(["main", "other"].map((branch) => git(folder, "log", "--format=%s", branch)), ["First", "First"]);
   git(folder, "checkout", "-q", "main");
   setups.again(id);
@@ -277,6 +278,13 @@ test("the form names what's in the way in folders where no team can work, and th
   mkdirSync(join(mine, ".team"));
   writeFileSync(join(mine, ".team", "config.json"), "{\"check\":\"echo private\"}");
   assert.match(await no(mine), /You have changes in \.team\/config\.json that aren’t committed/);
+  const plain = at("plain");
+  mkdirSync(join(plain, ".claude"), { recursive: true });
+  writeFileSync(join(plain, ".claude", "settings.json"), "{\"model\":\"x\"}");
+  assert.match(await no(plain), /There’s already a \.claude\/settings\.json in this folder.*no git here.*Move that file/);
+  assert.doesNotMatch(await no(plain), /aren’t committed|becomes a git repo/);
+  writeFileSync(join(plain, ".claude", "settings.json"), "{}");
+  assert.match(await no(plain), /^null .*becomes a git repo/);
   const locked = repo("locked");
   writeFileSync(join(locked, ".git", "index.lock"), "");
   assert.match(await no(locked), /index\.lock/);

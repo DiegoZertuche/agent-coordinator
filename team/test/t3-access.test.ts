@@ -27,7 +27,7 @@ if (what === "session list") show(b.sessions.map(({ token, ...s }) => s));
 if (what === "session revoke" && !b.stuck) b.sessions = b.sessions.filter((s) => s.sessionId !== a[3]);
 fs.writeFileSync(f, JSON.stringify(b));
 `); chmodSync(join(bin, "t3"), 0o755);
-  const x = { fail: "", asked: [] as any[], days: 30 }, grants = new Set<string>();
+  const x = { fail: "", quotes: false, asked: [] as any[], days: 30 }, grants = new Set<string>();
   let server: Server, origin = "";
   /** The same T3, with the same data, started again. It gets another port. */
   const start = async () => { server = createServer(answer); await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); origin = `http://127.0.0.1:${(server.address() as any).port}`; writeFileSync(join(data, "userdata/server-runtime.json"), JSON.stringify({ origin })); };
@@ -39,6 +39,7 @@ fs.writeFileSync(f, JSON.stringify(b));
       if (path === "/oauth/mcp/register") return say(200, { client_id: "c1" });
       if (path === "/oauth/mcp/decision") {
         const { authorization, decision } = JSON.parse(body); x.asked.push({ authorization, ...decision, code: "…" });
+        if (x.quotes) return say(400, { message: `The code ${decision.code} is no good. ${decision.code}` });
         if (!b.codes.some((c) => c.credential === decision.code)) return say(400, { _tag: "AuthMcpApprovalError", message: "That pairing code is unknown, expired, or already used." });
         put({ ...b, codes: b.codes.filter((c) => c.credential !== decision.code) }); grants.add("g1"); return say(200, { redirectTo: `${authorization.redirect_uri}?code=g1&state=${authorization.state}` });
       }
@@ -122,7 +123,13 @@ test("a try that doesn't work never ends an access that works", async (t) => {
   for (const more of [{}, { before: "gone" }, { before: good }]) for (const fail of ["/register", "/decision", "/token", "after"]) { broke(more); s.x.fail = fail; await assert.rejects(connectT3(), (e: Error) => { hides(e.message); return true; }); assert.deepEqual([t3Access().is, t3Access().half, has(s)], ["on", false, [good]], `${fail} ${JSON.stringify(more)}`); }
   s.x.fail = ""; s.put({ ...s.get(), sessions: [...s.get().sessions, { sessionId: "older", client: { label: NAME }, issuedAt: new Date(Date.now() - DAY).toISOString(), token: "x" }] }); broke({ before: "older" }); await connectT3(); assert.deepEqual(has(s), [idOf(s.file)], "what a broken one was about to end is ended");
 });
+test("an access is not said to be gone while nobody knows which one it is", async (t) => {
+  const s = await t3(t); await connectT3(); s.stop(); await s.start(); const is = JSON.parse(readFileSync(s.file, "utf8")), was = has(s);
+  // A key of a kind that doesn't say whose it is, from where T3 was before. Nobody can ask there any more.
+  writeFileSync(s.file, JSON.stringify({ ...is, token: "of another kind" })); await assert.rejects(disconnectT3(), /still takes the access/); assert.deepEqual([existsSync(s.file), t3Access().half, has(s)], [true, true, was]);
+  writeFileSync(s.file, JSON.stringify(is)); await disconnectT3(); assert.deepEqual([existsSync(s.file), has(s)], [false, []]);
+});
 test("nothing of what T3 says with a code in it gets into an error", async (t) => {
-  const s = await t3(t);
+  const s = await t3(t); s.x.quotes = true; await assert.rejects(connectT3(), (e: Error) => { hides(String(e.stack)); return /The code … is no good\. …/.test(e.message); }); s.x.quotes = false; assert.deepEqual([s.get().codes, existsSync(s.half)], [[], false]);
   for (const says of ["Update ready. SECRET-CODE-9", '{"credential":"SECRET-CODE-9"', '"SECRET-CODE-9"', "null"]) { s.put({ ...s.get(), prints: `pairing create|${says}` }); await assert.rejects(connectT3(), (e: Error) => { hides(String(e.stack)); return /T3/.test(e.message); }); s.put({ ...s.get(), prints: "" }); assert.deepEqual([s.get().codes, existsSync(s.half)], [[], false]); }
 });

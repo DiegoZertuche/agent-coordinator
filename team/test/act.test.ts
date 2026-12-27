@@ -91,8 +91,18 @@ createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)).on("end", () 
   const mine = old("mine", join(dir, "team.db")); await isUp(); assert.equal((await c.act({ do: "stop", repo: c.at }, { CLAUDECODE: "1" })).no, "session"); assert.equal(mine.exitCode, null);
   assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false }); assert.deepEqual([beside.exitCode, beside.signalCode], [null, null]); assert.notEqual(mine.exitCode ?? (await new Promise((ok) => mine.once("exit", (code) => ok(code)))), null); assert.equal((await c.shown({ ask: "where", place })).run, "stopped");
   beside.kill("SIGKILL");
+  // One that hangs takes calls and doesn't answer them. It never took the lock that newer ones hold, and it still runs the team.
+  assert.ok(existsSync(join(dir, "running.db"))); const stuck = old("stuck", join(dir, "team.db")); await isUp(); stuck.kill("SIGSTOP"); assert.equal((await c.shown({ ask: "where", place })).run, "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true }); assert.deepEqual(await c.pids(), []);
+  stuck.kill("SIGCONT"); await isUp(); assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false });
   // Another program got the port that this team had.
   const other = old("other", join(c.home, "other.db")); await isUp(); const r = await c.act({ do: "stop", repo: c.at }); assert.deepEqual([r.no, other.exitCode], ["failed", null], JSON.stringify(r)); assert.equal(existsSync(join(c.home, "got")) ? readFileSync(join(c.home, "got"), "utf8") : "", "");
+});
+test("a team starts also while someone looks whether it runs, and names in the environment don't reach what it starts", { timeout: 60_000 }, async (t) => {
+  const c = computer(t); c.repo(); c.recorded(); const env = join(c.home, "env"), { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place);
+  // The lock is taken just when the program asks for it the first time. The port is still there from one that crashed.
+  const busy = c.put(join(c.home, "busy.mjs"), `import { writeFileSync } from "node:fs"; import { DatabaseSync } from "node:sqlite"; if (process.argv[1]?.endsWith("daemon.ts")) { writeFileSync(${JSON.stringify(env)}, JSON.stringify(process.env)); const was = DatabaseSync.prototype.exec; let n = 0; DatabaseSync.prototype.exec = function (sql) { if (sql === "begin exclusive" && !n++) throw new Error("database is locked"); return was.call(this, sql); }; }`);
+  c.put(join(dir, "port"), "1"); const r = await c.act({ do: "start", repo: c.at }, { NODE_OPTIONS: `--import=${busy}`, GIT_DIR: join(c.home, "nowhere"), GIT_INDEX_FILE: join(c.home, "none") }); assert.deepEqual(r, { ok: true, already: false }); assert.equal((await c.pids()).length, 1);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(env, "utf8"))).filter((name) => ["GIT_DIR", "GIT_INDEX_FILE"].includes(name)), []);
 });
 test("a start that cannot work says why", { timeout: 60_000 }, async (t) => {
   const c = computer(t); c.repo(); assert.equal((await c.act({ do: "start", repo: c.at })).no, "not-set-up"); assert.equal((await c.act({ do: "start", repo: join(c.home, "nowhere") })).no, "gone");
@@ -169,5 +179,7 @@ case "$1 $2" in "auth token") case "$4" in *.ghe.com) [ -n "$GH_TOKEN" ] && exit
   assert.deepEqual(await is({ GH_ENTERPRISE_TOKEN: "SECRET", GH_HOST: "ghe.example.com" }), { remote: true, gh: "ready", account: "made-up-name" }); assert.equal(asked(), "ghe.example.com key:SECRET\n"); rmSync(calls);
   c.put(join(c.home, "signed-in"), ""); assert.deepEqual(await is({}), { remote: true, gh: "ready", account: "made-up-name" }); assert.equal(asked(), "ghe.example.com key:\n"); rmSync(calls);
   // A pull request would come from the key's account, and asking whose that is would show the key.
-  assert.deepEqual(await is({ GH_ENTERPRISE_TOKEN: "SECRET" }), { remote: true, gh: "ready", account: null }); assert.equal(asked(), "");
+  for (const name of ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) assert.deepEqual(await is({ [name]: "SECRET", GH_HOST: "other.example.com" }), { remote: true, gh: "ready", account: null, key: { name, host: "ghe.example.com" } }); assert.equal(asked(), "");
+  // The address is the repo's own text, and the page puts it into something to type.
+  c.git(c.at, "remote", "set-url", "origin", "ssh://git@$(x)/a/b.git"); assert.equal((await is({ GH_ENTERPRISE_TOKEN: "SECRET" })).key.host, null); assert.equal(asked(), "");
 });
