@@ -77,7 +77,8 @@ process.env.HOME = home; // T3 has the same one as the app, as for the user, bec
 const t3 = await throwaway(join(base, "server"), 3775, fake), settings = join(t3.data, "userdata/settings.json");
 writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), defaultRuntimeMode: "auto", defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" } }));
 const env: NodeJS.ProcessEnv = { ...t3.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, COORDINATOR_T3_HOME: t3.data, COORDINATOR_PORT: String(portOf(4775)), COORDINATOR_PHONE_PORT: String(portOf(5775)), COORDINATOR_NO_BROWSER: "1", COORDINATOR_TAILSCALE: "/nowhere/tailscale", TEAM_AS_PERSON: "1", TEAM_NODE: process.execPath };
-for (const name of Object.keys(env)) if (/^(T3CODE_|AGENT_TEAM_|TEAM_KEY|TEAM_DIR)/.test(name)) delete env[name];
+// The app finds its own folders by itself, as for the user, and its alerts go to the stand-in.
+for (const name of Object.keys(env)) if (/^(T3CODE_|AGENT_TEAM_|TEAM_KEY|TEAM_DIR|COORDINATOR_(DIR|HOMES|PUSHES)$)/.test(name)) delete env[name];
 if (execFileSync("sh", ["-c", "command -v osascript"], { env, encoding: "utf8" }).trim() !== join(bin, "osascript")) throw new Error("A notification could show on this Mac.");
 
 let app: ChildProcess | undefined, printed = "";

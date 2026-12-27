@@ -6,11 +6,14 @@ import { mkdirSync, openSync, realpathSync, statSync, writeFileSync } from "node
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import "../../team/test/apart.mjs"; // nothing in this program gets through to the real ones
 import { COPY, names } from "../../src/copy.ts";
 import { Device } from "../../src/device.ts";
 import type { Connection } from "../../src/t3.ts";
 import { temp } from "../temp.ts";
 
+// What says where the user's own app, teams and T3 are. A check says itself where its own are.
+for (const name of Object.keys(process.env)) if (/^(COORDINATOR|AGENT_TEAM|TEAM|T3CODE)_/.test(name)) delete process.env[name];
 const REAL = [3773, ...["", COPY].flatMap((copy) => [names(copy).port, names(copy).phonePort])];
 const given = process.argv.slice(2), is = given[0] && statSync(given[0], { throwIfNoEntry: false });
 const named = is ? is.isDirectory() : given[0]?.includes("/") === true;
@@ -45,6 +48,9 @@ export async function throwaway(base: string, port = 3799, claude?: Claude, pati
     mkdirSync(join(data, "userdata"), { recursive: true });
     writeFileSync(join(data, "userdata", "settings.json"), JSON.stringify({ providers: { claudeAgent: { binaryPath: claude.command, homePath: claude.config } } }));
   }
+  // Whatever a check doesn't say itself is in its own folder too, and never where the user's things are. The home folder stays, because Claude's sign-in is there.
+  Object.assign(process.env, { COORDINATOR_DIR: join(base, "app"), COORDINATOR_HOMES: join(base, "Coordinators"), COORDINATOR_PHONE_PORT: "0", COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(base, "LaunchAgents"),
+    COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_NO_BROWSER: "1", COORDINATOR_PUSHES: "off", AGENT_TEAM_HOME: join(base, "teams"), TEAM_TAILSCALE: "/nowhere/tailscale" });
   const env = { ...process.env, T3CODE_HOME: data, T3CODE_PORT: String(port) };
   for (const name of Object.keys(env)) if (/^(CLAUDE|ANTHROPIC|T3_|T3CODE_(?!HOME|PORT))/.test(name)) delete (env as any)[name];
   // Claude Code keeps some files outside its settings folder. They go with the rest.
