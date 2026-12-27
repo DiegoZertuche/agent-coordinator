@@ -15,7 +15,7 @@ npm run test:browser     # the page in Chrome, against a stand-in for T3
 
 Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, your Tailscale, `~/.coordinator` or your teams.
 
-**`npm start` is the real thing.** It connects to your own T3. To try a change with data of its own, start it with `COORDINATOR_DIR=<an empty folder> COORDINATOR_HOMES=<another one> COORDINATOR_PORT=4847 COORDINATOR_PHONE_PORT=4848 npm start`, and keep in mind that it's still your T3.
+**`npm start` is the real start.** In this copy it has data and ports of its own, and no T3 until you name one with `COORDINATOR_T3_HOME=<its data folder>`. Name only a throwaway one, as `test/live/` does. [AGENTS.md](AGENTS.md) says what else is kept apart, and why. To start with empty data, add `COORDINATOR_DIR=<an empty folder> COORDINATOR_HOMES=<another one> COORDINATOR_PORT=4847 COORDINATOR_PHONE_PORT=4848`.
 
 `test/live/` holds checks against a throwaway T3 that they start themselves, with its own data. They need the `t3` command, and some of them call a model, which uses your Claude plan. The `verify` skill in [`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md) says which one to run after which change, and the first lines of each say what it does, how long it takes and whether it calls a model. What they showed is in [docs/findings.md](docs/findings.md).
 

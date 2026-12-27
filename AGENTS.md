@@ -14,6 +14,15 @@ Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins w
 4. Start and manage them from the page.
 5. Joined alerts, and a small real team.
 
+How to read these pages where they leave a question open:
+
+- **"Only the user's own tap" is about teams:** plans, limits, pull requests, starting and stopping. An OK to a coordinator in chat works as always. What agent-team already has for the person also stays: its command in their own terminal, its office and its board. An "approve" in the T3 chat still doesn't count.
+- **A plan approval has Undo.** It's held for a few seconds, then sent once.
+- **The app's office shows only teams made or added in it.** agent-team's own office still shows all of them.
+- **Robots may move a little where they are.** In the app's office, nobody walks around or gets coffee just for show.
+- **Green is both "working" and a goal that's met.** The tick and the words tell them apart.
+- **Still open:** whether a goal that's met sends an alert. Ask before step 5. Connecting a team without the terminal is part of step 4.
+
 ## This copy is kept apart from the real ones
 
 While the two apps are merged here, the real ones run on the same Mac, with the user's real data and teams. So here everything has another name, in [`src/copy.ts`](src/copy.ts) and [`team/src/copy.ts`](team/src/copy.ts):
@@ -24,6 +33,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 | New coordinators' folders | `~/Coordinators` | `~/Coordinators-next` |
 | The app's ports, for the Mac and for phones | 4747, 4748 | 4947, 4948 |
 | The phone's address in Tailscale, first port | 8444 | 8464 |
+| Its name on the page's tab, on a phone's home screen and in its alerts | Coordinators | Next Coordinators |
 | Its name when it starts with the Mac | `app.coordinator-ui` | `app.coordinator-ui.next` |
 | Teams, their keys, and the command their hooks call | `~/.agent-team` | `~/.agent-team-next` |
 | The office, first port | 4870 | 4970 |
@@ -46,7 +56,7 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 
 ## Rules for the code
 
-- **`src/gate.ts` is the only way to T3.** Every command and every thread goes through its check of the list. Nothing else may call T3.
+- **`src/gate.ts` is the app's only way to T3.** Every command and every thread goes through its check of the list. Nothing else in the app may call T3. `team/` has a way of its own, with a key of its own.
 - **The key for T3 stays in `src/device.ts` and its file.** Never in a log, an error or anything the page gets.
 - **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. Once all its tasks are done, the app may also settle it, only while T3 shows nothing open or running there. No message, stop or other change, and only while T3 says it sits in the project.
 - **What the user answers goes only to what was on their screen.** A tap carries the ID of the exact card, and is sent once.
