@@ -47,8 +47,12 @@ test("when only the latest of a long thread is loaded, its beginning isn't among
   assert.deepEqual([shown.title, shown.older, shown.items.map(({ html }) => html)], ["How it began", 60, ["<p>How it ended. And more.</p>\n"]]);
 });
 test("a message of the user's keeps the ID it was sent with, so the page knows it", () => {
-  assert.deepEqual(thread(post("engineer-1", "Hello there"), post("you", "hi", { once: "my-message" }), post("you", "from the board's own page", { id: "m-other" })).items.map(({ id }) => id), ["my-message", "m-other"]);
+  assert.deepEqual(thread(post("engineer-1", "Hello there"), post("you", "hi", { once: "my-message" }), post("you", "from the board's own page", { id: "m-other" })).items.map(({ id }) => id.replace(/^m\d+\//, "")), ["my-message", "m-other"]);
   assert.equal(view.threads({ of: 1, threads: [{ ...post("you", "hi", { once: "my-message" }), more: 0 }] }).threads[0].once, "my-message");
+});
+test("each part of a long message is a message of its own, and the page knows all of them as the one that was sent", () => {
+  const { items } = thread(post("engineer-1", "Hello there"), ...["one", "two", "three"].map((text) => post("you", text, { once: "my-message" })));
+  assert.deepEqual(items.map(({ text }) => text), ["one", "two", "three"]); assert.equal(new Set(items.map(({ id }) => id)).size, 3); assert.ok(items.every(({ id }) => id.endsWith("my-message")));
 });
 test("what an agent writes can't bring anything else onto the page", () => {
   const bad = "<img src=x onerror=alert(1)> [x](javascript:alert(1)) ![p](https://example.com/p.png)", { items } = thread(post("engineer-1", "Hello there"), post("engineer-1", bad), post("<b>evil</b>", bad));

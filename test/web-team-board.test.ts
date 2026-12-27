@@ -12,9 +12,10 @@ import { pause, until } from "./until.ts";
 
 const TOPICS: Made["topics"] = [{ by: "engineer-1", text: "Finding: The old files use two formats. One has no year.", replies: [["coordinator", "Good to know."]] }, { by: "engineer-2", text: "We keep the photo" }];
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, { busy = false } = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }, { name: "engineer-2" }], topics: TOPICS }), id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
+  stand.silent = busy;
   const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, act: stand.act, t3Home: stand.t3Home, teamEvery: 20, every: 5, talkEvery: 5, noteWait: 3_600_000, delay: () => pause(5) });
   const base = await app.web.listen();
   app.start();
@@ -54,7 +55,7 @@ test("the page gets the board's threads, and one thread, also while the team is 
   await until("it's stopped", () => teams.get(id).power.is === "stopped");
   assert.equal((await read()).threads.length, 2); assert.equal((await read(`?thread=${threads[1].id}`)).items.length, 2);
   assert.deepEqual(await write("Are you there?"), [409, { error: "stopped" }]);
-  assert.equal(teams.get(id).board.writes, false);
+  assert.equal(teams.get(id).board.writes, null);
 });
 
 test("what the user writes is on the team's board once, as theirs, in the thread it was for", async (t) => {
@@ -62,7 +63,7 @@ test("what the user writes is on the team's board once, as theirs, in the thread
   assert.deepEqual(await write("Which two?", { thread }), [200, { thread }]);
   assert.deepEqual(await Promise.all([write("Which two?", { thread }), write("Which two?", { thread })]), [[200, { thread }], [200, { thread }]], "the same one again");
   assert.deepEqual(mine(), [[thread, "Which two?"]]);
-  assert.deepEqual((await read(`?thread=${thread}`)).items.at(-1), { ...(await read(`?thread=${thread}`)).items.at(-1), id: "a-message-of-mine", who: "me", text: "Which two?" });
+  assert.deepEqual((await read(`?thread=${thread}`)).items.at(-1), { ...(await read(`?thread=${thread}`)).items.at(-1), id: "m4/a-message-of-mine", who: "me", text: "Which two?" });
   const [status, { thread: own }] = await write("A thought of my own. And more.", { id: "another-message" });
   assert.deepEqual([status, mine().at(-1)], [200, [own, "A thought of my own. And more."]]);
   assert.deepEqual((await read()).threads[0], { id: own, title: "A thought of my own", line: "From you, no replies", once: "another-message" });
@@ -104,10 +105,19 @@ for (const text of ["approve", "yes", "ok"]) test(`"${text}" on the board approv
 test("a team whose program can't take that yet gets nothing, and everything else still works", async (t) => {
   const { write, read, stand, teams, id, mine, call } = await setup(t);
   stand.forgets = "board";
-  await until("the page knows", () => !teams.get(id).board.writes);
+  await until("the page knows", () => teams.get(id).board.writes === false);
   assert.deepEqual(await write("approve"), [409, { error: "old" }]);
   assert.deepEqual([mine(), stand.calls], [[], []]); assert.equal((await read()).threads.length, 2); assert.equal(teams.get(id).old, false);
   assert.equal((await call("POST", "say", { id: "one-of-the-others", agent: "coordinator", text: "hello", about: null }))[0], 204);
+});
+test("a team that's only too busy when the app first looks isn't taken for one from an earlier version", async (t) => {
+  const { teams, id, write, mine, stand, app, made } = await setup(t, { busy: true });
+  await until("it was read all the same", () => teams.get(id)?.goal);
+  assert.equal(teams.get(id).board.writes, null, "nobody can tell yet");
+  assert.deepEqual(await write("Anyone there?"), [502, { error: "the team didn't take it" }]); assert.deepEqual(mine(), []);
+  stand.silent = false;
+  await until("then it says so", () => teams.get(id).board.writes === true);
+  made.stop(); await until("nor about one that doesn't run", () => app.teams.of(id).run === "stopped" && teams.get(id).board.writes === null);
 });
 test("only a signed-in page gets there, only for a team on the list, and only with what belongs there", async (t) => {
   const { base, id, call, write, store, mine, stand, read, app, headers } = await setup(t);

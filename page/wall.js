@@ -7,7 +7,7 @@ const PART = 50, MOST = 300, AGAIN = 3000;
 export const isWall = (view) => view === 'board' || view === 'topic';
 export const BOARD = '<svg class="wallboard" viewBox="0 0 46 34" aria-hidden="true"><rect x="1.2" y="4" width="43.6" height="26" rx="3" fill="#1f2a44"/><path d="M7 10h9v7H7zM20 13h9v7h-9zM33 10h7v7h-7z" fill="#fff"/></svg>';
 /** Its program is from before the user could write there from here. Everything else about it works. */
-export const tooOld = (t) => t.power.is === 'up' && !t.old && !t.board.writes;
+export const tooOld = (t) => t.power.is === 'up' && !t.old && t.board.writes === false;
 
 /** `call` asks the app, `draw` shows what's new, and `settle` hears what has arrived of the user's own words. */
 export function wall({ call, draw, settle, teams }) {
@@ -53,6 +53,8 @@ export function wall({ call, draw, settle, teams }) {
   }
   return {
     of,
+    /** One that wasn't there the last time may be there now. */
+    open(thread, team) { if (all.get(`${team}/board:${thread}`)?.gone) all.delete(`${team}/board:${thread}`); },
     /** Is called with every drawing of it, and asks only if there's something it doesn't have. */
     look(t, one) {
       if (!one.asking && !one.gone && one.next <= performance.now() && (one.posts !== t.board.posts || one.had !== one.most)) read(one);

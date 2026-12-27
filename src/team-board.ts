@@ -4,7 +4,7 @@ import { faceOf, inApp, nameOf } from "./team-view.ts";
 import type { Post, Thread, Threads } from "./teams.ts";
 
 export type ShownThreads = { of: number; threads: { id: string; title: string; line: string; once: string | null }[] };
-/** `text` is what the user wrote, and `html` what anyone else did. `id` is the one it was sent with from this app, if it was. A `seat` of -1 is the coordinator's, and the team's own program has none. */
+/** `text` is what the user wrote, and `html` what anyone else did. `id` ends with the one it was sent with from this app, if it was. All parts of a long message have that one. A `seat` of -1 is the coordinator's, and the team's own program has none. */
 export type BoardItem = { id: string; who: "me" | "them"; at: string; name?: string; seat?: number; text?: string; html?: string };
 /** `older` is how many posts come before these. */
 export type ShownThread = { id: string; title: string; line: string; older: number; items: BoardItem[] };
@@ -44,7 +44,7 @@ export class TeamBoard {
     return { id, title, line: from(kind, first.by), older, items: posts.flatMap((post, i) => (i === 0 && begins ? (rest === "" ? [] : [this.#item(post, rest)]) : [this.#item(post, wordsOf(post))])) };
   }
   #item({ id, by, at, once }: Post, text: string): BoardItem {
-    const what = { id: once ?? id, at: new Date(at).toISOString() };
+    const what = { id: once === null ? id : `${id}/${once}`, at: new Date(at).toISOString() };
     if (by === "you") return { ...what, who: "me", text };
     return { ...what, who: "them", name: by === "runner" ? "The team" : nameOf(by), ...(by !== "runner" && { seat: by === "coordinator" ? -1 : faceOf(by) }), html: render(text, { environmentId: this.#environment(), noPictures: true }).html };
   }

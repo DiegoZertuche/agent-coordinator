@@ -33,7 +33,7 @@ export type ShownTeam = {
   /** What the user set for it. Null if that can't be told. */
   set: ShownSet | null;
   /** The goal on the screen, so that the next one can't replace another, or go to a team that was started over. */ goalId: string; briefs: ShownBrief[]; agents: ShownAgent[]; topics: number;
-  /** How many posts its board has, whether the user can write there, and in which threads something waits for them. */ board: { posts: number; writes: boolean; waits: string[] };
+  /** How many posts its board has, whether the user can write there (null while nobody can tell), and in which threads something waits for them. */ board: { posts: number; writes: boolean | null; waits: string[] };
 };
 
 type ShownItem = { of: TalkItem; json: string };
@@ -75,7 +75,7 @@ export class TeamView {
   }
 
   /** The same object as long as nothing changed. */
-  of(entry: TeamEntry, { run, problem, team, old, writes = false }: Known, taps: TeamTap[] = [], care: Care = { doing: null, problem: null }): ShownTeam {
+  of(entry: TeamEntry, { run, problem, team, old, writes = null }: Known, taps: TeamTap[] = [], care: Care = { doing: null, problem: null }): ShownTeam {
     const settled = settledOf(taps, run === "stopped" || run === "crashed" || run === "starting"), taken = taps.filter(({ state }) => ["held", "sending", "sent"].includes(state)).map(({ target }) => target), notes = new Map(taps.flatMap(({ target, state, why }) => (state === "dropped" ? [[target, why ?? ""]] : [])));
     const of = [entry.name, entry.seat, run, old, writes, problem, team, this.#environment(), JSON.stringify([settled, taken, [...notes], care])], last = this.#made.get(entry.id);
     if (last && last.of.every((value, i) => value === of[i])) return last.shown;
@@ -135,7 +135,7 @@ export class TeamView {
       id, name, seat, self: team?.self ?? "", mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
       power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
-      board: { posts: team?.board ?? 0, writes: writes === true, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => thread ?? []))] },
+      board: { posts: team?.board ?? 0, writes: writes ?? null, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => thread ?? []))] },
       agents: team ? this.#agents(id, team, { off, sure, up, asks: up && asks.length > 0, met }) : [],
     };
   }

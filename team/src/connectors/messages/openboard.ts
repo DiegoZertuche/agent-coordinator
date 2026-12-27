@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomInt, X509Certificate } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -32,9 +32,14 @@ export default function openboard(ctx: Context): Messages {
   });
   // On the board the person's handle is an address. Everywhere else they are simply "you".
   const outgoing = (s: string) => s.replace(/(^|[^\w@.])@you\b(?![@.\w-])/g, `$1@${person}`);
+  const inParts = (s: string) => split(outgoing(s), LONGEST, MORE);
   const incoming = (s: string) => s.replaceAll(`@${person}`, "@you");
   const name = (by: any) => (by.kind === "person" ? "you" : by.handle);
-  const toPost = (m: any): Post => ({ id: m.id, thread: m.thread_id, author: name(m.by), person: m.by.kind === "person",
+  // The board notes with each post which login it came from. Those that this program made for the person are written down before they post anything, so it can always tell its own posts from the ones on the board's page.
+  const loginFile = join(ctx.dir, "logins-here.json"); let logins: string[] | undefined;
+  const ours = () => (logins ??= existsSync(loginFile) ? JSON.parse(readFileSync(loginFile, "utf8")) as string[] : []);
+  const isHere = (m: any) => m.by.kind === "person" && ours().length > 0 && (!m.credential_id || ours().includes(m.credential_id));
+  const toPost = (m: any): Post => ({ id: m.id, thread: m.thread_id, author: name(m.by), person: m.by.kind === "person", here: isHere(m),
     text: incoming(m.text ?? ""), mentions: (m.mentions ?? []).map(name) });
 
   async function start() {
@@ -111,6 +116,8 @@ export default function openboard(ctx: Context): Messages {
   async function signInHere(): Promise<Login> {
     const code = (await invitePerson("1m", "1d")).match(/https:\S+#(\S+)/)?.[1]; if (!code) throw new Error("the board gave no sign-in link");
     const r = await web("/v1/web/login", { code }); if (r.status !== 200 || !r.json?.csrf_token) throw new Error(`the board did not let your person in (${r.status})`);
+    const id = r.json.credential?.id; if (typeof id !== "string") throw new Error("this version of the board does not say which login it is, so nobody could tell later where a post came from");
+    const all = [...ours(), id]; writeFileSync(`${loginFile}.new`, JSON.stringify(all), { mode: 0o600 }); renameSync(`${loginFile}.new`, loginFile); logins = all;
     return { cookie: r.cookie, csrf: r.json.csrf_token };
   }
   async function asPerson(body: object) {
@@ -141,7 +148,7 @@ export default function openboard(ctx: Context): Messages {
     },
     async post(agent, text, thread) {
       const say = async (s: string, to?: string) => JSON.parse(await run([...(to ? ["reply", to] : ["post", channel]), "-", "--json"], agent, s)).message;
-      const [head, ...rest] = split(outgoing(text), LONGEST, MORE), m = await say(head, thread);
+      const [head, ...rest] = inParts(text), m = await say(head, thread);
       for (const s of rest) await say(s, m.thread_id);
       return { id: m.id, thread: m.thread_id };
     },
@@ -159,9 +166,10 @@ export default function openboard(ctx: Context): Messages {
         if (r.message) posts.push(toPost(r.message));
       }
     },
+    asRead: (text) => inParts(text).map(incoming),
     async say(text, key, thread) {
       const posts: Post[] = [];
-      for (const [i, part] of split(outgoing(text), LONGEST, MORE).entries()) {
+      for (const [i, part] of inParts(text).entries()) {
         const to = thread ?? posts[0]?.thread;
         posts.push(toPost(await asPerson({ ...(to ? { thread_id: to } : { channel }), text: part, idempotency_key: i ? `${key}-${i}` : key })));
       }

@@ -7,6 +7,8 @@ export type Post = {
   author: string;
   /** True only when the messages connector itself vouches that a person wrote it. */
   person: boolean;
+  /** The person's, and it came through `say` of this connector, not from the board's own page. The connector knows it for certain, also after a crash. If it can't tell, it says yes, because such a post approves nothing. */
+  here?: boolean;
   text: string;
   mentions: string[];
 };
@@ -20,8 +22,10 @@ export interface Messages {
   read(thread?: string): Promise<Post[]>;
   /** Posts after a bookmark, oldest first. `null` means "from now": no posts, just a bookmark. */
   since(bookmark: string | null): Promise<{ posts: Post[]; bookmark: string }>;
-  /** Post as the person, for a program they use instead of signing in themselves. The same `key` posts once, however often it comes. One that is too long gives several posts. */
+  /** Post as the person, for a program they use instead of signing in themselves. The same `key` posts once, however often it comes. One that is too long gives several posts. They all read as `here`. */
   say?(text: string, key: string, thread?: string): Promise<Post[]>;
+  /** How each post reads that `say` makes of this. */
+  asRead?(text: string): string[];
   /** A way for the person to sign in and take part. */
   signIn?(): Promise<string>;
   close?(): Promise<void>;

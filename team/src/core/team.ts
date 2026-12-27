@@ -54,8 +54,8 @@ const QUIET = 300;
 const ASLEEP = 30_000;
 /** Something for the board that is not there after this long did not get there. */
 const NEVER_CAME = 5 * 60_000;
-/** What the person says on the board from another program, from before it goes out until the team has read it there. `ids`: its posts that the team has not read yet, once the board has said which. */
-type Saying = { at: number; thread: string | null; text: string; ids?: string[] };
+/** A call that puts something on the board for the person, from before it goes out until the team has read all of it there. `left`: how the posts read that it has not read yet. `ids`: which ones these are, once the board has said so. */
+type Saying = { at: number; thread: string | null; left: string[]; ids?: string[] };
 /** Where the person reads what an agent answers them. It ends every message from them. */
 const where = (reads: boolean, thread?: string | null, more = "") => `\n\n(They ${reads ? "read this session, so an answer here reaches them." : `did not write this in your session, so they do not see what you say there. An answer reaches them with \`team post "…"${thread ? ` --thread ${thread}` : ""}\`.`}${more})`;
 /** Cut short, but not what `where` says. */
@@ -320,13 +320,13 @@ export class Team {
     this.store.set("told:" + p.id, told.join() || null);
     return p;
   }
-  /** What the person writes on the board from another program. It stands there as theirs, and it approves and answers nothing: that it comes from here is written down before it goes out, so `handlePost` knows it even when the program ends in between. */
+  /** What the person writes on the board from another program. It stands there as theirs, and it approves and answers nothing: the board's connector tells such a post from one on the board's own page. */
   async write(by: Actor, text: string, thread?: string) {
     if (by.role !== "person") refuse("only your person can do this. Use `team post`");
     if (!text.trim()) refuse("the message is empty");
     if (!this.messages.say) refuse("your message service has its own page for you to write on");
     if (thread && !this.store.one("select 1 from posts where thread=?", thread)) gone("there is no such thread on the board");
-    const key = this.calling.getStore()?.id ?? randomBytes(12).toString("hex"), said: Saying = { at: Date.now(), thread: thread ?? null, text };
+    const key = this.calling.getStore()?.id ?? randomBytes(12).toString("hex"), said: Saying = { at: Date.now(), thread: thread ?? null, left: this.messages.asRead?.(text) ?? [text] };
     const to = await this.alone(async () => {
       this.saying(key, said);
       const posts = await this.messages.say!(text, key, thread);
@@ -338,21 +338,20 @@ export class Team {
     await Promise.race([read, new Promise((r) => setTimeout(r, 3000).unref())]);
     return `posted in thread ${to}`;
   }
-  private saying(key: string, s: Saying) { this.store.set(`saying:${key}`, s.ids?.length === 0 ? null : JSON.stringify(s)); }
-  /** The ID of the call that this post of the person came with. Undefined when they wrote it on the board's own page. */
+  private saying(key: string, s: Saying) { this.store.set(`saying:${key}`, (s.ids ?? s.left).length === 0 ? null : JSON.stringify(s)); }
+  /** The ID of the call that this post came with, for one that is `here`. Undefined if nobody can tell any more. It is a message all the same, and only that call does not know that it got there. */
   private cameWith(p: Post): string | undefined {
     const all = this.store.all("select key, value from kv where key like 'saying:%' order by rowid").map((r) => ({ key: r.key.slice(7) as string, s: JSON.parse(r.value) as Saying })), is = flat(p.text);
     const sure = all.find(({ s }) => s.ids?.includes(p.id));
     if (sure) { this.saying(sure.key, { ...sure.s, ids: sure.s.ids!.filter((id) => id !== p.id) }); return sure.key; }
-    // Nobody heard whether these arrived. A long one can be there in parts.
-    const whole = ({ s }: { s: Saying }) => flat(s.text) === is, part = ({ s }: { s: Saying }) => s.text.length > 5000 && flat(s.text).includes(is.slice(0, 100));
-    const open = all.filter(({ s }) => !s.ids && (s.thread ? s.thread === p.thread : p.id === p.thread)), c = open.find(whole) ?? open.find(part);
-    if (!c) return;
-    if (whole(c)) { this.store.run("insert or ignore into once(id,at) values(?,?)", c.key, Date.now()); this.saying(c.key, { ...c.s, ids: [] }); }
-    else this.saying(c.key, { ...c.s, thread: p.thread });
+    // Nobody heard whether these arrived, so it goes by how they read.
+    const c = all.find(({ s }) => !s.ids && (s.thread ? s.thread === p.thread : p.id === p.thread) && s.left.some((t) => flat(t) === is)); if (!c) return;
+    const left = c.s.left.toSpliced(c.s.left.findIndex((t) => flat(t) === is), 1);
+    if (!left.length) this.store.run("insert or ignore into once(id,at) values(?,?)", c.key, Date.now()); // all of it is there
+    this.saying(c.key, { ...c.s, thread: p.thread, left });
     return c.key;
   }
-  /** Only one at a time writes there for the person or reads what is new, so that a post is never read before it is known where it came from. */
+  /** Only one at a time writes there for the person or reads what is new, so that a post is not read before it is known which call it came with. */
   private alone<T>(f: () => Promise<T>): Promise<T> { const p = this.last.then(f); this.last = p.catch(() => {}); return p; }
   private last: Promise<unknown> = Promise.resolve();
   /** Hands on what is new on the board. */
@@ -488,7 +487,7 @@ export class Team {
     return true;
   }
   /** The person wrote this from another program. It is a message and nothing else: no question gets its answer from it, nothing is approved, and a thread that rests goes on resting. */
-  private wrote(p: Post, once: string, known: string[]) {
+  private wrote(p: Post, once: string | undefined, known: string[]) {
     if (!this.isNew(p, once)) return;
     if (!this.restsUntil(p.thread)) this.store.run("update threads set agent_posts=0 where id=?", p.thread);
     const by = this.store.one("select author from posts where thread=? order by rowid", p.thread)!.author as string, asks = this.openAsks();
@@ -501,8 +500,8 @@ export class Team {
   /** Called once for every new post on the board. Decides who it wakes. */
   async handlePost(p: Post) {
     const known = p.mentions.filter((m) => m !== p.author && this.store.agent(m) && !this.stopped(m));
-    const elsewhere = p.person && this.store.tx(() => { const once = this.cameWith(p); if (once) this.wrote(p, once, known); return !!once; });
-    if (elsewhere || !this.isNew(p)) return;
+    if (p.person && p.here) return this.store.tx(() => { if (!this.store.one("select 1 from posts where id=?", p.id)) this.wrote(p, this.cameWith(p), known); });
+    if (!this.isNew(p)) return;
     const told = this.store.get("told:" + p.id)?.split(",") ?? []; this.store.set("told:" + p.id, null);
     if (p.person) {
       const asks = this.store.all("select * from asks where answer is null and thread=?", p.thread);

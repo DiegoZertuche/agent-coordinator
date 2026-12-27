@@ -43,9 +43,15 @@ export async function world(t: TestContext, engine: string, { alerts = false, pa
     const leave = page ? app.teams.watch() : () => {}, view = new TeamView(() => "env");
     return { ...app, base: `http://127.0.0.1:${new URL(app.web.signInLink()).port}`, shown: () => view.of(store.teams()[0], app.teams.of(store.teams()[0].id)), async close() { leave(); await app.stop(); } };
   }
+  /** Its program stops its board. One that a test killed can't, and nobody else would. A board that's ending still writes, so this waits until it's gone. */
+  const boardOff = async () => {
+    const some = (tool: string) => { try { execFileSync(tool, ["-f", `openboard serve .*${state}/`]); return true; } catch { return false; } };
+    if (some("pkill")) await until("the board ended", () => !some("pgrep"));
+  };
   const open = async () => (app = await begin()), close = async () => { await app?.close(); app = null; };
   t.after(async () => {
     await run("down").catch(() => {});
+    await boardOff();
     await close();
     store.close();
   });

@@ -56,6 +56,21 @@ test("it posts as the person for a program of theirs: once for each key, also af
     await assert.rejects(b.say!("hello", "key-4", "nowhere"), (e: Error) => !/obw1_|cookie|csrf/i.test(e.message));
   } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
 });
+test("it says of each post whether it came from here or was written on the board's own page, also after a restart and a lost login", { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} }), me = `you@${"demo"}.local`;
+  const here = (posts: { here?: boolean; text: string }[]) => posts.map((x) => [x.here ?? false, x.text.slice(0, 40)]), signedOut = (n: number) => { const all = JSON.parse(execFileSync("openboard", ["admin", "credentials", "--json", "--data-dir", join(dir, "board")], { encoding: "utf8" })).credentials.filter((c: any) => c.type === "session"); assert.equal(all.length, n); return all.filter((c: any) => c.status !== "active").length; };
+  let b = make();
+  try {
+    await b.setup(["runner", "ada"]); const start = (await b.since(null)).bookmark, p = await b.post("ada", "two date formats, @you"), say = await signInAsPerson(await b.signIn!());
+    await say("approve", "team/demo", p.thread); await b.say!("approve", "key-1", p.thread); await say("approve", "team/demo", p.thread);
+    const one = await b.since(start); assert.deepEqual(here(one.posts), [[false, "two date formats, @you"], [false, "approve"], [true, "approve"], [false, "approve"]]);
+    assert.equal(signedOut(2), 0); await b.close!(); b = make(); await b.setup(["runner", "ada"]); assert.equal(signedOut(2), 1, "it signs out of the board when it ends");
+    assert.deepEqual(here((await b.since(start)).posts), here(one.posts), "it still knows");
+    execFileSync("openboard", ["admin", "revoke", me, "--data-dir", join(dir, "board")], { stdio: "ignore" });
+    const long = `ask @${me} and @you\n${"- a line of something long\n".repeat(700)}approve`; await b.say!(long, "key-2", p.thread); await b.say!("again", "key-3");
+    const two = await b.since(one.bookmark); assert.ok(two.posts.length > 2 && two.posts.every((x) => x.here)); assert.deepEqual(two.posts.slice(0, -1).map((x) => x.text), b.asRead!(long), "and what was written reads as it said it would");
+  } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
+});
 test("its login for that is kept nowhere, and it makes a new one when the board doesn't know it any more", { skip: missing }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "team-ob-")), b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} });
   try {

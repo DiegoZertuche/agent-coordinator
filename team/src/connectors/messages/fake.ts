@@ -8,6 +8,8 @@ export class FakeMessages implements Messages {
   /** Takes what the person says, and its answer gets lost. */
   loses = false;
   longest = Infinity;
+  /** How it reads there what somebody wrote. */
+  reads = (text: string) => text;
   private keys = new Map<string, Post[]>();
   async setup(agents: string[]) { for (const a of agents) this.members.add(a); }
   async post(agent: string, text: string, thread?: string) {
@@ -20,16 +22,17 @@ export class FakeMessages implements Messages {
     if (this.down) throw new Error("the board is down");
     let posts = this.keys.get(key);
     if (!posts) {
-      const [head, ...rest] = text.length > this.longest ? text.split("\n") : [text], first = this.put("you", true, head, thread).id;
-      for (const s of rest) this.put("you", true, s, thread ?? first);
+      const [head, ...rest] = this.asRead(text), first = this.put("you", true, head, thread, true).id;
+      for (const s of rest) this.put("you", true, s, thread ?? first, true);
       this.keys.set(key, (posts = this.posts.slice(-1 - rest.length)));
     }
     if (this.loses) throw new Error("no answer");
     return posts;
   }
-  put(author: string, person: boolean, text: string, thread?: string) {
+  asRead(text: string) { return (text.length > this.longest ? text.split("\n") : [text]).map(this.reads); }
+  put(author: string, person: boolean, text: string, thread?: string, here = false) {
     const id = `m${this.posts.length + 1}`;
-    this.posts.push({ id, thread: thread ?? id, author, person, text, mentions: [...text.matchAll(/@([a-z][a-z0-9-]*)/g)].map((m) => m[1]) });
+    this.posts.push({ id, thread: thread ?? id, author, person, here, text: this.reads(text), mentions: [...text.matchAll(/@([a-z][a-z0-9-]*)/g)].map((m) => m[1]) });
     return { id, thread: thread ?? id };
   }
   async read(thread?: string) { return this.posts.filter((p) => (thread ? p.thread === thread : p.thread === p.id)); }

@@ -472,7 +472,7 @@ function draw(changed = new Set()) {
   $('#head').hidden = (!p && !t && !bare) || outside;
   const key = boxNow(), about = t && key ? aboutOf(key) : null;
   // A team that's stopped hears nobody. What was typed for it stays to be seen.
-  $('#box').hidden = t ? !on || ((deaf(t) || (onBoard && !t.board.writes)) && !draftOf(key).text) : !p || p.refused || !talk;
+  $('#box').hidden = t ? !on || ((deaf(t) || (onBoard && tooOld(t))) && !draftOf(key).text) : !p || p.refused || !talk;
   $('#down').hidden = !down;
   if (down) morph($('#down'), `<span role="status">${{ up: t.old ? 'The team can’t hear you yet.' : 'To write here, start the team again. Its program is from an earlier version.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${canStart(t) || tooOld(t) ? '' : 'disabled'}>Start again</button>`);
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
@@ -1259,6 +1259,7 @@ function openItem(id, pid = S.pid, view = kindOf(id)) {
   }
   if (S.pid !== pid) Object.assign(S, { toEnd: null, place: null, unfold: new Set() });
   localStorage.setItem('project', pid);
+  if (view === 'topic') wall.open(id, pid);
   visit({ view, open: id, pid });
   draw();
   $('#view h1')?.focus({ preventScroll: true });

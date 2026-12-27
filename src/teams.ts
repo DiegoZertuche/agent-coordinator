@@ -77,8 +77,8 @@ export type Cmd = "write" | "tell" | "answer" | "goal" | "retry" | "pause" | "re
 export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string; stays?: true } | { is: "unknown" };
 /** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it.
  * `since` is when one that crashed was started, and `shares` whether its program can leave it to this app to tell the user.
- * `writes`: whether the user can write on its board from here. */
-export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean; writes?: boolean };
+ * `writes`: whether the user can write on its board from here. Null while nobody can tell, because its program doesn't run or hasn't answered yet. */
+export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean; writes?: boolean | null };
 /** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
 const NEEDS = ["once", "of", "at", "yes", "after", "reads", "down"];
 /** This part is no more than a comfort, so a team without it is told everything else. */
@@ -207,7 +207,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     this.#find(id);
     if (what.do === "start") {
       await this.refresh(id);
-      const { old, run, writes } = this.of(id), ended = old || (run === "up" && !writes) ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
+      const { old, writes } = this.of(id), ended = old || writes === false ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
       if (ended?.no) return ended;
     }
     const done = (await this.#o.act({ ...what, repo })) as Acted;
@@ -347,7 +347,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
         entry.old = isOld(run, takes);
         entry.since = since ?? null;
         entry.shares = run === "up" && shares(takes);
-        if (run !== "quiet") entry.writes = run === "up" && writes(takes); // one that's only busy can still do what it could
+        if (run !== "quiet") entry.writes = run === "up" ? writes(takes) : null; // one that's only busy can still do what it could
         if (!same) [entry.team, entry.stamp] = [team, stamp];
       }
     } catch (error) {
@@ -361,7 +361,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     if (entry.said !== before || entry.problem !== had) this.emit("change");
   }
 }
-const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, writes: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
+const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, writes: null, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
 
 export type Homes = { home?: string; t3Home?: string | null };
 /** Where teams and their T3 are, as agent-team wants to know it. */

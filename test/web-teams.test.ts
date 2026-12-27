@@ -127,7 +127,7 @@ test("without a sign-in there are no teams", async (t) => {
 test("nobody looks, so no team is read", async (t) => {
   const { stand, add, app } = await setup(t), id = add("One", stand.make("one", MADE["Choir Site"]));
   await pause(200);
-  assert.deepEqual(app.teams.of(id), { run: null, problem: null, team: null, old: false, since: null, shares: false, writes: false });
+  assert.deepEqual(app.teams.of(id), { run: null, problem: null, team: null, old: false, since: null, shares: false, writes: null });
 });
 
 test("a signed-in page can make, start, stop and set a team, and nobody else can", async (t) => {

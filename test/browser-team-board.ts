@@ -282,7 +282,8 @@ for (const size of SIZES) test(`a board with hundreds of posts comes in parts, a
   await until("nothing is under way", async () => { const n = asked.length; await app.hears(); return n === asked.length; });
   const before = asked.length;
   for (let i = 0; i < 5; i++) { made.Lab.post("engineer-1", `Nobody looks ${i}`); await app.hears(); }
-  await until("the page heard of them", () => app.app.web !== undefined);
+  made.Lab.keeps.set("goal", "Measure it twice."); // what comes after them has come, so they have too
+  await until("the page heard of them", async () => (await page.locator("#app").textContent())!.includes("Measure it twice."));
   assert.equal(asked.length, before);
 });
 
@@ -327,4 +328,42 @@ test("a team without a word on its board says so", async (t) => {
   await toBoard(app, "Trail Map");
   await app.view.getByText("Nothing yet. It fills up once the team is at work.").waitFor();
   assert.equal(await place(app), "Write on the board");
+});
+
+for (const size of SIZES) test(`a long message is all there, in the parts that the board makes of it (${size})`, async (t) => {
+  const app = { ...(await start(t, { size })), size }, { made } = app, desk = made["Weather Desk"], parts = ["How it begins,", "how it goes on,", "and how it ends."];
+  desk.board.longest = 20;
+  await toBoard(app, "Weather Desk");
+  await thread(app, "New numbers come").click();
+  await app.view.getByText("Fine for the hours too.").waitFor();
+  await write(app, parts.join("\n"));
+  await until("all of it stands there", async () => (await msgs(app)).slice(-3).join() === parts.join());
+  await until("the box is empty", async () => (await app.box.inputValue()) === "");
+  await app.page.reload();
+  if (!isPhone(size)) { await toBoard(app, "Weather Desk"); await thread(app, "New numbers come").click(); }
+  await until("also when it's read anew", async () => (await msgs(app)).slice(-3).join() === parts.join());
+  assert.deepEqual(mine(app, "Weather Desk"), parts);
+});
+
+test("a team that's only too busy doesn't say that its program is from an earlier version", async (t) => {
+  const app = { ...(await start(t, { extra: (stand) => { stand.silent = true; return {}; } })), size: "wide" }, { stand } = app;
+  await toBoard(app, "Weather Desk");
+  await until("its threads", async () => (await threads(app)).length === 3);
+  assert.equal(await app.page.getByText("earlier version").count(), 0);
+  stand.silent = false;
+  await write(app, "Now?");
+  await until("it takes it", async () => (await title(app)) === "Now?");
+});
+
+test("a thread that wasn't there for a moment can be opened again", async (t) => {
+  const app = { ...(await start(t)), size: "wide" }, { page } = app;
+  await toBoard(app, "Weather Desk");
+  let gone = true;
+  await page.route("**/board?*thread=*", (route) => (gone ? route.fulfill({ status: 410, body: "{}" }) : route.continue()));
+  await thread(app, "New numbers come").click();
+  await until("the page leaves it", async () => (await place(app)) === "Message the coordinator");
+  gone = false;
+  await spot(app).click();
+  await thread(app, "New numbers come").click();
+  await app.view.getByText("Fine for the hours too.").waitFor();
 });

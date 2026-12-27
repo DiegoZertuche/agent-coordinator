@@ -105,6 +105,46 @@ test("a long one that the board takes in parts approves nothing with any of them
   assert.deepEqual(mine(x).map(([, t]) => t), ["What about", "approve"]); assert.equal(x.store.tasks().length, 0); assert.equal(x.t.openAsks().length, 1);
 });
 
+const planned = async () => { const x = await running(); await x.t.plan(lead, { briefs: [{ key: "a", role: "engineer", title: "Fix it", done: "fixed", files: ["a.ts"] }] } as any); await settle(x); return { x, ask: x.t.openAsks()[0] }; };
+const lost = async (x: any, text: string, thread?: string, once?: string) => { x.board.loses = true; await assert.rejects(write(x, text, thread, once)); x.board.loses = false; };
+const known = (x: any, once: string) => !!x.store.one("select 1 from once where id=?", once);
+const onces = (x: any) => x.store.all("select json_extract(data,'$.once') once from log where kind='post' and actor='you' order by id").map((r: any) => r.once);
+test("nor does a long one whose answer got lost, whatever its last part says", async () => {
+  const { x, ask } = await planned(); x.board.longest = 10; await lost(x, "What about\nthat map?\napprove", ask.thread); await settle(x);
+  assert.equal(x.store.tasks().length, 0); assert.deepEqual(x.t.openAsks().map((a) => a.id), [ask.id]); assert.deepEqual(onces(x), ["one", "one", "one"]); assert.ok(known(x, "one"), "and all of it is there, so it counts");
+});
+test("nor one that reads differently on the board from how it was written", async () => {
+  const x = await running(); await x.t.ask(lead, "tabs or spaces?"); await settle(x); const [ask] = x.t.openAsks();
+  x.board.reads = (s: string) => s.replaceAll("@you@example.com", "@you"); await lost(x, "ask @you@example.com about tabs", ask.thread); await settle(x);
+  assert.deepEqual(x.t.openAsks().map((a) => a.id), [ask.id]); assert.equal(x.store.one("select 1 from log where kind='answer'"), undefined); assert.ok(known(x, "one"));
+});
+test("nor one that the team can't tell which call it came with", async () => {
+  const { x, ask } = await planned(); await lost(x, "approve", ask.thread); x.store.run("delete from kv where key like 'saying:%'"); await settle(x);
+  assert.equal(x.store.tasks().length, 0); assert.deepEqual(x.t.openAsks().map((a) => a.id), [ask.id]); assert.match(boxes(x, "coordinator").at(-1)!, /approves nothing/);
+});
+test("what never got to the board takes nothing away from the board's own page", async () => {
+  const { x, ask } = await planned(); x.board.down = true; await assert.rejects(write(x, "approve", ask.thread), /down/); x.board.down = false;
+  x.board.person("approve", ask.thread); await settle(x); assert.equal(x.store.tasks().length, 1); assert.ok(!known(x, "one"));
+});
+test("nor does a long one that failed or whose answer got lost", async () => {
+  for (const fails of ["down", "loses"] as const) {
+    const { x, ask } = await planned(); x.board.longest = 10; x.board[fails] = true; await assert.rejects(write(x, `ok, look at it: approve ${"or not ".repeat(1000)}\nfoo`, ask.thread)); x.board[fails] = false;
+    x.board.person("approve", ask.thread); await settle(x); assert.equal(x.store.tasks().length, 1, fails);
+  }
+});
+test("a long one of which only a part got there doesn't count until the rest is there too", async () => {
+  const x = await running(); x.board.longest = 10; const p = await x.t.messages.post("engineer-1", "one thing"); await settle(x);
+  await lost(x, "First part\nand second", p.thread); const rest = x.board.posts.pop()!; await settle(x); assert.deepEqual([onces(x), known(x, "one")], [["one"], false]);
+  x.board.posts.push(rest); await settle(x); assert.deepEqual([onces(x), known(x, "one")], [["one", "one"], true]);
+});
+test("one that failed in one thread isn't taken for the same words in another", async () => {
+  const x = await running(); await settle(x); const [a, b] = [await x.t.messages.post("engineer-1", "one thing"), await x.t.messages.post("engineer-2", "another")]; await settle(x);
+  x.board.down = true; await assert.rejects(write(x, "Why?", a.thread, "in-a")); await assert.rejects(write(x, "Why?", null, "alone")); x.board.down = false;
+  await lost(x, "Why?", b.thread, "in-b"); await settle(x);
+  assert.deepEqual(onces(x), ["in-b"]); assert.deepEqual(["in-a", "alone", "in-b"].map((once) => known(x, once)), [false, false, true]);
+  await write(x, "Why?", a.thread, "in-a"); await settle(x); assert.deepEqual(mine(x).map(([t]) => t), [b.thread, a.thread]); assert.deepEqual(onces(x), ["in-b", "in-a"]);
+});
+
 test("whoever it's about hears it: the ones it names, else whoever began the thread, else the coordinator", async () => {
   const x = await running({}, ["engineer-1", "engineer-2", "researcher-1"]); const p = await x.t.messages.post("engineer-2", "The old files use two formats"); await settle(x);
   const heard = async (text: string, thread: string | null, once: string) => { const was = ["coordinator", "engineer-1", "engineer-2", "researcher-1"].map((a) => [a, boxes(x, a).length] as const); await write(x, text, thread, once); await settle(x); return was.filter(([a, n]) => boxes(x, a).slice(n).some((t) => t.includes(`:\n${text}\n`))).map(([a]) => a); };
