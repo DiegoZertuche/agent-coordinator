@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { FOLDER } from "./copy.ts";
@@ -38,7 +38,10 @@ export function project(cwd: string) {
   let common: string;
   try { common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").trim(); }
   catch (e) { throw new Error(inRepo(resolve(cwd)) ? `git cannot read this repo. It said: ${gitSaid(e)}` : "there is no team in this folder. Run `team up` to start one"); }
-  const repo = realpathSync(dirname(common));
+  return placeOf(realpathSync(dirname(common)));
+}
+/** The name and the folder of a repo's team, for whoever knows the repo already. */
+export function placeOf(repo: string) {
   const name = basename(repo).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
   return { repo, name, dir: join(home(), "projects", `${name}-${createHash("sha256").update(repo).digest("hex").slice(0, 8)}`) };
 }
@@ -47,6 +50,11 @@ export function settings(repo: string): Record<string, any> {
   const file = join(repo, ".team/config.json");
   if (!existsSync(file)) throw new Error("this repo has no team yet. Run `team up`");
   return JSON.parse(readFileSync(file, "utf8"));
+}
+/** In one step, because a team that runs reads it all the time. */
+export function saveSettings(repo: string, to: Record<string, any>) {
+  const file = realpathSync(join(repo, ".team/config.json")), next = `${file}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(to, null, 2) + "\n", { mode: statSync(file).mode }); renameSync(next, file);
 }
 export function config(repo: string): Config {
   const c: any = settings(repo);

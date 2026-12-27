@@ -1,7 +1,6 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { chosen } from "./core/models.ts";
 import type { Choice, Model, Role, Wishes } from "./core/types.ts";
+import { saveSettings, settings } from "./project.ts";
 
 /** What the person set about models, from the "engine" part of the team's settings: `model` and `effort` for everyone,
  *  `models` for one role each, and `coordinator_may_use` for what the coordinator can choose from. */
@@ -19,7 +18,12 @@ export function wishesOf(engine: Record<string, any>, all: Model[]): Wishes {
 
 /** Set what one role runs on in the repo's settings, or take that out. */
 export function setWish(repo: string, role: Role, on: Choice | undefined) {
-  const file = join(repo, ".team/config.json"), c = JSON.parse(readFileSync(file, "utf8")), { models: was, ...engine } = c.engine ?? {}, { [role]: _, ...models } = was ?? {};
+  const c = settings(repo), { models: was, ...engine } = c.engine ?? {}, { [role]: _, ...models } = was ?? {};
   if (on) models[role] = on.effort ? on : on.model;
-  writeFileSync(file, JSON.stringify({ ...c, engine: { ...engine, ...(Object.keys(models).length && { models }) } }, null, 2) + "\n");
+  saveSettings(repo, { ...c, engine: { ...engine, ...(Object.keys(models).length && { models }) } });
+}
+/** Set what the coordinator can choose from, or leave that to it with null. */
+export function setMay(repo: string, may: string[] | null) {
+  const c = settings(repo), { coordinator_may_use: _, ...engine } = c.engine ?? {};
+  saveSettings(repo, { ...c, engine: { ...engine, ...(may && { coordinator_may_use: may }) } });
 }

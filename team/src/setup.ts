@@ -11,6 +11,8 @@ export type Wishes = {
   check?: string; protect?: string[]; remote?: string;
   /** Asks the person for the address of a remote. "" means none. `why` says what was wrong with the last answer. */
   ask?: (why?: string) => Promise<string>;
+  /** Another program does this for the person. Nothing of theirs may run or be asked for along the way: no hooks of the repo, which could add other files, and no key to sign with. */
+  alone?: boolean;
 };
 
 const holdsHome = (dir: string) => !relative(dir, realpathSync(homedir())).startsWith("..");
@@ -42,9 +44,50 @@ export async function setup(cwd: string, wish: Wishes = {}): Promise<string> {
   return did.join("\n");
 }
 
+/** What is in the way of a team in a folder. `what` names the files or folders it is about. */
+export type InTheWay = { why: "home" | "repos" | "other" | "changed" | "json" | "ignored" | "midway" | "detached" | "name" | "unreadable"; what?: string[] };
+export type Seen = {
+  /** The folder that a team would work in, which is all of a repo, and whether the one that was asked for is only a part of it. */
+  repo: string; part: boolean;
+  /** Is it a repo, and does that have a commit? `branch` is what the commit would go on. */
+  git: boolean; begun: boolean; branch: string | null;
+  /** The files that a commit would add or change. Empty when a team was set up here before. */
+  adds: string[];
+  /** The person's own changes that are not committed, so agents would not get them. */
+  open: number;
+  no: InTheWay | null;
+};
+/** What setting up a team would do in a folder. It changes nothing. */
+export function look(folder: string): Seen {
+  const at = realpathSync(folder), own = repoOf(at), repo = own ?? at, no = (why: InTheWay["why"], what?: string[]): Seen => ({ ...seen, no: { why, ...(what && { what }) } });
+  const seen: Seen = { repo, part: repo !== at, git: !!own, begun: false, branch: null, adds: [...FILES], open: 0, no: null };
+  if (!own && holdsHome(at)) return no("home");
+  const others = own ? [] : reposIn(at); if (others.length) return no("repos", others);
+  const name = (who: string) => { try { return !!git(repo, "config", who).trim(); } catch { return false; } };
+  if (own) {
+    seen.begun = begun(repo); try { seen.branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD").trim(); } catch {}
+    seen.open = git(repo, "status", "--porcelain", "-z", "--untracked-files=normal", "--no-renames").split("\0").filter((l) => l && !FILES.includes(l.slice(3)) && !l.endsWith(".DS_Store")).length;
+  }
+  if (belongsTo(read(repo, SETTINGS))) return no("other", [belongsTo(read(repo, SETTINGS))!.replace("$HOME", "~")]);
+  const known = name("user.name") && name("user.email"); // the agents commit too
+  if (ready(repo)) return known ? { ...seen, adds: [] } : { ...no("name"), adds: [] };
+  for (const f of FILES) if (existsSync(join(repo, f))) try { JSON.parse(readFileSync(join(repo, f), "utf8")); } catch { return no("json", [f]); }
+  if (own && existsSync(join(repo, SETTINGS)) && !isDeepStrictEqual(read(repo, SETTINGS), parsed(committed(repo, SETTINGS)))) return no("changed", [SETTINGS]);
+  if (own) {
+    const dir = git(repo, "rev-parse", "--path-format=absolute", "--git-dir").trim();
+    if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "index.lock"].some((f) => existsSync(join(dir, f)))) return no("midway");
+    if (!seen.branch) return no("detached");
+    const hidden = ignored(repo); if (hidden.length) return no("ignored", hidden);
+  } else if (existsSync(join(repo, SETTINGS)) && Object.keys(read(repo, SETTINGS)).length) return no("changed", [SETTINGS]);
+  return known ? seen : no("name");
+}
+const reposIn = (dir: string) => readdirSync(dir).filter((f) => existsSync(join(dir, f, ".git")));
+/** Those of the team's files that git would not take. It fails when there are none. */
+const ignored = (repo: string) => { try { return git(repo, "check-ignore", "--", ...FILES).trim().split("\n").filter(Boolean); } catch { return []; } };
+
 function begin(dir: string, did: string[]) {
   if (holdsHome(dir)) throw new Error("this is your home folder, or one above it. Make a folder for your project, go into it, and run `team up` there");
-  const others = readdirSync(dir).filter((f) => existsSync(join(dir, f, ".git")));
+  const others = reposIn(dir);
   if (others.length) throw new Error(`there are other repos in this folder (${others.slice(0, 3).join(", ")}${others.length > 3 ? ", …" : ""}). Go into one of them, or make a new folder for your project, and run \`team up\` there`);
   git(dir, "init", "-q"); did.push("Made this folder a git repository.");
   return project(dir).repo;
@@ -70,13 +113,13 @@ async function track(repo: string, wish: Wishes, did: string[]) {
 }
 
 /** Write the team's two files and commit them, and nothing else that is going on in the repo. */
-function addFiles(repo: string, { check, protect = [] }: Wishes) {
+function addFiles(repo: string, { check, protect = [], alone }: Wishes) {
   const read = (text: string | undefined, file: string) => { try { return JSON.parse(text ?? "{}"); } catch (e) { throw new Error(`${file} is not valid JSON: ${(e as Error).message}`); } };
   const here = (file: string) => (existsSync(join(repo, file)) ? readFileSync(join(repo, file), "utf8") : undefined);
   const rules = withGuardrails(read(here(SETTINGS), SETTINGS), protect);
   if (!isDeepStrictEqual(rules, withGuardrails(read(committed(repo, SETTINGS), SETTINGS), protect))) throw new Error(`${SETTINGS} has changes that are not committed. The team adds its rules to that file and commits it, so commit or undo your changes first, and then run this again`);
-  let ignored = ""; try { ignored = git(repo, "check-ignore", "--", ...FILES).trim(); } catch {} // it fails when there are none
-  if (ignored) throw new Error(`git ignores ${ignored.split("\n").join(" and ")} here, and agents only get files that are committed. Take that out of .gitignore, and then run this again`);
+  const hidden = ignored(repo);
+  if (hidden.length) throw new Error(`git ignores ${hidden.join(" and ")} here, and agents only get files that are committed. Take that out of .gitignore, and then run this again`);
   const config = here(CONFIG) === undefined ? { messages: { use: "openboard" }, engine: { use: "t3" }, check: "", start: "auto", alerts: true, limits: {} } : read(here(CONFIG), CONFIG);
   for (const [file, body] of [[SETTINGS, rules], [CONFIG, check === undefined ? config : { ...config, check }]] as const) {
     mkdirSync(join(repo, file, ".."), { recursive: true });
@@ -85,7 +128,7 @@ function addFiles(repo: string, { check, protect = [] }: Wishes) {
   try {
     git(repo, "add", "--", ...FILES);
     if (!git(repo, "status", "--porcelain", "--", ...FILES).trim()) return false;
-    git(repo, "commit", "-qm", "Set up the agent team", "--", ...FILES); return true;
+    git(repo, ...(alone ? ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"] : []), "commit", "-qm", "Set up the agent team", "--", ...FILES); return true;
   } catch (e) { throw new Error(`git could not commit the team's files. It said:\n${gitSaid(e)}\n\nFix that, and then run \`team up\` again`); }
 }
 

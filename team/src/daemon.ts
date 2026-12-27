@@ -79,7 +79,8 @@ async function part(what: string, f: () => void | Promise<void>): Promise<boolea
   if (store.get("error:" + what) !== why) store.set("error:" + what, why);
   return !why;
 }
-team.models = async () => (await engine.models?.()) ?? [];
+/** Written down, so that whoever shows the team knows them too, also while it is off. */
+team.models = async () => { const all = (await engine.models?.()) ?? [], text = JSON.stringify(all); if (store.get("engine-models") !== text) store.set("engine-models", text); return all; };
 let read = JSON.stringify(cfg.engine); team.wishes = wishesOf(cfg.engine, await team.models());
 team.onWish = async (role, on) => { setWish(repo, role, on); await readSettings(); };
 

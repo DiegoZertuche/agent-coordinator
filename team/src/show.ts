@@ -2,17 +2,23 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "./core/store.ts";
-import { answersOf, goalOf } from "./core/team.ts";
+import { pickedOf } from "./core/models.ts";
+import { answersOf, EVERY_TEAM, goalOf } from "./core/team.ts";
+import { mostOf, type Model, type Wishes } from "./core/types.ts";
 import { look } from "./office/look.ts";
-import { home, project } from "./project.ts";
+import { t3Access } from "./connectors/engine/t3-access.ts";
+import { limitsOf } from "./limits.ts";
+import { wishesOf } from "./models.ts";
+import { home, placeOf, project, settings } from "./project.ts";
 import { readIn, stateOf } from "./runs.ts";
 
 /** Shows teams to another program on this computer. That one starts it and asks over its input, one JSON line for each question, and gets one back.
- *  It only reads: it never opens a key, asks a team for nothing, and ends when whoever started it does.
+ *  It only reads: it never opens the person's key and never says what T3's is, asks a team for nothing, and ends when whoever started it does.
  *    {"id":1,"ask":"which","folder":"/a/repo"}         the team of a folder, and whether there is one
  *    {"id":2,"ask":"team","place":"demo-0123abcd"}     what that team keeps now, and how its program is
  *    {"id":3,"ask":"where","place":"demo-0123abcd"}    where that is, the port its program takes calls on, and what a call can say to it, for whoever speaks for the person. With "once", also whether the team has the call with that ID
- *  With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on. */
+ *    {"id":4,"ask":"access"}                           whether the person gave teams access to T3, and until when
+ *  With "repo", the repo of that team, "team" says too what the person set for it. With "since", the stamp of the last answer, it says only "same" when nothing was written in between. Before it opens what a team keeps it says {"id":2,"now":"reading"}, so the other program knows which one it hangs on. */
 
 /** gone: there is no such team. version: kept by another version of agent-team. long: more than anyone could show. */
 export type Problem = "gone" | "version" | "long" | "unreadable" | "no-repo" | "unknown";
@@ -23,10 +29,23 @@ const PLACE = /^[a-z0-9-]+-[0-9a-f]{8}$/, MOST = 4 << 20;
 /** Changes with everything that a team writes down. An empty log is there as soon as someone reads. */
 const stampOf = (file: string) => [file, `${file}-wal`].map((f) => { const s = statSync(f, { throwIfNoEntry: false, bigint: true }); return s?.size ? `${s.mtimeNs}-${s.size}` : ""; }).join();
 
-async function team({ place, since }: { place: unknown; since?: unknown }, reading: () => void) {
+/** What the person set for a team, and what its coordinator chose itself. `problem`: what is in the file does not work, so a team that runs goes on with what it had. */
+function set(repo: string, s: Store) {
+  let c: Record<string, any> = {}, problem: string | null = null, limits = limitsOf(), wishes: Wishes = { roles: {} };
+  const all: Model[] = JSON.parse(s.get("engine-models") ?? "[]"), check = (f: () => void) => { try { f(); } catch (e) { problem ??= (e as Error).message; } };
+  check(() => { c = settings(repo); }); check(() => { limits = limitsOf(c.limits); }); check(() => { wishes = wishesOf(c.engine ?? {}, all); });
+  const picked = pickedOf(s.all("select * from models order by rowid"), wishes), names = [...EVERY_TEAM, ...s.all("select name from roles order by rowid").map((r) => r.name as string)];
+  const roles = names.map((role) => {
+    const mine = Object.hasOwn(wishes.roles, role) ? wishes.roles[role] : undefined, theirs = picked.find((p) => p.role === role)?.on;
+    return { role, by: mine ? "you" : theirs ? "coordinator" : wishes.all ? "usual" : null, on: mine ?? theirs ?? wishes.all ?? null, else: theirs ?? wishes.all ?? null };
+  });
+  return { limits, fits: mostOf(limits), prs: c.pull_requests === true, models: { all: all.map(({ aka: _, ...m }) => m), roles, may: wishes.may ?? null }, problem };
+}
+
+async function team({ place, since, repo }: { place: unknown; since?: unknown; repo?: unknown }, reading: () => void) {
   const dir = typeof place === "string" && PLACE.test(place) ? join(home(), "projects", place) : null, file = dir && join(dir, "team.db");
   if (!file || !existsSync(file)) return { problem: "gone" as Problem };
-  const now = await stateOf(dir), stamp = stampOf(file);
+  const own = typeof repo === "string" && placeOf(repo).dir === dir ? repo : null, now = await stateOf(dir), stamp = [stampOf(file), own && stampOf(join(own, ".team/config.json"))].join();
   if (stamp === since) return { same: true, ...now };
   reading();
   let s: Store; try { s = new Store(file, true); } catch (e) { return { problem: (/earlier version/.test((e as Error).message) ? "version" : "unreadable") as Problem }; }
@@ -36,7 +55,7 @@ async function team({ place, since }: { place: unknown; since?: unknown }, readi
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
     const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, topics = s.one("select count(distinct thread) n from posts")!.n as number;
     const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
-    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s) } };
+    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
 /** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. passed, sent-back: they looked at a piece of work. */
@@ -82,7 +101,7 @@ function which(folder: unknown) {
 
 const say = (id: number, what: object) => process.stdout.write(`${JSON.stringify({ id, ...what })}\n`);
 async function answer(q: any): Promise<object> {
-  try { return q.ask === "team" ? await team(q, () => say(q.id, { now: "reading" })) : q.ask === "where" ? await where(q) : q.ask === "which" ? which(q.folder) : { problem: "unknown" }; }
+  try { return q.ask === "team" ? await team(q, () => say(q.id, { now: "reading" })) : q.ask === "where" ? await where(q) : q.ask === "which" ? which(q.folder) : q.ask === "access" ? { access: t3Access() } : { problem: "unknown" }; }
   catch { return { problem: "unreadable" }; }
 }
 const lines = createInterface({ input: process.stdin });

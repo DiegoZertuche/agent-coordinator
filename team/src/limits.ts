@@ -1,6 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { DEFAULT_LIMITS, mostOf, type Limits } from "./core/types.ts";
+import { saveSettings, settings } from "./project.ts";
 
 /** What each limit does, for the person. */
 const DOES: Record<keyof Limits, string> = {
@@ -43,8 +42,8 @@ const tight = (most: number) => `Of those that do the work, only ${most} fit, be
 
 /** Change one limit in the repo's settings. A team that is running reads them again by itself. */
 export function setLimit(repo: string, name: string, value: string): string {
-  const file = join(repo, ".team/config.json"), c = JSON.parse(readFileSync(file, "utf8")), was = limitsOf(c.limits);
+  const c = settings(repo), was = limitsOf(c.limits);
   const limits = { ...c.limits, [name]: value.trim() ? Number(value) : NaN }, now = limitsOf(limits);
-  writeFileSync(file, JSON.stringify({ ...c, limits }, null, 2) + "\n");
+  saveSettings(repo, { ...c, limits });
   return [`${name} is ${now[name as keyof Limits]} now, and was ${was[name as keyof Limits]}. A team that is running follows it within seconds.`, mostOf(now) < now.max_working && ["max_working", "max_agents"].includes(name) && tight(mostOf(now))].filter(Boolean).join("\n");
 }

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { Agent, Choice, Limits, Made, Messages, Model, Post, Role, Task, Wishes } from "./types.ts";
-import { chosen, same, says } from "./models.ts";
+import { pickedOf, chosen, same, says } from "./models.ts";
 import { mostOf } from "./types.ts";
 import { Store } from "./store.ts";
 import type { Code } from "./code.ts";
@@ -37,7 +37,7 @@ const NAME = /^[a-z][a-z0-9-]{0,30}$/;
 const RESERVED = new Set(["you", "runner", "person", "everyone", "all"]);
 const OPEN = ["ready", "working", "blocked", "review"];
 const HERE = ["new", "checking", "active", "unguarded"], ABLE = ["new", "checking", "active"];
-const EVERY_TEAM: Role[] = ["coordinator", "researcher", "engineer", "verifier", "checker"];
+export const EVERY_TEAM: Role[] = ["coordinator", "researcher", "engineer", "verifier", "checker"];
 /** Does the work that briefs ask for: a researcher, an engineer, or a role that was made for this project. */
 const works = (role: Role) => !["person", "coordinator", "verifier", "checker"].includes(role);
 /** Short enough that its hundredth agent and the checker of that one have a name too. */
@@ -448,7 +448,7 @@ export class Team {
 
   // ---- models ----
 
-  private picked() { return (this.store.all("select * from models order by rowid") as { role: Role; model: string; effort: string }[]).filter((r) => this.wishes.may?.includes(r.model) !== false && !this.fixed(r.role)).map((r) => ({ role: r.role, on: { model: r.model, ...(r.effort && { effort: r.effort }) } as Choice })); }
+  private picked() { return pickedOf(this.store.all("select * from models order by rowid"), this.wishes); }
   private fixed(role: Role): Choice | undefined { return Object.hasOwn(this.wishes.roles, role) ? this.wishes.roles[role] : undefined; }
   /** What agents of this role start on: what the person set for it, or else what the coordinator chose, or else what the person set for everyone. Undefined: the engine's own default. */
   runsOn(role: Role): Choice | undefined { return this.fixed(role) ?? this.picked().find((r) => r.role === role)?.on ?? this.wishes.all; }

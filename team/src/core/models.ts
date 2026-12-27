@@ -1,4 +1,4 @@
-import type { Choice, Model } from "./types.ts";
+import type { Choice, Model, Role, Wishes } from "./types.ts";
 
 /** The model that goes by this name, in full or short. */
 const find = (all: Model[], name: string) => { const n = name.trim().toLowerCase(); return all.find((m) => m.name.toLowerCase() === n) ?? all.find((m) => m.aka.includes(n)); };
@@ -15,3 +15,7 @@ export function chosen(all: Model[], name: unknown, effort: unknown, no: (why: s
 }
 export const says = (c: Choice | undefined, all: Model[] = []) => (c ? `${(all.length && find(all, c.model)?.label) || c.model}${c.effort ? `, ${c.effort} effort` : ""}` : "the engine's own default");
 export const same = (a?: Choice | null, b?: Choice | null) => a?.model === b?.model && a?.effort === b?.effort;
+
+/** What the coordinator chose for its roles, as far as that counts: what the person set for a role wins, and so does what they let it choose from. */
+export const pickedOf = (rows: Record<string, any>[], { may, roles }: Wishes): { role: Role; on: Choice }[] =>
+  rows.filter((r) => may?.includes(r.model) !== false && !Object.hasOwn(roles, r.role)).map((r) => ({ role: r.role, on: { model: r.model, ...(r.effort && { effort: r.effort }) } }));

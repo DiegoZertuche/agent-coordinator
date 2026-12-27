@@ -1,13 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { git, settings } from "./project.ts";
+import { git, saveSettings, settings } from "./project.ts";
 
 /** Whether the team may put its own branches online and open pull requests for them. Only the person decides that. */
 export const mayOpenPrs = (repo: string) => { try { return settings(repo).pull_requests === true; } catch { return false; } };
 export function allowPrs(repo: string, yes: boolean): string {
-  const file = join(repo, ".team/config.json"), now = settings(repo);
-  writeFileSync(file, JSON.stringify({ ...now, pull_requests: yes }, null, 2) + "\n");
+  saveSettings(repo, { ...settings(repo), pull_requests: yes });
   return yes ? "The team can put the branches it makes online now, and open pull requests for them. It never forces a push, and merging stays with you. `team prs off` takes this back."
     : "The team opens no pull requests here, and pushes nothing.";
 }

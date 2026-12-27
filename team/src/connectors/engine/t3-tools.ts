@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NAME } from "../../copy.ts";
 import { t3Home } from "./t3-home.ts";
 
-type Access = { token: string; until: number; origin: string };
+export type Access = { token: string; until: number; origin: string };
 class NoAccess extends Error {}
 
 /** T3 Code's own tools, for what its command cannot do. The person approves this program once, on a page of T3 itself,
@@ -15,7 +15,7 @@ export function t3Tools(file: string, url?: string) {
   /** The key, unless it has ended or came from another T3: it must not be shown to anyone else. */
   const access = (): Access | undefined => { try { const a = JSON.parse(readFileSync(file, "utf8")); return a.until > Date.now() && a.origin === origin() ? a : undefined; } catch { return undefined; } };
   const get = (u: string, o: RequestInit = {}) => fetch(u, { ...o, signal: AbortSignal.timeout(30_000) });
-  const json = async (what: string, r: Response) => { const j: any = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`T3 did not accept ${what}: ${j.error_description ?? j.error ?? r.status}`); return j; };
+  const json = async (what: string, r: Response) => { const j: any = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`T3 did not accept ${what}: ${j.error_description ?? j.message ?? j.error ?? r.status}`); return j; };
   let asked: { state: string; proof: string; client: string; back: string; token: string; origin: string } | undefined;
 
   /** The page where the person says yes. It leads back to `back`. */
@@ -28,6 +28,21 @@ export function t3Tools(file: string, url?: string) {
     return `${m.authorization_endpoint}?${new URLSearchParams({ response_type: "code", client_id: client, redirect_uri: back, state, resource: `${at}/mcp`, scope: "orchestration:read orchestration:operate",
       code_challenge: createHash("sha256").update(proof).digest("base64url"), code_challenge_method: "S256" })}`;
   }
+  /** The person said yes somewhere else, and a code that T3's own command made for them says so to T3. It works once. */
+  async function agree(code: string) {
+    const back = "http://127.0.0.1/connected", at = new URL(await page(back)), it = await json("the yes", await get(new URL("decision", at.origin + at.pathname).href, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ authorization: Object.fromEntries(at.searchParams), decision: { _tag: "pairing-code", access: "auto", code } }) }));
+    if (!String(it.redirectTo).startsWith(`${back}?`)) throw new Error("T3 did not accept the yes");
+    await answered(new URL(it.redirectTo).searchParams);
+  }
+  /** Ends a key in T3, and asks T3 whether it is gone. One that has ended by itself is gone too. */
+  async function end({ token, origin: at }: Access): Promise<boolean> {
+    const m = await json("the request", await get(`${at}/.well-known/oauth-authorization-server`));
+    await (await get(m.revocation_endpoint, { method: "POST", body: new URLSearchParams({ token }) })).text();
+    const r = await get(`${at}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: NAME, version: "0.1.0" } } }) });
+    await r.text(); return r.status === 401;
+  }
   /** What the page sent back. Anything that this program did not ask for is refused. */
   async function answered(a: URLSearchParams) {
     const q = asked;
@@ -35,15 +50,15 @@ export function t3Tools(file: string, url?: string) {
     asked = undefined;
     if (!a.get("code")) throw new Error(`T3 did not give access: ${a.get("error") ?? "no reason given"}`);
     const r = await json("the answer", await get(q.token, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code: a.get("code")!, redirect_uri: q.back, client_id: q.client, code_verifier: q.proof, resource: `${q.origin}/mcp` }) }));
-    writeFileSync(file, JSON.stringify({ token: r.access_token, until: Date.now() + r.expires_in * 1000, origin: q.origin } satisfies Access), { mode: 0o600 });
+    const next = `${file}.${process.pid}`; writeFileSync(next, JSON.stringify({ token: r.access_token, until: Date.now() + r.expires_in * 1000, origin: q.origin } satisfies Access), { mode: 0o600 }); renameSync(next, file); // teams that run may be reading it
     session = undefined;
   }
 
-  let session: Promise<string> | undefined, n = 0;
+  let session: Promise<string> | undefined, key = "", n = 0; // the session belongs to that key, and the person can connect again while this runs
   async function send(a: Access, method: string, params: object, id?: number, sid?: string) {
     const r = await get(`${a.origin}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${a.token}`, ...(sid && { "mcp-session-id": sid, "mcp-protocol-version": "2025-06-18" }) } });
-    if (r.status === 401) { rmSync(file, { force: true }); session = undefined; throw new NoAccess("T3 no longer accepts this program. Run `team connect` again"); }
+    if (r.status === 401) { if (access()?.token === a.token) rmSync(file, { force: true }); session = undefined; throw new NoAccess("T3 no longer accepts this program. Run `team connect` again"); }
     return r;
   }
   const open = async (a: Access) => {
@@ -54,6 +69,7 @@ export function t3Tools(file: string, url?: string) {
   /** Use one of T3's tools. Undefined when the person has not given access, or it has ended. */
   async function call(name: string, args: object, again = true): Promise<any> {
     const a = access(); if (!a) return undefined;
+    if (a.token !== key) { key = a.token; session = undefined; }
     try {
       const sid = await (session ??= open(a)), id = ++n, r = await send(a, "tools/call", { name, arguments: args }, id, sid);
       if ([400, 404].includes(r.status) && again) { session = undefined; return call(name, args, false); } // T3 was restarted and forgot the session
@@ -63,5 +79,5 @@ export function t3Tools(file: string, url?: string) {
       return m.result.structuredContent ?? {};
     } catch (e) { if (e instanceof NoAccess) return undefined; if (!/^t3_/.test((e as Error).message)) session = undefined; throw e; }
   }
-  return { page, answered, call, ready: () => !!access() };
+  return { page, answered, agree, end, origin, call, ready: () => !!access() };
 }
