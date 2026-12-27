@@ -2,15 +2,15 @@
 
 A page on the user's own computer for talking to the coordinator of each project. It shows the same conversation as T3 Code. [README.md](README.md) says how to use it.
 
-**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code. The app only looks at teams so far, by running `team/src/show.ts`. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
+**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code. The app looks at teams by running `team/src/show.ts`, and speaks to one as the user through the team's own program. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
 
 Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins when two good things conflict, [docs/SECURITY.md](docs/SECURITY.md) for what must never happen, and [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel. [docs/how-it-works.md](docs/how-it-works.md) has the whole design and the decisions behind it.
 
 **These pages describe the finished merged app, so parts of them aren't built yet.** Don't take a page for what the code does today. They count for the whole repo, `team/` included. "What must always work" in the `verify` skill is the same. The app gets there in five steps:
 
 1. Both apps in this repo, side by side, kept apart from the real ones.
-2. See your teams in the app. This is where it stands now.
-3. Talk to them and approve plans.
+2. See your teams in the app.
+3. Talk to them and approve plans. This is where it stands now.
 4. Start and manage them from the page.
 5. Joined alerts, and a small real team.
 
@@ -61,7 +61,9 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 ## Rules for the code
 
 - **`src/gate.ts` is the app's only way to T3.** Every command and every thread goes through its check of the list. Nothing else in the app may call T3. `team/` has a way of its own, with a key of its own.
-- **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It never opens `person.key`, the key that speaks as the user to a team. A step that needs it keeps it out of the page, logs and errors. What the page shows of a team is put together in `src/team-view.ts`.
+- **An agent of a team can only be read in T3.** The gate checks with every item that it's an agent of a team on the list, and that its thread sits in the team's T3 project. What the user writes to it goes through `src/teams.ts`.
+- **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It's the only file that opens `person.key`, the key that speaks as the user to a team. It reads the key for one call and keeps it out of the page, logs and errors.
+- **Only a button approves something of a team.** `src/team-answers.ts` says so with each answer, and the user's own words always go as words. Every message, answer and goal carries an ID, so the team takes it once. What the page shows of a team is put together in `src/team-view.ts`.
 - **The key for T3 stays in `src/device.ts` and its file.** Never in a log, an error or anything the page gets.
 - **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. Once all its tasks are done, the app may also settle it, only while T3 shows nothing open or running there. No message, stop or other change, and only while T3 says it sits in the project.
 - **What the user answers goes only to what was on their screen.** A tap carries the ID of the exact card, and is sent once.

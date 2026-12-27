@@ -62,7 +62,8 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts` | Projects, tasks and questions, `coord`, and answers on their way |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
-| `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, and from a team to what the page shows |
+| `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, the user's calls, and from a team to what the page shows |
+| `src/team-answers.ts`, `src/talks.ts`, `src/team-chat.ts` | The user's taps on a team's cards, with Undo, and the conversations with its agents |
 | `page/teams.js`, `page/office.js`, `page/order.js` | A team's pages, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
 | `src/alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, a quiet T3, and settling the threads of done tasks |
@@ -225,25 +226,51 @@ What the app tells a coordinator by itself never looks like the user. Only what 
 
 ## Teams
 
-A project has either a coordinator or a team of [agent-team](../team/README.md). So far the app only shows teams. Talking to them and approving plans, and starting and managing them, are steps of their own.
+A project has either a coordinator or a team of [agent-team](../team/README.md). The app shows teams, and the user can talk to them and answer them. Starting and managing them is a step of its own.
 
 ```text
  page ◄── src/web.ts ◄── src/team-view.ts ◄── src/teams.ts ◄─ lines of JSON ─► team/src/show.ts ─► a team's files
           sends what's    plain words and      checks the                       agent-team's own,
           new             safe HTML            list                             only reads
+
+ page ──► src/web.ts ──► src/team-answers.ts ──► src/teams.ts ── with person.key ──► the team's own program
+          a tap waits    for Undo                a message, an answer, a goal        decides, and wakes the agent
+                                                                                               │
+ page ◄── src/team-chat.ts ◄── src/talks.ts ◄── src/gate.ts ◄── the agent's thread in T3 ◄─────┘
+          puts what the user wrote              only reads
+          between the agent's answers
 ```
 
 - **`npm run add -- --name <name> --team <folder>`** puts a team on the list that was started with agent-team, and changes nothing about it. `remove` takes it off. A folder without a team is refused.
 - **What the app keeps of a team** is one row in the table `teams`: an ID of the app's own, its name, its repo, its `place` and its robot. The place is the name of the team's folder where agent-team keeps all of them. Everything else is read from the team each time.
 - **One door.** Everything about a team goes through `src/teams.ts`, by the app's own ID. It looks that ID up in the list each time, and refuses a team that isn't there with the same error as `src/gate.ts`. The page never gets the place or the repo.
 - **agent-team reads its own files.** The app doesn't know how a team keeps its state, so it runs a small program of agent-team's and asks it. That program takes a place, never a path, opens the database only to read, and gives everything from one moment. It gets no more of the app's environment than it needs, and ends with the app.
-- **It never opens `person.key`,** which lets someone speak as the user to a team. Looking needs no key.
+- **Looking needs no key.** `person.key` lets someone speak as the user to a team. The app reads it only for one call at a time, after the check of the list, and it's never kept, logged or put into an error. Before a call, agent-team's program says which port is really the team's.
 - **A team can't hold up the app.** What hangs or breaks is that other program. After 10 seconds the app ends it, blames the team it was reading, and asks about the others again. A team that can't be read is tried less and less often, up to once a minute, and the page keeps what it last knew.
 - **Only while someone looks.** With a page open, each team is looked at once a second. If its files haven't changed, nothing is read. Otherwise nothing runs.
 - **How a team is:** running, starting, stopped by its person, stopped by itself, or not answering. A team leaves the file `port` while it runs and takes it away when it's stopped, so a `port` that nobody answers means that it ended by itself. While it starts there's a file `starting`. An open port counts only if agent-team's own program answers there.
 - **Text from agents** becomes HTML in `src/markdown.ts`, without pictures, or goes out as text that the page escapes. A page shows at most 4 MB of a team, and says so if there's more.
-- **T3 threads:** the app never sees a team's threads, so it never snoozes or settles one. agent-team tidies its own.
+- **T3 threads:** the app reads the conversations of a team's agents and does nothing else there. It sends nothing, and never stops, snoozes or settles one. agent-team tidies its own.
 - **No alerts for teams yet.** agent-team sends its own.
+
+### Talking to a team
+
+- **A message** goes to the team's own program, for one agent, and never through T3. That wakes the agent, or lets it read the message at its next step while it works. Until then "Waiting to be read" stands below it.
+- **The answer** is what the agent says in its own thread in T3, so it shows whether or not the agent posts it on the board. That was the reason for this chat: agent-team's office shows only what is on the board. An agent is told with each message where the user reads its answer.
+- **Whose thread it is** comes from the team, and `src/gate.ts` checks it again with every item: the team is on the list, the thread is that agent's, and it sits in the T3 project of the team's folder. A thread that T3 has archived can be read too. The coordinator's is followed while a page is open, and another agent's from the moment someone opens it.
+- **What shows as the user's words** is what they sent through the team, with the time the agent read it, and what they wrote in T3 itself. What the team's program and other agents send into a thread is left out, because T3 marks it as not from the user.
+- **Without a goal** the box sets the first one. After a met goal, "Set the next goal" does. A goal goes along with the one that stood on the page, so it can't replace another one that was set meanwhile.
+
+### Answering a team
+
+- **A tap** is written down and held for 5 seconds, so Undo can take it back. Then it goes to the team once. Words of one's own go at once, as a message does.
+- **Only the button approves.** The app says with each answer whether it's a yes. The words "ok" or "yes" under "Ask for changes" are changes, and in the chat they're a message. agent-team's own command, board and office still read them as a yes to a plan.
+- **It counts for one card.** The tap names the plan or question by its number. If that was answered elsewhere or replaced, the team refuses it, and the page says that nothing was sent.
+- **Nothing goes twice.** Every message, answer and goal has an ID of its own. The team writes it down together with what it did, and gives the same answer to the same ID again. So after a lost connection the app just asks again. Two taps, two windows and a restart of either side end up as one.
+- **A team that's stopped** takes nothing. Words stay in the box, and a tap says that nothing was sent.
+- **Short answers.** A coordinator can send two to four along with a question: `team ask "Save both recipes?" --answer "Both" --answer "Only the first"`. They become buttons. A question without any is answered in words.
+- **What else a team asks,** each with its button: work the user checks, an agent that failed, working hours that are over, a thread on the board that rests, and a limit that was reached. An agent that waits in its own session gets a link to T3.
+- **Without T3** all of this works. The chat keeps what it had, and says that new answers don't show until T3 is back.
 
 **The office** draws only what the team keeps. Whoever works sits at a desk, whoever rests is in the lounge, whoever checks something is at the review table, whoever asks a colleague stands beside the desks, and a coordinator with something for the user stands at the user's desk. Someone walks only when that changes. With less motion asked for, they're just there.
 
@@ -404,7 +431,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 - **The parts, `coord` and the server:** `npm test`.
 - **The page:** `npm run test:browser` clicks through it in Chrome against a stand-in for T3, at the seven sizes in `test/look.ts`.
-- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. `test/real-team.test.ts` runs the real `team` with scripted agents while the app is closed, cut off from T3, and back. It's skipped without `openboard`.
+- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. It's skipped without `openboard`. `test/live/teams.ts` reads agents' conversations from a throwaway T3.
 - **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
 - **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
 - **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.
@@ -429,8 +456,15 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 From [the mockup with teams](../mockup/index.html):
 
-- **Not there yet, so left out:** message boxes for teams, approving a plan or asking for changes, answering a team's question, the next goal, Team settings, Start and Stop, connecting T3, and "Open in T3" for an agent. While a team waits for the user, one line names the command that answers it.
-- **A team's first tab is "Goal"** and not "Chat", because there's no chat yet. It has the goal, one line on how things stand, and what the team needs.
+- **Not there yet, so left out:** Team settings, Start and Stop, and connecting T3. The page of a stopped team names the command that starts it.
+- **An answer in one's own words** goes at once, as every message does. In the mockup it has Undo.
+- **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan".
+- **One line at the end of the chat** says how far the team is.
+- **Reports of earlier goals** stay in the chat. Only the latest one has "Set the next goal".
+- **More to answer,** because it happens: work the user checks, an agent that failed, hours that are over, a resting thread, a limit, and a session that waits in T3.
+- **"Waiting to be read"** under a message, until the agent has it.
+- **A stopped team has no message box,** unless something typed for it is still there.
+- **No pictures or files for teams,** because agent-team can't pass them on.
 - **The whole plan** also has each brief's own words and files, behind "All of it", and the branches and models below.
 - **A brief** also shows its own words and who checks it.
 - **The board in the office** shows how many threads it has, and isn't a button.

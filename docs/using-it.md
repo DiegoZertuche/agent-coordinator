@@ -6,7 +6,7 @@
 - [Pictures and files](#pictures-and-files)
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
-- [See your teams](#see-your-teams)
+- [Your teams](#your-teams)
 - [Coordinators can ask each other](#coordinators-can-ask-each-other)
 - [On your phone](#on-your-phone)
 - [Alerts](#alerts)
@@ -57,7 +57,7 @@ npm run instructions -- --name <name> --for "<what the project is for>"
 
 `instructions` is optional. It gives that coordinator its files from the app, in the folder it runs in. Files with the same names, such as your own `AGENTS.md`, move into `kept/` in that folder first, and the command says which. `npm run instructions -- --name <name> --undo` brings them back.
 
-## See your teams
+## Your teams
 
 A team of agents that you started with [agent-team](../team/README.md) can be on the page too:
 
@@ -67,7 +67,12 @@ npm run add -- --name <name> --team <the folder of its repo>
 
 It then stands in the list with three robots, and has a room under **Office**. Its page shows the goal, the briefs, the agents, and what it needs from you, such as a plan or a question. All of it changes by itself.
 
-**For now you can only look.** To approve a plan, answer, or start and stop a team, use agent-team's own command or office, as before. The app changes nothing about a team, and the team works the same while the app is closed.
+- **Talk to it.** Write to its coordinator in the chat, or open any agent and write to that one. The answers show there too. An agent in the middle of something reads your message at its next step, and "Waiting to be read" stands below it until then.
+- **Give it a goal.** The first message of a new team is its goal. When a goal is met, tap **Set the next goal**.
+- **Approve a plan with its button.** Undo is there for a few seconds. Nothing you write approves a plan, not even "yes". **Ask for changes** sends your words back, and a new plan comes.
+- **Answer a question** with one tap if it came with answers, or in your own words.
+
+To start or stop a team, use agent-team's own command, as before. That command, its board and its office still do all the rest too, and the team works the same while the app is closed.
 
 Only teams you add are shown. `npm run remove -- --name <name>` takes one off the list and leaves the team alone.
 

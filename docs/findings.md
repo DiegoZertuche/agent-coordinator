@@ -2,6 +2,14 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## Reading what a team's agents say
+
+With T3 0.1.18 and a stand-in for the model (`test/live/teams.ts`):
+
+- **What agent-team sends with T3's own command isn't marked as the user's,** and what the user types in T3 is. So the app can leave out the first and show the second.
+- **An archived thread can still be read,** also after T3 was started again. agent-team archives an agent's thread once the goal is met.
+- **After a restart of T3 the conversation goes on,** with nothing missing and nothing twice.
+
 ## Pictures and files
 
 Seen on 2026-12-26 with T3 Code 0.1.18, on throwaway servers with their own data (`test/live/files.ts`: the real page in Chrome, the real app, and the real Claude Code against a stand-in for the model). One short call to a real model showed that it saw a picture and could read a file. T3 0.1.16 has the same calls and limits by its source, but wasn't run.
