@@ -6,11 +6,12 @@ import { mkdirSync, openSync, realpathSync, statSync, writeFileSync } from "node
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { COPY, names } from "../../src/copy.ts";
 import { Device } from "../../src/device.ts";
 import type { Connection } from "../../src/t3.ts";
 import { temp } from "../temp.ts";
 
-const REAL = [3773, 4747, 4748];
+const REAL = [3773, ...["", COPY].flatMap((copy) => [names(copy).port, names(copy).phonePort])];
 const given = process.argv.slice(2), is = given[0] && statSync(given[0], { throwIfNoEntry: false });
 const named = is ? is.isDirectory() : given[0]?.includes("/") === true;
 /** What a check was asked for on the command line, without the folder. */

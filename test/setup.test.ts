@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { COPY } from "../src/copy.ts";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -119,6 +120,7 @@ test("what can't work is refused before anything is made", async (t) => {
     [{ folder: "~/locked" }, "folder", "This app can’t write there."], [{ folder: "~/locked/new" }, "folder", "This app can’t write there."],
     [{ folder: "~" }, "folder", wide], [{ folder: "~/" }, "folder", wide], [{ folder: "/" }, "folder", wide], [{ folder: join(user, "..") }, "folder", wide], [{ folder: "~/Projects/../" }, "folder", wide],
     [{ folder: "~/.coordinator" }, "folder", taken], [{ folder: "~/.coordinator/x" }, "folder", taken], [{ folder: "~/Coordinators" }, "folder", taken], [{ folder: "~/Coordinators/new" }, "folder", taken],
+    ...(COPY ? [[{ folder: "~/.agent-team/x" }, "folder", taken]] as const : []), // the real teams' folder, next to this copy's
     [{ folder: "~/coordinators/JUNIPER/x" }, "folder", taken], [{ folder: "~/way-in" }, "folder", taken], [{ folder: "~/elsewhere/own-coordinator/x" }, "folder", taken], [{ folder: "~/elsewhere" }, "folder", taken],
     [{ folder: "~/Projects/own/" }, "folder", "Café already works in that folder."], [{ folder: "~/projects/JUNIPER" }, "folder", "Juniper already works in that folder."],
     [{ folder: "Projects/x" }, "folder", "Start the folder with / or ~/."], [{ folder: "" }, "folder", "Start the folder with / or ~/."], [{ folder: "~sam/x" }, "folder", "Start the folder with / or ~/."], [{ folder: "~/a\0b" }, "folder", "Start the folder with / or ~/."],

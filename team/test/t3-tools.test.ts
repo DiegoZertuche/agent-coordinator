@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import t3 from "../src/connectors/engine/t3.ts";
 
+process.env.AGENT_TEAM_T3_HOME = "/nowhere/t3"; // the stand-in does not look at it
+
 const BACK = "http://127.0.0.1:5555/connected";
 /** The address in what the person is told to do. */
 const pageIn = (told: string) => new URL(told.match(/^http\S+$/m)![0]);
@@ -59,7 +61,7 @@ test("the person approves on T3's own page, and the key is kept for this user on
 });
 test("the person hears how to get the code that T3's page asks for, and what it is worth", async () => {
   const s = await fakeServer(), told = await s.make().connect!(BACK); s.stop();
-  assert.match(told, /at least "auto"/); assert.match(told, /^ *t3 auth pairing create --scope orchestration:read --scope orchestration:operate --ttl 10m$/m); assert.equal(pageIn(told).pathname, "/oauth/mcp/authorize");
+  assert.match(told, /at least "auto"/); assert.match(told, /^ *T3CODE_HOME='\/nowhere\/t3' t3 auth pairing create --scope orchestration:read --scope orchestration:operate --ttl 10m$/m); assert.equal(pageIn(told).pathname, "/oauth/mcp/authorize");
 });
 test("an answer that this program did not ask for is refused, and so is a no", async () => {
   const s = await fakeServer(), e = s.make(); await assert.rejects(e.connected!(new URLSearchParams({ code: "x", state: "y" })), /team connect/);

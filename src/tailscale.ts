@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { connect } from "node:net";
 import { isDeepStrictEqual } from "node:util";
+import { names } from "./copy.ts";
 import type { Store } from "./store.ts";
 import type { Address } from "./web.ts";
 
@@ -11,8 +12,6 @@ import type { Address } from "./web.ts";
 export type Trouble = "missing" | "stopped" | "no-https" | "failed" | "gone" | "taken" | "public" | "others-changed" | "port";
 export type Reach = { state: "off" | "on" } | { state: "trouble"; why: Trouble };
 
-/** Funnel can only make 443, 8443 and 10000 public, so none of these. */
-const PORTS = Array.from({ length: 17 }, (_, i) => 8444 + i);
 
 class Stuck extends Error {
   why: Trouble;
@@ -31,12 +30,15 @@ type Options = {
   needed: () => boolean;
   /** The app's port for phones. It's only open while there's an address. False if another program has it. */
   door: { open(): Promise<boolean>; close(): Promise<void> };
+  /** The first of the 17 ports it can have in Tailscale. Funnel can only make 443, 8443 and 10000 public, so none of these. */
+  from?: number;
   every?: number; patience?: number; listens?: (port: number) => Promise<boolean>; run?: (args: string[]) => Promise<string>;
 };
 
 /** Emits "change" when phones can or can't get here any more. */
 export class Tailscale extends EventEmitter {
   #o: Required<Omit<Options, "run">> & Pick<Options, "run">;
+  #ports: number[];
   #reach: Reach = { state: "off" };
   #address: Address | null = null;
   #missed = 0;
@@ -46,7 +48,8 @@ export class Tailscale extends EventEmitter {
 
   constructor(options: Options) {
     super();
-    this.#o = { every: 60_000, patience: 10_000, listens, ...options };
+    this.#o = { from: names().httpsPort, every: 60_000, patience: 10_000, listens, ...options };
+    this.#ports = Array.from({ length: 17 }, (_, i) => this.#o.from + i);
   }
 
   reach(): Reach { return this.#reach; }
@@ -89,7 +92,7 @@ export class Tailscale extends EventEmitter {
       if (!(await this.#o.door.open())) throw new Stuck("port");
       const is = saved === null ? "gone" : this.#entry(before, saved);
       // One that isn't remembered would be left behind for good.
-      const there = is === "mine" ? saved : saved === null ? PORTS.find((port) => this.#entry(before, port) === "mine") : undefined;
+      const there = is === "mine" ? saved : saved === null ? this.#ports.find((port) => this.#entry(before, port) === "mine") : undefined;
       if (there) { this.#o.store.set("httpsPort", String(there)); return this.#open(before, there); }
       if (is === "public") throw new Stuck("public");
       const port = await this.#free(before, saved);
@@ -213,7 +216,7 @@ export class Tailscale extends EventEmitter {
   }
 
   async #free(now: Now, saved: number | null): Promise<number> {
-    for (const port of new Set([...(saved === null ? [] : [saved]), ...PORTS])) {
+    for (const port of new Set([...(saved === null ? [] : [saved]), ...this.#ports])) {
       if (this.#entry(now, port) === "gone" && !(await this.#o.listens(port))) return port;
     }
     throw new Stuck("taken");

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { call } from "./client.ts";
 import { loadEngine } from "./connectors/index.ts";
+import { t3Home } from "./connectors/engine/t3-home.ts";
 import { hookReply, readHook } from "./guardrails/claude-code.ts";
 import { closeOffice, openOffice } from "./office/open.ts";
 import { phoneOff, phoneOn, tailnet } from "./office/phone.ts";
@@ -12,7 +13,7 @@ import { record } from "./office/record.ts";
 import { setLimit, showLimits } from "./limits.ts";
 import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
-import { placeCommand, ready, setup } from "./setup.ts";
+import { engineOf, onlyOurs, placeCommand, ready, setup } from "./setup.ts";
 
 const HELP = `team: a coordinator and the agents it briefs, on one repo
 
@@ -88,8 +89,10 @@ const READS = ["status", "tasks", "show", "log", "read", "search", "memory", "ro
 function personOnly() {
   if (process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON)) throw new Error("this is one of your person's commands, and it is off inside an agent session. They can run it in their own terminal");
 }
+/** The team's own folder. An agent's command names it together with the key. On its own the name may only have come along: what an agent runs, such as the tests of this very program, must not reach its team. */
+const where = () => (process.env.TEAM_KEY && process.env.TEAM_DIR) || project(process.cwd()).dir;
 async function rpc(c: string, args: object = {}, ms?: number) {
-  const dir = process.env.TEAM_DIR || project(process.cwd()).dir;
+  const dir = where();
   let key = process.env.TEAM_KEY;
   if (!key) {
     if (!READS.includes(c)) personOnly();
@@ -131,6 +134,7 @@ function limits() {
   const { repo } = project(process.cwd()), [name, n] = words, now = config(repo).limits;
   if (!name) return showLimits(now);
   personOnly();
+  onlyOurs(process.cwd());
   if (n === undefined) throw new Error(`which number? For example \`team limits ${name} 40\``);
   return setLimit(repo, name, n);
 }
@@ -139,6 +143,7 @@ function prs() {
   if (!words[0]) return now ? "The team can put its own branches online and open pull requests. `team prs off` takes that back." : "The team opens no pull requests here. `team prs on` lets it.";
   personOnly();
   if (!["on", "off"].includes(words[0])) throw new Error("`team prs on` or `team prs off`?");
+  onlyOurs(process.cwd());
   return allowPrs(repo, words[0] === "on");
 }
 /** The team says whether this may go online, before anything does, and keeps where it is. */
@@ -148,11 +153,15 @@ async function pr() {
 }
 const lines = (...l: (string | undefined)[]) => l.filter(Boolean).join("\n");
 
+/** Said before anything is changed. */
+function mayStartHere() { onlyOurs(process.cwd()); if (engineOf(process.cwd()) === "t3") t3Home(); }
 async function setupOnly() {
+  mayStartHere();
   const did = await setUp(); placeCommand();
   return lines(did || "This folder was already set up.", ...await prepare(), "Next: `team up` starts the team.");
 }
 async function up() {
+  mayStartHere();
   const wishes = flags.check !== undefined || flags.protect !== undefined || flags.remote !== undefined;
   if (await running()) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); return "already running"; }
   if (wishes || !ready(process.cwd())) console.log(await setUp());
@@ -180,7 +189,7 @@ async function handIn(args: { id?: number; text: string; verify?: boolean }) {
   const check = await rpc("check", { id: args.id });
   if (!check) return rpc(cmd, args, HAND_IN);
   const top = git(process.cwd(), "rev-parse", "--show-toplevel").trim(), commit = git(top, "rev-parse", "HEAD").trim();
-  const { TEAM_KEY, ...env } = process.env; // the check may print its environment
+  const { TEAM_KEY, TEAM_DIR, ...env } = process.env; // the check may print its environment, or be the tests of this very program
   const r = spawnSync("sh", ["-c", check], { cwd: top, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 });
   return rpc(cmd, { ...args, ran: { commit, ok: r.status === 0, output: `${r.stdout ?? ""}${r.stderr ?? ""}${r.error?.message ?? ""}`.trim().slice(-6000) || `exit code ${r.status}` } }, HAND_IN);
 }
@@ -207,7 +216,7 @@ const run: Record<string, () => Promise<string> | string> = {
   branch: () => rpc(words.length ? cmd : "branches", { id: num(words[0]), name: words[1] }),
   role: () => (words.length > 1 ? rpc(cmd, { name: words[0], text: text(1) }) : rpc("roles", { name: words[0] })),
   model: () => rpc(cmd, { name: words[0], model: words[1], effort: flags.effort }),
-  where: () => process.env.TEAM_DIR || project(process.cwd()).dir,
+  where,
   brief: () => rpc(cmd, { to: words[0] ?? "", title: words.slice(1).join(" "), ...parts(), reviewer: flags.reviewer, branch: flags.branch }),
   edit: () => rpc(cmd, { id: num(words[0]), title: flags.title, add: long(flags.add), ...parts() }),
   files: () => rpc(cmd, { id: num(words[0]), files: words.slice(1).join(",").split(",").filter(Boolean) }),

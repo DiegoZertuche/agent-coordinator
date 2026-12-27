@@ -1,0 +1,20 @@
+/** This copy is built on a Mac where the real app runs. So all it keeps, opens or is called by has names of its own.
+ *  "" makes it the real one. Do the same for teams in team/src/copy.ts, which says what else has to change with it. */
+export const COPY: string = "next";
+
+export const names = (copy = COPY) => (copy ? {
+  /** In the home folder: the app's data, and the folders of new coordinators. */
+  data: `.coordinator-${copy}`, homes: `Coordinators-${copy}`,
+  /** On this Mac: for the page, and for phones through Tailscale. */
+  port: 4947, phonePort: 4948,
+  /** The first of the 17 ports in Tailscale that a phone's address can have. */
+  httpsPort: 8464,
+  /** What macOS calls it when it starts with the Mac, and T3 where the user sees who has access. */
+  label: `app.coordinator-ui.${copy}`, inT3: `Coordinator (${copy})`,
+  /** None until someone names one. */
+  t3Url: null,
+  /** Folders of the real app and the real teams, in the home folder. This copy never writes there. */
+  theirs: [".coordinator", "Coordinators", ".agent-team"],
+} : {
+  data: ".coordinator", homes: "Coordinators", port: 4747, phonePort: 4748, httpsPort: 8444, label: "app.coordinator-ui", inT3: "Coordinator", t3Url: "http://127.0.0.1:3773", theirs: [],
+});

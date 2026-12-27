@@ -1,14 +1,13 @@
 {
-  "name": "agent-team",
+  "name": "agent-team-next",
   "version": "0.1.0",
   "private": true,
   "description": "Give a goal to a team of coding agents. Watch them work, and talk to any of them.",
   "license": "MIT",
-  "author": "Diego Zertuche",
   "repository": { "type": "git", "url": "git+https://github.com/DiegoZertuche/agent-team.git" },
   "type": "module",
   "engines": { "node": ">=22.18" },
-  "bin": { "team": "bin/team" },
+  "bin": { "team-next": "bin/team" },
   "scripts": {
     "test": "node --no-warnings --test test/*.test.ts",
     "types": "tsc",

@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomUUID, sign, type JsonWebKey, type KeyObject } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { names } from "./copy.ts";
 import { privateFolder } from "./store.ts";
 
 const ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token";
@@ -73,7 +74,7 @@ export class Device {
       subject_token: code,
       subject_token_type: PAIRING_CODE,
       scope: SCOPES.join(" "),
-      client_label: "Coordinator",
+      client_label: names().inT3,
       client_device_type: "desktop",
       client_os: "macOS",
     });

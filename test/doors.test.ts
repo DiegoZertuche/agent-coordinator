@@ -1,4 +1,5 @@
 // The two ways in: the Mac's own address, and the one phones use through Tailscale. Real requests, as a device in the tailnet could make them.
+import { names } from "../src/copy.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, randomBytes } from "node:crypto";
@@ -357,7 +358,7 @@ test("at another address the other phones have to be added again, and the Mac's 
   const first = await post("/api/phone", {}, token);
   store.devices.add("a".repeat(64), "phone", AGENT, Date.now());
   assert.equal(first.moved, false);
-  tail.change((state) => { state.config.Web[`${tail.name}:8444`] = { Handlers: { "/": { Proxy: "http://127.0.0.1:9999" } } }; });
+  tail.change((state) => { state.config.Web[`${tail.name}:${names().httpsPort}`] = { Handlers: { "/": { Proxy: "http://127.0.0.1:9999" } } }; });
   assert.equal((await post("/api/phone", {}, token)).moved, true);
 });
 

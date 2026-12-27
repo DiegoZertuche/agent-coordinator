@@ -6,7 +6,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, re
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
-import { autostart } from "../src/autostart.ts";
+import { LABEL, autostart } from "../src/autostart.ts";
 import { build } from "../src/build.ts";
 import { config as readConfig } from "../src/config.ts";
 import { Log } from "../src/log.ts";
@@ -17,7 +17,7 @@ import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { LIMIT, until } from "./until.ts";
 
-const LABEL = "app.coordinator-ui", ME = `gui/${process.getuid!()}`, ROOT = join(import.meta.dirname, "..");
+const ME = `gui/${process.getuid!()}`, ROOT = join(import.meta.dirname, "..");
 const DEVICE = JSON.stringify({ key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }), token: "SECRET-TOKEN", expires: Date.now() + 3600_000 });
 
 async function setup(t: TestContext, { paired = true, runs = false, name = "coordinator-" } = {}) {
@@ -29,7 +29,7 @@ async function setup(t: TestContext, { paired = true, runs = false, name = "coor
   writeFileSync(join(bin, "t3"), "#!/bin/sh\nexit 1\n");
   chmodSync(join(bin, "t3"), 0o755);
   // Nothing answers there, so the app waits for T3, as it does before T3 is up.
-  const env = { PATH: `${bin}:/usr/bin:/bin`, COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: String(await freePort()), COORDINATOR_PHONE_PORT: String(await freePort()), COORDINATOR_T3_URL: "http://127.0.0.1:9",
+  const env = { PATH: `${bin}:/usr/bin:/bin`, COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: String(await freePort()), COORDINATOR_PHONE_PORT: String(await freePort()), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_HOME: join(base, "t3-home"),
     COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off", COORDINATOR_LAUNCHCTL: stand.command, COORDINATOR_LAUNCH_AGENTS: join(base, "LaunchAgents") };
   if (paired) writeFileSync(join(dir, "t3-device.json"), DEVICE, { mode: 0o600 });
   const printed: string[] = [], opened: string[] = [], io = { print: (text: string) => { printed.push(text); }, open: (url: string) => { opened.push(url); }, ask: async () => "no" };

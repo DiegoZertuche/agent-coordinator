@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { OFFICE } from "../copy.ts";
 import { build } from "./open.ts";
 import { keep, record } from "./record.ts";
 import { office } from "./server.ts";
@@ -10,4 +11,4 @@ const server = office({ key, build: build(), stop: () => setTimeout(stop, 50), p
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
 server.on("listening", () => keep({ key, port: (server.address() as AddressInfo).port }));
 server.once("error", (e: NodeJS.ErrnoException) => { if (e.code !== "EADDRINUSE") throw e; server.listen(0, "127.0.0.1"); });
-server.listen(was.port || 4870, "127.0.0.1");
+server.listen(was.port || OFFICE, "127.0.0.1");

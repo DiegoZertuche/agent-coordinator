@@ -113,14 +113,16 @@ let wanted = null;
 /** What this page could still sign in with. The address and a cookie are the two ways a code gets from Safari to the app on the home screen. */
 let codes = [];
 const COOKIE = '; Path=/; Secure; SameSite=Strict';
+/** With the port, because a browser gives cookies to every port of an address, and another copy of the app can be at one of them. */
+const CODE = `code${location.port}`;
 /** Takes what follows the # in the address: a code that works once, or `open=<project>.<card>`. */
 function arrival() {
   const code = location.hash.slice(1);
   if (BROWSER) {
-    if (/^[\w-]+$/.test(code)) document.cookie = `code=${code}; Max-Age=600${COOKIE}`;
+    if (/^[\w-]+$/.test(code)) document.cookie = `${CODE}=${code}; Max-Age=600${COOKIE}`;
     return;
   }
-  const kept = FAR && /(?:^|; )code=([\w-]+)/.exec(document.cookie)?.[1];
+  const kept = FAR && new RegExp(`(?:^|; )${CODE}=([\\w-]+)`).exec(document.cookie)?.[1];
   if (kept) codes.push(kept);
   if (!code) return;
   history.replaceState(history.state ?? (isPhone() ? stateNow() : null), '', '/');
@@ -157,7 +159,7 @@ async function enter(signal) {
       codes.shift();
     }
   }
-  if (FAR) document.cookie = `code=; Max-Age=0${COOKIE}`;
+  if (FAR) document.cookie = `${CODE}=; Max-Age=0${COOKIE}`;
 }
 
 function signedOut() {

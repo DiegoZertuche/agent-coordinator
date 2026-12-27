@@ -1,8 +1,10 @@
 // Gives a coordinator that was there before the app its files from the app, and can take them back.
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Config } from "./config.ts";
+import { names } from "./copy.ts";
 import { Files } from "./files.ts";
 import { FILES, Home, idOf } from "./home.ts";
 import type { Io } from "./main.ts";
@@ -131,6 +133,7 @@ async function placesOf(config: Given, project: Project, open: (config: Config) 
 function problemWith(store: Store, project: Project, { home, folder }: { home: string; folder: string }, user: string): string | null {
   try { if (!statSync(home).isDirectory()) throw new Error(); } catch { return `${home} isn't a folder that's there.`; }
   if (isIn(settled(user), home)) return `This coordinator runs in ${home}. That's the home folder or one around it, so everything there would read the coordinator's files. Move it to a folder of its own first.`;
+  if (names().theirs.some((name) => isIn(home, settled(join(user, name))))) return `${home} belongs to the real app, and this is a copy of it. Nothing was changed.`;
   const others = store.projects().filter((entry) => entry.id !== project.id);
   const near = [folder, ...others.map((entry) => store.folders(entry.id).folder)].find((path) => path !== null && (isIn(settled(path), home) || isIn(home, settled(path))));
   if (near) return `This coordinator runs in ${home}. That's ${near === folder ? "the project's own folder" : "another project's own folder"}, or in or around it, so workers would read the coordinator's files. Move it to a folder of its own first.`;

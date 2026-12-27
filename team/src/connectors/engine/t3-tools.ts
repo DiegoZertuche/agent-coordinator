@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { NAME } from "../../copy.ts";
+import { t3Home } from "./t3-home.ts";
 
 type Access = { token: string; until: number; origin: string };
 class NoAccess extends Error {}
@@ -10,7 +11,7 @@ class NoAccess extends Error {}
  *  and T3 gives it a key that ends after a while. Without that key nothing here is used. */
 export function t3Tools(file: string, url?: string) {
   /** Where T3 listens on this computer. T3 writes that down when it starts. */
-  const origin = () => url ?? JSON.parse(readFileSync(join(process.env.T3CODE_HOME || join(homedir(), ".t3"), "userdata/server-runtime.json"), "utf8")).origin as string;
+  const origin = () => url ?? JSON.parse(readFileSync(join(t3Home(), "userdata/server-runtime.json"), "utf8")).origin as string;
   /** The key, unless it has ended or came from another T3: it must not be shown to anyone else. */
   const access = (): Access | undefined => { try { const a = JSON.parse(readFileSync(file, "utf8")); return a.until > Date.now() && a.origin === origin() ? a : undefined; } catch { return undefined; } };
   const get = (u: string, o: RequestInit = {}) => fetch(u, { ...o, signal: AbortSignal.timeout(30_000) });
@@ -21,7 +22,7 @@ export function t3Tools(file: string, url?: string) {
   async function page(back: string) {
     const at = origin(), m = await json("the request", await get(`${at}/.well-known/oauth-authorization-server`));
     const { client_id: client } = await json("this program", await get(m.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ client_name: "agent-team", redirect_uris: [back], grant_types: ["authorization_code"], response_types: ["code"], token_endpoint_auth_method: "none" }) }));
+      body: JSON.stringify({ client_name: NAME, redirect_uris: [back], grant_types: ["authorization_code"], response_types: ["code"], token_endpoint_auth_method: "none" }) }));
     const proof = randomBytes(32).toString("base64url"), state = randomBytes(16).toString("base64url");
     asked = { state, proof, client, back, token: m.token_endpoint, origin: at };
     return `${m.authorization_endpoint}?${new URLSearchParams({ response_type: "code", client_id: client, redirect_uri: back, state, resource: `${at}/mcp`, scope: "orchestration:read orchestration:operate",
@@ -46,7 +47,7 @@ export function t3Tools(file: string, url?: string) {
     return r;
   }
   const open = async (a: Access) => {
-    const r = await send(a, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent-team", version: "0.1.0" } }, ++n), sid = r.headers.get("mcp-session-id") ?? "";
+    const r = await send(a, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: NAME, version: "0.1.0" } }, ++n), sid = r.headers.get("mcp-session-id") ?? "";
     await r.text(); await (await send(a, "notifications/initialized", {}, undefined, sid)).text();
     return sid;
   };

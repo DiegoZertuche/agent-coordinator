@@ -79,7 +79,7 @@ test("with the Mac: an old Node is one line in the log, and macOS doesn't try ag
 
 test("with the Mac: a start script from before the check gets the same line from the app itself", async (t) => {
   const dir = realpathSync(temp(t)), as = join(dirname(nodeOf(t, "22.18.0")), "version.cjs");
-  const env = { COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(dir, "homes"), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_LAUNCH_AGENTS: join(dir, "agents"), COORDINATOR_NO_BROWSER: "1" };
+  const env = { COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(dir, "homes"), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_HOME: join(dir, "t3-home"), COORDINATOR_LAUNCH_AGENTS: join(dir, "agents"), COORDINATOR_NO_BROWSER: "1" };
   assert.deepEqual(await run(process.execPath, ["-r", as, "--disable-warning=ExperimentalWarning", join(ROOT, "src", "main.ts"), "start", "--background"], env), { code: 0, out: "", err: "" });
   assert.equal(readFileSync(join(dir, "app.log"), "utf8").replace(/^\S+Z /, ""), `${NEEDS} You have Node 22.18.0. Install a newer one from https://nodejs.org, then run npm run autostart -- on in ${ROOT}.\n`);
 });

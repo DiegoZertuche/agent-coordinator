@@ -18,7 +18,7 @@ function bmp(dots: boolean[][]) {
 const READ = `ObjC.import("CoreImage"); function run(files) { const d = $.CIDetector.detectorOfTypeContextOptions("CIDetectorTypeQRCode", $(), $({ CIDetectorAccuracy: "CIDetectorAccuracyHigh" })); return JSON.stringify(files.map((f) => d.featuresInImage($.CIImage.imageWithContentsOfURL($.NSURL.fileURLWithPath(f))).js.map((x) => x.messageString.js).join("|"))); }`;
 
 test("a phone reads the code in the terminal, however long the link is", { skip: process.platform !== "darwin" && "only a Mac can read it back", timeout: 60_000 }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "team-qr-")), link = (n: number) => ("https://my-mac.tail1234.ts.net:4870/#" + "aZ09-_kQ".repeat(30)).slice(0, n), links = [9, 14, 26, 42, 62, 80, 84, 100, 106, 120, 122, 150, 152, 178, 180].map(link);
+  const dir = mkdtempSync(join(tmpdir(), "team-qr-")), link = (n: number) => ("https://my-mac.example.ts.net:4870/#" + "aZ09-_kQ".repeat(30)).slice(0, n), links = [9, 14, 26, 42, 62, 80, 84, 100, 106, 120, 122, 150, 152, 178, 180].map(link);
   try {
     const files = links.map((l, i) => { const f = join(dir, `${i}.bmp`), dots = seen(qr(l)!); assert.equal(new Set(dots.map((d) => d.length)).size, 1); writeFileSync(f, bmp(dots)); return f; });
     assert.deepEqual(JSON.parse(execFileSync("osascript", ["-l", "JavaScript", "-e", READ, ...files], { encoding: "utf8" })), links);

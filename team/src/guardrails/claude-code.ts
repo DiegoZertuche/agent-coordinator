@@ -1,26 +1,36 @@
 /** Everything that depends on how Claude Code reads settings and calls hooks. */
+import { homeFrom } from "../project.ts";
 
 const DENY = [
   "Edit(/.claude/**)", "Edit(/.team/**)", // an agent must not edit its own limits
   "Bash(git push:*)", "Bash(gh pr merge *)", "Bash(gh api *merge*)", // what leaves the repo is the person's to do
   "Bash(git * --hard*)", "Bash(git checkout -- *)", "Bash(git stash drop *)", "Bash(git clean *)", "Bash(git restore *)", // cannot be undone
   "Read(/.env)", "Read(/.env.local)", "Read(~/.ssh/**)",
-  "Read(~/.agent-team/**)", "Edit(~/.agent-team/**)", // keys and the task list; running the command inside still works
+  "Read(~/.agent-team/**)", "Edit(~/.agent-team/**)", // keys and the task list; running the command inside still works. A copy that keeps its own elsewhere adds that
   // The `team` command is the only way agents reach each other, so nothing can go around the rules.
   "mcp__t3-code", "Bash(t3:*)", "Bash(openboard:*)", "Bash(obd:*)",
 ];
-const HOOK = `[ -x "$HOME/.agent-team/bin/team" ] && "$HOME/.agent-team/bin/team" hook || true`;
+/** The folder with the command, as the hooks write it. They are committed, so on another computer it has to be found from there. */
+const place = () => { const at = homeFrom("$HOME"), [start, rest] = at.startsWith("$HOME") ? ["$HOME", at.slice(5)] : ["", at]; return start + rest.replace(/[\\"$`]/g, "\\$&"); };
+const hookOf = (at: string) => `[ -x "${at}/bin/team" ] && "${at}/bin/team" hook || true`;
+/** The folders of the agent-teams whose hooks are in these settings. */
+const placesIn = (settings: any): string[] => [...new Set<string>(Object.values<any>(settings?.hooks ?? {}).flat().flatMap((h) => h?.hooks ?? []).flatMap((h) => /&& "(.+)\/bin\/team" hook/.exec(h?.command ?? "")?.[1] ?? []))];
+export const hasHooks = (settings: any) => placesIn(settings).includes(place());
+/** The folder of another agent-team that this repo belongs to. Two of them would write in the same settings. */
+export const belongsTo = (settings: any) => placesIn(settings).find((at) => at !== place());
+/** `/` is the repo in these rules, and `//` the whole disk. */
+const own = () => { const at = homeFrom("~"); return ["Read", "Edit"].map((what) => `${what}(${at.startsWith("~") ? at : `/${at}`}/**)`); };
 const EVENTS = ["SessionStart", "PreToolUse", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"];
 
 /** Add the team's rules and hooks to a repo's `.claude/settings.json`, keeping what is already there. */
 export function withGuardrails(settings: any, protect: string[]): any {
   const s = structuredClone(settings ?? {});
-  const deny = new Set<string>([...(s.permissions?.deny ?? []), ...protect.map((p) => `Edit(/${p.replace(/^\//, "")})`), ...DENY]);
+  const deny = new Set<string>([...(s.permissions?.deny ?? []), ...protect.map((p) => `Edit(/${p.replace(/^\//, "")})`), ...DENY, ...own()]);
   s.permissions = { ...s.permissions, deny: [...deny] };
   s.hooks = { ...s.hooks };
   for (const e of EVENTS) {
     const now = s.hooks[e] ?? [];
-    if (!JSON.stringify(now).includes("agent-team/bin/team")) s.hooks[e] = [...now, { hooks: [{ type: "command", command: HOOK }] }];
+    if (!hasHooks({ hooks: { now } })) s.hooks[e] = [...now, { hooks: [{ type: "command", command: hookOf(place()) }] }];
   }
   return s;
 }

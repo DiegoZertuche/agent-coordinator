@@ -13,7 +13,7 @@ export const ROOT = join(import.meta.dirname, "../..");
 export async function set(home: string, t3Port: number, appPort: number, claude?: Claude) {
   const t3 = await throwaway(join(home, "server"), t3Port, claude), dir = join(temp(), "app");
   writeFileSync(join(home, "t3"), `#!/bin/sh\nexec '${T3}' "$@" --base-dir '${t3.data}'\n`, { mode: 0o755 });
-  const env = { ...t3.env, COORDINATOR_DIR: dir, COORDINATOR_PORT: String(portOf(appPort)), COORDINATOR_PHONE_PORT: String(portOf(appPort + 1000)), COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_COMMAND: join(home, "t3"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off", COORDINATOR_HOMES: join(home, "Coordinators") };
+  const env = { ...t3.env, COORDINATOR_DIR: dir, COORDINATOR_PORT: String(portOf(appPort)), COORDINATOR_PHONE_PORT: String(portOf(appPort + 1000)), COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_HOME: t3.data, COORDINATOR_T3_COMMAND: join(home, "t3"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off", COORDINATOR_HOMES: join(home, "Coordinators") };
   /** Everything the app and coord printed. */
   const said = { text: "" };
   const run = (code: string, args: string[], more = {}) => {

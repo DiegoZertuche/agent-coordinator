@@ -4,13 +4,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { FOLDER } from "../src/copy.ts";
 import { git } from "../src/project.ts";
 import { ready, setup } from "../src/setup.ts";
 
 /** A computer of its own: a home folder with a git name, and a folder in it to work in. */
 function computer(t: { after(f: () => void): void }, name = true) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-setup-"))), was = process.env.HOME, at = join(home, "code/course"); mkdirSync(at, { recursive: true });
-  writeFileSync(join(home, ".gitconfig"), `${name ? "[user]\nname=t\nemail=t@t.local\n" : "[user]\nuseConfigOnly=true\n"}[init]\ndefaultBranch=main\n`);
+  writeFileSync(join(home, ".gitconfig"), `${name ? "[user]\nname=t\nemail=t@example.com\n" : "[user]\nuseConfigOnly=true\n"}[init]\ndefaultBranch=main\n`);
   process.env.HOME = home; t.after(() => { process.env.HOME = was; rmSync(home, { recursive: true, force: true }); });
   const put = (f: string, body: string | object, d = at) => { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), typeof body === "string" ? body : JSON.stringify(body)); };
   return { home, at, put, committed: (d = at) => git(d, "ls-tree", "-r", "--name-only", "HEAD").trim().split("\n"), json: (f: string) => JSON.parse(git(at, "show", `HEAD:${f}`)) };
@@ -21,7 +22,7 @@ test("an empty folder becomes a repo with the team's files committed, in one go"
   const c = computer(t); assert.equal(ready(c.at), false);
   const said = await setup(c.at); assert.match(said, /git repository/); assert.match(said, /\.team\/config\.json[\s\S]*\.claude\/settings\.json[\s\S]*committed/); assert.doesNotMatch(said, /not committed/);
   assert.deepEqual(c.committed(), TEAM); assert.equal(git(c.at, "status", "--porcelain"), ""); assert.equal(ready(c.at), true);
-  assert.match(JSON.stringify(c.json(".claude/settings.json").hooks), /agent-team\/bin\/team/); assert.equal(c.json(".team/config.json").engine.use, "t3");
+  assert.match(JSON.stringify(c.json(".claude/settings.json").hooks), new RegExp(`${FOLDER}/bin/team`.replaceAll(".", "\\."))); assert.equal(c.json(".team/config.json").engine.use, "t3");
   await setup(c.at); assert.equal(git(c.at, "rev-list", "--count", "HEAD").trim(), "1"); // nothing new, so nothing to commit
   c.put("a.txt", "mine"); assert.equal(await setup(c.at), ""); assert.equal(git(c.at, "rev-list", "--count", "HEAD").trim(), "1"); // also with other work going on, which is not new to the person
   rmSync(join(c.at, ".team"), { recursive: true }); assert.equal(ready(c.at), false);
@@ -54,7 +55,7 @@ test("files that git ignores are named, because agents would never get them", as
 });
 test("when git cannot commit, the person hears why, and trying again works", async (t) => {
   const c = computer(t, false); await assert.rejects(setup(c.at, { protect: ["x/**"] }), /could not commit[\s\S]*user\.email[\s\S]*team up/); assert.equal(ready(c.at), false);
-  writeFileSync(join(c.home, ".gitconfig"), "[user]\nname=t\nemail=t@t.local\n"); await setup(c.at, { protect: ["x/**"] }); assert.deepEqual(c.committed(), TEAM); assert.equal(ready(c.at), true);
+  writeFileSync(join(c.home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n"); await setup(c.at, { protect: ["x/**"] }); assert.deepEqual(c.committed(), TEAM); assert.equal(ready(c.at), true);
 });
 test("a home folder, or one that holds other repos, does not become a repo by accident", async (t) => {
   const c = computer(t); mkdirSync(join(c.home, "code/other/.git"), { recursive: true });
@@ -101,7 +102,7 @@ test("`team up` in an empty folder is all it takes, and it says what to do next"
     const up = team("up"); assert.match(up, /git repository[\s\S]*^running$[\s\S]*team goal/m); assert.equal(up.match(/engine knows/g)!.length, 1); assert.deepEqual(c.committed(), TEAM); assert.equal(team("up"), "already running\n"); team("goal", "make it"); assert.throws(() => team("up", "--check", "true"), /already running[\s\S]*team down/); team("down");
     for (let i = 0; i < 50 && existsSync(join(team("where").trim(), "port")); i++) await new Promise((r) => setTimeout(r, 50));
     // Someone who clones a repo that has a team needs the command that its hooks call, and does not need to be told about goals.
-    const hooks = join(c.home, ".agent-team/bin/team"); assert.ok(statSync(hooks).mode & 0o100); rmSync(hooks);
+    const hooks = join(c.home, "state/bin/team"); assert.ok(statSync(hooks).mode & 0o100); rmSync(hooks);
     const again = team("up", "--check", "npm test", "--protect", "tests/**,docs/**"); assert.ok(existsSync(hooks)); assert.equal(c.json(".team/config.json").check, "npm test"); for (const f of ["tests", "docs"]) assert.ok(c.json(".claude/settings.json").permissions.deny.includes(`Edit(/${f}/**)`)); assert.doesNotMatch(again, /git repository|team goal/);
   } finally { try { team("down"); } catch {} }
 });

@@ -89,6 +89,20 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     assert.deepEqual(await context.cookies(), []);
   });
 
+  test("the code of another app at this Mac's address is left alone", async (t) => {
+    const { page, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page);
+    t.after(() => context.close());
+    // A browser doesn't tell ports apart when it keeps cookies, so another copy of the app shares them.
+    const theirs = `code${Number(new URL(between.address.origin).port) + 1}`, url = between.address.origin;
+    await context.addCookies([theirs, "code"].map((name) => ({ name, value: "their-code", url, secure: true, sameSite: "Strict" as const })));
+    const app = await iPhone(context, true), sent: string[] = [];
+    app.on("request", (request) => { if (request.url().endsWith("/api/signin")) sent.push(request.postData() ?? ""); });
+    await app.goto(`${url}/`);
+    await app.locator("input.code").waitFor();
+    assert.deepEqual([sent, (await context.cookies()).map(({ name }) => name).sort()], [[], ["code", theirs].sort()]);
+  });
+
   test("with neither, it asks for the digits, and says when they're wrong", async (t) => {
     const { page, web, between } = await open(t, chat(), { reach: on });
     const context = await contextOf(page);

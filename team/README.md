@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/DiegoZertuche/agent-team/actions/workflows/test.yml"><img src="https://github.com/DiegoZertuche/agent-team/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f5bd0" alt="MIT license"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f5bd0" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/runs%20on-macOS-1f2a44" alt="Runs on macOS">
   <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.18-1f7a55" alt="Node 22.18 or newer">
   <img src="https://img.shields.io/badge/npm%20packages%20needed-0-a86a00" alt="Needs no npm packages">
@@ -139,4 +139,4 @@ The core never names a product. Messages and the engine plug into it, so there i
 
 ## License
 
-[MIT](LICENSE). The two fonts in the office, Bricolage Grotesque and IBM Plex Mono, come with [their own licenses](src/office/fonts).
+[MIT](../LICENSE). The two fonts in the office, Bricolage Grotesque and IBM Plex Mono, come with [their own licenses](src/office/fonts).

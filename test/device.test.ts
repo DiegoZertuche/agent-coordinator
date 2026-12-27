@@ -1,4 +1,5 @@
 import { after, test } from "node:test";
+import { names } from "../src/copy.ts";
 import assert from "node:assert/strict";
 import { chmodSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +30,7 @@ test("pairing asks for the two permissions and keeps the key in a file only this
   assert.equal(Device.load(t3.url, dir), null);
   await Device.pair("SECRET-CODE", t3.url, dir);
   assert.equal(t3.requests[0].body.get("scope"), "orchestration:read orchestration:operate");
-  assert.equal(t3.requests[0].body.get("client_label"), "Coordinator");
+  assert.equal(t3.requests[0].body.get("client_label"), names().inT3);
   assert.deepEqual(readdirSync(dir), ["t3-device.json"]);
   assert.equal((statSync(join(dir, "t3-device.json")).mode & 0o777).toString(8), "600");
   assert.equal((statSync(dir).mode & 0o777).toString(8), "700");

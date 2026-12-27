@@ -22,6 +22,14 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
-      - run: npm test
+      - name: Install Openboard, for the end-to-end test of the teams
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh -s -- --version v0.6.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: The fast tests of the app and the teams, and the type check
+        run: |
+          git config --global user.name test
+          git config --global user.email test@example.com
+          npm test
       - name: The page, in Chrome
         run: npm run test:browser

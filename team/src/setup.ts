@@ -3,8 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { withGuardrails } from "./guardrails/claude-code.ts";
-import { git, gitSaid, inRepo, project } from "./project.ts";
+import { belongsTo, hasHooks, withGuardrails } from "./guardrails/claude-code.ts";
+import { git, gitSaid, home, inRepo, project } from "./project.ts";
 
 const CONFIG = ".team/config.json", SETTINGS = ".claude/settings.json", FILES = [SETTINGS, CONFIG];
 export type Wishes = {
@@ -22,8 +22,16 @@ const begun = (repo: string) => { try { git(repo, "rev-parse", "--verify", "-q",
 /** Agents work in fresh copies of the repo, so only rules that are committed reach them. */
 export function ready(cwd: string) {
   const repo = repoOf(cwd);
-  return !!repo && existsSync(join(repo, CONFIG)) && !!committed(repo, SETTINGS)?.includes("agent-team/bin/team");
+  return !!repo && existsSync(join(repo, CONFIG)) && hasHooks(parsed(committed(repo, SETTINGS)));
 }
+const parsed = (text?: string) => { try { return JSON.parse(text ?? "{}"); } catch { return {}; } };
+const read = (cwd: string, file: string) => { const f = join(repoOf(cwd) ?? cwd, file); return parsed(existsSync(f) ? readFileSync(f, "utf8") : undefined); };
+/** The team's settings are in the repo, so whoever changes them there changes them for the team that is at work in it. */
+export function onlyOurs(cwd: string) {
+  const at = belongsTo(read(cwd, SETTINGS)); if (at) throw new Error(`this repo belongs to another agent-team, the one that keeps its teams in ${at.replace("$HOME", "~")}. Nothing was changed. Use that one here, or this one in another folder`);
+}
+/** Which engine a team in this folder runs on, or will. */
+export const engineOf = (cwd: string): string => read(cwd, CONFIG).engine?.use ?? "t3";
 
 /** Everything a folder needs before a team can work in it. It can run again at any time, and says what it did. */
 export async function setup(cwd: string, wish: Wishes = {}): Promise<string> {
@@ -83,8 +91,8 @@ function addFiles(repo: string, { check, protect = [] }: Wishes) {
 
 /** Hooks are committed with the repo, so they call the command through one fixed place on each computer. */
 export function placeCommand() {
-  const bin = join(homedir(), ".agent-team/bin"), file = join(bin, "team"), q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-  const body = `#!/bin/sh\nTEAM_NODE=${q(realpathSync(process.execPath))} exec ${q(resolve(import.meta.dirname, "../bin/team"))} "$@"\n`;
+  const bin = join(home(), "bin"), file = join(bin, "team"), q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+  const body = `#!/bin/sh\nAGENT_TEAM_HOME=${q(home())} TEAM_NODE=${q(realpathSync(process.execPath))} exec ${q(resolve(import.meta.dirname, "../bin/team"))} "$@"\n`;
   if (existsSync(file) && readFileSync(file, "utf8") === body) return; // other teams may be calling it right now
   mkdirSync(bin, { recursive: true }); writeFileSync(file, body); chmodSync(file, 0o755);
 }

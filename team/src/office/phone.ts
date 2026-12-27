@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { OFFICE } from "../copy.ts";
 import { keep, record, type Phone } from "./record.ts";
 
 /* The office listens on this computer only. For a phone, Tailscale gives it an address that only the person's own devices can reach.
@@ -6,7 +7,7 @@ import { keep, record, type Phone } from "./record.ts";
 
 /** The command is not always where the terminal looks. The app from the App Store keeps it inside. */
 const PLACES = process.env.TEAM_TAILSCALE ? [process.env.TEAM_TAILSCALE] : ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"];
-const env = { ...process.env, TAILSCALE_BE_CLI: "1" }, FIRST = 4870;
+const env = { ...process.env, TAILSCALE_BE_CLI: "1" }, FIRST = OFFICE;
 
 async function run(...args: string[]) {
   for (const bin of PLACES) {

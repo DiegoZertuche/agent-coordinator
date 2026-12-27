@@ -9,7 +9,8 @@ import { isDeepStrictEqual, parseArgs, promisify } from "node:util";
 import { instructions } from "./adopt.ts";
 import { ROOT, Service, autostart, clearStarts, mayStart } from "./autostart.ts";
 import { build } from "./build.ts";
-import { config as readConfig, type Config } from "./config.ts";
+import { NO_T3, config as readConfig, t3Env, type Config } from "./config.ts";
+import { names } from "./copy.ts";
 import { Device, SCOPES, SignedOut } from "./device.ts";
 import { Log } from "./log.ts";
 import tooOld from "./node-version.cjs";
@@ -29,10 +30,11 @@ The app itself only uses the projects on its own list. You can end the connectio
 
 /** Gets a code from T3's own command and trades it at once for a sign-in of this app's own. */
 export async function pair(config: Config, { print }: Io): Promise<boolean> {
+  if (config.t3Url === null) { print(NO_T3); return false; }
   let code: string;
   try {
-    const args = ["auth", "pairing", "create", "--json", "--ttl", "5m", "--label", "Coordinator", ...SCOPES.flatMap((scope) => ["--scope", scope])];
-    const { stdout } = await promisify(execFile)(config.t3Command, args, { timeout: 60_000 });
+    const args = ["auth", "pairing", "create", "--json", "--ttl", "5m", "--label", names().inT3, ...SCOPES.flatMap((scope) => ["--scope", scope])];
+    const { stdout } = await promisify(execFile)(config.t3Command, args, { timeout: 60_000, env: t3Env(config.t3Home) });
     code = JSON.parse(stdout).credential;
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -53,6 +55,7 @@ export async function pair(config: Config, { print }: Io): Promise<boolean> {
 /** Pairs with T3 if that hasn't happened, after asking. */
 async function paired(config: Config, io: Io): Promise<boolean> {
   privateFolder(config.dir);
+  if (config.t3Url === null) { io.print(NO_T3); return false; }
   if (Device.load(config.t3Url, config.dir) !== null) return true;
   io.print(EXPLAIN);
   const answer = await io.ask("Connect to T3 now? (yes/no) ");
@@ -193,7 +196,7 @@ export async function start(config: Config, io: Io, { background = false, root =
     show(running.link);
     return null;
   }
-  if (background && Device.load(config.t3Url, config.dir) === null) {
+  if (background && (config.t3Url === null || Device.load(config.t3Url, config.dir) === null)) {
     io.print(`The app isn't connected to T3. Run npm start in ${root}.`);
     return null;
   }

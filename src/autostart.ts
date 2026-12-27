@@ -6,12 +6,13 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findCommand } from "./command.ts";
-import type { Config } from "./config.ts";
+import { NO_T3, type Config } from "./config.ts";
+import { names } from "./copy.ts";
 import { Device } from "./device.ts";
 import { askRunning, awaitRunning } from "./running.ts";
 import { appStarter, quoted, replaceFile } from "./starter.ts";
 
-export const LABEL = "app.coordinator-ui";
+export const LABEL = names().label;
 /** The folder of this app. */
 export const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 /** Folders that macOS keeps from programs started by themselves. */
@@ -74,6 +75,7 @@ export async function autostart(config: Config, args: string[], { print }: Io, {
   }
   if (what !== "on") return say("Use it like this: npm run autostart -- on, or: npm run autostart -- off");
 
+  if (config.t3Url === null) return say(NO_T3);
   const kept = PROTECTED.find((name) => `${root}/`.startsWith(`${join(home, name)}/`));
   if (kept) return say(`macOS doesn't let an app in ${kept} start by itself. Move this folder to another place, such as Developer, and run this again there.`);
   if (Device.load(config.t3Url, config.dir) === null) return say("Run npm start first. It connects the app to T3.");
@@ -101,6 +103,8 @@ export async function autostart(config: Config, args: string[], { print }: Io, {
 function envOf(config: Config, env: NodeJS.ProcessEnv, node: string): Record<string, string> {
   const found = [node, findCommand(config.t3Command, env, ["/opt/homebrew/bin/t3", "/usr/local/bin/t3"]), config.tailscale].filter((path) => path?.startsWith("/")).map((path) => dirname(path!));
   const own = Object.entries(env).filter(([name, value]) => name.startsWith("COORDINATOR_") && name !== "COORDINATOR_DIR" && value !== undefined) as [string, string][];
+  // At login T3 may not have said yet where it listens.
+  if (config.t3Home && config.t3Url && !env.COORDINATOR_T3_URL) own.push(["COORDINATOR_T3_URL", config.t3Url]);
   return { ...Object.fromEntries(own.sort(([a], [b]) => (a < b ? -1 : 1))), PATH: [...new Set([...found, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(":"), COORDINATOR_NO_BROWSER: "1" };
 }
 

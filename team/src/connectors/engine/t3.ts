@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Engine, SessionStatus } from "../../core/types.ts";
 import type { Context } from "../index.ts";
+import { t3Env, t3Home } from "./t3-home.ts";
 import { t3Tools } from "./t3-tools.ts";
 
 const IDLE = ["completed", "idle"], FAILED = ["failed", "error"];
@@ -13,7 +13,7 @@ const IDLE = ["completed", "idle"], FAILED = ["failed", "error"];
 export default function t3(ctx: Context): Engine {
   const bin = ctx.options.bin ?? "t3", provider = ctx.options.provider ?? "claudeAgent";
   const run = (args: string[]) => new Promise<any>((ok, bad) => {
-    execFile(bin, ["thread", ...args], { maxBuffer: 32 << 20, timeout: 60_000 }, (e, out, err) => {
+    execFile(bin, ["thread", ...args], { maxBuffer: 32 << 20, timeout: 60_000, env: t3Env() }, (e, out, err) => {
       if (e) return bad(new Error(`t3 thread ${args[0]}: ${(err || out).trim().slice(0, 300) || e.message}`));
       try { ok(JSON.parse(out)); } catch { bad(new Error(`t3 thread ${args[0]} did not answer with JSON: ${out.slice(0, 200)}`)); }
     });
@@ -77,7 +77,7 @@ export default function t3(ctx: Context): Engine {
     /** T3 keeps a list of all models it knows. "ultrathink" is only a word in the prompt, and "ultracode" would have every agent start a team of its own, so those are not levels here. */
     async models() {
       try {
-        const all = JSON.parse(readFileSync(join(process.env.T3CODE_HOME || join(homedir(), ".t3"), "userdata/model-manifest.json"), "utf8")).manifest.providers, p = all[provider] ?? all.claudeAgent;
+        const all = JSON.parse(readFileSync(join(t3Home(), "userdata/model-manifest.json"), "utf8")).manifest.providers, p = all[provider] ?? all.claudeAgent;
         return p.models.map((m: any) => {
           const e = p.profiles[m.profile]?.capabilities?.optionDescriptors?.find((o: any) => o.id === "effort"), levels = (e?.options ?? []).filter((o: any) => o.id !== "ultracode" && !e.promptInjectedValues?.includes(o.id));
           return { name: m.slug, label: m.name, aka: m.aliases ?? [], efforts: levels.map((o: any) => o.id), usual: levels.find((o: any) => o.isDefault)?.id, old: m.status !== "current" };
@@ -101,12 +101,12 @@ export default function t3(ctx: Context): Engine {
     async hush(id) { await tools.call("t3_thread_organize", { threadId: id, action: "snooze", snoozedUntil: new Date(Date.now() + 30_000).toISOString() }); },
     /** Claude Code loads a repo's rules only when it starts inside that repo, so the repo has to be a project of its own in T3. */
     prepare: (repo) => new Promise((ok) => {
-      execFile(bin, ["project", "add", repo], { timeout: 30_000 }, (e, _out, err) =>
+      execFile(bin, ["project", "add", repo], { timeout: 30_000, env: t3Env() }, (e, _out, err) =>
         ok(!e ? "Added this repo to T3 Code as a project." : /already exists/i.test(err) ? undefined
           : `T3 Code could not add this repo as a project, and agents cannot start without that. Run \`t3 project add .\` here, or add the folder in T3 Code. It said: ${(err.trim() || e.message).split("\n")[0].slice(0, 300)}`));
     }),
     async connect(back) {
-      return `Open this page and approve it. Choose at least "auto" when it asks what the team may do:\n${await tools.page(back)}\n\nIf it asks for a sign-in code, this makes one. It works once, and only for reading and running threads:\n  t3 auth pairing create --scope orchestration:read --scope orchestration:operate --ttl 10m`;
+      return `Open this page and approve it. Choose at least "auto" when it asks what the team may do:\n${await tools.page(back)}\n\nIf it asks for a sign-in code, this makes one. It works once, and only for reading and running threads:\n  ${process.env.AGENT_TEAM_T3_HOME ? `T3CODE_HOME='${t3Home().replaceAll("'", `'\\''`)}' ` : ""}t3 auth pairing create --scope orchestration:read --scope orchestration:operate --ttl 10m`;
     },
     async connected(answer) { await tools.answered(answer); return "The team can now keep its agents out of your list of threads in T3 Code. You can close this page."; },
     advice: () => (tools.ready() ? undefined : "T3 Code shows every agent in your list of threads. `team connect` lets the team keep only coordinators there."),

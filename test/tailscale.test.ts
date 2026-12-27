@@ -18,7 +18,7 @@ function setup(t: TestContext, first: Parameters<typeof standTailscale>[1] = {},
   const dir = temp(t), stand = standTailscale(dir, first), store = new Store(join(dir, "data"));
   const state = { needed: true, free: true, open: false, busy: new Set<number>() };
   const make = () => new Tailscale({
-    command: command ?? stand.command, run: real || command || first.hang ? undefined : stand.run, store, port: 4748, needed: () => state.needed, patience: first.hang ? 300 : LIMIT,
+    command: command ?? stand.command, run: real || command || first.hang ? undefined : stand.run, store, port: 4748, from: 8444, needed: () => state.needed, patience: first.hang ? 300 : LIMIT,
     door: { open: async () => (state.open = state.free), close: async () => { state.open = false; } }, listens: async (port) => state.busy.has(port),
   });
   t.after(() => store.close());
@@ -206,7 +206,7 @@ test("if Tailscale can't say whether it was made, that's found out later", async
   const { stand, state, tailscale, store } = setup(t, { late: true }), run = stand.run;
   let quiet = false;
   stand.run = async (args) => { if (quiet) throw new Error("no answer"); try { return await run(args); } catch (error) { quiet = true; throw error; } };
-  const app = new Tailscale({ command: stand.command, run: (args) => stand.run(args), store, port: 4748, needed: () => state.needed, door: { open: async () => true, close: async () => {} }, listens: async () => false });
+  const app = new Tailscale({ command: stand.command, run: (args) => stand.run(args), store, port: 4748, from: 8444, needed: () => state.needed, door: { open: async () => true, close: async () => {} }, listens: async () => false });
   assert.deepEqual(await app.publish(), { state: "trouble", why: "failed" });
   quiet = false;
   stand.change((state) => { delete state.late; });

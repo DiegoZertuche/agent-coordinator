@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import * as client from "../vendor/t3-client/client.js";
+import { NO_T3, t3Env } from "./config.ts";
 import { Device, PROTOCOL } from "./device.ts";
 import type { NewFile, NewProject, T3 } from "./gate.ts";
 import { readThreadId } from "./thread-id.ts";
@@ -77,10 +78,10 @@ export async function readFile(session: Session, t3Url: string, attachmentId: st
 }
 
 /** T3's own command marks a message as not from the user, and says which ID it got. It makes a short sign-in of its own, with full access, so only the gate calls it. */
-export function sendNote(command: string, threadId: string, text: string): Promise<string | null> {
+export function sendNote(command: string, threadId: string, text: string, t3Home?: string | null): Promise<string | null> {
   if (threadId.startsWith("-") || readThreadId(threadId)?.threadId !== threadId) return Promise.reject(new Error("That isn't a thread ID."));
   return new Promise((resolve, reject) => {
-    const child = execFile(command, ["thread", "send", threadId, "-", "--json"], { timeout: 30_000 }, (error, out, said) => {
+    const child = execFile(command, ["thread", "send", threadId, "-", "--json"], { timeout: 30_000, env: t3Env(t3Home) }, (error, out, said) => {
       if (error === null) resolve(messageIn(out));
       else if ((error as NodeJS.ErrnoException).code === "ENOENT") reject(new Error("The t3 command wasn't found."));
       else reject(new Error(`T3 didn't take the note. ${said.trim().split("\n").at(-1)?.slice(0, 300) ?? ""}`.trim()));
@@ -101,9 +102,10 @@ function messageIn(out: string): string | null {
 }
 
 /** Connects to T3 as this app's paired device. */
-export async function connect({ t3Url, dir, t3Command = "t3" }: { t3Url: string; dir: string; t3Command?: string }): Promise<Connection> {
+export async function connect({ t3Url, dir, t3Command = "t3", t3Home }: { t3Url: string | null; dir: string; t3Command?: string; t3Home?: string | null }): Promise<Connection> {
   // Read from disk each time, so a new pairing is picked up without a restart.
-  const device = Device.load(t3Url, dir);
+  const device = t3Url === null ? null : Device.load(t3Url, dir);
+  if (t3Url === null) throw new NotPaired(NO_T3);
   if (device === null) throw new NotPaired("This app isn't paired with T3 yet.");
   const about = await describe(t3Url);
   if (String(about.orchestrationProtocolVersion) !== PROTOCOL) throw new Refused("T3 speaks another protocol version.");
@@ -142,7 +144,7 @@ export async function connect({ t3Url, dir, t3Command = "t3" }: { t3Url: string;
     upload: (file, body) => handOver(session, t3Url, file, body),
     discard: (attachmentId) => drop(session, attachmentId),
     file: (attachmentId, limit) => readFile(session, t3Url, attachmentId, limit),
-    note: (threadId, text) => sendNote(t3Command, threadId, text),
+    note: (threadId, text) => sendNote(t3Command, threadId, text, t3Home),
     threads: briefly(async () => {
       const [active, archived] = await Promise.all([get("/api/orchestration/shell"), session.call("getArchivedShellSnapshot", {})]);
       return [...active.threads, ...archived.threads];

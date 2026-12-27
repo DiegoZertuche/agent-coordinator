@@ -5,6 +5,7 @@ import { accessSync, constants, lstatSync, mkdirSync, realpathSync, renameSync, 
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fit, Problem } from "./board.ts";
+import { names } from "./copy.ts";
 import type { Files } from "./files.ts";
 import { NotAllowed, type Gate } from "./gate.ts";
 import { idOf } from "./home.ts";
@@ -129,7 +130,7 @@ export class Setups {
     if (is && !is.isDirectory()) throw no("That’s a file, not a folder.");
     if (isIn(real(user), folder)) throw no("Choose a folder inside your home folder, not the whole of it.");
     const { pages } = store, others = [...store.projects().map((project) => ({ name: project.name, ...store.folders(project.id) })), ...pages.setups()];
-    const theirs = [dir, homes, ...pages.homes().map((home) => home.folder), ...others.map((other) => other.home)].filter((path) => path !== null).map(settled);
+    const theirs = [dir, homes, ...names().theirs.map((name) => join(user, name)), ...pages.homes().map((home) => home.folder), ...others.map((other) => other.home)].filter((path) => path !== null).map(settled);
     if (theirs.some((path) => isIn(folder, path) || isIn(path, folder))) throw no("That folder belongs to a coordinator. Choose another one.");
     const at = others.find((other) => other.folder !== null && same(settled(other.folder)) === same(folder));
     if (at) throw no(`${at.name} already works in that folder.`);

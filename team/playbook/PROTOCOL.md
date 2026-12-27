@@ -50,7 +50,7 @@ Nothing stops two of you from changing the same file, so keeping out of each oth
 - **Change what your task needs and leave the rest as it is.** A rename or a clean-up in a file that someone else has open costs them more than it saves you. If it has to happen, say so first.
 - **Whoever is second takes in the first one's work**: `git merge` the branch that you both work for, and where you both changed the same lines, keep what each of you meant. If you cannot tell what that was, ask them. Then check that both still work.
 
-Everyone's commits are in the same git, so you can read any of them. Stay out of the other agents' folders and out of `.agent-team`, which holds everyone's keys and the task list.
+Everyone's commits are in the same git, so you can read any of them. Stay out of the other agents' folders and out of `{{home}}`, which holds everyone's keys and the task list.
 
 ## What the team remembers
 

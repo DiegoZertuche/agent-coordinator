@@ -3,9 +3,10 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { LABEL } from "../src/autostart.ts";
 
 type State = { loaded: string | null; disabled: boolean; runs: boolean; pid: number | null; /** Fails when something is to change. */ refuse: boolean };
-const LABEL = "app.coordinator-ui", DOMAIN = `gui/${process.getuid!()}`;
+const DOMAIN = `gui/${process.getuid!()}`;
 
 export function standLaunchctl(dir: string, first: Partial<State> = {}) {
   const file = join(dir, "launchctl.json"), log = join(dir, "launchctl.log"), command = join(dir, "launchctl");

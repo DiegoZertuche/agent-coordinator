@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import t3 from "../src/connectors/engine/t3.ts";
 
+process.env.AGENT_TEAM_T3_HOME = "/nowhere/t3"; // the stand-in does not look at it
+
 /** A stand-in for the `t3` command that answers with what T3 Code 0.1.16 printed for a real thread. */
 function fakeT3(options: object = {}) {
   const dir = mkdtempSync(join(tmpdir(), "team-t3-")), bin = join(dir, "t3");
@@ -78,7 +80,7 @@ const MANIFEST = { fetchedAtMs: 1, manifest: { version: 1, providers: { codex: {
   models: [{ slug: "claude-opus-5-6", name: "Claude Opus 5.6", aliases: ["opus", "opus-5.6"], status: "current", profile: "opus-5-6" }, { slug: "claude-opus-4-5", name: "Claude Opus 4.5", status: "legacy", profile: "opus-4-5" }, { slug: "claude-tiny", name: "Tiny", status: "current", profile: "tiny" }],
   profiles: { "opus-5-6": { capabilities: { optionDescriptors: [{ id: "effort", type: "select", options: [{ id: "low" }, { id: "medium", isDefault: true }, { id: "max" }, { id: "ultracode" }, { id: "ultrathink" }], promptInjectedValues: ["ultrathink"] }] } }, tiny: { capabilities: { optionDescriptors: [{ id: "thinking", type: "boolean" }] } } } } } } };
 test("the models come from the list that T3 keeps, without the settings that are not an effort", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "team-t3home-")), was = process.env.T3CODE_HOME, x = fakeT3(); process.env.T3CODE_HOME = home; t.after(() => { if (was === undefined) delete process.env.T3CODE_HOME; else process.env.T3CODE_HOME = was; });
+  const home = mkdtempSync(join(tmpdir(), "team-t3home-")), was = process.env.AGENT_TEAM_T3_HOME, x = fakeT3(); process.env.AGENT_TEAM_T3_HOME = home; t.after(() => { process.env.AGENT_TEAM_T3_HOME = was; });
   assert.deepEqual(await x.engine.models!(), []); mkdirSync(join(home, "userdata")); const put = (o: unknown) => writeFileSync(join(home, "userdata/model-manifest.json"), typeof o === "string" ? o : JSON.stringify(o)); put(MANIFEST);
   assert.deepEqual(await x.engine.models!(), [{ name: "claude-opus-5-6", label: "Claude Opus 5.6", aka: ["opus", "opus-5.6"], efforts: ["low", "medium", "max"], usual: "medium", old: false }, { name: "claude-opus-4-5", label: "Claude Opus 4.5", aka: [], efforts: [], usual: undefined, old: true }, { name: "claude-tiny", label: "Tiny", aka: [], efforts: [], usual: undefined, old: false }]);
   for (const odd of ["{", "null", { manifest: { providers: {} } }, { manifest: { providers: { claudeAgent: { models: "soon" } } } }]) { put(odd); assert.deepEqual(await x.engine.models!(), []); } // another version of T3 may keep it differently

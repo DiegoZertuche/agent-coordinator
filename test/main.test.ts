@@ -4,6 +4,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { request } from "node:http";
+import { names } from "../src/copy.ts";
 import { add, pair, phone, remove, start } from "../src/main.ts";
 import { Store } from "../src/store.ts";
 import { Unreachable } from "../src/t3.ts";
@@ -35,7 +36,7 @@ async function setup(t: TestContext) {
 test("pair asks T3 for the two permissions, says so, and never prints the code", async (t) => {
   const { config, io, printed, called } = await setup(t);
   assert.equal(await pair(config, io), true);
-  assert.equal(called(), "auth pairing create --json --ttl 5m --label Coordinator --scope orchestration:read --scope orchestration:operate\n");
+  assert.equal(called(), `auth pairing create --json --ttl 5m --label ${names().inT3} --scope orchestration:read --scope orchestration:operate\n`);
   assert.match(printed.join("\n"), /Paired/);
   assert.doesNotMatch(printed.join("\n"), /SECRET/);
   assert.equal(statSync(join(config.dir, "t3-device.json")).mode & 0o777, 0o600);
@@ -274,7 +275,7 @@ for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first
   store.set("httpsPort", "8444");
   store.devices.add("one", "phone", "iPhone", Date.now());
   store.close();
-  const env = { PATH: "/usr/bin:/bin", HOME: base, T3CODE_HOME: join(base, "t3-home"), COORDINATOR_DIR: config.dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: "0", COORDINATOR_PHONE_PORT: "0", COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_COMMAND: config.t3Command,
+  const env = { PATH: "/usr/bin:/bin", HOME: base, COORDINATOR_T3_HOME: join(base, "t3-home"), COORDINATOR_DIR: config.dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: "0", COORDINATOR_PHONE_PORT: "0", COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_COMMAND: config.t3Command,
     COORDINATOR_TAILSCALE: tailscale, COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(base, "agents"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_PUSHES: "off" };
   const app = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "../src/main.ts"), "start"], { env, stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => { writeFileSync(go, ""); app.kill("SIGKILL"); });

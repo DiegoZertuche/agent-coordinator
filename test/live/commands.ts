@@ -20,7 +20,7 @@ const t3 = await throwaway(join(base, "server"), 3796, { command: join(bin, "cla
 // T3's own command, pointed at the throwaway's data.
 writeFileSync(join(bin, "t3"), `#!/bin/sh\nexec '${T3}' "$@" --base-dir '${t3.data}'\n`, { mode: 0o755 });
 
-const env = { ...t3.env, COORDINATOR_DIR: dir, COORDINATOR_PORT: String(portOf(4749)), COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_COMMAND: join(bin, "t3"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off" };
+const env = { ...t3.env, COORDINATOR_DIR: dir, COORDINATOR_PORT: String(portOf(4749)), COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_HOME: t3.data, COORDINATOR_T3_COMMAND: join(bin, "t3"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off" };
 /** Runs one of the app's commands as a user would, and answers its question with yes. */
 function run(...args: string[]) {
   const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/main.ts", ...args], { env, stdio: ["pipe", "pipe", "pipe"] });

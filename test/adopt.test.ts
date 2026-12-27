@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { COPY } from "../src/copy.ts";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -138,4 +139,11 @@ test("another coordinator's folder, an unknown project and missing words are ref
   assert.equal(await instructions({ dir: join(base, "data"), user: join(base, "user") }, ["--name", "Two", "--for", "x"], { print: (text) => { said.push(text); }, open: () => {}, ask: async () => "yes" }, async () => connection), false);
   assert.match(said.at(-1)!, /Juniper's coordinator/);
   assert.ok(existsSync(join(home, "AGENTS.md")));
+});
+
+test("a copy of the app leaves the folders of the real one's coordinators alone", { skip: COPY === "" && "this is the real one" }, async (t) => {
+  const { run, all, printed } = setup(t, { home: "user/Coordinators/juniper" }), before = all();
+  assert.equal(await run(...FOR), false);
+  assert.match(printed.join("\n"), /belongs to the real app/);
+  assert.deepEqual(all(), before);
 });
