@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
-import { e1, lead, running } from "./helpers.ts";
+import { command } from "../src/core/commands.ts";
+import { as, e1, lead, running, you } from "./helpers.ts";
 
 const B = (title: string, f = {}) => ({ to: "engineer", title, body: "The words of it.", done: "it works", files: ["a.ts"], ...f });
 
@@ -77,4 +78,27 @@ test("the reader sees what a team changes while it runs", async (t) => {
   const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), live = new Store(join(dir, "team.db")); t.after(() => live.close()); const { stamp } = await s.team("demo-0123abcd");
   assert.equal((await s.team("demo-0123abcd")).team.paused, false); live.set("paused", "you"); assert.equal((await s.ask({ ask: "team", place: "demo-0123abcd", since: stamp })).team.paused, true);
   live.db.exec("begin immediate"); live.set("paused", null); assert.equal((await s.team("demo-0123abcd")).team.paused, true, "a change that is not done is not there"); live.db.exec("commit"); assert.equal((await s.team("demo-0123abcd")).team.paused, false);
+});
+test("it says what the person told the team, whether it was read, and which call it came from", async (t) => {
+  const x = await running(), s = shown(t), said = async (p: string) => { s.keep(p, x.store); return (await s.team(p)).team.said as any[]; }, call = (cmd: string, args: object) => command(x.t, you, cmd, args);
+  x.engine.of("engineer-1").status.state = "busy"; await call("tell", { agent: "engineer-1", text: "use tabs", reads: true, once: "k1" });
+  let l = await said("one-0123abcd"); assert.deepEqual(l.map((m) => [m.kind, m.to, m.text, m.read, m.once]), [["goal", "coordinator", "ship it", true, null], ["tell", "engineer-1", "use tabs", false, "k1"]]); assert.ok(l[1].at >= l[0].at && l[1].id > l[0].id);
+  await x.runner.hook({ event: "PostToolUse", cwd: "/w/engineer-1" }); await x.t.ask(lead, "Which one?"); await call("answer", { id: x.t.openAsks()[0].id, text: "Both", once: "k2" });
+  await x.t.plan(lead, { briefs: [{ key: "a", role: "engineer", title: "one", done: "d", files: ["a.ts"], reviewer: "you" }] }); await call("answer", { id: x.t.openAsks()[0].id, text: "ok", yes: false });
+  await x.t.plan(lead, { briefs: [{ key: "a", role: "engineer", title: "one", done: "d", files: ["a.ts"], reviewer: "you" }] }); await call("answer", { id: x.t.openAsks()[0].id, yes: true, once: "k3" });
+  l = await said("two-0123abcd"); assert.deepEqual(l.slice(1).map((m) => [m.kind, m.to, m.text, m.about, m.once]), [["tell", "engineer-1", "use tabs", null, "k1"], ["answer", "coordinator", "Both", "Which one?", "k2"], ["changes", "coordinator", "ok", null, null], ["approved", "coordinator", "", null, "k3"]]); assert.equal(l[1].read, true);
+});
+test("a piece of work that the person looked at is part of what they said", async (t) => {
+  const x = await running(), s = shown(t); for (const title of ["one", "two"]) x.t.brief(lead, B(title, { files: [title], reviewer: "you" })); await x.runner.tick(); x.repo.changed = [];
+  await x.t.done(as("engineer-1"), 1, "did it"); await x.t.done(as("engineer-2"), 2, "did it"); const [a, b] = x.t.openAsks(); await x.t.answer(you, a.id, "", true); await x.t.answer(you, b.id, "bigger", false);
+  s.keep("demo-0123abcd", x.store); assert.deepEqual((await s.team("demo-0123abcd")).team.said.slice(1).map((m: any) => [m.kind, m.to, m.text, m.about]), [["passed", "coordinator", "", "one"], ["sent-back", "coordinator", "bigger", "two"]]);
+});
+test("it says which session an agent talks in and since when, which goal is set, and what can be tapped", async (t) => {
+  const x = await running(), s = shown(t); await x.t.ask(lead, "Which one?", ["A", "B"]); x.store.run("update agents set state='failed' where name='engineer-2'"); s.keep("demo-0123abcd", x.store); const { team } = await s.team("demo-0123abcd");
+  assert.equal(team.talks.coordinator.session, x.store.agent("coordinator")!.session); assert.ok(team.talks.coordinator.since > 0); assert.deepEqual(Object.keys(team.talks), ["coordinator", "engineer-1", "engineer-2"]);
+  assert.equal(team.goal_id, x.store.one("select max(id) id from log where kind='goal'")!.id); assert.deepEqual([team.asks[0].text, team.asks[0].answers], ["Which one?", ["A", "B"]]); assert.equal(team.agents.find((a: any) => a.name === "engineer-2").state, "failed");
+});
+test("a stopped team from before all this can still be shown", async (t) => {
+  const x = await running(), s = shown(t); await x.t.ask(lead, "Which one?"); const dir = s.keep("demo-0123abcd", x.store), old = new Store(join(dir, "team.db")); old.db.exec("alter table asks drop column answers; drop table once"); old.close();
+  const { team } = await s.team("demo-0123abcd"); assert.deepEqual(team.asks[0].answers, []); assert.equal(team.said[0].text, "ship it");
 });

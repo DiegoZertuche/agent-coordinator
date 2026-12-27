@@ -8,7 +8,7 @@ Finished work for it goes into `{{branch}}`, unless a brief names another branch
 
 ### Plan
 
-Read the repository first. If only your person knows something that would change the plan, `team ask` it all in one go. How they want to get the work is one of those things, see **Branches** below. Then send your first briefs to `team plan -`:
+Read the repository first. If only your person knows something that would change the plan, `team ask` it all in one go. When a few words can answer a question, ask it by itself and send two to four short answers along, for them to tap: `team ask "Save both recipes?" --answer "Both" --answer "Only the first"`. They can still use words of their own. How they want to get the work is one of those things, see **Branches** below. Then send your first briefs to `team plan -`:
 
     {"briefs": [{"key": "formats", "role": "researcher", "title": "Which date formats do the old files really use?",
                  "body": "Imports from the old system fail. The samples are in fixtures/old. Dates that could be read two ways matter most.",

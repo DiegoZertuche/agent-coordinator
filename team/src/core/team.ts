@@ -6,8 +6,12 @@ import { Store } from "./store.ts";
 import type { Code } from "./code.ts";
 
 /** Thrown when someone asks for something the rules do not allow. The text is shown to them. */
-export class Refused extends Error {}
+export class Refused extends Error {
+  /** What it was about is not open any more: someone was faster, or it has changed. */
+  gone = false;
+}
 const refuse = (why: string): never => { throw new Refused(why); };
+const gone = (why: string): never => { throw Object.assign(new Refused(why), { gone: true }); };
 
 /** `role` is "person" for the person. */
 export type Actor = { name: string; role: Role };
@@ -100,9 +104,24 @@ export class Team {
   }
   coordinator(): Agent { return this.store.agents().find((a) => a.role === "coordinator") ?? refuse("there is no coordinator yet"); }
 
-  /** Leave a message for an agent. One at work gets it beside the result of its next tool, except for a new job, which waits until its turn is over. */
-  wake(agent: string, text: string, kind: Wake = "news", at = Date.now()) {
-    this.store.run("insert into wakes(agent,text,at,kind) values(?,?,?,?)", agent, text, at, kind);
+  /** Leave a message for an agent. One at work gets it beside the result of its next tool, except for a new job, which waits until its turn is over. Returns its number. */
+  wake(agent: string, text: string, kind: Wake = "news", at = Date.now()): number {
+    return Number(this.store.run("insert into wakes(agent,text,at,kind) values(?,?,?,?)", agent, text, at, kind).lastInsertRowid);
+  }
+  private running = new Map<string, Promise<string>>();
+  /** A call from the person that has an ID counts once, however often it comes: the ID is written down in one step with what the call changes. One that was refused changed nothing, so it can come again. */
+  once(id: string, f: () => Promise<string>): Promise<string> {
+    const now = this.running.get(id), was = this.store.one("select reply from once where id=?", id);
+    if (now) return now;
+    if (was) return Promise.resolve(was.reply ?? "that has arrived already");
+    const first = this.store.tx(() => {
+      const last = this.store.one("select max(id) id from log")!.id ?? 0, r = f(); // all of it up to where it first has to wait, such as for the board
+      this.store.run("insert into once(id,at,log) values(?,?,(select min(id) from log where id>? and actor='you'))", id, Date.now(), last);
+      return r;
+    });
+    const p = first.then((reply) => { this.store.run("update once set reply=? where id=?", reply, id); return reply; }, (e) => { this.store.run("delete from once where id=?", id); throw e; }).finally(() => this.running.delete(id));
+    this.running.set(id, p);
+    return p;
   }
 
   /** What this agent has not heard yet. What was said in a thread that rests comes later, and what the person has settled by now is not passed on to them. */
@@ -141,7 +160,7 @@ export class Team {
       ...this.store.all("select at, json_extract(data,'$.text') text from log where kind='direct' and json_extract(data,'$.to')=? and at>=?", a.name, goal).map((l) => ({ at: l.at, text: `${FROM_YOU}:\n${l.text}` }))].sort((x, y) => x.at - y.at);
     const all = [`Your context was full and has been summarised. So that nothing is lost, here is what you have now and what you were told at the start, word for word. Go on where you were.`, now,
       asked.length && `The briefs you wrote that are still open. Each result comes to you:\n${asked.map((o) => this.describe(o)).join("\n")}`,
-      ...asks.map((q) => `You asked your person this, and there is no answer yet:\n${quote(short(q.text, 1500))}`),
+      ...asks.map((q) => `You asked your person this, and there is no answer yet:\n${quote(short(withAnswers(q.text, answersOf(q)), 1500))}`),
       said.length && `What your person told you since the goal was set:\n\n${said.slice(-10).map((s) => short(s.text, 1500)).join("\n\n")}`,
       `The goal:\n${this.store.get("goal") ?? "none"}`, instructions].filter(Boolean).join("\n\n");
     const [first, ...more] = pages(all, BESIDE - 500), of = more.length + 1;
@@ -241,21 +260,22 @@ export class Team {
   }
 
   /** The coordinator asks the person. Anyone else asks whoever wrote their brief. */
-  async ask(by: Actor, text: string) {
+  async ask(by: Actor, text: string, given?: unknown) {
     if (!text.trim()) refuse("the question is empty");
+    const answers = choices(given);
     if (by.role === "person") refuse("only agents ask");
     if (by.role !== "coordinator") {
       const mine = this.owes(by.name), to = mine ? this.asker(mine) : this.coordinator().name;
-      const p = await this.messages.post(by.name, `question: @${to} ${text}`);
+      const p = await this.messages.post(by.name, `question: @${to} ${withAnswers(text, answers)}`);
       if (mine) this.wait(by, 60, text, true);
       return `asked ${to} in thread ${p.thread}. End your turn; you will be woken with the answer${mine ? ", or in an hour if there is none" : ""}.`;
     }
-    await this.askPerson(by.name, text, "question");
+    await this.askPerson(by.name, text, "question", undefined, answers);
     return "asked your person. End your turn; you will be woken with the answer.";
   }
-  async askPerson(agent: string, text: string, kind: string, thread?: string) {
-    const p = await this.messages.post(agent, `question: @you ${text}`, thread), at = Date.now();
-    this.store.run("insert into asks(agent,text,thread,kind,at) values(?,?,?,?,?)", agent, text, p.thread, kind, at);
+  async askPerson(agent: string, text: string, kind: string, thread?: string, answers: string[] = []) {
+    const p = await this.messages.post(agent, `question: @you ${withAnswers(text, answers)}`, thread), at = Date.now();
+    this.store.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, p.thread, kind, at, answers.length ? JSON.stringify(answers) : "");
     // The program has no session, and only the end of an agent's turn rings the person's phone. When a session itself needs them, the engine says so.
     const c = this.store.agents().find((a) => a.role === "coordinator");
     if (agent === "runner" && !kind.startsWith("session:") && c?.state === "active") this.wake(c.name, `From the program that runs the team, for your person:\n${quote(text)}\n\nThey hear of it on their phone only when you say it. Tell them in a few words, with what you know that helps them decide, and end your turn.`, "pass", at);
@@ -263,32 +283,47 @@ export class Team {
     this.alert(`${agent} needs you: ${short(text, 180)}`);
   }
   openAsks() { return this.store.all("select * from asks where answer is null order by id"); }
-  async answer(by: Actor, id: number, text: string) {
-    if (!text.trim()) refuse("the answer is empty");
+  /** `yes` says what the person meant, for a program that knows. True: do what is asked, whatever it is. False: these are changes, even when they read like a yes. Without it, the text says it. */
+  async answer(by: Actor, id: number, text: string, yes?: boolean) {
+    if (!text.trim() && !yes) refuse("the answer is empty");
     if (by.role !== "person") refuse("only your person can answer this");
-    const a = this.store.one("select * from asks where id=? and answer is null", id) ?? refuse(`there is no open question ${id}`);
-    return (await this.settleAsk(a, text)) ?? `answered question ${id}`;
+    const a = this.store.one("select * from asks where id=? and answer is null", id) ?? gone(`there is no open question ${id}`);
+    return (await this.settleAsk(a, text, yes)) ?? `answered question ${id}`;
   }
-  private async settleAsk(a: Record<string, any>, text: string): Promise<string | void> {
-    if (a.kind.startsWith("review:")) {
-      const id = Number(a.kind.slice(7)), you: Actor = { name: "you", role: "person" };
-      return YES.test(text) ? this.pass(you, id, "approved by your person") : this.fail(you, id, text);
-    }
-    if (a.kind === "plan") {
-      if (YES.test(text)) return this.approve({ name: "you", role: "person" });
+  private async settleAsk(a: Record<string, any>, text: string, yes?: boolean): Promise<string | void> {
+    const you: Actor = { name: "you", role: "person" }, [kind, about] = a.kind.split(":") as [string, string?];
+    if (kind === "review") return yes ?? YES.test(text) ? this.pass(you, Number(about), "approved by your person") : this.fail(you, Number(about), text);
+    if (kind === "plan") {
+      if (yes ?? YES.test(text)) return this.approve(you);
       this.store.set("plan", null); // changed plans must be proposed again
+    } else if (yes) {
+      if (kind === "agent") return this.retry(you, about!);
+      if (kind === "hours") return this.resume(you);
+      if (kind === "loop") { this.goOn(a.thread); return "the thread goes on"; }
+      if (kind !== "limit") refuse("this needs an answer in words");
+      this.store.run("update asks set answer='seen' where id=?", a.id);
+      return "seen";
     }
     this.store.run("update asks set answer=? where id=?", text, a.id);
-    this.store.log("you", "answer", { ask: a.id, text });
     const to = this.store.agent(a.agent) ? a.agent : this.coordinator().name;
-    this.wake(to, `${FROM_YOU}, answering "${short(a.text, 160)}":\n${text}`, "you");
+    const wake = this.wake(to, `${FROM_YOU}, answering "${short(a.text, 160)}":\n${text}`, "you");
+    this.store.log("you", "answer", { ask: a.id, text, to, wake });
   }
-  async tell(by: Actor, agent: string, text: string) {
+  /** `reads`: the person sees what the agent says in its session, so an answer there reaches them. */
+  async tell(by: Actor, agent: string, text: string, reads = false) {
     if (by.role !== "person") refuse("only your person can do this. Use `team post` and mention the agent");
+    if (!text.trim()) refuse("the message is empty");
     if (!this.store.agent(agent)) refuse(`there is no agent called ${agent}`);
     if (this.stopped(agent)) refuse(`${agent} has stopped. Tell the coordinator instead, or write in its session (\`team open ${agent}\`)`);
-    const p = await this.say("runner", `your person told ${agent}: ${text}`, [agent]);
-    this.wake(agent, `${FROM_YOU}:\n${text}\n\n(They did not write this in your session, so they do not see what you say there. An answer reaches them with \`team post "…" --thread ${p.thread}\`.)`, "you");
+    const news = `your person told ${agent}: ${text}`, leave = (where: string) => this.store.log("you", "tell", { to: agent, text, wake: this.wake(agent, `${FROM_YOU}:\n${text}\n\n${where}`, "you") });
+    if (reads) {
+      const plan = this.store.agent(agent)!.role === "coordinator" && YES.test(text) && !!this.store.get("plan"); // it reads like one, and is none
+      leave(`(They read this session, so an answer here reaches them.${plan ? " This does not approve your plan. It still waits for them, so if that is what they meant, tell them that nobody has started, and that they can approve it where it is shown." : ""})`);
+      await this.announce("runner", news, [agent]);
+    } else {
+      const p = await this.say("runner", news, [agent]);
+      leave(`(They did not write this in your session, so they do not see what you say there. An answer reaches them with \`team post "…" --thread ${p.thread}\`.)`);
+    }
     return `told ${agent}`;
   }
 
@@ -797,11 +832,12 @@ export class Team {
     if (!why?.trim()) refuse("say what is wrong");
     const t = this.reviewing(by, id), attempts = t.attempts + 1, stuck = attempts >= this.limits.review_attempts;
     this.set(id, by.name, "sent_back", { state: stuck ? "blocked" : "ready", assignee: t.holder, holder: stuck ? t.holder : null, note: why, attempts, sent_back: t.commit_id || "answer" });
-    await this.announce(by.name, `status: sent back task ${id}, ${t.title}\n\n${quote(short(why, 1200))}`, [stuck ? this.asker(t) : t.holder!]);
-    if (!stuck) return `task ${id} goes back to ${t.holder}`;
+    const to = this.asker(t), told = () => this.announce(by.name, `status: sent back task ${id}, ${t.title}\n\n${quote(short(why, 1200))}`, [stuck ? to : t.holder!]);
+    if (!stuck) { await told(); return `task ${id} goes back to ${t.holder}`; }
     this.release(t);
-    this.wake(this.asker(t), `Task ${id} (${t.title}) did not pass ${attempts} times and is now blocked. Last reason from ${by.role === "person" ? "your person" : by.name}:\n${quote(why)}`);
-    return `task ${id} is blocked and with ${this.asker(t)}`;
+    this.wake(to, `Task ${id} (${t.title}) did not pass ${attempts} times and is now blocked. Last reason from ${by.role === "person" ? "your person" : by.name}:\n${quote(why)}`);
+    await told();
+    return `task ${id} is blocked and with ${to}`;
   }
   async block(by: Actor, id: number, why: string) {
     const t = this.held(by, id), to = this.asker(t);
@@ -863,9 +899,11 @@ export class Team {
 
   // ---- goal and plan ----
 
-  setGoal(by: Actor, text: string) {
+  /** `after` is the number of the goal that the person had in front of them, 0 for none. */
+  setGoal(by: Actor, text: string, after?: number) {
     if (by.role !== "person") refuse("only your person sets the goal");
     if (!text.trim()) refuse("say what you want done");
+    if (after !== undefined && after !== goalOf(this.store)) gone("another goal was set in the meantime");
     this.recall();
     const before = this.branch(), begun = this.store.tasks().some((t) => t.id > Number(this.store.get("goal_from")));
     const more = this.store.get("goal_state") === "active" && !!before && (begun || this.tip() === this.code.at("HEAD")); // the same work with a new aim goes on where it is
@@ -874,9 +912,9 @@ export class Team {
     if (!more) { const b = this.code.begin(); this.ourOwn(b); this.store.set("branch", b); this.store.set("start", this.code.at("HEAD")); this.store.set("branch_from", last); }
     this.store.set("goal_from", last);
     this.store.set("goal", text); this.store.set("goal_state", "active"); this.store.set("started", String(Date.now()));
-    this.store.log("you", "goal", { text });
     const c = this.store.agents().find((a) => a.role === "coordinator");
-    if (c?.state === "active") this.wake(c.name, `New goal from your person:\n${text}${more ? "" : `\n\nFinished work for it goes into \`${this.branch()}\`, which starts from what your person has now, unless a brief names another branch. Go there with: git switch --detach ${this.branch()}`}${this.news(c.name)}`, "you");
+    const wake = c?.state !== "active" ? undefined : this.wake(c.name, `New goal from your person:\n${text}${more ? "" : `\n\nFinished work for it goes into \`${this.branch()}\`, which starts from what your person has now, unless a brief names another branch. Go there with: git switch --detach ${this.branch()}`}${this.news(c.name)}`, "you");
+    this.store.log("you", "goal", { text, wake, unmerged: unmerged.map((b) => b.slice(1, -1)) });
     return `goal set. Finished work goes into \`${this.branch()}\`${more ? "" : ", which starts from what you have now"}.${unmerged.length ? ` The last result, ${and(unmerged)}, is not merged into it. If this goal builds on that, merge it now and set the goal again.` : ""}`;
   }
   // ---- your stop buttons ----
@@ -967,8 +1005,8 @@ export class Team {
       this.store.run("update asks set answer='approved' where kind='plan' and answer is null");
     });
     this.store.log("you", "plan.approved", { briefs: p.briefs.length });
-    for (const r of roles) await this.introduceRole(c.name, r, r.was);
     this.wake(c.name, `Your person approved the plan, and the ${p.briefs.length === 1 ? "brief goes" : `${p.briefs.length} briefs go`} out now. End your turn: you are woken with each result, and when someone needs you.`);
+    for (const r of roles) await this.introduceRole(c.name, r, r.was);
     return `approved: ${p.briefs.length} briefs`;
   }
   /** The coordinator can report when nothing is open and it has the finished work in front of it: one of the branches, or all of them put together.
@@ -1102,7 +1140,7 @@ export class Team {
       agents: this.store.agents().map((a) => ({ name: a.name, role: a.role, watches: a.watches, state: a.state, activity: this.store.get("activity:" + a.name) ?? "", on: ((c) => (c ? says(c) : ""))(JSON.parse(this.store.get("on:" + a.name) ?? "null")) })),
       tasks: this.store.tasks().map((t) => ({ ...t, waiting_on: this.waitingOn(t) })),
       problems: this.store.all("select key, value from kv where key like 'error:%' order by key").map((r) => `${r.key.slice(6)}: ${r.value}`),
-      asks: this.openAsks().map((a) => ({ id: a.id, from: a.agent, kind: a.kind, thread: a.thread, text: a.text })),
+      asks: this.openAsks().map((a) => ({ id: a.id, from: a.agent, kind: a.kind, thread: a.thread, text: withAnswers(a.text, answersOf(a)) })),
     };
   }
 }
@@ -1156,4 +1194,19 @@ function pages(s: string, size: number): string[] {
   while (s.length > size) { const nl = s.lastIndexOf("\n", size), at = nl > size / 2 ? nl : size; out.push(s.slice(0, at)); s = s.slice(at); }
   return [...out, s];
 }
+/** Short answers that go along with a question, for the person to pick from. */
+function choices(given: unknown): string[] {
+  if (given === undefined || (Array.isArray(given) && !given.length)) return [];
+  if (!Array.isArray(given) || given.length < 2 || given.length > 4) refuse("give two to four short answers, or none");
+  const l = (given as unknown[]).map((a) => flat(String(a)));
+  if (l.some((a) => !a)) refuse("an answer is empty");
+  if (l.some((a) => a.length > 60)) refuse("an answer has at most 60 characters. What needs more belongs in the question");
+  if (new Set(l).size < l.length) refuse("the answers have to be different from each other");
+  return l;
+}
+export const answersOf = (ask: Record<string, any>): string[] => (ask.answers ? JSON.parse(ask.answers) : []);
+/** A question as plain text, for wherever nobody can tap an answer. */
+export const withAnswers = (text: string, answers: string[]) => (answers.length ? `${text} (${answers.join(" / ")})` : text);
+/** The number of the goal that was set last, 0 for none. */
+export const goalOf = (s: Store) => (s.one("select max(id) id from log where kind='goal'")?.id ?? 0) as number;
 export function quote(s: string) { return s.split("\n").map((l) => "> " + l).join("\n"); }

@@ -1,4 +1,5 @@
 import type { Store } from "../core/store.ts";
+import { answersOf, withAnswers } from "../core/team.ts";
 import type { Agent, Task } from "../core/types.ts";
 
 type Post = { id: string; thread: string; author: string; text: string; at: number };
@@ -20,7 +21,7 @@ export function look(store: Store) {
   const all = store.agents(), here = all.filter((a) => a.state !== "stopped"), names = new Set(all.map((a) => a.name)), lead = here.find((a) => a.role === "coordinator")?.name ?? "coordinator";
   const goal_state = store.get("goal_state") ?? "none", from = Number(store.get("goal_from") ?? 0), tasks = store.tasks().filter((t) => t.id > from && t.state !== "canceled");
   const posts: Post[] = store.all("select * from (select rowid r, * from posts order by r desc limit ?) order by r", POSTS).map((p) => ({ id: p.id as string, thread: p.thread as string, author: names.has(p.author) || p.author === "runner" ? p.author as string : "you", text: cut(p.text, LONG), at: p.at as number }));
-  const asks = store.all("select * from asks where answer is null order by id").map((a) => { const kind = kindOf(a.kind); return { id: a.id as number, who: /^(session|agent):/.test(a.kind) ? a.kind.split(":")[1] as string : lead, kind, text: a.text as string, short: kind === "plan" ? planIn(a.text) : cut(flat(a.text), 160), thread: a.thread as string, at: a.at as number }; });
+  const asks = store.all("select * from asks where answer is null order by id").map((a) => { const kind = kindOf(a.kind), text = withAnswers(a.text, answersOf(a)); return { id: a.id as number, who: /^(session|agent):/.test(a.kind) ? a.kind.split(":")[1] as string : lead, kind, text, short: kind === "plan" ? planIn(a.text) : cut(flat(text), 160), thread: a.thread as string, at: a.at as number }; });
   const steps = new Map<string, { at: number; text: string }[]>();
   for (const l of store.all("select actor, at, data from log where kind='action' order by id desc limit 600")) {
     const mine = steps.get(l.actor) ?? []; steps.set(l.actor, mine);

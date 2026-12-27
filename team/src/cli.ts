@@ -58,7 +58,7 @@ Everyone who does the work, and the coordinator
   wait MINUTES TEXT                       say what you wait for, and be woken when the time is over
   block N TEXT · unblock N TEXT · cancel N [TEXT]
   files N A,B                             let your task change more files
-  ask TEXT                                goes to whoever briefed you, and from the coordinator to you
+  ask TEXT [--answer A --answer B]        goes to whoever briefed you, and from the coordinator to you. Two to four short answers can go along
   role NAME TEXT                          (coordinator, or you) make a role for this project, or describe one anew
   model ROLE MODEL [--effort LEVEL]       (coordinator, or you) choose what new agents of a role run on. What you choose stays,
                                           and "default" as the model takes a choice back
@@ -71,11 +71,12 @@ Verifiers and checkers
 TEXT can be "-" to read it from standard input.`;
 
 const argv = process.argv.slice(2), cmd = argv.some((a) => a === "--help" || a === "-h") ? "help" : argv.shift() ?? "help";
-const flags: Record<string, string | true> = {}, words: string[] = [];
+const flags: Record<string, string | true> = {}, words: string[] = [], answers: string[] = [];
 const VALUE = ["base", "branch", "check", "effort", "protect", "remote", "thread", "title", "body", "add", "needs", "reviewer", "files", "done"], SWITCH = ["json", "verify", "phone"];
 for (let i = 0; i < argv.length; i++) {
   const m = argv[i].match(/^--([a-z]+)$/);
-  if (m && VALUE.includes(m[1])) flags[m[1]] = argv[++i] ?? fail(`--${m[1]} needs a value`);
+  if (m?.[1] === "answer") answers.push(argv[++i] ?? fail("--answer needs a value"));
+  else if (m && VALUE.includes(m[1])) flags[m[1]] = argv[++i] ?? fail(`--${m[1]} needs a value`);
   else if (m && SWITCH.includes(m[1])) flags[m[1]] = true;
   else words.push(argv[i]);
 }
@@ -230,7 +231,8 @@ const run: Record<string, () => Promise<string> | string> = {
 for (const c of ["open", "retry"]) run[c] = () => rpc(c, { agent: words[0] });
 for (const c of ["show"]) run[c] = () => rpc(c, { id: num(words[0]) });
 for (const c of ["pass", "fail", "block", "unblock", "cancel", "forget"]) run[c] = () => rpc(c, { id: num(words[0]), text: text(1) });
-for (const c of ["goal", "ask", "plan", "note", "remember", "search"]) run[c] = () => rpc(c, { text: text(0) });
+run.ask = () => rpc("ask", { text: text(0), ...(answers.length && { answers }) });
+for (const c of ["goal", "plan", "note", "remember", "search"]) run[c] = () => rpc(c, { text: text(0) });
 for (const c of ["tasks", "branches", "memory", "roles", "models", "whoami", "approve", "pause", "resume", "board", "connect", "down"]) run[c] = () => rpc(c);
 
 try { const out = await (run[cmd] ?? (() => fail(`there is no command "${cmd}". Try \`team help\``)))(); if (out) console.log(out); }

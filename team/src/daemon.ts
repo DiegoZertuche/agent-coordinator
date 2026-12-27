@@ -110,7 +110,7 @@ const server = createServer((req, res) => {
     } catch (e) {
       if (!(e instanceof Refused)) console.error(e);
       else if (who) store.log(who, "refused", { cmd: b.cmd, why: e.message.slice(0, 300) }); // shows which rules the agents run into
-      say(e instanceof Refused ? 409 : 500, { error: (e as Error).message });
+      say(e instanceof Refused ? 409 : 500, { error: (e as Error).message, ...(e instanceof Refused && e.gone && { gone: true }) });
     }
   });
 });

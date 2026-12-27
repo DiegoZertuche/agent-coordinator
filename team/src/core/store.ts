@@ -21,13 +21,14 @@ create table if not exists wakes(
   kind text not null default 'news', delivered integer);
 create table if not exists asks(
   id integer primary key autoincrement, agent text not null, text text not null, thread text,
-  kind text not null default 'question', answer text, at integer not null);
+  kind text not null default 'question', answer text, at integer not null, answers text not null default '');
 create table if not exists threads(id text primary key, agent_posts integer not null default 0, rests_until integer not null default 0);
 create table if not exists posts(id text primary key, thread text not null, author text not null, text text not null, at integer not null);
 create table if not exists guards(workdir text primary key, at integer not null);
 create table if not exists memory(id integer primary key autoincrement, text text not null, by text not null, day text not null);
 create table if not exists roles(name text primary key, text text not null, by text not null);
 create table if not exists models(role text primary key, model text not null, effort text not null default '');
+create table if not exists once(id text primary key, reply text, at integer not null, log integer);
 create table if not exists log(id integer primary key autoincrement, at integer not null, actor text not null, kind text not null, data text not null);
 create table if not exists kv(key text primary key, value text not null);
 `;
@@ -44,16 +45,21 @@ export class Store {
     if (v !== VERSION && this.one("select 1 from sqlite_master where type='table'")) throw new Error(`${file} is from an earlier version of agent-team. Move it somewhere else to start again`);
     if (readOnly) return;
     this.db.exec(SCHEMA);
-    if (!this.all("pragma table_info(tasks)").some((c) => c.name === "target")) this.db.exec("alter table tasks add column target text not null default ''"); // a team from before its work could go into several branches
+    const later = (table: string, column: string) => { if (!this.all(`pragma table_info(${table})`).some((c) => c.name === column)) this.db.exec(`alter table ${table} add column ${column} text not null default ''`); };
+    later("tasks", "target"); // a team from before its work could go into several branches
+    later("asks", "answers"); // and from before a question could have answers to pick from
     this.db.exec(`pragma user_version=${VERSION}`);
   }
   all(sql: string, ...a: any[]): Row[] { return this.db.prepare(sql).all(...a) as Row[]; }
   one(sql: string, ...a: any[]): Row | undefined { return this.db.prepare(sql).get(...a) as Row | undefined; }
   run(sql: string, ...a: any[]) { return this.db.prepare(sql).run(...a); }
+  private within = false;
+  /** One inside another is part of that one. */
   tx<T>(f: () => T): T {
-    this.db.exec("begin immediate");
+    if (this.within) return f();
+    this.db.exec("begin immediate"); this.within = true;
     try { const r = f(); this.db.exec("commit"); return r; }
-    catch (e) { this.db.exec("rollback"); throw e; }
+    catch (e) { this.db.exec("rollback"); throw e; } finally { this.within = false; }
   }
   get(key: string): string | null { return (this.one("select value from kv where key=?", key)?.value as string) ?? null; }
   set(key: string, value: string | null) {

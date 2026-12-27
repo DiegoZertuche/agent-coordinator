@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "./core/store.ts";
+import { answersOf, goalOf } from "./core/team.ts";
 import { look } from "./office/look.ts";
 import { home, project } from "./project.ts";
 
@@ -46,11 +47,30 @@ async function team({ place, since }: { place: unknown; since?: unknown }, readi
   let s: Store; try { s = new Store(file, true); } catch (e) { return { problem: (/earlier version/.test((e as Error).message) ? "version" : "unreadable") as Problem }; }
   try {
     s.db.exec("begin"); // all of it from one moment
-    const seen = look(s), ids = new Set(seen.tasks.map((t) => t.id)), about = new Map(s.all("select id, kind from asks where answer is null").map((a) => [a.id as number, a.kind as string]));
+    const seen = look(s), ids = new Set(seen.tasks.map((t) => t.id)), open = new Map(s.all("select * from asks where answer is null").map((a) => [a.id as number, a]));
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
     const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, topics = s.one("select count(distinct thread) n from posts")!.n as number;
-    return { run, stamp, team: { ...rest, asks: rest.asks.map((a) => ({ ...a, about: about.get(a.id)! })), notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null") } };
+    const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
+    return { run, stamp, team: { ...rest, asks, notes, topics, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), talks: talks(s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
+}
+/** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. passed, sent-back: they looked at a piece of work. */
+export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back"; to: string; text: string; at: number; about: string | null; read: boolean; once: string | null; unmerged: string[] };
+const KINDS: Record<string, Said["kind"]> = { goal: "goal", tell: "tell", answer: "answer", "plan.approved": "approved", "task.passed": "passed", "task.sent_back": "sent-back" }, LATEST = 150;
+/** What the person said to the team, and not what they wrote in a session itself. An agent has read it once the message was handed over. */
+function said(s: Store): Said[] {
+  const lead = s.agents().find((a) => a.role === "coordinator"), calls = new Map(s.one("select 1 from sqlite_master where name='once'") ? s.all("select log, id from once where log is not null").map((o) => [o.log as number, o.id as string]) : []);
+  return s.all(`select * from log where actor='you' and kind in (${Object.keys(KINDS).map(() => "?").join()}) order by id desc limit ${LATEST}`, ...Object.keys(KINDS)).reverse().map((l) => {
+    const d = JSON.parse(l.data), ask = l.kind === "answer" && s.one("select text, kind from asks where id=?", d.ask), task = l.kind.startsWith("task.") && s.task(d.id);
+    const wake = d.wake && s.one("select delivered from wakes where id=?", d.wake);
+    return { id: l.id, kind: ask && ask.kind === "plan" ? "changes" : KINDS[l.kind], to: d.to ?? lead?.name ?? "coordinator", text: l.kind === "task.passed" ? "" : d.text ?? d.note ?? "", at: l.at, about: task ? task.title : ask && ask.kind !== "plan" ? ask.text : null,
+      read: wake ? wake.delivered !== null : l.kind !== "goal" || lead?.state === "active", once: calls.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
+  });
+}
+/** The session of each agent, and when it began to work there. What was said before that only set it up. */
+function talks(s: Store) {
+  const since = new Map(s.all("select json_extract(data,'$.name') name, max(at) at from log where kind='agent.active' group by 1").map((l) => [l.name as string, l.at as number]));
+  return Object.fromEntries(s.agents().filter((a) => a.session && a.state !== "stopped").map((a) => [a.name, { session: a.session!, since: since.get(a.name) ?? null }]));
 }
 export type Team = Extract<Awaited<ReturnType<typeof team>>, { team: unknown }>["team"];
 

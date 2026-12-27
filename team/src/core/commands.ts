@@ -14,8 +14,11 @@ const HANDS_IN = ["done", "pass", "fail", "brief", "edit", "plan", "report"];
 /** A checker reads along and advises. It does no work and stops nobody. */
 const CHECKER = ["whoami", "status", "tasks", "show", "log", "read", "search", "memory", "roles", "models", "branches", "note"];
 
-/** The whole vocabulary of the `team` command. If it is not here, nobody can do it. */
-export async function command(team: Team, by: Actor, cmd: string, a: Args = {}): Promise<string> {
+/** The whole vocabulary of the `team` command. If it is not here, nobody can do it. A call from the person can have an ID in `once`, and then counts once. */
+export function command(team: Team, by: Actor, cmd: string, a: Args = {}): Promise<string> {
+  return by.role === "person" && typeof a.once === "string" && a.once ? team.once(a.once, () => run(team, by, cmd, a)) : run(team, by, cmd, a);
+}
+async function run(team: Team, by: Actor, cmd: string, a: Args): Promise<string> {
   // Only the runner may use its stamp. In anything an agent writes, it is changed on the way in.
   if (by.role !== "person") a = JSON.parse(JSON.stringify(a).replaceAll(STAMP, "(team runner)"));
   if (by.role === "checker" && !CHECKER.includes(cmd)) throw new Refused("a checker only reads and sends notes, with `team note`");
@@ -61,17 +64,17 @@ export async function command(team: Team, by: Actor, cmd: string, a: Args = {}):
     case "post": return team.post(by, text(a), a.thread);
     case "read": return team.read(by, a.thread);
     case "search": return team.search(by, text(a));
-    case "ask": return team.ask(by, text(a));
+    case "ask": return team.ask(by, text(a), a.answers);
     case "plan": {
       let p; try { p = JSON.parse(text(a)); } catch (e) { throw new Refused(`the plan is not valid JSON: ${(e as Error).message}`); }
       return team.plan(by, p);
     }
     case "report": return team.report(by, text(a), a.ran);
 
-    case "goal": return team.setGoal(by, text(a));
+    case "goal": return team.setGoal(by, text(a), a.after);
     case "approve": return team.approve(by);
-    case "answer": return team.answer(by, Number(a.id), text(a));
-    case "tell": return team.tell(by, String(a.agent), text(a));
+    case "answer": return team.answer(by, Number(a.id), text(a), typeof a.yes === "boolean" ? a.yes : undefined);
+    case "tell": return team.tell(by, String(a.agent), text(a), a.reads === true);
     case "pause": return team.pause(by);
     case "resume": return team.resume(by);
     case "adopt": return team.adopt(by, String(a.agent), String(a.session ?? ""));
