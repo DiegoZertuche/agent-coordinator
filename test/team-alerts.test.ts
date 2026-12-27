@@ -1,6 +1,9 @@
 // What a team needs the user for, as alerts, and who speaks when: this app or agent-team itself. Pushes go to a stand-in, and the teams follow agent-team's own rules.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Alerts } from "../src/alerts.ts";
 import { Instructions } from "../src/instructions.ts";
@@ -155,6 +158,26 @@ test("a team that stopped by itself, once each time, and none for one that was t
   made.crash();
   await pass(MINUTE);
   assert.equal(texts().length, 2);
+});
+
+test("a team that's only slow has not stopped by itself, and one whose port another program has by now has", async (t) => {
+  const { made, stand, pass, texts, teams, id } = await setup(t);
+  stand.silent = true;
+  await pass(MINUTE, 20 * SECOND);
+  assert.deepEqual([teams.of(id).run, texts()], ["quiet", []]);
+  stand.silent = false;
+  await pass(10 * SECOND);
+  assert.deepEqual([teams.of(id).run, texts()], ["up", []]);
+
+  // It takes calls and never answers, as a slow team does. But it isn't the team.
+  const other = spawn(process.execPath, ["-e", 'const s = require("node:http").createServer(() => {}).listen(0, "127.0.0.1", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => other.kill());
+  const [port] = await once(other.stdout, "data");
+  made.crash();
+  writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
+  writeFileSync(join(made.dir, "port"), String(port).trim());
+  await pass(20 * SECOND, 10 * SECOND);
+  assert.deepEqual([teams.of(id).run, texts()], ["crashed", [["phone", "Trail Map", "The team stopped by itself. Nothing is lost."]]]);
 });
 
 test("a start that failed, and the next one that fails is news again", async (t) => {
