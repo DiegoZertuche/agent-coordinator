@@ -125,6 +125,17 @@ test("archived on the page, a project moves out of the lists and into the group,
   assert.equal(sent.flatMap((line) => line.teams).findLast((team: any) => team.id === trail).power.is, "stopped", "nobody started it");
 });
 
+test("Undo keeps the alerts as they were before the tap, and bringing back begins them anew", async (t) => {
+  const { post, store, trail } = await page(t), alerts = () => store.pages.all("SELECT projectId, key, state FROM alerts ORDER BY projectId = 'postcard' DESC, key").map((row) => [row.key, row.state]);
+  for (const id of ["postcard", trail]) for (const [key, state] of [["q1", "waiting"], ["start", "over"]]) store.pages.run("INSERT INTO alerts (projectId, key, kind, body, at, state) VALUES (?, ?, 'card', 'x', ?, ?)", id, key, Date.now(), state);
+  const was = alerts();
+  for (const undone of [true, false]) {
+    store.archive("postcard"), store.archive(trail);
+    for (const path of ["projects/postcard/back", `teams/${trail}/back`]) assert.equal(await post(path, undone ? { undone } : {}), 204);
+    assert.deepEqual(alerts(), undone ? was : [["q1", "over"], ["q1", "over"]]);
+  }
+});
+
 test("the group says who's held up, who still works and what runs, and the page gets nothing else of them", async (t) => {
   const { post, away, top, lines, standin, store, app, stand, other, made, trail, weather } = await page(t);
   standin.threads.get("thread-postcard")!.ask("Go on");

@@ -1,6 +1,6 @@
 # Look and feel
 
-*Agreed with the user on 2026-12-24, with the paperclip and teams added on 2026-12-26. Changing it needs their OK.*
+*Agreed with the user on 2026-12-24, with the paperclip and teams added on 2026-12-26, and archiving a project on 2026-12-27. Changing it needs their OK.*
 
 The approved look is `look/index.html`. It's a sibling of `agent-team`: same characters, fonts and colors, but calmer.
 
@@ -21,6 +21,7 @@ The approved mockup for the two tabs, the office and teams is [`mockup/index.htm
 - **The office shows what's really going on.** Where an agent stands says what it's doing, and nobody moves just for show.
 - **Approving a plan is always its own button,** apart from the message box.
 - **Stopping a team is one tap,** with Undo for a few seconds.
+- **Archiving a project is one tap,** with Undo for a few seconds. Archived projects are in a closed group at the end of the list, without marks.
 - **A met goal is green** and doesn't count as needing you. A stopped team is grey, with the word "Stopped".
 - **The phone's office is its own design:** your desk and whoever needs you first, then the rooms below each other.
 - **Nothing is added to an approved screen without asking the user.** New screens are shown as a mockup first.

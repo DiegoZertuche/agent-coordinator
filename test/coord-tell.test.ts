@@ -157,6 +157,21 @@ test("an archived project can't be reached and reaches nobody, isn't offered to 
   assert.equal(store.isArchived("postcard"), true);
 });
 
+test("in an archived project coord says in one line that the user sees it once it's back, and only there", async (t) => {
+  const { store, ok } = setup(t), says = "The user has archived this project, so they see this once it's back.", lines = async (args: string[]) => (await ok(args, POSTCARD)).split("\n");
+  assert.ok(!(await lines([])).includes(says));
+  store.archive("postcard");
+  assert.equal((await lines([]))[1], says, "with nothing on the list yet");
+  await ok(["add", "Emails", "--working"], POSTCARD);
+  assert.deepEqual((await lines([])).slice(0, 3), ["Postcard: what the user sees on their page. Keep it true.", says, ""]);
+  const asked = await lines(["ask", "t1", "When?", "--why", "Because.", "--answer", "Now", "--answer", "Later"]);
+  assert.equal(asked[0], `Asked as q1. ${says}`);
+  assert.equal(asked[1], "End your reply with exactly this line, so it's in T3 too:", "the rest is as always");
+  assert.ok(!(await ok(["--all"])).includes(says));
+  store.bringBack("postcard");
+  assert.doesNotMatch((await lines([])).join("\n"), /archived/);
+});
+
 test("the one that wrote to you is archived, and another project has its name now", async (t) => {
   const { ok, no, store, bring } = setup(t);
   await ok(["tell", "Juniper", "hi"], POSTCARD);

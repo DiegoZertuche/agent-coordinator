@@ -318,7 +318,7 @@ export class Web {
       this.#isMade(projectId);
       this.#store.archive(projectId);
     },
-    back: async (projectId) => this.#store.bringBack(projectId),
+    back: async (projectId, { undone }) => this.#store.bringBack(projectId, { undone: undone === true }),
     send: async (projectId, { id, text, about = null, files = [] }) => {
       if (!Array.isArray(files) || !files.every(isId) || new Set(files).size < files.length) throw new Failure(400, "bad files");
       if (files.length > MOST) throw new Failure(413, "too many files");
@@ -429,7 +429,7 @@ export class Web {
       await this.#teamCare.putAway(teamId, of, () => this.#store.archive(teamId));
     },
     /** It's as it was left, so it doesn't start. */
-    back: async (teamId) => this.#store.bringBack(teamId),
+    back: async (teamId, { undone }) => this.#store.bringBack(teamId, { undone: undone === true }),
     pause: async (teamId, { of }) => this.#teamCare.pause(teamId, true, of),
     resume: async (teamId, { of }) => this.#teamCare.pause(teamId, false, of),
     set: async (teamId, what) => this.#teamCare.set(teamId, what),

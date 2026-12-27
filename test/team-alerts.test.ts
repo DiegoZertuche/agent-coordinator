@@ -746,6 +746,34 @@ test("a stopped team that's archived has nothing to say, on neither side, and no
   assert.deepEqual([texts().length, said], [1, []]);
 });
 
+test("a team that was archived by a slip and started again with Undo: its question still alerts, once, and agent-team stays quiet", async (t) => {
+  const { store, care, made, id, asks, pass, texts, said } = await setup(t);
+  await asks("Which color?");
+  await pass();
+  await care.putAway(id, made.self, () => store.archive(id));
+  await until("it's archived", () => store.isArchived(id));
+  await pass(8 * SECOND, SECOND);
+  assert.deepEqual([texts(), said], [[], []]);
+  store.bringBack(id, { undone: true });
+  care.turn(id, "up", made.self);
+  await until("it runs again", () => care.of(id).doing === null);
+  await pass(10 * MINUTE);
+  assert.deepEqual([texts(), said], [[["phone", "Trail Map", "Which color?"]], []]);
+});
+
+test("the end of the teams' access to T3 still alerts after the only team was archived by a slip", async (t) => {
+  const { store, stand, id, pass, texts } = await setup(t);
+  stand.t3(5);
+  await pass();
+  store.archive(id);
+  await pass(8 * SECOND, SECOND);
+  assert.deepEqual(texts(), []);
+  store.bringBack(id, { undone: true });
+  await pass(MINUTE);
+  assert.match(texts().at(-1)?.[2] ?? "", /^Your teams’ access to T3 ends in 5 days/);
+  assert.equal(texts().length, 1);
+});
+
 test("started in the terminal while it's archived, a team speaks for itself on the Mac, within 3 minutes, and this app says nothing", async (t) => {
   const { store, stand, care, made, id, asks, pass, texts, said } = await setup(t);
   await pass(MINUTE);

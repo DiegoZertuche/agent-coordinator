@@ -36,7 +36,9 @@ for (const size of SIZES) test(`a project with a coordinator is archived with on
   assert.equal(await page.locator("#groups > *, #groups .rest > *").last().evaluate((el) => el.classList.contains("archived")), true, "it's at the end of the list");
   assert.deepEqual(await sideways(page), []);
   await picture(page, `archive-done-${size}`);
+  const back = page.waitForRequest(/\/back$/);
   await undo.click();
+  assert.equal((await back).postDataJSON().undone, true, "so that its alerts go on as before");
   await row("lantern").waitFor();
   await group.waitFor({ state: "detached" });
   await until("it has its old place", async () => JSON.stringify(await order()) === JSON.stringify(was));
@@ -97,6 +99,75 @@ test("while it stops the page says so, the team is still on the list, and one th
   stand.silent = false;
   await note.getByText("The team still runs, so it isn’t archived. Try again in a moment.").waitFor();
   assert.deepEqual([away(), await group.count(), await row("Weather Desk").count()], [[], 0, 1]);
+});
+
+for (const size of SIZES) test(`another window's tap comes in between: the one that asked for it says that it isn't archived (${size})`, async (t) => {
+  const { page, app, made, ids, row, offers, item, group, note, says, away, stand } = await start(t, { size }), id = ids["Weather Desk"], self = made["Weather Desk"].self;
+  const archive = async () => {
+    stand.silent = true;
+    await row("Weather Desk").click();
+    await offers();
+    await item.click();
+    await says("Weather Desk is archived as soon as it has stopped.");
+    await page.locator("[data-project], #where, #chat", { hasText: "Stopping" }).first().waitFor({ state: "attached" });
+  };
+  await archive();
+  app.teamCare.turn(id, "down", self);
+  stand.silent = false;
+  await says("Weather Desk has stopped, but it isn’t archived.");
+  assert.deepEqual([away(), await group.count(), await button(note, "Undo").count()], [[], 0, 0]);
+  app.teamCare.turn(id, "up", self);
+  await until("it runs again", () => made["Weather Desk"].runs && app.teamCare.of(id).doing === null);
+  if (isPhone(size)) await page.locator("#back").click();
+  await until("the page knows", async () => /at work|Resting|Working/.test((await row("Weather Desk").textContent())!));
+  await archive();
+  app.teamCare.turn(id, "up", self);
+  stand.silent = false;
+  await says("Weather Desk is running, so it isn’t archived.");
+  assert.deepEqual(away(), []);
+});
+
+test("the app itself ends while the team stops: once it's back and has looked, the page says that it isn't archived", async (t) => {
+  const { page, app, made, ids, row, offers, item, note, says, away, stand, hears } = await start(t), id = ids["Weather Desk"], { of } = app.teams;
+  stand.silent = true;
+  await row("Weather Desk").click();
+  await offers();
+  await item.click();
+  await says("Weather Desk is archived as soon as it has stopped.");
+  await page.locator("#down", { hasText: "Stopping…" }).waitFor();
+  // What the next app knows: nothing of the tap, and nothing of any team until it has read it.
+  app.teamCare.of = () => ({ doing: null, problem: null });
+  app.teams.of = (one) => ({ ...of.call(app.teams, one), run: null, problem: null, team: null });
+  await hears();
+  assert.equal(await note.innerText(), "Weather Desk is archived as soon as it has stopped.", "it doesn't know yet");
+  made["Weather Desk"].stop();
+  app.teams.of = of;
+  await says("Weather Desk has stopped, but it isn’t archived.");
+  assert.deepEqual(away(), []);
+});
+
+for (const [want, words] of [["up", "is running, so it isn’t archived."], ["down", "has stopped, but it isn’t archived."]] as const) test(`another tap comes so soon that the page never hears of the stop: it says so all the same (${want})`, async (t) => {
+  const { app, made, ids, row, offers, item, says, away } = await start(t), id = ids["Weather Desk"], self = made["Weather Desk"].self, { teamCare, web } = app, putAway = teamCare.putAway.bind(teamCare), of = teamCare.of.bind(teamCare);
+  teamCare.putAway = async (...args) => { await putAway(...args); teamCare.turn(id, want, self); };
+  // Of a stop that's this quick the page only gets the end.
+  if (want === "down") teamCare.of = (one) => ({ ...of(one), doing: null });
+  await row("Weather Desk").click();
+  await offers();
+  await item.click();
+  await until("it's through", () => of(id).doing === null);
+  web.onDevices();
+  await says(`Weather Desk ${words}`);
+  assert.deepEqual(away(), []);
+});
+
+test("another tap while a slow team is still asked whether it runs: the page says so too", async (t) => {
+  const { app, made, ids, row, offers, item, says, away } = await start(t), id = ids["Weather Desk"], ask = app.teams.isOff.bind(app.teams);
+  app.teams.isOff = async (one) => { const off = await ask(one); app.teamCare.turn(id, "up", made["Weather Desk"].self); return off; };
+  await row("Weather Desk").click();
+  await offers();
+  await item.click();
+  await says("Another tap came in between, so it isn’t archived.");
+  assert.deepEqual(away(), []);
 });
 
 test("a stopped team, and one whose work isn't running, say nothing more before the tap, and work that runs is named", async (t) => {
@@ -178,6 +249,30 @@ for (const size of SIZES) test(`a window that had it open goes elsewhere and say
   app.web.onDevices();
   await row("lantern").click();
   assert.equal(await box.inputValue(), "Half a thought");
+});
+
+for (const size of SIZES) test(`an alert that's tapped after its project was archived opens the list and says so (${size})`, async (t) => {
+  const { page, store, app, ids, row, says, group, fold, box } = await start(t, { size }), phone = isPhone(size);
+  const tap = (to: string) => page.evaluate((lead) => { navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { lead } })); }, `#open=${to}`);
+  store.archive("lantern");
+  store.archive(ids["Bike Shop"]);
+  app.web.onDevices();
+  await group.waitFor();
+  await row("postcard").click();
+  await box.fill("Half a thought");
+  await tap("lantern.q1");
+  await says("Lantern is archived.");
+  assert.equal(await page.locator("#app").getAttribute("data-view"), phone ? "home" : "chat");
+  if (!phone) assert.deepEqual([await page.locator("#where").textContent(), await box.inputValue()], ["Postcard", "Half a thought"], "what's open stays");
+  assert.deepEqual([await fold.getAttribute("aria-expanded"), await sideways(page)], ["false", []]);
+  await page.getByRole("tab", { name: "Office" }).click();
+  await tap(`${ids["Bike Shop"]}.`);
+  await says("Bike Shop is archived.");
+  await row("postcard").waitFor();
+  // The access to T3 is the same for all teams, so its alert has somewhere to go as long as there is one.
+  await tap(`${ids["Bike Shop"]}.t3`);
+  await page.getByRole("heading", { name: "T3", exact: true }).waitFor();
+  assert.deepEqual([...store.archived()].length, 2);
 });
 
 test("Undo goes when another window brought it back, and a tap on a page that hasn't heard yet does nothing wrong", async (t) => {

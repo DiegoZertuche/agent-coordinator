@@ -47,6 +47,13 @@ Only the tap counts. If the user says yes here in the chat, ask them to tap the 
   assert.match(await ok("suggest", "project", "A rule?", "--why", "w", "--under", "Its own rules", "--new", "x"), /^Suggested s4: add a line to Juniper, under “Its own rules”\./);
 });
 
+test("in an archived project a suggestion says that the user sees it once it's back", async (t) => {
+  const { ok, store } = setup(t), says = "The user has archived this project, so they see this once it's back. Nothing changes until they tap Change.";
+  store.archive("juniper");
+  assert.equal((await ok(...CHANGE)).split("\n")[1], says);
+  assert.equal(store.pages.suggestions("juniper").length, 1, "it's kept for then");
+});
+
 test("coord alone and status show what's open and how the last ones ended", async (t) => {
   const { ok, no, pages } = setup(t);
   await ok(...CHANGE);

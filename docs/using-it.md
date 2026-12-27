@@ -84,7 +84,7 @@ A team stands in the list with three robots, and has a room under **Office**. It
 
 **Team settings** are at the top of a team's page, or on the phone under **…**:
 
-- **Stop** a team with one tap. Whoever is in the middle of something finishes that, and nothing new starts. Undo or **Start again** lets it go on where it was. A team doesn't stop when the app does.
+- **Stop** a team with one tap. Whoever is in the middle of something finishes that, and nothing new starts. T3 itself may still alert you when each of them is done, because the team's program is off by then and no longer keeps T3 quiet. Undo or **Start again** lets it go on where it was. A team doesn't stop when the app does.
 - **Pause** lets everyone rest while the team stays on.
 - **T3.** Without an access of their own, T3 lists every agent of your teams and alerts you each time one pauses. **Connect to T3** changes that for all your teams at once. The page says what they can do with it. It ends after 30 days. The app shows that a week before, and sends an alert if you have them on.
 - **Upper limits:** how many agents work at once, how many there are, and for how long. The coordinator never goes above them.
@@ -110,13 +110,13 @@ That command, its board and its office still work as before. Only teams you make
 
 ## Archive a project
 
-Open the project and tap **… → Archive**, on the Mac or the phone. On the Mac the **…** is above the list, and the line there names the project. It moves to **Archived** at the end of the list, leaves the office and sends no alerts from this app. Undo is there for a few seconds.
+Open the project and tap **… → Archive**, on the Mac or the phone. On the Mac the **…** is above the list, and the line there names the project. It moves to **Archived** at the end of the list, leaves the office and sends no alerts from this app. Undo is there for a few seconds, and then all is as before, also an alert that was about to come.
 
 Nothing is deleted: the chat, the tasks, the instructions, the files, the threads in T3, and a team's folder and records all stay. To get it back, open **Archived** and tap **Bring back**.
 
-- **A team that runs is stopped first.** The menu says so. Whoever is in the middle of something finishes that. The team stays in the list until it has stopped, and if it can't be stopped, the page says so and it isn't archived. **Bring back** doesn't start it. **Start again** does, and so does Undo right after you archived a team that ran.
+- **A team that runs is stopped first.** The menu says so. Whoever is in the middle of something finishes that, and T3 itself may still alert you when each of them is done. The team stays in the list until it has stopped. If it can't be stopped, or you tap Stop or Start in another window meanwhile, it isn't archived, and the page where you tapped Archive says so. **Bring back** doesn't start it. **Start again** does, and so does Undo right after you archived a team that ran.
 - **A coordinator's work isn't stopped.** What's running goes on in T3, and the menu says so. Use Stop in the chat first if you don't want that. T3 itself may still tell you about a permission request, a question asked in T3 or an error there.
-- **What waits for you stays as it is,** without a mark or an alert, and is there again once the project is back. **Archived** shows who waits for you, or still works.
+- **What waits for you stays as it is,** without a mark or an alert, and is there again once the project is back. **Archived** shows who waits for you, or still works. If you tap an alert from before, the list opens and says that the project is archived.
 - **The app starts nothing there.** The coordinator gets no notes from the app and no messages from other coordinators. What changed or got stuck meanwhile, it hears once it's back.
 - **Its name and folder stay taken,** so a new project needs another name.
 - **If you start an archived team in Terminal,** it stays archived and says "Running". agent-team then tells you by itself what it needs from you, within 3 minutes.

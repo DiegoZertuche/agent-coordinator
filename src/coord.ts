@@ -179,7 +179,7 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
       const [on, text] = texts(["a task, such as t1", "a question"]), which = number(on, "t", "task");
       const question = board.ask(id, which, { text, why: needs("why"), answers: given.many.answer ?? [], link: given.one.link, picture: given.one.picture && pictureAt(resolve(io.cwd, given.one.picture)) });
       const title = board.tasks(id).find((entry) => entry.id === which)!.title;
-      return `Asked as q${question.id}. The card is on the user's page.\nEnd your reply with exactly this line, so it's in T3 too:\n\n${lineOf(question)}\n\nThere's no answer yet. When the user answers, you get a message such as "${title}: ${question.answers[0]}".${unseen(store.folders(id), question, name)}`;
+      return `Asked as q${question.id}. ${store.isArchived(id) ? LATER : "The card is on the user's page."}\nEnd your reply with exactly this line, so it's in T3 too:\n\n${lineOf(question)}\n\nThere's no answer yet. When the user answers, you get a message such as "${title}: ${question.answers[0]}".${unseen(store.folders(id), question, name)}`;
     }
     case "close": {
       const question = board.close(id, number(texts(["a question, such as q1"])[0], "q", "question"), given.one.answer);
@@ -195,7 +195,7 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
       if (!["ways", "project", "checklists"].includes(page)) throw wrong(`coord suggest needs ways, project or checklists first. This isn't one: ${page}.`);
       const made = suggest(store, id, page as Page, { question, why: needs("why"), ...given.one }), [tap] = picksOf(made), title = titleOf(made.page, project.name);
       const did = made.old === null ? "add a line to" : made.new === null ? "take a line out of" : "change a line in", sees = made.old === null ? "the new line" : made.new === null ? "that line struck through" : "both wordings";
-      return `Suggested s${made.id}: ${did} ${title}${made.heading === null ? "" : `, under “${made.heading}”`}.\nThe user sees ${sees}. Nothing changes until they tap ${tap}.\nEnd your reply with this line:\n\n${lineFor(made)}\n\nOnly the tap counts. If the user says yes here in the chat, ask them to tap the card.`;
+      return `Suggested s${made.id}: ${did} ${title}${made.heading === null ? "" : `, under “${made.heading}”`}.\n${store.isArchived(id) ? LATER : `The user sees ${sees}.`} Nothing changes until they tap ${tap}.\nEnd your reply with this line:\n\n${lineFor(made)}\n\nOnly the tap counts. If the user says yes here in the chat, ask them to tap the card.`;
     }
     case "tell": {
       const [to, text] = texts(["a project's name", "a message"]), messages = new Messages(store), others = store.projects().filter((other) => other.id !== id), away = store.archived(), reach = others.filter((other) => !away.has(other.id));
@@ -226,6 +226,9 @@ async function act(args: string[], store: Store, io: Io): Promise<string> {
     }
   }
 }
+
+/** What a coordinator hears instead of what the user sees, while they have put its project away. */
+const LATER = "The user has archived this project, so they see this once it's back.";
 
 type Given = { texts: string[]; one: Record<string, string>; many: Record<string, string[]>; flags: Set<string> };
 
@@ -362,7 +365,7 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
   ]];
   const suggestions = pages.suggestions(project.id), kept = pages.kept(project.id);
   const tasks = board.tasks(project.id), links = board.links(project.id), questions = board.questions(project.id), decisions = board.decisions(project.id);
-  const intro = `${project.name}: what the user sees on their page. Keep it true.`, next = `Next: ${name} help`;
+  const intro = `${project.name}: what the user sees on their page. Keep it true.${away.has(project.id) ? `\n${LATER}` : ""}`, next = `Next: ${name} help`;
   if (tasks.length + decisions.length + suggestions.length + kept.length + messages.length === 0) return `${intro}\n\nNothing here yet. Add the first task: ${name} add "<title>" --now "<what's happening>"\n${others.length === 0 ? "" : `\n${shown(reach)}\n\n`}${next}`;
   const open = questions.filter((question) => question.state === "open"), onTheWay = new Map(board.answers(project.id).filter(({ state }) => state === "held" || state === "sending").map((answer) => [answer.target, answer.label]));
   const titled = (question: Question) => `t${question.taskId} ${tasks.find((task) => task.id === question.taskId)?.title}`;

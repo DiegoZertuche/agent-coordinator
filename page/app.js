@@ -392,12 +392,15 @@ function elsewhere() {
   }
   if (inside) away.gone(was);
 }
-/** Goes to what an alert is about: its card, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was. */
+/** Goes to what an alert is about: its card, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was, and if the project was archived, the list. */
 function lead() {
   if (!wanted) return;
-  const { project, card } = wanted;
+  const { project: to, card } = wanted, project = card === 't3' && !S.teams.has(to) ? [...S.teams.keys()][0] ?? to : to; // the access to T3 is the same for every team
   wanted = null;
-  if (![S.projects, S.setups, S.teams].some((all) => all.has(project))) return;
+  if (!isKnown(project)) {
+    if (away.led(project) && (isPhone() ? S.view !== 'home' : S.main !== 'projects')) pickMain('projects');
+    return;
+  }
   if (card === 't3' && S.teams.has(project)) return openItem('set-t3', project, 'set');
   if (S.pid !== project || !['chat', 'setup'].includes(viewNow())) openProject(project);
   if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;

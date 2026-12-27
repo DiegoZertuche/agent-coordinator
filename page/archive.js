@@ -18,7 +18,7 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
   async function away(id) {
     const t = S.teams.get(id), { name } = t ?? S.projects.get(id) ?? {};
     if (name === undefined) return note(CHANGED);
-    const one = asked = { id, name, team: Boolean(t), self: t?.self, ran: Boolean(t) && ['up', 'starting'].includes(t.power.is), old: t?.power.problem, heard: false };
+    const one = asked = { id, name, team: Boolean(t), self: t?.self, ran: Boolean(t) && ['up', 'starting'].includes(t.power.is), was: t?.power.is, old: t?.power.problem, heard: false };
     if (t && first(t)) note(`${name} is archived as soon as it has stopped.`, 6000);
     try {
       await does(one, 'archive', { of: one.self });
@@ -31,7 +31,7 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
   async function bring(one, undone = false) {
     const mine = back = { ...one, undone, from: S.pid };
     try {
-      await does(one, 'back');
+      await does(one, 'back', { undone });
     } catch (error) {
       if (back === mine) back = null;
       throw error;
@@ -54,6 +54,12 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
       const one = all().find((one) => one.id === id);
       if (one && asked?.id !== id) note(`${one.name} is archived.`, 6000);
     },
+    /** True if it's archived, which is said then. An alert from before can still lead to it. */
+    led(id) {
+      const one = all().find((one) => one.id === id);
+      if (one) note(`${one.name} is archived.`, 6000);
+      return Boolean(one);
+    },
     /** With each news. */
     news() {
       if (offered && !all().some(({ id }) => id === offered.id)) { offered.end(); offered = null; }
@@ -65,7 +71,9 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
           if (document.activeElement === document.body || document.activeElement.getClientRects().length === 0) focus(S.pid); // where it was is gone with the project
         } else if (t?.power.is === 'stopping') one.heard = true;
         else if (t?.power.problem && (one.heard || t.power.problem !== one.old)) { asked = null; note(t.power.problem, 8000); }
-        else if (one.heard || !isThere(one.id)) asked = null; // it was started again, or taken off the list
+        else if (!isThere(one.id)) asked = null; // it was taken off the list
+        // Another tap came in between, maybe before the page heard of the stop, or the app itself ended. Right after that it still has to look.
+        else if ((one.heard && t.power.is !== 'unsure') || (one.was === 'up' && ['starting', 'stopped'].includes(t.power.is))) { asked = null; note(`${one.name} ${t.power.is === 'stopped' ? 'has stopped, but it' : 'is running, so it'} isn’t archived.`, 8000); }
       }
       if (back && isThere(back.id)) {
         const { id, name, undone, from } = back;

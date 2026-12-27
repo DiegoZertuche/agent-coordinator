@@ -26,6 +26,8 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
   #power = new Map<string, Power>();
   /** What was changed last for each team. The next change waits for it, so none overwrites another. */
   #last = new Map<string, Promise<unknown>>();
+  /** The last tap that starts, stops or archives each team. */
+  #taps = new Map<string, { away: boolean }>();
   #t3: { doing: T3Now["doing"]; problem: string | null } = { doing: null, problem: null };
   #stopped = false;
 
@@ -54,16 +56,25 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
     return of as string;
   }
 
-  /** Does `then` once the team is off for sure, and stops it first if it isn't. Another tap before that is the one that counts. */
+  /**
+   * Does `then` once the team is off for sure, and stops it first if it isn't. Another tap before that is the one that counts.
+   * Whether it's off can take a while to hear, so a start that was under way before that counts too: the team may run by now.
+   */
   async putAway(teamId: string, of: unknown, then: () => void) {
     this.#is(teamId, of);
-    if (await this.#teams.isOff(teamId) && this.of(teamId).doing === null) return then();
+    const starts = this.of(teamId).doing === "starting", tap = { away: true };
+    this.#taps.set(teamId, tap);
+    const off = await this.#teams.isOff(teamId), last = this.#taps.get(teamId);
+    if (last !== tap && last?.away) return; // the same tap once more, which does it
+    if (last !== tap) throw new Problem("Another tap came in between, so it isn’t archived.");
+    if (off && !starts && this.of(teamId).doing === null) return then();
     this.turn(teamId, "down", of, then);
   }
 
   /** Is done when the last tap is. `of` is the team that was on the screen. */
   turn(teamId: string, want: "up" | "down", of: unknown, then?: () => void) {
     const team = this.#is(teamId, of);
+    this.#taps.set(teamId, { away: then !== undefined });
     let power = this.#power.get(teamId);
     if (!power) this.#power.set(teamId, (power = { want, of: team, runs: false, problem: null }));
     [power.want, power.of, power.problem, power.then] = [want, team, null, then];

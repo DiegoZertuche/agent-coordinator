@@ -343,6 +343,13 @@ async function archiving(t: TestContext, options: Parameters<typeof setup>[1] = 
   return { ...app, care, away: () => store.isArchived(id), still: () => until("it's through", () => care.of(id).doing === null), archive: (of = app.self) => care.putAway(id, of, () => store.archive(id)) };
 }
 
+/** The team says whether it runs, but that only gets here with `go`, as from one that hangs. */
+function held(teams: Teams) {
+  const ask = teams.isOff.bind(teams), slow = { asked: 0, go: () => {} }, open = new Promise<void>((done) => { slow.go = done; });
+  teams.isOff = async (id) => { const off = await ask(id); slow.asked++; await open; return off; };
+  return slow;
+}
+
 test("a team that runs is stopped first, and archived only once it is", async (t) => {
   const { care, teams, id, cmds, away, archive, still } = await archiving(t);
   await Promise.all([archive(), archive()]);
@@ -412,6 +419,46 @@ test("the last tap counts: a start during the stop leaves the team on the list, 
   await archive();
   await still();
   assert.equal(away(), true);
+});
+
+test("the last tap counts, also one that comes while a slow team is still asked whether it runs", async (t) => {
+  for (const runs of [true, false]) for (const want of ["up", "down"] as const) await t.test(`${want} while it ${runs ? "runs" : "is off"}`, async (t) => {
+    const { care, teams, made, id, self, away, archive, still } = await archiving(t), slow = held(teams);
+    if (!runs) made.stop(), await teams.refresh(id);
+    const tapped = assert.rejects(archive(), { message: "Another tap came in between, so it isn’t archived." });
+    await until("it's asked", () => slow.asked === 1);
+    care.turn(id, want, self);
+    await still();
+    slow.go();
+    await tapped;
+    await still();
+    assert.deepEqual([away(), teams.of(id).run], [false, want === "up" ? "up" : "stopped"]);
+  });
+});
+
+test("a start that was under way and gets through meanwhile: the team is stopped again before it's archived", async (t) => {
+  const { stand, care, teams, made, id, self, away, archive, still } = await archiving(t), slow = held(teams);
+  made.stop();
+  await teams.refresh(id);
+  stand.slow = { start: 200 };
+  care.turn(id, "up", self);
+  const tapped = archive();
+  await until("it's asked", () => slow.asked === 1);
+  await until("it runs", () => care.of(id).doing === null && made.runs);
+  slow.go();
+  await tapped;
+  assert.equal(away(), false);
+  await still();
+  assert.deepEqual([away(), made.runs], [true, false]);
+});
+
+test("a second tap on Archive while the first is still asking archives it once, and neither says otherwise", async (t) => {
+  const { teams, away, archive, still, cmds } = await archiving(t), slow = held(teams), both = [archive(), archive()];
+  await until("it's asked", () => slow.asked === 2);
+  slow.go();
+  await Promise.all(both);
+  await still();
+  assert.deepEqual([away(), cmds()], [true, ["down"]]);
 });
 
 test("a team that was started over since isn't touched", async (t) => {

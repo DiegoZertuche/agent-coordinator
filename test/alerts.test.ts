@@ -811,14 +811,14 @@ test("the question's alert still gets to a device that couldn't be reached befor
 /** Each question has a task of its own, because one can't have two. */
 const asksAnew = (store: Store, text: string) => store.board.ask("one", store.board.addTask("one", { title: text, state: "working" }).id, { text, why: "Because.", answers: ["Yes", "No"] });
 test("an archived project sends no alert, and what was sent about it is taken away", async (t) => {
-  const { store, alerts, devices, turn, ask, pass, texts, state } = await setup(t);
+  const { store, alerts, devices, turn, ask, pass, texts } = await setup(t);
   ask();
   await pass();
   await pass(WAIT);
   assert.deepEqual([texts().length, alerts.open(devices.phone).length], [1, 1]);
   store.archive("one");
   await pass();
-  assert.deepEqual([state("q1"), alerts.open(devices.phone)], ["over", []]);
+  assert.deepEqual(alerts.open(devices.phone), []);
   asksAnew(store, "And how early?");
   await turn((thread) => thread.says("Something new."));
   await pass(WAIT);
@@ -846,6 +846,44 @@ test("brought back, what came up meanwhile is on the page and gives no alert, an
   await pass();
   await pass(WAIT);
   assert.deepEqual(texts().map(([, , body]) => body), ["From before?", "Now?"]);
+});
+
+test("archived by a slip and undone: a question and a reply that were waiting still alert, once, and so does what came up meanwhile", async (t) => {
+  const { store, alerts, devices, turn, ask, pass, texts } = await setup(t);
+  ask("Sent before?");
+  await pass();
+  await pass(WAIT);
+  asksAnew(store, "Waiting?");
+  await turn((thread) => thread.says("The build is through."));
+  store.archive("one");
+  await pass();
+  asksAnew(store, "Meanwhile?");
+  await pass(8 * SECOND);
+  assert.deepEqual([texts().length, alerts.open(devices.phone)], [1, []], "nothing goes out while it's archived");
+  store.bringBack("one", { undone: true });
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  assert.deepEqual(texts().map(([, , body]) => body).sort(), ["Meanwhile?", "Sent before?", "The build is through.", "Waiting?"]);
+  assert.equal(alerts.open(devices.phone).length, 4);
+});
+
+test("undone, an alert that a phone couldn't get yet is still tried again, also after a restart, and after bringing it back it isn't", async (t) => {
+  for (const undone of [true, false]) await t.test(undone ? "undone" : "brought back", async (t) => {
+    const app = await setup(t), { service, ask, pass, texts } = app;
+    service.answer = () => 503;
+    ask();
+    await pass();
+    await pass(WAIT);
+    app.store.archive("one");
+    await pass(SECOND);
+    app.restart();
+    service.answer = () => 201;
+    await pass(SECOND);
+    app.store.bringBack("one", { undone });
+    await pass(HOUR);
+    assert.equal(texts().length, undone ? 1 : 0);
+  });
 });
 
 test("nothing was known about it when it was archived: what came up meanwhile is no news either", async (t) => {

@@ -1,6 +1,6 @@
 # Security
 
-*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, and those on settled threads, files and teams on 2026-12-26. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
+*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, those on settled threads, files and teams on 2026-12-26, and archiving a project on 2026-12-27. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
 
 **Who uses it:** one person per copy, on their own Mac and later their phone. Nobody else uses that copy.
 
@@ -31,7 +31,7 @@ With phones, alerts and coordinators that talk to each other, these must never h
 - A worker, or a project that isn't on the list, writes to a coordinator through the app.
 
 With teams, these must never happen either:
-- An agent approves a plan, raises a limit, allows pull requests, or starts or stops a team. Only the user's own tap does.
+- An agent approves a plan, raises a limit, allows pull requests, starts or stops a team, or archives a project or brings one back. Only the user's own tap does.
 - A chat message counts as the user's approval.
 - The app touches a team that wasn't made or added in it.
 - The key that lets the app speak as the user to a team reaches the page, a log or a repo.

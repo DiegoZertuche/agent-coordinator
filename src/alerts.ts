@@ -131,9 +131,10 @@ export class Alerts {
   /** Which of this device's alerts nobody has dealt with yet, as the browser calls them. Also one that's still on its way, which may be shown before the service has answered. */
   open(deviceId: string): string[] {
     const rows: Row[] = this.#all("SELECT alerts.* FROM alerts JOIN deliveries ON alertId = alerts.id WHERE deviceId = ? AND alerts.state = 'sent' ORDER BY alerts.id", deviceId);
-    // A question that steps aside doesn't need the user right now.
+    // A question that steps aside doesn't need the user right now, and neither does anything that's archived.
     const aside = new Map(this.#subjects().map((one) => [one.id, this.#sound(one, () => one.aside?.())]));
-    return rows.filter(({ projectId, key }) => !aside.get(projectId)?.has(key)).map((row) => topicOf(topic(row)));
+    const away = this.#away();
+    return rows.filter(({ projectId, key }) => !away.has(projectId) && !aside.get(projectId)?.has(key)).map((row) => topicOf(topic(row)));
   }
 
   /** Looks at what has changed, and sends what is due. Done once that is sent, or couldn't be. If the database is locked, the next look does it. */
@@ -186,9 +187,14 @@ export class Alerts {
     });
   }
 
-  /** What was sent about one that isn't on the list any more, or is archived, is taken away. */
+  /** Whom the user archived, which they may undo in a moment. Its alerts stay as they are, and nothing of them goes out or shows. */
+  #away(): Set<string> {
+    const { store, teams } = this.#o;
+    return new Set([...store.archived(), ...(teams?.away() ?? [])]);
+  }
+  /** What was sent about one that isn't on the list any more is taken away. */
   #drop(subjects: Subject[]) {
-    const left = this.#all("SELECT DISTINCT projectId FROM alerts WHERE state IN ('waiting', 'sent')").filter(({ projectId }) => !subjects.some(({ id }) => id === projectId));
+    const away = this.#away(), left = this.#all("SELECT DISTINCT projectId FROM alerts WHERE state IN ('waiting', 'sent')").filter(({ projectId }) => !away.has(projectId) && !subjects.some(({ id }) => id === projectId));
     if (left.length > 0) this.#write(() => { for (const { projectId } of left) this.#run("UPDATE alerts SET state = 'over' WHERE projectId = ? AND state IN ('waiting', 'sent')", projectId); });
   }
 
@@ -303,13 +309,13 @@ export class Alerts {
   }
 
   #deliver() {
-    const { store, push, now } = this.#o, at = now(), subjects = this.#subjects(), macs = new Set(store.devices.list(at).filter(({ door }) => door === "mac").map(({ id }) => id));
+    const { store, push, now } = this.#o, at = now(), subjects = this.#subjects(), away = this.#away(), macs = new Set(store.devices.list(at).filter(({ door }) => door === "mac").map(({ id }) => id));
     const due: (Row & { alertId: number; deviceId: string; tries: number })[] = this.#all(
       "SELECT alerts.*, alertId, deviceId, tries FROM deliveries JOIN alerts ON alerts.id = alertId WHERE deliveries.state = 'waiting' AND (nextAt <= ? OR nextAt > ? OR alerts.state <> 'sent') ORDER BY alertId", at, at + PACE);
     for (const row of due) {
       const key = `${row.alertId} ${row.deviceId}`, subject = subjects.find(({ id }) => id === row.projectId);
       const end = (state: "sent" | "failed") => this.#write(() => this.#run("UPDATE deliveries SET state = ? WHERE alertId = ? AND deviceId = ?", state, row.alertId, row.deviceId));
-      if (this.#sending.has(key)) continue;
+      if (this.#sending.has(key) || away.has(row.projectId)) continue;
       if (!subject || row.state !== "sent") { end("failed"); continue; }
       const reason = subject.ready ? this.#sound(subject, () => subject.reasons().get(row.key)) : undefined;
       if (!reason) continue;

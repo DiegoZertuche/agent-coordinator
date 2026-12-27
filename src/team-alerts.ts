@@ -57,6 +57,8 @@ export class TeamAlerts {
     const { store } = this.#o, away = store.archived();
     return store.teams().filter(({ id }) => !away.has(id));
   }
+  /** While every team is archived, their access to T3 needs nobody either. */
+  away(): string[] { return this.#entries().length === 0 && this.#o.store.teams().length > 0 ? ["t3"] : []; }
   /** Each team on the list, those that are being made, and the access to T3 that all of them share. */
   subjects(): Subject[] {
     const { store } = this.#o, teams = this.#entries(), setups = store.teamSetups();

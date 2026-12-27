@@ -152,13 +152,16 @@ export class Store {
   /** Its name where another project can't have what's its own, because it isn't in the list where the user would look. */
   named({ id, name }: { id: string; name: string }): string { return this.isArchived(id) ? `${name}, which is archived,` : name; }
   archive(id: string) {
+    this.pages.write(() => this.pages.run("INSERT OR IGNORE INTO archived SELECT id, ?2 FROM (SELECT id FROM projects UNION ALL SELECT id FROM teams) WHERE id = ?1", id, Date.now()));
+  }
+  /** `undone`: it was archived by a slip, so its alerts go on as if nothing had happened. Otherwise what came up meanwhile isn't news: they begin anew. */
+  bringBack(id: string, { undone = false } = {}) {
     this.pages.write(() => {
-      this.pages.run("INSERT OR IGNORE INTO archived SELECT id, ?2 FROM (SELECT id FROM projects UNION ALL SELECT id FROM teams) WHERE id = ?1", id, Date.now());
-      // What comes up from now on isn't news once it's back: its alerts begin anew then.
+      if (this.pages.run("DELETE FROM archived WHERE id = ?", id) === 0 || undone) return;
+      this.pages.run("UPDATE alerts SET state = 'over' WHERE projectId = ? AND state IN ('waiting', 'sent')", id);
       this.pages.run("DELETE FROM alerts WHERE projectId = ? AND key = 'start'", id);
     });
   }
-  bringBack(id: string) { this.pages.write(() => this.pages.run("DELETE FROM archived WHERE id = ?", id)); }
 
   /** The teams that are being made. */
   teamSetups(): TeamSetup[] {
