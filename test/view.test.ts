@@ -2,6 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Instructions } from "../src/instructions.ts";
+import { Left } from "../src/left.ts";
 import { Link } from "../src/link.ts";
 import { Store } from "../src/store.ts";
 import { suggest } from "../src/suggest.ts";
@@ -15,7 +16,7 @@ const LINE = "When should reminders go out? (The day before / That morning)";
 
 /** Project "a" with a task and two threads, one of them for that task. */
 async function setup(t: TestContext, chat = new Thread().ask("One").says("First.").end()) {
-  const standin = new Standin(), store = new Store(join(temp(t), "data")), { board } = store;
+  const standin = new Standin(), dir = join(temp(t), "data"), store = new Store(dir), { board } = store;
   store.addProject(standin.add("a", chat));
   store.addProject(standin.add("b", new Thread()));
   board.addTask("a", { title: "Reminder emails", now: "Written.", steps: ["Write", "Try"], stepsDone: 1, state: "working" });
@@ -32,7 +33,7 @@ async function setup(t: TestContext, chat = new Thread().ask("One").says("First.
   const views = new View({ link, store, instructions: new Instructions({ store }) }), view = () => views.of(store.projects()[0]);
   const ask = (more = {}) => board.ask("a", 1, { text: "When should reminders go out?", why: "I'd take the day before.", answers: ["The day before", "That morning"], ...more });
   const texts = () => view().items.map(({ json }) => JSON.parse(json)).map((item) => item.text ?? item.html.replace(/<\/?p>/g, "").trim());
-  return { standin, store, board, chat, worker, other, link, views, view, ask, texts };
+  return { standin, dir, store, board, chat, worker, other, link, views, view, ask, texts };
 }
 
 test("tasks and threads come with their states, under IDs of the app's own", async (t) => {
@@ -60,7 +61,7 @@ test("an open question makes the card, the task and its thread need the user, wh
   const { cards, tasks, threads, mood } = view();
   assert.deepEqual(cards, [{
     id: "q1", kind: "ask", task: "t1", thread: null, question: "When should reminders go out?", why: "I'd take the day before.", detail: null, notes: [],
-    picks: ["The day before", "That morning"], link: "https://example.com/a", picture: null, t3: null, refused: false, change: null,
+    picks: ["The day before", "That morning"], link: "https://example.com/a", picture: null, t3: null, refused: false, change: null, away: false,
   }]);
   assert.deepEqual([mood, tasks[0].state, threads[0].state, threads[1].state], ["needs", "needs", "needs", "done"]);
 });
@@ -86,13 +87,13 @@ test("bold, a quote or spaces around the line don't matter, other words do", asy
   for (const other of ["Use this colour? (Yes / No)", "Use *this* colour? (Yes / No / Later)", "Use *that* colour? (Yes / No)", "Or: Use *this* colour? (Yes / No)", "Use *this* colour? (Yes / No)\n\nTell me."]) assert.notEqual(last(other), "Done.", other);
 });
 
-test("two questions at the end are both hidden, and a reply that is only the line isn't shown empty", async (t) => {
+test("of two questions at the end only the line of the one with the card is hidden, and a reply that is only that line isn't shown empty", async (t) => {
   const { chat, standin, ask, texts, board, view } = await setup(t);
   ask();
   board.ask("a", 2, { text: "Keep it?", why: "x", answers: ["Yes", "No"] });
-  chat.ask("x").says(`Two things.\n\nKeep it? (Yes / No)\n${LINE}`).end().ask("y").says(LINE).end();
+  chat.ask("x").says(`Two things.\n\nKeep it? (Yes / No)\n${LINE}`).end().ask("y").says("Keep it? (Yes / No)").end();
   standin.push("a");
-  assert.deepEqual(texts().slice(-3), ["x", "Two things.", "y"]);
+  assert.deepEqual(texts().slice(-3), ["x", `Two things.\n${LINE}`, "y"]);
   assert.deepEqual(view().cards.map((card) => card.id), ["q1", "q2"]);
 });
 
@@ -174,8 +175,10 @@ async function asked(t: TestContext) {
   app.ask();
   board.ask("a", 2, { text: "Which phone first?", why: "x", answers: ["Old", "New"] });
   const now = (what: (chat: Thread) => unknown) => { chat.now = Math.max(chat.now, Date.now() + 1000); what(chat); standin.push("a"); };
-  return { ...app, now, cards: () => view().cards.map((card) => card.id) };
+  return { ...app, now, cards: () => view().cards.map((card) => card.id), chat: () => inChat(view()), thread: chat };
 }
+/** What stands at the end of the chat. The others are only under their tasks and in the list. */
+const inChat = ({ cards }: { cards: { id: string; away: boolean }[] }) => cards.filter((card) => !card.away).map((card) => card.id);
 const BOTH = ["q1", "q2"];
 
 test("the questions step aside while the coordinator handles what the user wrote, with their marks, and come back if they're still open", async (t) => {
@@ -189,6 +192,7 @@ test("the questions step aside while the coordinator handles what the user wrote
   assert.deepEqual(cards(), []);
   now((chat) => chat.end());
   assert.deepEqual([cards(), view().mood, view().tasks.map((task) => task.state), texts().at(-1)], [BOTH, "needs", ["needs", "needs"], "Fine, and the build is green."]);
+  assert.deepEqual(inChat(view()), [], "under their tasks, not in the chat");
 });
 
 test("one that the coordinator closes stays away, and one it asks meanwhile shows at once", async (t) => {
@@ -212,7 +216,7 @@ for (const [how, end] of Object.entries({ failed: "failed", stopped: "interrupte
 });
 
 test("a message that joins a running turn counts until that turn ends, and one that waits for the next until that one does", async (t) => {
-  const { now, cards, chat } = await asked(t);
+  const { now, cards, thread: chat } = await asked(t);
   now((chat) => chat.ask("x", { from: "note" }).says("Looking."));
   assert.deepEqual(cards(), BOTH, "the coordinator is busy with something else");
   now((chat) => chat.steer("Friday"));
@@ -247,7 +251,7 @@ test("an answer that T3 marks in a turn that goes on ends it, if the coordinator
 });
 
 for (const [why, field] of Object.entries({ "a restart": "restartContinuationOfRunId", "a usage limit": "usageLimitContinuationOfRunId", "the user's Continue there": "manualContinuationOfRunId" })) test(`a turn that T3 goes on with after ${why} still handles it`, async (t) => {
-  const { now, cards, chat } = await asked(t);
+  const { now, cards, thread: chat } = await asked(t);
   now((chat) => chat.ask("Friday"));
   const first = chat.runs.at(-1).id;
   now((chat) => { chat.end("interrupted").ask("Go on.", { from: "t3" }); chat.runs.at(-1)[field] = first; });
@@ -266,7 +270,7 @@ test("what isn't from the user hides nothing: a note, another agent, a schedule,
 });
 
 test("a tap isn't a message: an answer to one question, Start, or what the user told T3's own card", async (t) => {
-  const { now, cards, board, chat } = await asked(t);
+  const { now, cards, board, thread: chat } = await asked(t);
   const as = (id: string) => { chat.items.at(-1).item.messageId = chat.messages.at(-1).id = chat.runs.at(-1).userMessageId = id; };
   board.hold({ id: "tapped-1", projectId: "a", target: "q1", what: { text: "x" }, label: "The day before", due: 0 });
   now((chat) => { chat.ask("Reminder emails: The day before"); as("coordinator-ui:a:message:tapped-1"); });
@@ -321,10 +325,147 @@ test("it holds without T3 and over a new connection, and a message that T3 never
 });
 
 test("the message of a long turn is known although T3 doesn't send its item any more", async (t) => {
-  const { now, cards, chat } = await asked(t);
+  const { now, cards, thread: chat } = await asked(t);
   now((chat) => { chat.ask("Friday"); for (let i = 0; i < 5; i++) chat.tool(); });
   const state = chat.state.bind(chat);
   chat.state = () => { const is = state(); is.projection.visibleTurnItems = is.projection.visibleTurnItems.slice(-3); is.historyCursor = "1"; return is; };
   now(() => {});
   assert.deepEqual(cards(), []);
+});
+
+// ---------- the one question in the chat ----------
+/** The coordinator's thread takes a message under an ID that the app gave it. */
+const under = (chat: Thread, id: string) => { chat.items.at(-1).item.messageId = chat.messages.at(-1).id = chat.runs.at(-1).userMessageId = `coordinator-ui:a:message:${id}`; };
+const tapped = (id: string, target: string, label: string) => ({ id, projectId: "a", target, what: { text: "x" }, label, due: 0 });
+
+test("the chat shows only the newest question, and the older one stays under its task", async (t) => {
+  const { chat, cards, view, ask, board } = await asked(t);
+  assert.deepEqual([chat(), cards(), view().tasks.map((task) => task.state)], [["q2"], BOTH, ["needs", "needs"]]);
+  board.close("a", 2);
+  assert.deepEqual([chat(), cards()], [[], ["q1"]], "closing the newer one doesn't bring it back");
+  board.close("a", 1);
+  ask({ text: "At what time?" });
+  assert.deepEqual(chat(), ["q3"]);
+  board.addTask("a", { title: "Logo" });
+  board.ask("a", 3, { text: "Blue?", why: "x", answers: ["Yes", "No"] });
+  board.remove("a", { question: 4 });
+  assert.deepEqual(chat(), [], "nor does taking it out");
+});
+
+test("written past, a question doesn't come back into the chat: not after the reply, nor once T3 no longer sends what the user wrote", async (t) => {
+  const { chat, now, cards, standin, link, thread, store, dir } = await asked(t), watch = new Left({ store, link });
+  watch.start();
+  t.after(() => watch.stop());
+  now((chat) => chat.ask("How is the build?"));
+  assert.deepEqual([chat(), cards()], [[], []]);
+  now((chat) => chat.says("Green.").end());
+  assert.deepEqual([chat(), cards()], [[], BOTH]);
+  while (store.board.away("a").size < 2) await pause(2);
+  now((chat) => { for (let i = 0; i < 12; i++) chat.ask("Something", { from: "note" }).says("Nothing for you.").end(); });
+  thread.from = thread.items.length - 4;
+  standin.push("a");
+  assert.deepEqual([chat(), cards()], [[], BOTH]);
+  watch.stop();
+  const other = new Store(dir);
+  assert.deepEqual([...other.board.away("a")], [1, 2], "another program knows it too");
+  other.close();
+});
+
+test("what the user wrote in T3 while the app was off counts, also if it's further back than T3 sends", async (t) => {
+  const { chat, now, thread, standin, link, store } = await asked(t);
+  standin.problem = new Error("off");
+  standin.drop();
+  while (link.status === "connected") await pause(2);
+  chat();
+  now((chat) => { chat.ask("How is the build?").says("Green.").end(); const from = chat.items.length; for (let i = 0; i < 20; i++) chat.ask("Something", { from: "note" }).says("Nothing for you.").end(); chat.from = from; });
+  assert.deepEqual(chat(), ["q2"]);
+  // As after a start: nothing of the chat is known yet.
+  const again = new Link({ connect: standin.connect, projects: () => store.projects(), links: () => [], active: () => [] }), watch = new Left({ store, link: again });
+  t.after(async () => { watch.stop(); await again.stop(); });
+  watch.start();
+  standin.problem = null;
+  again.start();
+  while (store.board.away("a").size < 2) await pause(2);
+  assert.ok(thread.from > 0);
+});
+
+test("an answer to another question moves on from the one in the chat, and Undo brings that one back", async (t) => {
+  const { chat, board, cards } = await asked(t);
+  board.hold(tapped("tap-1", "q1", "The day before"));
+  assert.deepEqual([chat(), cards()], [[], ["q2"]]);
+  board.move("tap-1", "held", "undone");
+  assert.deepEqual([chat(), cards()], [["q2"], BOTH]);
+  board.hold(tapped("tap-2", "q1", "The day before"));
+  board.move("tap-2", "held", "sending");
+  board.move("tap-2", "sending", "refused", "x");
+  assert.deepEqual(chat(), ["q2"], "nor does one that T3 refused count");
+  board.hold(tapped("tap-3", "q1", "The day before"));
+  board.move("tap-3", "held", "sending");
+  board.move("tap-3", "sending", "sent");
+  assert.deepEqual([chat(), cards()], [[], ["q2"]]);
+});
+
+test("Undo on the newer answer brings the newer one back and not the older, also if the user wrote in between", async (t) => {
+  const { chat, board, now, store, link } = await asked(t), watch = new Left({ store, link });
+  watch.start();
+  t.after(() => watch.stop());
+  board.hold(tapped("tap-1", "q2", "New"));
+  assert.deepEqual(chat(), []);
+  board.move("tap-1", "held", "undone");
+  assert.deepEqual(chat(), ["q2"]);
+  board.hold(tapped("tap-2", "q2", "New"));
+  now((chat) => chat.ask("One more thing"));
+  await pause(120);
+  t.mock.method(Date, "now", () => Date.parse("2100-01-01"));
+  board.move("tap-2", "held", "undone");
+  assert.deepEqual(chat(), ["q2"]);
+});
+
+test("while the coordinator works on the answer to the newer one, the older one isn't in the chat", async (t) => {
+  const { chat, board, now, cards, view } = await asked(t);
+  board.hold(tapped("tap-1", "q2", "New"));
+  board.move("tap-1", "held", "sending");
+  now((chat) => { chat.ask("Checkout: New"); under(chat, "tap-1"); });
+  board.move("tap-1", "sending", "sent");
+  assert.deepEqual([chat(), cards(), view().replying], [[], ["q1"], true]);
+  now((chat) => chat.says("Good.").end());
+  assert.deepEqual([chat(), cards()], [[], ["q1"]]);
+});
+
+test("the coordinator brings one back on purpose, and the one that stands there leaves", async (t) => {
+  const { chat, board, now, cards, texts } = await asked(t);
+  now((chat) => chat.ask("What does it cost, the day before?"));
+  assert.deepEqual(chat(), []);
+  t.mock.method(Date, "now", () => Date.parse("2100-01-01"));
+  board.bringBack("a", 1);
+  assert.deepEqual([chat(), cards()], [["q1"], ["q1"]], "at once, in the turn that it answers in");
+  now((chat) => chat.says(`Nothing.\n\n${LINE}`).end());
+  assert.deepEqual([chat(), cards(), texts().at(-1)], [["q1"], BOTH, "Nothing."]);
+  board.bringBack("a", 2);
+  assert.deepEqual(chat(), ["q2"]);
+  assert.equal(board.questions("a").length, 2, "it's still the same question");
+  now((chat) => { chat.now = Date.parse("2100-01-02"); chat.ask("Later."); });
+  assert.deepEqual(chat(), []);
+});
+
+test("neither a tap on one of T3's cards nor Start moves on from a question, nor what T3 holds back", async (t) => {
+  const { chat, board, now, thread } = await asked(t);
+  board.hold(tapped("tap-1", "rsomething", "Allow once"));
+  assert.deepEqual(chat(), ["q2"]);
+  board.move("tap-1", "held", "sending");
+  board.move("tap-1", "sending", "sent");
+  now((chat) => { chat.ask("Something"); under(thread, "start-3-0"); chat.end(); });
+  assert.deepEqual(chat(), ["q2"]);
+  now((chat) => { chat.queue("Friday", { held: true }); });
+  assert.deepEqual(chat(), ["q2"], "T3 holds it back");
+});
+
+test("the line of a question that left the chat is plain text again, because its card doesn't stand there", async (t) => {
+  const { chat, standin, ask, texts, board } = await setup(t);
+  chat.ask("Next?").says(`The email is written.\n\n${LINE}`).end();
+  standin.push("a");
+  ask();
+  assert.equal(texts().at(-1), "The email is written.");
+  board.ask("a", 2, { text: "Which phone first?", why: "x", answers: ["Old", "New"] });
+  assert.equal(texts().at(-1), `The email is written.\n${LINE}`);
 });

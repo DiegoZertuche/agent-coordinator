@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
-import { WORKING, chatOf, endedOf, handledOf, pictureOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
+import { WORKING, chatOf, endedOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
 import { Gate, NotAllowed, type Member, type T3, type Verdict } from "./gate.ts";
 import { requestsOf } from "./requests.ts";
@@ -27,7 +27,7 @@ const LIST_EVERY = 1000;
 const CHECK_EVERY = 60_000;
 
 type Delivered = ReadonlyMap<string, From>;
-type Followed = { state: any; refused: Lost; chat: { of: any; with: Delivered; is: Chat } | null; ended?: { of: any; is: Ended[] }; handles?: { of: any; is: ReturnType<typeof handledOf> }; older: Promise<void> | null; filling: boolean };
+type Followed = { state: any; refused: Lost; chat: { of: any; with: Delivered; is: Chat } | null; ended?: { of: any; is: Ended[] }; handles?: { of: any; is: ReturnType<typeof handledOf> }; written?: { of: any; is: ReturnType<typeof writtenOf> }; older: Promise<void> | null; filling: boolean };
 type Watched = {
   threadId: string; state: any; verdict: Verdict["verdict"] | null; title: string; busy: boolean; opened: boolean;
   /** `fresh` once this connection has shown its present state. */
@@ -196,6 +196,13 @@ export class Link extends EventEmitter {
     if (entry.handles?.of !== entry.state) entry.handles = { of: entry.state, is: handledOf(entry.state) };
     return entry.handles!.is;
   }
+  /** When the user last wrote to the coordinator, as far as T3 has sent its chat, or 0. `isTap` tells what they only tapped. */
+  wroteAt(projectId: string, isTap: (id: string) => boolean): number {
+    const entry = this.#followed.get(projectId);
+    if (!entry) return 0;
+    if (entry.written?.of !== entry.state) entry.written = { of: entry.state, is: writtenOf(entry.state) };
+    return entry.written!.is.find(({ id }) => !isTap(id))?.at ?? 0;
+  }
   /** When someone last had the coordinator's or a linked thread open in T3. */
   seenAt(projectId: string, linkId: number | null): number {
     const state = linkId === null ? this.#entry(projectId).state : this.#linked(projectId, linkId)?.state;
@@ -224,7 +231,12 @@ export class Link extends EventEmitter {
   async reach(projectId: string, at: number) {
     const entry = this.#entry(projectId);
     await entry.older;
-    await this.#load(projectId, entry, () => { const first = entry.state.projection?.visibleTurnItems[0]?.item; return first !== undefined && (first.startedAt ?? first.updatedAt).epochMilliseconds < at; });
+    await this.#load(projectId, entry, () => this.reaches(projectId, at));
+  }
+  /** Whether the chat is loaded back to that time, or whole. */
+  reaches(projectId: string, at: number): boolean {
+    const { state } = this.#entry(projectId), first = state.projection?.visibleTurnItems[0]?.item;
+    return state.historyCursor === null || (first !== undefined && (first.startedAt ?? first.updatedAt).epochMilliseconds < at);
   }
 
   /** False once T3 has said that a linked thread isn't in the project any more, or the link was removed. */

@@ -13,6 +13,9 @@ const LINE = "When should reminders go out? (The day before / That morning)";
 /** Juniper's coordinator wants to run this. */
 const wants = (command: string, more = {}) => new Thread().ask("Tidy up the old pictures.").wants({ input: command }, more);
 
+/** The phone's tabs with a red dot. */
+const dots = (page: Page) => page.locator("#tabs [role=tab]:has(.dot)").allTextContents();
+
 describe("cards", { concurrency: 4 }, () => {
   test("a question: one tap, Undo, and waiting it out sends the answer as the user's message", async (t) => {
     const { threads, board } = team();
@@ -318,7 +321,7 @@ describe("cards", { concurrency: 4 }, () => {
     await until("the line is gone", async () => (await settled.count()) === 0);
   });
 
-  for (const size of ["wide", "phone"] as const) test(`${size}: written instead of tapped, the question steps aside, and comes back below a reply that didn't settle it`, async (t) => {
+  for (const size of ["wide", "phone"] as const) test(`${size}: written instead of tapped, the question leaves the chat for good, and its marks are back once the coordinator is through`, async (t) => {
     const { threads, board } = team();
     const { page, context, web, store, link, standin, box, view, says } = await open(t, threads, { board, size });
     const reply = (text: string) => { threads.juniper.says(text).end(); standin.push("juniper"); };
@@ -361,21 +364,123 @@ describe("cards", { concurrency: 4 }, () => {
     assert.equal(await ask.count(), 0);
 
     reply("Not yet. The tests are still running on two old phones.");
-    await ask.waitFor();
-    await until("on the other device too", async () => (await other.locator(".ask, .need").count()) > 0);
-    assert.deepEqual(await marks(page), [true, true, true]);
-    const [text, card, box_] = await Promise.all([says("Not yet. The tests").boundingBox(), ask.boundingBox(), page.locator("#box").boundingBox()]);
-    assert.ok(text!.y + text!.height <= card!.y && card!.y + card!.height + 13 <= box_!.y, "below the reply, and whole");
+    await says("Not yet. The tests").waitFor();
+    await page.locator("#host canvas[data-mood=needs]").waitFor();
+    assert.equal(await ask.count(), 0);
+    // On a phone's home it can still be answered, and a computer's list says it.
+    await until("on the other device too", async () => (await other.locator(size === "phone" ? ".need [data-card]" : "[data-project=juniper] .says").count()) > 0);
+    assert.equal(await other.locator("#view .ask").count(), 0);
+    if (size === "phone") assert.deepEqual(await dots(page), ["Tasks"]);
     await picture(page, `${size}-written-3-other-reply`);
+    await page.reload();
+    await says("Not yet. The tests").waitFor();
+    assert.equal(await ask.count(), 0);
 
     await box.fill("The day before, then.");
     await page.keyboard.press("Enter");
-    await until("the card made room", async () => (await ask.count()) === 0);
+    await says("The day before, then.").waitFor();
     store.board.close("juniper", 1, "The day before");
     reply("Good, the day before.");
     await says("Good, the day before.").waitFor();
     await pause(300);
     assert.equal(await ask.count(), 0);
+  });
+
+  for (const size of ["wide", "phone"] as const) test(`${size}: a second question takes the place of the first, and answering it brings the first one back neither with Undo nor after the reply`, async (t) => {
+    const { threads, board } = team(), PHONES = "Which phone should checkout fit first?";
+    const { page, store, standin, box, view, says, pass, sent } = await open(t, threads, { board, size }), { juniper } = threads;
+    const reply = (text: string) => { juniper.says(text).end(); standin.push("juniper"); }, asks = view.locator(".ask .q");
+    /** Everything that stood at the end of the chat, however shortly. */
+    const seen = () => page.evaluate(() => (window as any).seen as string[]);
+    await page.evaluate(() => {
+      const cards = () => [...document.querySelectorAll("#view .ask .q")].map((el) => el.textContent).join(" + "), seen = (window as any).seen = [cards()];
+      new MutationObserver(() => { const now = cards(); if (now !== seen.at(-1)) seen.push(now); }).observe(document.querySelector("#view")!, { childList: true, subtree: true, characterData: true });
+    });
+    if (size === "phone") await page.locator("[data-project=juniper]").first().click();
+    await asks.waitFor();
+    await box.fill("Is the sign-in link done?");
+    await page.keyboard.press("Enter");
+    await until("the first one made room", async () => (await asks.count()) === 0);
+    reply("Yes, since this morning.");
+    await says("Yes, since this morning.").waitFor();
+    await page.locator("#host canvas[data-mood=needs]").waitFor();
+    assert.equal(await asks.count(), 0, "the talk has moved on");
+
+    await box.fill("And the checkout?");
+    await page.keyboard.press("Enter");
+    await says("And the checkout?").waitFor();
+    store.board.ask("juniper", 2, { text: PHONES, why: "Most visitors have a new one, so I’d start there.", answers: ["The new one", "The old one"] });
+    reply(`The new layout is in.\n\n${PHONES} (The new one / The old one)`);
+    await says("The new layout is in.").waitFor();
+    await until("only the newer one is there", async () => (await asks.allTextContents()).join() === PHONES);
+    if (size === "phone") assert.deepEqual(await dots(page), ["Tasks"]);
+    await picture(page, `${size}-one-question-1-newer`);
+
+    await tap(button(view, "The new one"));
+    await view.locator(".settled").waitFor();
+    assert.equal(await asks.count(), 0);
+    await tap(button(view.locator(".settled"), "Undo"));
+    await asks.waitFor();
+    assert.deepEqual(await asks.allTextContents(), [PHONES]);
+    await tap(button(view, "The new one"));
+    await view.locator(".settled").waitFor();
+    await pass();
+    await until("it was sent", () => sent().length === 3);
+    await view.locator(".typing").waitFor();
+    await until("the answer is in the chat", async () => (await view.locator(".settled").count()) === 0);
+    assert.equal(await asks.count(), 0, "while the coordinator works on it");
+    await picture(page, `${size}-one-question-2-answered`);
+    reply("Good, the new one first.");
+    await says("Good, the new one first.").waitFor();
+    await pause(300);
+    assert.equal(await asks.count(), 0);
+    // An answer and Undo change the newer one twice. It's there, gone, there and gone again.
+    assert.deepEqual((await seen()).filter((all, i) => i > 0 || all), ["When should reminders go out?", "", PHONES, "", PHONES, ""], "never two at once, and the first one only at the beginning");
+    await page.reload();
+    await says("Good, the new one first.").waitFor();
+    assert.equal(await asks.count(), 0);
+    await picture(page, `${size}-one-question-3-after`);
+
+    // It isn't lost: it's under its task, and can be answered there.
+    if (size === "phone") {
+      assert.deepEqual(await dots(page), ["Tasks"]);
+      await page.locator("#tabs").getByRole("tab", { name: "Tasks" }).click();
+      assert.deepEqual(await dots(page), []);
+    }
+    await page.locator("#lists").getByText("Reminder emails").click();
+    await view.getByRole("heading", { name: "Reminder emails" }).waitFor();
+    assert.deepEqual(await asks.allTextContents(), ["When should reminders go out?"]);
+    await picture(page, `${size}-one-question-4-task`);
+    await tap(button(view, "The day before"));
+    await view.locator(".settled").waitFor();
+    await pass();
+    await until("it was sent", () => sent().length === 4);
+    assert.equal(sent().at(-1)!.text, "Reminder emails: The day before");
+  });
+
+  for (const size of ["wide", "phone"] as const) test(`${size}: the coordinator brings a question back below its reply, once, and it's the only one there`, async (t) => {
+    const { threads, board } = team();
+    const { page, store, standin, box, view, says } = await open(t, threads, { board, size }), { juniper } = threads, asks = view.locator(".ask .q");
+    if (size === "phone") await page.locator("[data-project=juniper]").first().click();
+    await asks.waitFor();
+    store.board.ask("juniper", 2, { text: "Which phone first?", why: "x", answers: ["New", "Old"] });
+    await until("the newer one", async () => (await asks.allTextContents()).join() === "Which phone first?");
+    await box.fill("Do people read reminders in the morning?");
+    await page.keyboard.press("Enter");
+    await until("both are gone", async () => (await asks.count()) === 0);
+    store.board.bringBack("juniper", 1);
+    juniper.says(`Mostly in the evening.\n\n${LINE}`).end();
+    standin.push("juniper");
+    await says("Mostly in the evening.").waitFor();
+    await asks.waitFor();
+    await page.locator("#host canvas[data-mood=needs]").waitFor();
+    assert.deepEqual(await asks.allTextContents(), ["When should reminders go out?"]);
+    assert.equal(await view.getByText(LINE).count(), 0);
+    if (size === "phone") {
+      assert.deepEqual(await dots(page), ["Tasks"], "the other one is there");
+      await page.locator("#tabs").getByRole("tab", { name: "Threads" }).click();
+      assert.deepEqual(await dots(page), ["Chat", "Tasks"]);
+    }
   });
 });
 

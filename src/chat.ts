@@ -249,6 +249,19 @@ export function handledOf(state: any): { id: string; at: number }[] {
 }
 
 /**
+ * What the user wrote to the coordinator, as far as T3 has sent its chat, the latest first. Not what T3 holds back after Stop.
+ * T3 sends old messages only as items of the timeline, which say when their turn began.
+ */
+export function writtenOf(state: any): { id: string; at: number }[] {
+  const p = state.projection, all = new Map<string, number>(), at = (date: any) => date?.epochMilliseconds as number;
+  if (p === null) return [];
+  const held = new Set<string>(p.runs.filter((run: any) => run.status === "queued" && run.queueHeld).map((run: any) => run.userMessageId));
+  for (const { item } of p.visibleTurnItems) if (isOwn(item)) all.set(item.messageId, at(item.startedAt ?? item.updatedAt));
+  for (const message of p.messages) if (isOwn(message)) all.set(message.id, at(message.createdAt));
+  return [...all].filter(([id]) => isWritten(id) && !held.has(id)).map(([id, at]) => ({ id, at })).sort((a, b) => b.at - a.at);
+}
+
+/**
  * The first real reply after each message the user sends during a turn. T3's own rule drops such an answer when
  * work follows it, which is exactly when the user would miss it.
  */

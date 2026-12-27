@@ -35,6 +35,9 @@ export function waiting(p) {
   return p.places.map((id) => found.get(id));
 }
 
+/** What of it stands in the chat. A question that the talk has moved on from is only under its task. */
+export const inChat = (p) => waiting(p).filter(({ card }) => !card?.away);
+
 /** An option such as --name doesn't break after its dashes, where it would read as two words. */
 export const options = (text) => esc(text).replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
 export const slot = (id) => `data-k="slot-${esc(id)}" data-slot="${esc(baseOf(id))}"`;
@@ -117,4 +120,5 @@ export function panelHTML(p, { tab, open, unfold }) {
   if (p.threads.length === 0) return '<p class="none">No threads yet. One starts with each task.</p>';
   return group('needs', 'Needs you', of('needs')) + group('working', 'Working', of('working')) + folded('Finished', of('done'));
 }
-export const tabsHTML = (p, tabs, on, dot) => tabs.map(([id, name]) => `<button role="tab" data-tab="${id}" data-k="${id}" aria-selected="${id === on}">${name}${dot && id === 'chat' && id !== on && p.cards.length ? '<i class="dot" role="img" aria-label="needs you"></i>' : ''}</button>`).join('');
+/** `dot`: the red one is on the tab where a card is. */
+export const tabsHTML = (p, tabs, on, dot) => tabs.map(([id, name]) => `<button role="tab" data-tab="${id}" data-k="${id}" aria-selected="${id === on}">${name}${dot && id !== on && p.cards.some((card) => id === (card.away ? 'tasks' : 'chat')) ? '<i class="dot" role="img" aria-label="needs you"></i>' : ''}</button>`).join('');

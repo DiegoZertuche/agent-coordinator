@@ -806,3 +806,24 @@ test("the question's alert still gets to a device that couldn't be reached befor
   await pass(HOUR);
   assert.deepEqual(texts().map(([to, , body]) => [to, body]), [["phone", "When should reminders go out?"], ["phone 2", "When should reminders go out?"]]);
 });
+
+test("a question that leaves the chat for a newer one keeps its alert, and gives no other when it's brought back or the newer one is answered", async (t) => {
+  const app = await setup(t), { ask, pass, texts, alerts, devices, store } = app;
+  ask();
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  store.board.addTask("one", { title: "Logo", state: "working" });
+  store.board.ask("one", 2, { text: "Blue?", why: "x", answers: ["Yes", "No"] });
+  await pass();
+  await pass(WAIT);
+  const both = ["When should reminders go out?", "Blue?"];
+  assert.deepEqual(texts().map(([, , body]) => body), both);
+  assert.equal(alerts.open(devices.phone).length, 2, "it still needs the user");
+  store.board.bringBack("one", 1);
+  await pass();
+  await pass(MINUTE);
+  store.board.close("one", 1);
+  for (let i = 0; i < 3; i++) await pass(HOUR / 4);
+  assert.deepEqual(texts().map(([, , body]) => body), both);
+});

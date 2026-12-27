@@ -70,7 +70,7 @@ async function start(t: TestContext, threads: Record<string, Thread>, { away = f
     },
     shown,
     /** A tap on the notification with this text. A test can't open a window, so it says where one would open. */
-    tapped: (body: string) => worker().evaluate(async ({ body, data }: { body: string; data: string }) => {
+    tapped: (body: string, data: string = service.data.at(-1)!) => worker().evaluate(async ({ body, data }: { body: string; data: string }) => {
       const self = globalThis as any, opened: string[] = [], waiting: Promise<unknown>[] = [];
       self.clients.openWindow = async (url: string) => { opened.push(url); return null; };
       const find = async () => (await self.registration.getNotifications()).find((one: any) => one.body === body);
@@ -88,7 +88,7 @@ async function start(t: TestContext, threads: Record<string, Thread>, { away = f
       self.dispatchEvent(event);
       await Promise.all(waiting);
       return opened;
-    }, { body, data: service.data.at(-1)! }),
+    }, { body, data }),
     /** The page goes to the back or comes to the front. Hidden, the server knows it once this is done. */
     async hide(is: boolean) {
       if (is) await until("the server has heard who looks", () => telling.size === 0);
@@ -291,6 +291,29 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await until("the card is on the screen", async () => (await card.count()) === 1 && card.evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(), view = document.querySelector("#view")!.getBoundingClientRect(); return top >= view.top - 1 && (bottom <= view.bottom + 1 || top <= view.top + 80); }));
     assert.equal(await page.locator("#where").textContent(), "Juniper");
     await until("the alert is gone", async () => !(await shown()).some((one) => one.body === body));
+  });
+
+  for (const away of [true, false]) test(`the alert of a question that has left the chat leads to it under its task: ${away ? "phone" : "Mac"}`, async (t) => {
+    const { threads, board } = team(), { page, store, service, tapped, deliver, hide } = await start(t, threads, { away, board });
+    await turnOn(page);
+    if (away) await page.locator("#back").click();
+    await page.locator("[data-project=postcard]").first().click();
+    await hide(true);
+    asks(store);
+    await until("the alert", () => service.shown.length === 2);
+    await deliver(service.data[1]);
+    store.board.addTask("juniper", { title: "Logo", state: "working" });
+    store.board.ask("juniper", store.board.tasks("juniper").at(-1)!.id, { text: "Blue?", why: "x", answers: ["Yes", "No"] });
+    await until("the second alert", () => service.shown.length === 3);
+    await hide(false);
+    assert.deepEqual(await tapped(BODY, service.data[1]), []);
+    await page.locator("#view h1", { hasText: "Checkout on phones" }).waitFor();
+    assert.deepEqual(await page.locator("#view .ask .q").allTextContents(), [BODY]);
+    assert.equal(await page.locator("#view .ask").evaluate((el) => el.getBoundingClientRect().top < innerHeight), true);
+    if (away) await page.goBack();
+    else await page.getByRole("button", { name: "Back to chat" }).click();
+    await page.locator("#view .log").waitFor();
+    assert.deepEqual(await page.locator("#view .ask .q").allTextContents(), ["Blue?"]);
   });
 
   for (const [when, order] of [["right before the page comes to the front", "tap first"], ["while the page already loads its new files", "tap last"]] as const) test(`after an update of the app, a tap still leads to the card: ${when}`, async (t) => {

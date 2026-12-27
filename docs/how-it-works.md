@@ -61,7 +61,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
 | `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
-| `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts` | Projects, tasks and questions, `coord`, and answers on their way |
+| `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts`, `src/left.ts` | Projects, tasks and questions, `coord`, answers on their way, and which questions have left the chat |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
 | `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, the user's calls, and from a team to what the page shows |
 | `src/team-answers.ts`, `src/talks.ts`, `src/team-chat.ts` | The user's taps on a team's cards, with Undo, and the conversations with its agents |
@@ -152,11 +152,23 @@ If the user writes instead of tapping, here or in T3, the coordinator closes the
 
 ### Once the user has written
 
-**The open questions step aside** (`aside` in `src/view.ts`), because it's the coordinator's turn then. Their cards and red marks go on every device as soon as T3 has the message, and come back below the reply if the coordinator didn't close them. For `coord` and `status.md` they stay open all along.
+**The open questions step aside** (`aside` in `src/view.ts`), because it's the coordinator's turn then. Their cards and red marks go on every device as soon as T3 has the message. The marks come back when the coordinator is through, if it didn't close them. The card doesn't come back into the chat, as the next part says. For `coord` and `status.md` they stay open all along.
 
 - **Nothing is stored for this.** The app reads it from T3's state: whether something the user wrote after the question still waits, or is in a turn that goes on. So it's right again after a reload or a restart, and stays as it was while T3 is away.
 - **It ends with the turn,** also if that fails or is stopped, or with an answer that T3 marked in a turn that goes on, if Claude had read the message by then. A message that T3 holds back after Stop doesn't count.
 - **Only what the user wrote counts,** not a tap on an answer or on Start, a note, or another coordinator's message. Permission requests, T3's own questions and suggested changes stay, because they need a tap.
+
+### One question in the chat
+
+**The chat shows one question of `coord ask` at most:** the newest, and only until the talk moves on. It has moved on once the user wrote something or answered another question, or the coordinator asked a newer one. The card then leaves the chat for good, also after a reload or a restart, and on every device.
+
+- **It isn't lost.** It stays open for `coord` and `status.md`, and the user answers it under its task, or on a phone's home. On the phone's tabs the red dot is where the card is: on Tasks for one that has left the chat. Its alert stays, and leads to its task. In the chat its line is plain text again, as T3 shows it.
+- **Closing or answering the newer one doesn't bring the older one back.** Undo brings back the one whose answer was taken back, and the one that had left because of that answer.
+- **The coordinator brings one back with `coord ask q1`,** when it needs the answer now. It keeps its number and its words, so there's no second card and no second alert. One that stands in the chat leaves for it.
+- **`coord` says in one line** which questions are open but no longer in the chat: when it asks, when it brings one back, and when it runs alone.
+- **Permission requests, T3's own questions and suggested changes** are apart from this. They stay in the chat until they're answered, and answering one doesn't move on from a question.
+- **What is stored** (`passed` in the database) is why each question left. A newer question and an answer note it as they come. `src/left.ts` notes that the user wrote something, because T3 sends only the last turns of a chat after a restart. If the user wrote in T3 while the app was off, it reads further back.
+- **A team's cards stay as they are.** Its coordinator waits for each answer, and they have no other place.
 
 ## A thread
 
@@ -374,7 +386,7 @@ T3 0.1.18 can add the end of a thread to a running turn, and then marks the answ
 - for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night. A team's goal that's met still alerts then, if nobody has said it yet
 - for what was already there when alerts are turned on for the first time. What comes up right after that is news, also if its chat or team couldn't be read yet
 
-If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it's back. A device that its alert hadn't reached by then still gets it.
+If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it needs the user again or is brought back. A device that its alert hadn't reached by then still gets it.
 
 **A tap that came to nothing** leaves its question open, although the user thinks they answered. So the question alerts once more on each device, whatever the reason: the Mac slept, or the team or T3 said no. An Undo doesn't, because that was the user.
 
@@ -555,7 +567,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 ## Where it differs from the mockups
 
-- On the phone, only the Chat tab gets a red dot, because that's where the question is answered. In the mockup one question marks two tabs.
+- On the phone, the red dot is only on the tab where a card is: Chat, or Tasks for a question that has left the chat. In the mockup one question marks two tabs.
 - Undo after an answer lasts 5 seconds. In the mockup it stays.
 - A chat opens at the first unread message, not always at the end.
 - Swiping back on the phone goes back one screen.

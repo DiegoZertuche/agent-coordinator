@@ -84,6 +84,39 @@ There's no answer yet. When the user answers, you get a message such as "Reminde
   assert.equal(await ok(["remove", "t2"]), "Removed t2 Welcome.");
 });
 
+const ASK = (task: string, text: string) => ["ask", task, text, "--why", "x", "--answer", "Yes", "--answer", "No"];
+test("asking while another question is open says in one line which ones left the chat, and how one comes back", async (t) => {
+  const { board, ok, no } = setup(t), left = (said: string) => said.split("\n").filter((line) => line.includes("no longer in the chat"));
+  for (const title of ["Emails", "Logo", "Phones"]) board.addTask("juniper", { title });
+  assert.deepEqual(left(await ok(ASK("t1", "Send them?"))), []);
+  assert.deepEqual(left(await ok(ASK("t2", "Blue?"))), ["Ask one thing at a time. Still open, but no longer in the chat: q1 (left just now). Only if you need its answer now: coord ask q1"]);
+  assert.deepEqual(left(await ok(ASK("t3", "Old ones?"))), ["Ask one thing at a time. Still open, but no longer in the chat: q1, q2 (left just now). Only if you need an answer now: coord ask q1"]);
+  assert.equal(await ok(["ask", "q1"]), `q1 is back in the chat, as it was asked.
+End your reply with exactly this line, so it's in T3 too:
+
+Send them? (Yes / No)
+
+There's no answer yet. When the user answers, you get a message such as "Emails: Yes".
+
+Still open, but no longer in the chat: q2, q3 (left just now). Only if you need an answer now: coord ask q2`);
+  assert.equal(board.questions("juniper").length, 3);
+  assert.match(await no(["ask", "q1", "--why", "y"]), /^A question never changes\. To change q1, close it and ask again\.\nLike this: /);
+  assert.match(await no(["ask", "q1", "Something else?"]), /^A question never changes\./);
+  assert.equal(await no(["ask", "q9"]), "There's no question q9 in this project. See them all: coord --all");
+  const said = await ok([]);
+  assert.deepEqual(left(said), ["Still open, but no longer in the chat: q2, q3. Only if you need an answer now: coord ask q2"]);
+  assert.equal(left(await ok(["--all"])).length, 1);
+  for (const id of ["q2", "q3"]) await ok(["close", id]);
+  assert.deepEqual(left(await ok([])), []);
+});
+
+test("help ask says to ask one thing at a time, and when to bring one back", async (t) => {
+  const { ok } = setup(t), said = await ok(["help", "ask"]);
+  assert.match(said, /Ask one thing at a time/);
+  assert.match(said, /Only if you need the answer now/);
+  assert.match(said, /ask q1/);
+});
+
 test("the overview alone is enough to pick the work up again", async (t) => {
   const { board, store, ok } = setup(t), id = "juniper";
   board.addTask(id, { title: "Reminder emails", now: "The email is written.\nIt needs a send time.", steps: ["Write", "Pick a time", "Try"], stepsDone: 1, state: "working" });

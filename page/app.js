@@ -1,7 +1,7 @@
 // The page. The server sends what changed, and each message is updated in place, so nothing being read or selected moves.
 import { $, anchor, esc, fill, make, morph } from './dom.js';
 import { alerts } from './alerts.js';
-import { DOTS, arrow, baseOf, homeHTML, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waiting, waitingHTML } from './board.js';
+import { DOTS, arrow, baseOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadHTML, titleOf, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
@@ -374,7 +374,7 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   bell.arrived();
   attach.pump();
 }
-/** Goes to what an alert is about: its card, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was. */
+/** Goes to what an alert is about: its card, in the chat or under its task, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was. */
 function lead() {
   if (!wanted) return;
   const { project, card } = wanted;
@@ -383,6 +383,8 @@ function lead() {
   if (card === 't3' && S.teams.has(project)) return openItem('set-t3', project, 'set');
   if (S.pid !== project || !['chat', 'setup'].includes(viewNow())) openProject(project);
   if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
+  const away = S.projects.get(project)?.cards.find((one) => one.id === card && one.away);
+  if (away) return openItem(away.task, project);
   const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);
   if (found) middle.scrollTop = startOf(found);
 }
@@ -739,7 +741,7 @@ function drawChat(p, changed, crew) {
     }
     const asks = !crew && p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
     const had = new Set([...tail.children].map((el) => el.dataset.slot));
-    morph(tail, crew ? crew.end() : waitingHTML(p, waiting(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
+    morph(tail, crew ? crew.end() : waitingHTML(p, inChat(p), true, { seat: [...S.projects.keys()].indexOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
     showPictures(p.id, tail);
     tail.hidden = tail.was === '';
     // The first thing a new coordinator says stands in a bubble. If it says more than a few words, they're text to read.
