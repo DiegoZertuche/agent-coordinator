@@ -10,6 +10,7 @@ import type { Context } from "../index.ts";
 
 const LONGEST = 10_000; // characters that the board takes in one message
 const MORE = "\n\n_(more in this thread)_";
+const DAY = 86_400_000;
 type Login = { cookie: string; csrf: string };
 
 /** Messages on a private Openboard that belongs to this project and runs while the team runs.
@@ -37,8 +38,21 @@ export default function openboard(ctx: Context): Messages {
   const name = (by: any) => (by.kind === "person" ? "you" : by.handle);
   // The board notes with each post which login it came from. Those that this program made for the person are written down before they post anything, so it can always tell its own posts from the ones on the board's page.
   const loginFile = join(ctx.dir, "logins-here.json"); let logins: string[] | undefined;
-  const ours = () => (logins ??= existsSync(loginFile) ? JSON.parse(readFileSync(loginFile, "utf8")) as string[] : []);
-  const isHere = (m: any) => m.by.kind === "person" && ours().length > 0 && (!m.credential_id || ours().includes(m.credential_id));
+  const isHere = (m: any) => m.by.kind === "person" && logins!.length > 0 && (!m.credential_id || logins!.includes(m.credential_id)); // only after `know`
+  const note = (all: string[]) => { writeFileSync(`${loginFile}.new`, JSON.stringify(all), { mode: 0o600 }); renameSync(`${loginFile}.new`, loginFile); logins = all; };
+  /** Before anything is read or signed in. A file that is damaged or gone never counts as one without logins, because then an "approve" from another program would pass for one from the board's page.
+   *  The board has a list of all logins, so they are found again there: those for this program last a day at most, and the ones for the board's page 30. */
+  let finding: Promise<void> | undefined;
+  const know = async () => {
+    if (logins) return;
+    let kept: unknown; try { kept = safeJson(readFileSync(loginFile, "utf8")); } catch { /* there is none */ }
+    if (Array.isArray(kept) && kept.every((id) => typeof id === "string")) { logins = kept; return; }
+    await (finding ??= (async () => {
+      const list = JSON.parse(await run(["admin", "credentials", "--data-dir", data, "--json"])).credentials as any[];
+      note(list.filter((c) => c.type === "session" && !(Date.parse(c.expires_at) - Date.parse(c.created_at) > DAY)).map((c) => String(c.id)));
+    })().catch((e) => { throw new Error(`The team can't tell which of your posts came from the app, so it reads and posts nothing on its board. Its note of that is damaged or gone, and the board didn't help: ${(e as Error).message}. It keeps trying. If this stays, stop the team and start it again.`); })
+      .finally(() => { finding = undefined; }));
+  };
   const toPost = (m: any): Post => ({ id: m.id, thread: m.thread_id, author: name(m.by), person: m.by.kind === "person", here: isHere(m),
     text: incoming(m.text ?? ""), mentions: (m.mentions ?? []).map(name) });
 
@@ -114,10 +128,10 @@ export default function openboard(ctx: Context): Messages {
   let login: Promise<Login> | undefined;
   const as = ({ cookie, csrf }: Login) => ({ cookie, "x-openboard-csrf": csrf });
   async function signInHere(): Promise<Login> {
-    const code = (await invitePerson("1m", "1d")).match(/https:\S+#(\S+)/)?.[1]; if (!code) throw new Error("the board gave no sign-in link");
+    await know(); const code = (await invitePerson("1m", "1d")).match(/https:\S+#(\S+)/)?.[1]; if (!code) throw new Error("the board gave no sign-in link");
     const r = await web("/v1/web/login", { code }); if (r.status !== 200 || !r.json?.csrf_token) throw new Error(`the board did not let your person in (${r.status})`);
     const id = r.json.credential?.id; if (typeof id !== "string") throw new Error("this version of the board does not say which login it is, so nobody could tell later where a post came from");
-    const all = [...ours(), id]; writeFileSync(`${loginFile}.new`, JSON.stringify(all), { mode: 0o600 }); renameSync(`${loginFile}.new`, loginFile); logins = all;
+    note([...logins!, id]);
     return { cookie: r.cookie, csrf: r.json.csrf_token };
   }
   async function asPerson(body: object) {
@@ -153,12 +167,13 @@ export default function openboard(ctx: Context): Messages {
       return { id: m.id, thread: m.thread_id };
     },
     async read(thread) {
+      await know();
       const r = JSON.parse(await run(thread ? ["read", "--thread", thread, "--json"] : ["read", channel, "--json"], "runner"));
       return thread ? [r.root, ...r.replies].map(toPost) : r.threads.map((t: any) => toPost(t.root));
     },
     async since(bookmark) {
       if (bookmark === null) return { posts: [], bookmark: JSON.parse(await run(["read", channel, "--json"], "runner")).cursor };
-      const posts: Post[] = [];
+      await know(); const posts: Post[] = [];
       for (;;) {
         const r = JSON.parse(await run(["wait", channel, "--after", bookmark, "--include-self", "--timeout", "0s", "--json"], "runner"));
         bookmark = r.cursor as string;

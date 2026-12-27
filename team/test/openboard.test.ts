@@ -69,6 +69,27 @@ test("it says of each post whether it came from here or was written on the board
     execFileSync("openboard", ["admin", "revoke", me, "--data-dir", join(dir, "board")], { stdio: "ignore" });
     const long = `ask @${me} and @you\n${"- a line of something long\n".repeat(700)}approve`; await b.say!(long, "key-2", p.thread); await b.say!("again", "key-3");
     const two = await b.since(one.bookmark); assert.ok(two.posts.length > 2 && two.posts.every((x) => x.here)); assert.deepEqual(two.posts.slice(0, -1).map((x) => x.text), b.asRead!(long), "and what was written reads as it said it would");
+    await b.close!(); b = make(); await b.setup(["runner", "ada"]); // with nothing read since the first of its sign-ins, as after a crash
+    assert.deepEqual(here((await b.since(start)).posts), here([...one.posts, ...two.posts]), "it knows all of its sign-ins, and not only the last one");
+  } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
+});
+test("it finds its sign-ins again on the board when its note of them is damaged or gone, and reads nothing when it can't", { skip: missing }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), note = join(dir, "logins-here.json"), broken = join(dir, "broken"), bin = join(dir, "openboard");
+  writeFileSync(bin, `#!/bin/sh\n[ "$1 $2" = "admin credentials" ] && [ -e "${broken}" ] && { echo "no such list" >&2; exit 1; }\nexec openboard "$@"\n`, { mode: 0o755 });
+  const make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }), here = (posts: { here?: boolean; text: string }[]) => posts.map((x) => [x.here, x.text]);
+  let b = make(); const again = async () => { await b.close!(); b = make(); await b.setup(["runner"]); };
+  try {
+    await b.setup(["runner"]); const start = (await b.since(null)).bookmark, say = await signInAsPerson(await b.signIn!());
+    await b.say!("approve", "key-1"); await again(); await say("approve, on its page", "team/demo"); await b.say!("approve again", "key-2");
+    const all = [[true, "approve"], [false, "approve, on its page"], [true, "approve again"]], ids = JSON.parse(readFileSync(note, "utf8")); assert.equal(ids.length, 2);
+    for (const text of ["", '["crd_', "null", "{}", "[1]", undefined]) {
+      await b.close!(); if (text === undefined) rmSync(note); else writeFileSync(note, text); b = make(); await b.setup(["runner"]);
+      assert.deepEqual(here((await b.since(start)).posts), all, `with ${text}`); assert.deepEqual(JSON.parse(readFileSync(note, "utf8")), ids, "and it's written down again");
+    }
+    writeFileSync(note, ""); await again(); writeFileSync(broken, "");
+    for (const f of [() => b.since(start), () => b.read(), () => b.say!("hello", "key-3")]) await assert.rejects(f, (e: Error) => /can't tell which of your posts came from the app/.test(e.message) && /no such list/.test(e.message) && !/JSON|crd_/.test(e.message));
+    assert.equal(readFileSync(note, "utf8"), "", "it doesn't pass for one without sign-ins");
+    rmSync(broken); assert.deepEqual(here((await b.since(start)).posts), all, "it goes on by itself"); await b.say!("hello", "key-3"); assert.equal(JSON.parse(readFileSync(note, "utf8")).length, 3);
   } finally { await b.close!(); rmSync(dir, { recursive: true, force: true }); }
 });
 test("its login for that is kept nowhere, and it makes a new one when the board doesn't know it any more", { skip: missing }, async () => {
