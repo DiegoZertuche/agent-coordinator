@@ -85,6 +85,7 @@ describe("alerts of a real team, with none lost and none said twice", { skip: mi
       await close();
       await open();
     }
+    for (const i of [0, 1, 2]) await until(`both have “Restart ${i}?”`, () => heard(`Restart ${i}?`).every((times) => times > 0));
     await pause(WHILE);
     for (const i of [0, 1, 2]) assert.deepEqual(heard(`Restart ${i}?`), [1, 1], `Restart ${i}?`);
 
