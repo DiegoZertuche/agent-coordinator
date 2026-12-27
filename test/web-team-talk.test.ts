@@ -10,15 +10,18 @@ import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
 
+/** How long a tap waits for Undo. Far longer than a test takes, so that only `pass` makes it go by. */
+const HOLD = 3_600_000;
+
 // What the page sends to a team, and what it gets of the conversations.
-async function setup(t: TestContext, hold = 100) {
+async function setup(t: TestContext) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
   store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }] }), id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
   standin.folders = [{ id: "t3-trail", workspaceRoot: made.repo }];
   const thread = (name: string) => { const one = new Thread().ask("[team runner] SECRET OF THE RUNNER", { from: "note" }).says(`${name} is ready.`).end(); one.projectId = "t3-trail"; standin.threads.set(`session-${name}`, one); return one; };
   const lead = thread("coordinator"), engineer = thread("engineer-1");
-  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, teamEvery: 20, every: 5, talkEvery: 5, hold, noteWait: 3_600_000, delay: () => pause(5) });
+  const app = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", teamHome: stand.home, teamEvery: 20, every: 5, talkEvery: 5, hold: HOLD, noteWait: 3_600_000, delay: () => pause(5) });
   const base = await app.web.listen();
   app.start();
   t.after(async () => { await app.stop(); await stand.close(); store.close(); });
@@ -46,9 +49,11 @@ async function setup(t: TestContext, hold = 100) {
       }
     }
   })().catch(() => {});
+  /** The time for Undo goes by, for every tap until now. */
+  const pass = () => store.pages.run("UPDATE teamTaps SET due = due - ?", HOLD);
   const says = (name: string) => { const talk = talks.get(`${id}/${name}`); return talk ? talk.order.map((one: string) => { const { text, html, waiting } = talk.items.get(one); return `${text ?? html.replace(/<[^>]+>|\n/g, "")}${waiting ? " (unread)" : ""}`; }) : []; };
   await until("the team and its coordinator are there", () => teams.get(id)?.goal && says("coordinator").includes("coordinator is ready."));
-  return { stand, standin, store, made, id, lead, engineer, base, headers, post, teams, talks, says, lines, app };
+  return { stand, standin, store, made, id, lead, engineer, base, headers, post, teams, talks, says, lines, app, pass };
 }
 const say = (text: string, more: object = {}) => ({ id: "a-message-of-mine", agent: "coordinator", text, about: null, ...more });
 
@@ -66,7 +71,7 @@ test("a message goes to the agent once, waits until it's read, and the answer co
 });
 
 test("only the button approves a plan, whatever is typed", async (t) => {
-  const { post, made, teams, id } = await setup(t), first = made.plan(PLAN), tasks = () => made.keeps.all("select 1 from tasks").length;
+  const { post, made, teams, id, pass } = await setup(t), first = made.plan(PLAN), tasks = () => made.keeps.all("select 1 from tasks").length;
   await until("the plan", () => teams.get(id).asks[0]?.id === `a${first}`);
   for (const [i, text] of ["yes", "ok", "approve"].entries()) assert.equal((await post("say", say(text, { id: `a-message-${i}` })))[0], 204);
   assert.equal(tasks(), 0);
@@ -79,15 +84,18 @@ test("only the button approves a plan, whatever is typed", async (t) => {
   assert.deepEqual(await post("answer", { card: `a${second}`, pick: 0 }), [204, ""]);
   assert.deepEqual(await post("answer", { card: `a${second}`, pick: 0 }), [204, ""]);
   await until("it's held", () => teams.get(id).settled[0]?.undo === true && teams.get(id).asks.length === 0);
+  assert.equal(tasks(), 0);
+  pass();
   await until("it's approved", () => tasks() === 3 && teams.get(id).settled.length === 0);
 });
 
 test("approving works while T3 is away", async (t) => {
-  const { post, made, standin, teams, id, says } = await setup(t), ask = made.plan(PLAN);
+  const { post, made, standin, teams, id, says, pass } = await setup(t), ask = made.plan(PLAN);
   await until("the plan", () => teams.get(id).asks.length === 1);
   standin.problem = new Error("cut");
   standin.drop();
   assert.equal((await post("answer", { card: `a${ask}`, pick: 0 }))[0], 204);
+  pass();
   assert.equal((await post("say", say("Also use tabs.")))[0], 204);
   await until("both are there", () => made.keeps.all("select 1 from tasks").length === 3 && says("coordinator").includes("Also use tabs. (unread)"));
   assert.ok(says("coordinator").includes("coordinator is ready."), "what was known stays");

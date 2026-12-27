@@ -5,7 +5,7 @@ import type { Page } from "playwright-core";
 import { isPhone, sideways } from "./look.ts";
 import { PLAN } from "./made-teams.ts";
 import { start } from "./page-teams.ts";
-import { button, open, pause, picture, tap, until } from "./page.ts";
+import { atOnce, button, open, pause, picture, rest, tap, until } from "./page.ts";
 import { Thread } from "./threads.ts";
 
 const SIZES = ["wide", "phone"] as const;
@@ -28,7 +28,7 @@ for (const size of SIZES) test(`a message goes to the coordinator, waits to be r
   assert.equal((await app.view.textContent())!.includes("team runner"), false);
   await write(app, "Is snow easy to tell from rain?");
   await msg(app, "Is snow easy").getByText("Waiting to be read").waitFor();
-  assert.equal(await app.box.inputValue(), "");
+  await until("the box is empty", async () => (await app.box.inputValue()) === "");
   await picture(page, `team-unread-${size}`);
   assert.match(life.reads(desk, "coordinator").join(), /Is snow easy to tell from rain\?/);
   await until("it was read", async () => (await msg(app, "Is snow easy").textContent()) === "Is snow easy to tell from rain?");
@@ -86,7 +86,7 @@ for (const size of SIZES) test(`a plan is approved with its button, once, and Un
   await pass();
   await until("the work begins", () => tasks(app) === 3);
   await view.locator(".log .end", { hasText: "You approved the plan" }).waitFor();
-  assert.equal(await view.locator(".ask, .settled").count(), 0);
+  await until("the card is gone", async () => (await view.locator(".ask, .settled").count()) === 0);
   assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.yes]), [["answer", true]]);
   if (isPhone(size)) await page.getByRole("tab", { name: "Briefs" }).click();
   await page.locator("#lists").getByText(PLAN.briefs[0].title).waitFor();
@@ -105,7 +105,7 @@ test("words never approve a plan, in the chat or under “Ask for changes”", a
   await write(app, "ok");
   await msg(app, "ok").getByText("Changes to the plan").waitFor();
   await until("the card is gone", async () => (await view.locator(".ask").count()) === 0);
-  assert.equal(await page.locator("#about").isVisible(), false);
+  await page.locator("#about").waitFor({ state: "hidden" });
   assert.equal(tasks(app), 0);
   assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.yes]), [["tell", undefined], ["tell", undefined], ["answer", false]]);
   assert.match(life.reads(made.Lab, "coordinator").join("\n"), /ok/);
@@ -159,7 +159,7 @@ for (const size of SIZES) test(`the next goal after one that’s met, and the fi
   assert.equal(await view.locator(".metcard").count(), 1);
   if (isPhone(size)) await page.locator("#back").click();
   await row(app, "Fresh");
-  assert.equal(await app.box.getAttribute("placeholder"), "What do you want done?");
+  await until("the box is for the goal", async () => (await app.box.getAttribute("placeholder")) === "What do you want done?");
   await write(app, "Make a page.");
   await until("it’s the goal", () => made.Fresh.keeps.get("goal") === "Make a page.");
   await until("the box is for messages again", async () => (await app.box.getAttribute("placeholder")) === "Message Fresh");
@@ -183,7 +183,7 @@ test("a tap on what was dealt with elsewhere does nothing and says so, and words
   made.Lab.answered(second);
   await page.locator("#line", { hasText: "This was dealt with elsewhere, so nothing was sent. Your words are still here." }).waitFor();
   assert.equal(await app.box.inputValue(), "Smaller, please.");
-  assert.equal(await page.locator("#about").isVisible(), false);
+  await page.locator("#about").waitFor({ state: "hidden" });
   assert.equal(stand.calls.filter(({ cmd }) => cmd === "tell").length, 0);
 });
 
@@ -194,10 +194,10 @@ test("two windows and two taps are one answer", async (t) => {
   const other: Page = await context.newPage();
   await other.goto(web.signInLink());
   await button(other.locator("#view"), "Approve the plan").waitFor();
-  await pause(500);
   const both = [page, other].map((one) => button(one.locator("#view"), "Approve the plan"));
-  await both[0].dblclick();
-  await both[1].click({ timeout: 2000 }).catch(() => {}); // it may be gone already
+  for (const one of both) await rest(one);
+  // In one moment for each page: on a busy computer the second tap could come so late that it rightly counts for Undo.
+  await Promise.all([atOnce(page, () => both[0].dblclick()), atOnce(other, () => both[1].click({ timeout: 2000 }).catch(() => {}))]); // it may be gone already in the other one
   await other.locator("#view .settled").waitFor();
   await pass();
   await until("it’s approved", () => tasks(app) === 3);
@@ -207,7 +207,7 @@ test("two windows and two taps are one answer", async (t) => {
   await write(app, "Only once");
   await msg(app, "Only once").waitFor();
   await until("and the other window has it", async () => (await other.locator("#view .msg", { hasText: "Only once" }).count()) === 1);
-  assert.equal(await other.locator("#text").inputValue(), "");
+  await until("where the box is empty too", async () => (await other.locator("#text").inputValue()) === "");
   await other.close();
 });
 
@@ -240,7 +240,7 @@ test("a lost connection sends a message once, or leaves it in the box", async (t
   assert.equal(await app.box.inputValue(), "Are you there?");
   await page.locator("#send").click();
   await msg(app, "Are you there?").waitFor();
-  assert.equal(await app.box.inputValue(), "");
+  await until("the box is empty", async () => (await app.box.inputValue()) === "");
   // Only the answer gets lost: the team has it, so the box is empty once that shows.
   stand.cut = ["after"];
   await write(app, "And now?");

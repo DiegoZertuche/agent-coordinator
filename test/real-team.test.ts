@@ -15,6 +15,8 @@ import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
 
 const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
+/** How long a tap waits for Undo. Far longer than a test takes, so that only `pass` makes it go by. */
+const HOLD = 3_600_000;
 const TEAM = join(import.meta.dirname, "../team/bin/team");
 
 /** A repo with a team that runs, and the app next to it with nothing on its list yet. */
@@ -34,7 +36,7 @@ async function world(t: TestContext, engine: string) {
   store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
   let app: Awaited<ReturnType<typeof begin>> | null = null;
   async function begin() {
-    const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, teamEvery: 50, every: 20, talkEvery: 20, hold: 300, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)) });
+    const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, teamEvery: 50, every: 20, talkEvery: 20, hold: HOLD, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)) });
     await app.web.listen();
     app.start();
     const leave = app.teams.watch(), view = new TeamView(() => "env");
@@ -62,7 +64,9 @@ async function world(t: TestContext, engine: string) {
   assert.ok("place" in found);
   const { id } = store.addTeam({ name: "Demo", repo: found.repo, place: found.place });
   await until("the page shows the team", () => first.shown().state === "No goal yet");
-  return { first, open, close, store, standin, run, status, git, repo, id, kept: join(state, "projects", found.place) };
+  /** The time for Undo goes by, for every tap until now. */
+  const pass = () => store.pages.run("UPDATE teamTaps SET due = due - ?", HOLD);
+  return { first, open, close, pass, standin, run, status, git, repo, id, kept: join(state, "projects", found.place) };
 }
 
 test("a real team goes on while the app is closed or cut off from T3", { skip: missing, timeout: 300_000 }, async (t) => {
@@ -107,7 +111,7 @@ test("a real team goes on while the app is closed or cut off from T3", { skip: m
 });
 
 test("what the user writes reaches the agent of a real team, its answer shows, and only their tap approves a plan, once", { skip: missing, timeout: 300_000 }, async (t) => {
-  const { first: app, status, standin, run, repo, id, kept } = await world(t, "talking-engine.ts");
+  const { first: app, pass, status, standin, run, repo, id, kept } = await world(t, "talking-engine.ts");
   const signin = await fetch(`${app.base}/api/signin`, { method: "POST", body: JSON.stringify({ code: new URL(app.web.signInLink()).hash.slice(1) }) });
   const headers = { "x-page-token": (await signin.json() as { token: string }).token }, post = async (action: string, body: object) => (await fetch(`${app.base}/api/teams/${id}/${action}`, { method: "POST", headers, body: JSON.stringify(body) })).status;
   const say = (key: string, text: string, about: string | null = null, agent = "coordinator") => post("say", { id: `a-message-${key}`, agent, text, about });
@@ -146,6 +150,7 @@ test("what the user writes reaches the agent of a real team, its answer shows, a
   assert.notEqual(two, one);
   assert.deepEqual([await post("answer", { card: two, pick: 0 }), await post("answer", { card: two, pick: 0 })], [204, 204]);
   assert.equal((await status()).tasks.length, 0, "it waits for Undo");
+  pass();
   await until("the work begins", async () => (await status()).tasks.length > 0);
   await until("the coordinator knows", () => got("approved the plan").length > 0);
   await pause(1000);
