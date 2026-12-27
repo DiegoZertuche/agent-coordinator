@@ -33,8 +33,10 @@ export type Reason = {
   since: number; thread: number | null;
   /** When it really came up, if that's known. It may be news, although nothing could be told about its subject until just now. */
   asked?: number;
-  /** The user's answer came to nothing at this time, and it's open again. So it's news once more. */
+  /** At this time the user's answer came to nothing, or the coordinator brought it back, or another one took its place before anyone could read it. So it's news once more. */
   back?: number;
+  /** A question that isn't in the chat. Only the page knows whether it can be read somewhere else. */
+  away?: boolean;
   /** Not worth one of its own, because a question came with it. */
   quiet?: true;
   /** For what agent-team can say too. It has said it on the Mac, or may do so at any moment, or nobody has yet, so it's news also when this app has only just begun to look. */
@@ -58,14 +60,14 @@ export type Subject = {
   shows: (kind: Kind, page: { view: string; project: string | null }) => boolean;
   isSeen: (row: Row, reason: Reason) => boolean;
 };
-/** What a page shows. `project` is the one that's open. */
-export type Here = { page: string; view: string; project: string | null; active: boolean };
+/** What a page shows. `project` is the one that's open. `asks` are the questions that aren't in their chat but can be read there right now, as "<project> <question>". */
+export type Here = { page: string; view: string; project: string | null; active: boolean; asks?: string[] };
 type Options = { store: Store; link: Link; view: View; push: Push; teams?: TeamAlerts; now?: () => number; wait?: number; every?: number };
 
 export class Alerts {
   #o: Required<Omit<Options, "teams">> & Pick<Options, "teams">;
   #leave: (() => void) | null = null;
-  #pages = new Map<string, { deviceId: string; view: string; project: string | null; until: number }>();
+  #pages = new Map<string, { deviceId: string; view: string; project: string | null; asks: string[]; until: number }>();
   /** Whom nothing was known about yet since alerts are on, and from when. What comes up from then on is news. */
   #unread = new Map<string, number>();
   /** What couldn't be made sense of at the last look. Everything else goes on. */
@@ -102,10 +104,10 @@ export class Alerts {
   #changed = () => { this.#soon ??= setTimeout(() => { this.#soon = undefined; void this.look(); }, 100); };
 
   /** What a page shows right now. Each window reports for itself. */
-  here(deviceId: string, { page, view, project, active }: Here) {
+  here(deviceId: string, { page, view, project, active, asks = [] }: Here) {
     const now = this.#o.now(), key = `${deviceId} ${page}`;
     for (const [other, { until }] of this.#pages) if (until <= now) this.#pages.delete(other);
-    if (active) this.#pages.set(key, { deviceId, view, project, until: now + HERE });
+    if (active) this.#pages.set(key, { deviceId, view, project, asks, until: now + HERE });
     else this.#pages.delete(key);
     this.#changed();
   }
@@ -206,7 +208,7 @@ export class Alerts {
     const rows = new Map(this.#all("SELECT * FROM alerts WHERE projectId = ?", id).map((row: Row) => [row.key, row])), start = rows.get(START)?.at, from = this.#unread.get(id) ?? at;
     const add = (key: string, kind: Kind, body: string, state: Row["state"], when = at) => this.#run("INSERT INTO alerts (projectId, key, kind, body, at, state) VALUES (?, ?, ?, ?, ?, ?)", id, key, kind, body, when, state);
     const forget = (row: Row) => { this.#run("DELETE FROM deliveries WHERE alertId = ?", row.id); this.#run("DELETE FROM alerts WHERE id = ?", row.id); };
-    /** The user's answer to it came to nothing after its alert. Not one from a clock that has been set back since. */
+    /** It's news once more since its alert. Not one from a clock that has been set back since. */
     const isBack = (row: Row | undefined, { back }: Reason) => row !== undefined && back !== undefined && row.at < back && back <= at;
     const work: (() => void)[] = [], aside = subject.aside?.() ?? new Set<string>();
     if (start === undefined) work.push(() => add(START, "reply", "", "over", from));
@@ -260,11 +262,19 @@ export class Alerts {
   /** Everything in a project that the user should hear about, by key. */
   #reasons(project: Project): Map<string, Reason> {
     const { store: { board, pages }, link, view } = this.#o, { id } = project, all = new Map<string, Reason>();
-    const { cards, items } = view.of(project), shown = new Set(cards.map((card) => card.id)), card = (key: string, reason: Omit<Reason, "kind">) => all.set(key, { kind: "card", ...reason });
-    /** When the coordinator asked the open ones. */
-    const asks: number[] = [], aside = view.aside(id), back = new Map(board.answers(id).flatMap(({ target, state, endedAt }) => (state === "refused" || state === "dropped" ? [[target, endedAt!]] : [])));
-    for (const one of board.questions(id)) if (aside.has(one.id)) asks.push(one.askedAt);
-      else if (shown.has(`q${one.id}`)) asks.push(one.askedAt), card(`q${one.id}`, { body: one.text, open: `q${one.id}`, since: Math.max(one.askedAt, back.get(`q${one.id}`) ?? 0), asked: one.askedAt, thread: null, back: back.get(`q${one.id}`) });
+    const { cards, items } = view.of(project), shown = new Set(cards.map((card) => card.id)), away = new Set(cards.filter((card) => card.away).map((card) => card.id)), questions = board.questions(id), card = (key: string, reason: Omit<Reason, "kind">) => all.set(key, { kind: "card", ...reason });
+    /** When the coordinator asked the open ones, or brought them back. */
+    const asks: number[] = [], aside = view.aside(id), lost = new Map(board.answers(id).flatMap(({ target, state, endedAt }) => (state === "refused" || state === "dropped" ? [[target, endedAt!]] : [])));
+    const told = new Set(this.#all("SELECT key FROM alerts WHERE projectId = ? AND id IN (SELECT alertId FROM deliveries)", id).map((row) => row.key));
+    for (const one of questions) {
+      const key = `q${one.id}`, again = board.backAt(one.id) ?? 0, back = Math.max(lost.get(key) ?? 0, again), since = Math.max(one.askedAt, back);
+      if (!aside.has(one.id) && !shown.has(key)) continue;
+      asks.push(one.askedAt, again);
+      if (aside.has(one.id)) continue;
+      // One that was asked or brought back so soon after it that nobody could read this one. If its alert went out, they know of it.
+      const next = away.has(key) && !told.has(key) ? questions.filter((other) => other.id !== one.id).map((other) => Math.max(other.askedAt, board.backAt(other.id) ?? 0)).find((at) => at >= since && at - since < this.#o.wait) ?? 0 : 0;
+      card(key, { body: one.text, open: key, since, asked: Math.max(one.askedAt, again), thread: null, back: Math.max(back, next) || undefined, away: away.has(key) });
+    }
     for (const one of pages.suggestions(id)) {
       const open = cards.find((entry) => entry.id.startsWith(`s${one.id}-`))?.id;
       if (open) asks.push(one.askedAt), card(`s${one.id}`, { body: one.question, open, since: one.askedAt, thread: null });
@@ -301,8 +311,9 @@ export class Alerts {
 
   #isSeen(subject: Subject, row: Row, reason: Reason): boolean {
     const { store, now } = this.#o, { kind } = reason, doors = new Map(store.devices.list(now()).map(({ id, door }) => [id, door]));
-    for (const { deviceId, view, project, until } of this.#pages.values()) {
+    for (const { deviceId, view, project, asks, until } of this.#pages.values()) {
       if (until <= now() || !doors.has(deviceId)) continue;
+      if (reason.away) { if (asks.includes(`${subject.id} ${row.key}`)) return true; continue; }
       if ((kind === "card" && (doors.get(deviceId) === "mac" || view === "home")) || subject.shows(kind, { view, project })) return true;
     }
     return subject.isSeen(row, reason);

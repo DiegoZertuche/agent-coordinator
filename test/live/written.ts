@@ -36,6 +36,8 @@ try {
   if (added.code !== 0) throw new Error(added.text);
   const store = new Store(dir), { id } = store.projects()[0], open = async () => { page?.close(); page = await Page.open(await start()); await until("the chat", () => page!.status === "connected" && page!.of(id)?.loaded, 40_000); };
   const cards = () => page!.of(id)!.cards.map((card) => card.question).join(), rest = (turns: number) => until("the turn's end", () => W.ended(thread).length >= turns && !W.running(thread), 60_000);
+  /** The one in the chat. The others are only under their tasks and in the list. */
+  const inChat = () => page!.of(id)!.cards.filter((card) => !card.away).map((card) => card.question).join();
   /** For half a second, so that a card that only flashes shows. */
   const stays = async (what: string) => { for (let i = 0; i < 25; i++, await sleep(20)) if (cards() !== what) return false; return true; };
   const ask = async (task: string, question: string) => { const { code, text } = await app.coord(place, "ask", task, question, "--why", "Both fit.", "--answer", "Blue", "--answer", "Green"); if (code !== 0) throw new Error(text); };
@@ -57,23 +59,51 @@ try {
   check("the app is killed and started again: it's still aside", await stays(""));
   go("one");
   await rest(1);
-  await until("the card to come back", () => cards() === "Which colour?", 5_000);
+  await until("it to need the user again", () => cards() === "Which colour?", 5_000);
   const order = page!.items(id);
-  check("the turn ends without closing it: it's back, with the reply above", await stays("Which colour?") && order.at(-1)!.html!.includes("Something else is done."));
+  check("the turn ends without closing it: it's back under its task, and not in the chat", await stays("Which colour?") && inChat() === "" && order.at(-1)!.html!.includes("Something else is done."));
 
   // Asked during a turn, and then written in T3's own window into that same turn.
   await W.send(thread, "WORK-UNTIL-two");
   await until("the turn to work", () => fake.asked.some(({ last }) => last.includes("WORK-UNTIL-two")), 40_000);
   await ask("t2", "Which size?");
   await until("only the new one", () => cards() === "Which size?", 5_000);
-  check("one that's asked after the message shows at once, and the older one waits", await stays("Which size?"));
+  check("one that's asked after the message shows at once, and the older one waits", await stays("Which size?") && inChat() === "Which size?");
   await W.send(thread, "AND-THIS-TOO");
   await until("both to step aside", () => cards() === "", 5_000);
   check("written in T3 into a turn that already runs, both step aside", await stays(""), JSON.stringify(W.view(thread).visibleTurnItems.map(({ item }: any) => item).filter((item: any) => item.type === "user_message").map((item: any) => `${item.inputIntent} ${item.status}`)));
   go("two");
   await rest(2);
   await until("both back", () => cards().includes("size") && cards().includes("colour"), 5_000);
-  check("both are back after it", true, cards());
+  check("both are back after it, and neither is in the chat", inChat() === "", cards());
+  await stopApp("SIGKILL");
+  await open();
+  check("the app is killed and started again: they're still not in the chat", await stays("Which colour?,Which size?") && inChat() === "", cards());
+  const { text: said1 } = await app.coord(place), { text: said2 } = await app.coord(place, "ask", "q1");
+  await until("it to be back", () => inChat() === "Which colour?", 5_000);
+  check("coord says which ones aren't in the chat, and brings one back", said1.includes("no longer in the chat: q1, q2.") && said2.startsWith("q1 is back in the chat"), said2.split("\n").at(-1));
+
+  // Asked while a message of the user waits for its turn. Then so much happens that T3 no longer sends that turn after a start.
+  const ended = W.ended(thread).length;
+  await t3.t3("thread", "send", thread, "WORK-UNTIL-three");
+  await until("the turn to work", () => fake.asked.some(({ last }) => last.includes("WORK-UNTIL-three")), 40_000);
+  await W.queue(thread, "WAITS-ITS-TURN");
+  await app.coord(place, "add", "Shop");
+  await ask("t3", "Which shelf?");
+  await until("the new one", () => cards() === "Which shelf?", 5_000);
+  await sleep(1_000);
+  go("three");
+  await rest(ended + 2);
+  await until("the others under their tasks", () => cards().includes("size"), 5_000);
+  check("asked while the user's message waited for its turn, a question stays in the chat", inChat() === "Which shelf?", cards());
+  await stopApp("SIGKILL");
+  for (let i = 0; i < 12; i++) await t3.t3("thread", "send", thread, `Note ${i}`), await until("its turn", () => W.ended(thread).length > ended + 2 + i && !W.running(thread), 20_000);
+  await open();
+  await sleep(2_000);
+  check("also after a restart, when T3 no longer sends that turn", inChat() === "Which shelf?" && !(await app.coord(place)).text.includes("q3."), cards());
+  await app.coord(place, "close", "q3");
+  await app.coord(place, "ask", "q1");
+  await until("the first one again", () => inChat() === "Which colour?", 5_000);
 
   const before = W.ended(thread).length, frames = page!.raw.length;
   await page!.send(id, "CLOSE-Q1");

@@ -64,6 +64,20 @@ export const DONE_TABLES = `
 export const CHECK_TABLES = `
   CREATE TABLE IF NOT EXISTS checked (id INTEGER PRIMARY KEY AUTOINCREMENT, linkId INTEGER NOT NULL UNIQUE, at INTEGER NOT NULL, dealt INTEGER NOT NULL DEFAULT 0) STRICT;`;
 
+/**
+ * Why questions have left the chat: `words` that the user wrote, a newer `question`, or the ID of their answer to another one,
+ * which counts only while that answer does. `shownAgain` has since when one is in the chat (`at`), if that's later than when it
+ * was asked, and when it was last brought back from outside the chat (`back`). `lastWrote` has when the user last wrote.
+ */
+export const CHAT_TABLES = `
+  CREATE TABLE IF NOT EXISTS passed (questionId INTEGER NOT NULL, cause TEXT NOT NULL, PRIMARY KEY (questionId, cause)) STRICT;
+  CREATE TABLE IF NOT EXISTS shownAgain (questionId INTEGER PRIMARY KEY, at INTEGER NOT NULL, back INTEGER) STRICT;
+  CREATE TABLE IF NOT EXISTS lastWrote (projectId TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
+  INSERT OR IGNORE INTO passed SELECT id, 'question' FROM questions AS one WHERE state = 'open'
+    AND EXISTS (SELECT 1 FROM questions WHERE projectId = one.projectId AND id > one.id AND askedAt > coalesce((SELECT at FROM shownAgain WHERE questionId = one.id), 0));`;
+/** An answer to the question `one` is on its way. */
+const ANSWERING = "EXISTS (SELECT 1 FROM answers WHERE target = 'q' || one.id AND state IN ('held', 'sending'))";
+
 /** A text as given, without the space around it. Too long or empty is refused, because cutting it would change its meaning. */
 export function fit(text: string, name: string, limit: number, { lines = false, empty = false } = {}): string {
   const is = text.trim();
@@ -210,7 +224,7 @@ export class Board extends EventEmitter {
       const task = this.#task(projectId, taskId);
       if (task.state === "done") throw new Problem(`t${taskId} is done. Open it again first: coord change t${taskId} --state working`);
       const open = this.#get("SELECT id FROM questions WHERE taskId = ? AND state = 'open'", taskId);
-      if (open) throw new Problem(`t${taskId} already has an open question, q${open.id}. Close it first: coord close q${open.id}`);
+      if (open) throw new Problem(`t${taskId} already has an open question, q${open.id}. To bring it back into the chat: coord ask q${open.id}. To ask something else, close it first: coord close q${open.id}`);
       const text = fit(given.text, "question", 300), why = fit(given.why, "reason for --why", 1000, { lines: true });
       const answers = given.answers.map((answer) => fit(answer, "answer", 60));
       if (answers.length < 2 || answers.length > 4) throw new Problem(`A question needs two to four --answer. You gave ${answers.length}.`);
@@ -218,15 +232,63 @@ export class Board extends EventEmitter {
       const link = given.link ?? null, picture = given.picture ?? null;
       if (link !== null && !/^https?:\/\/[^\s/]/.test(link)) throw new Problem("The --link has to be a web address that starts with https:// or http://.");
       if (picture !== null && !isAbsolute(picture)) throw new Problem("The --picture has to be the full path of a file.");
-      return questionOf(this.#get("INSERT INTO questions (projectId, taskId, text, why, answers, link, picture, state, askedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) RETURNING *",
+      const asked = questionOf(this.#get("INSERT INTO questions (projectId, taskId, text, why, answers, link, picture, state, askedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) RETURNING *",
         projectId, taskId, text, why, JSON.stringify(answers), link, picture, Date.now()));
+      const wrote = this.#lastWrote(projectId);
+      if (wrote > asked.askedAt) this.#run("INSERT INTO shownAgain VALUES (?, ?, NULL)", asked.id, wrote);
+      this.#pass(projectId, "question", asked.id);
+      return asked;
     });
+  }
+
+  /** The open questions that have left the chat, because the talk moved on. They stay open, and the user finds them under their tasks. */
+  away(projectId: string): Set<number> {
+    return new Set(this.#all(`SELECT DISTINCT one.id FROM questions AS one JOIN passed ON questionId = one.id WHERE projectId = ? AND one.state = 'open' AND NOT ${ANSWERING}
+      AND (cause IN ('words', 'question') OR cause IN (SELECT id FROM answers WHERE state IN ('held', 'sending', 'sent'))) ORDER BY one.id`, projectId).map((row) => row.id));
+  }
+  /** Puts an open question into the chat again, in the place of the one that's there. It's still the same question. */
+  bringBack(projectId: string, id: number): Question {
+    return this.#write(() => {
+      const question = this.#question(projectId, id);
+      if (question.state !== "open") throw new Problem(ended(question));
+      this.#free(question, "it doesn't come back");
+      const at = this.#fromNow(projectId), back = this.away(projectId).has(id) ? at : this.backAt(id);
+      this.#run("DELETE FROM passed WHERE questionId = ?", id);
+      this.#run("INSERT OR REPLACE INTO shownAgain VALUES (?, ?, ?)", id, at, back);
+      this.#pass(projectId, "question", id);
+      return question;
+    });
+  }
+  /** The user wrote to the coordinator at this time. What was asked before leaves the chat, unless they're just answering it. */
+  wrote(projectId: string, at: number) {
+    if (at > 0 && at !== this.#lastWrote(projectId)) this.#write(() => {
+      this.#run("INSERT OR REPLACE INTO lastWrote VALUES (?, ?)", projectId, at);
+      // Nobody had noted this when one was brought back after it, because the app was off. So it did come from outside the chat.
+      this.#run("UPDATE shownAgain SET back = at WHERE at > ? AND questionId IN (SELECT id FROM questions WHERE projectId = ? AND state = 'open' AND max(askedAt, coalesce(back, 0)) < ?)", at, projectId, at);
+    });
+    const away = this.away(projectId), past = this.questions(projectId).filter((one) => one.state === "open" && !away.has(one.id) && this.since(projectId, one) < at);
+    if (past.length > 0) this.#write(() => { for (const { id } of past) this.#run(`INSERT OR IGNORE INTO passed SELECT id, 'words' FROM questions AS one WHERE id = ? AND NOT ${ANSWERING}`, id); });
+  }
+  /** From when on a question waits for the user: since it was asked or brought back, or since their answer was taken back or didn't get there. */
+  since(projectId: string, { id, askedAt }: Question): number {
+    const shown = this.#get("SELECT at FROM shownAgain WHERE questionId = ?", id)?.at ?? 0;
+    const again = this.#get("SELECT endedAt FROM answers WHERE projectId = ? AND target = ? AND state IN ('undone', 'refused', 'dropped') ORDER BY endedAt DESC", projectId, `q${id}`)?.endedAt ?? 0;
+    return Math.max(askedAt, shown, again);
+  }
+  /** When the coordinator last brought this question back from outside the chat, or null. */
+  backAt = (id: number): number | null => this.#get("SELECT back FROM shownAgain WHERE questionId = ?", id)?.back ?? null;
+  #lastWrote = (projectId: string): number => this.#get("SELECT at FROM lastWrote WHERE projectId = ?", projectId)?.at ?? 0;
+  /** Now, but not before what the user last wrote, even if the clock was set back since. Or what's shown now would leave at once. */
+  #fromNow = (projectId: string) => Math.max(Date.now(), this.#lastWrote(projectId));
+  /** Takes the other open questions out of the chat. One that the user is just answering goes only for a newer question. */
+  #pass(projectId: string, cause: string, except: number) {
+    this.#run(`INSERT OR IGNORE INTO passed SELECT id, ? FROM questions AS one WHERE projectId = ? AND state = 'open' AND id != ? AND (? = 'question' OR NOT ${ANSWERING})`, cause, projectId, except, cause);
   }
 
   close(projectId: string, id: number, answer?: string): Question {
     return this.#write(() => {
       const question = this.#question(projectId, id);
-      if (question.state !== "open") throw new Problem(`q${id} is already closed${question.answer === null ? "." : `, with "${question.answer}".`}`);
+      if (question.state !== "open") throw new Problem(ended(question));
       this.#free(question);
       const said = answer === undefined ? null : fit(answer, "answer", 1000, { lines: true });
       return questionOf(this.#get("UPDATE questions SET state = ?, answer = ?, endedAt = ? WHERE id = ? RETURNING *", said === null ? "closed" : "answered", said, Date.now(), id));
@@ -274,6 +336,8 @@ export class Board extends EventEmitter {
       this.#run("DELETE FROM answers WHERE target = ?", answer.target);
       this.#run("INSERT INTO answers (id, projectId, target, what, label, state, due) VALUES (?, ?, ?, ?, ?, 'held', ?)",
         answer.id, answer.projectId, answer.target, JSON.stringify(answer.what), answer.label, answer.due);
+      const question = questionIn(answer.target);
+      if (question !== null) this.#pass(answer.projectId, answer.id, question);
       return "held";
     });
   }
@@ -301,10 +365,6 @@ export class Board extends EventEmitter {
   /** Whether a message to a coordinator is one of these answers and not something the user wrote. `id` is T3's. */
   isAnswer(projectId: string, id: string): boolean {
     return this.#get("SELECT 1 FROM answers WHERE projectId = ? AND id = ?", projectId, id.split(":").at(-1)!) !== undefined;
-  }
-  /** When the user took the answer to a question back, or it didn't get there. From then on it waits for them again. */
-  againSince(projectId: string, target: string): number {
-    return this.#get("SELECT endedAt FROM answers WHERE projectId = ? AND target = ? AND state IN ('undone', 'refused', 'dropped') ORDER BY endedAt DESC", projectId, target)?.endedAt ?? 0;
   }
 
   /** T3 refused Start for good. The next try has to look like another one to T3. */
@@ -360,10 +420,10 @@ export class Board extends EventEmitter {
   }
 
   /** Refuses while an answer to it is on its way. */
-  #free(question: Question) {
+  #free(question: Question, so = "it can't be closed or removed") {
     if (question.state !== "open") return;
     const row = this.#get("SELECT label FROM answers WHERE target = ? AND state IN ('held', 'sending')", `q${question.id}`);
-    if (row) throw new Problem(`The user has just answered q${question.id} with "${row.label}", so it can't be closed or removed. Their message is on its way.`);
+    if (row) throw new Problem(`The user has just answered q${question.id} with "${row.label}", so ${so}. Their message is on its way.`);
   }
 
   /** Every change reads and writes in one go, so two writers at once lose nothing. */
@@ -394,6 +454,7 @@ export class Board extends EventEmitter {
 }
 
 const noThread = (threadId: string) => new Problem(`There's no linked thread ${threadId} in this project. See them all: coord --all`);
+const ended = ({ id, answer }: Question) => `q${id} is already closed${answer === null ? "." : `, with "${answer}".`}`;
 const questionIn = (target: string): number | null => (/^q\d+$/.test(target) ? Number(target.slice(1)) : null);
 
 function checked(task: Pick<Task, "title" | "now" | "steps" | "stepsDone" | "state">) {

@@ -228,7 +228,7 @@ export class Standin {
       const attachments = (command.attachments ?? []).map((one: any) => { const id = one.id.replace("pending", "thread"); this.files.set(id, this.files.get(one.id)!); return { ...one, id }; });
       busy ? thread.steer(command.text, { attachments }) : thread.ask(command.text, { attachments });
       thread.items.at(-1).item.messageId = command.messageId;
-      thread.messages.at(-1).id = command.messageId;
+      Object.assign(thread.messages.at(-1), { id: command.messageId, createdAt: { epochMilliseconds: Date.now() } }); // its items run ahead of the clock
       if (!busy) thread.runs.at(-1).userMessageId = command.messageId;
       thread.snoozed = null; // as every message does
       this.#wake(thread);

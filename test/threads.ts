@@ -34,7 +34,7 @@ export class Thread {
 
   /** A user message that starts a turn. */
   ask(text: string, options: Say & { status?: Status } = {}) {
-    const run = { id: `run-${++count}`, ordinal: this.runs.length + 1, status: options.status ?? "running", userMessageId: "", startedAt: date(this.now) };
+    const run = { id: `run-${++count}`, ordinal: this.runs.length + 1, status: options.status ?? "running", userMessageId: "", requestedAt: date(this.now), startedAt: date(this.now) };
     this.#run = run;
     this.runs.push(run);
     run.userMessageId = this.#user(text, { intent: "turn_start", ...options }).messageId;
@@ -60,7 +60,22 @@ export class Thread {
   queue(text: string, options: Say & { held?: boolean; startedAt?: null } = {}) {
     const id = `message-${++count}`;
     this.messages.push({ id, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.#tick()), ...who(options.from) });
-    this.runs.push({ id: `run-${++count}`, ordinal: this.runs.length + 1, status: "queued", queueHeld: options.held, userMessageId: id, startedAt: null });
+    this.runs.push({ id: `run-${++count}`, ordinal: this.runs.length + 1, status: "queued", queueHeld: options.held, userMessageId: id, requestedAt: date(this.now), startedAt: null });
+    return this;
+  }
+  /** The oldest message that waits gets its turn, right after the one before. */
+  next() {
+    const run = this.runs.find(({ status }) => status === "queued"), { text } = this.messages.find(({ id }) => id === run.userMessageId);
+    this.#run = Object.assign(run, { status: "running", startedAt: date(this.now) });
+    this.now -= 59_000;
+    return this.#item({ type: "user_message", messageId: run.userMessageId, text, attachments: [], inputIntent: "turn_start", ...who() });
+  }
+  /** The user pushes the oldest message that waits into the running turn. T3 gives it a new time then. */
+  push() {
+    const run = this.runs.find(({ status }) => status === "queued"), at = this.messages.findIndex(({ id }) => id === run.userMessageId), [{ id, text }] = this.messages.splice(at, 1);
+    run.status = "cancelled";
+    this.steer(text, { intent: "promoted_queued_to_steer" });
+    this.items.at(-1).item.messageId = this.messages.at(-1).id = id;
     return this;
   }
   says(text: string, more: object = {}) {
@@ -136,7 +151,7 @@ export class Thread {
     return {
       projection: {
         thread: { id: "t-mine", title: this.title, projectId: this.projectId, lastVisitedAt: this.seen === null ? null : date(this.seen), snoozedUntil: this.snoozed && date(this.snoozed.until), snoozedAt: this.snoozed && date(this.snoozed.at) },
-        runs: this.runs.map((run) => ({ ...run })), attempts: [], messages: this.messages.filter(({ id }) => !old.has(id)), runtimeRequests: this.requests.map((request) => ({ ...request })),
+        runs: this.runs.filter(({ id, status }) => this.from === 0 || status === "queued" || this.items.slice(this.from).some(({ item }) => item.runId === id)).map((run) => ({ ...run })), attempts: [], messages: this.messages.filter(({ id }) => !old.has(id)), runtimeRequests: this.requests.map((request) => ({ ...request })),
         plans: this.plans, visibleTurnItems: this.items.slice(this.from), turnItems: [], subagents: this.subagents, providerThreads: this.behind,
       },
       sequence: 1, partial: null, historyCursor: this.from > 0 ? String(this.from) : null,

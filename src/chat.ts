@@ -226,6 +226,10 @@ const isWritten = (id: string) => !HELLO.test(id) && !TAPPED.test(id);
 /** The turn that this one goes on with, after a restart of T3, a usage limit, or the user's Continue there. */
 const before = (run: any): string | undefined => run?.restartContinuationOfRunId ?? run?.usageLimitContinuationOfRunId ?? run?.manualContinuationOfRunId;
 
+const ms = (date: any): number | undefined => date?.epochMilliseconds;
+/** When a message was written that began a turn, or waited to. Its own time is a later one if it was pushed into a running turn. */
+const sentAt = (p: any) => { const runs = new Map<string, number | undefined>(p.runs.map((run: any) => [run.userMessageId, ms(run.requestedAt)])); return (id: string) => runs.get(id); };
+
 /**
  * What the user wrote that the coordinator is still busy with, and when they did: what waits for its turn, and what is in
  * a turn that goes on. An answer that T3 marked ends it before the turn does, if the coordinator had read it by then.
@@ -238,14 +242,36 @@ export function handledOf(state: any): { id: string; at: number }[] {
     if (!WORKING.has(run.status) && !(run.status === "queued" && !run.queueHeld)) continue;
     for (let one = run; one && !live.has(one.id); one = runs.get(before(one)!)) { live.add(one.id); starts.add(one.userMessageId); }
   }
-  const rows: any[] = p.visibleTurnItems.map((row: any) => row.item).filter((row: any) => live.has(row.runId)), marked = rows.filter((row) => row.type === "assistant_message" && row.phase === "final_answer" && !row.streaming);
+  const sent = sentAt(p), rows: any[] = p.visibleTurnItems.map((row: any) => row.item).filter((row: any) => live.has(row.runId)), marked = rows.filter((row) => row.type === "assistant_message" && row.phase === "final_answer" && !row.streaming);
   const items = rows.filter(isOwn), shown = new Set<string>(items.map((row) => row.messageId));
   // Of a long turn, and of one that waits, T3 has only the message.
   const others = [...messages.values()].filter((message) => !shown.has(message.id) && (live.has(message.runId) || starts.has(message.id)) && isOwn(message));
   return [
-    ...items.map((row) => ({ id: row.messageId as string, at: at(messages.get(row.messageId)?.createdAt ?? row.startedAt ?? row.updatedAt), read: readAt(row) })),
+    ...items.map((row) => ({ id: row.messageId as string, at: sent(row.messageId) ?? at(messages.get(row.messageId)?.createdAt ?? row.startedAt ?? row.updatedAt), read: readAt(row) })),
     ...others.map((message) => ({ id: message.id as string, at: at(message.createdAt), read: at(message.createdAt) })),
   ].filter(({ id, read }) => isWritten(id) && !marked.some((row) => at(row.startedAt ?? row.updatedAt) >= read)).map(({ id, at }) => ({ id, at }));
+}
+
+/** A message that waits gets its turn this soon after the one before. */
+const NEXT = 10_000;
+/**
+ * What the user wrote to the coordinator, as far as T3 has sent its chat, the latest first. Not what T3 holds back after Stop.
+ * Of old turns T3 has only the timeline. That says when a message began its turn or joined one, and not how long it had waited.
+ * So `at` is the earliest it can be then: nothing that was asked meanwhile may count as asked before.
+ */
+export function writtenOf(state: any): { id: string; at: number }[] {
+  const p = state.projection, all = new Map<string, number>();
+  if (p === null) return [];
+  const sent = sentAt(p), rows: any[] = p.visibleTurnItems.map((row: any) => row.item), began = (row: any): number => ms(row.startedAt ?? row.updatedAt)!;
+  const held = new Set<string>(p.runs.filter((run: any) => run.status === "queued" && run.queueHeld).map((run: any) => run.userMessageId));
+  const earliest = (i: number) => {
+    let from = began(rows[i]);
+    for (let k = i - 1; k >= 0; from = Math.min(from, began(rows[k--]))) if (rows[k].runId !== rows[k + 1].runId && from - ms(rows[k].completedAt ?? rows[k].updatedAt)! > NEXT) return from;
+    return state.historyCursor === null ? from : 0;
+  };
+  for (const message of p.messages) if (isOwn(message)) all.set(message.id, ms(message.createdAt)!);
+  for (const [i, row] of rows.entries()) if (isOwn(row)) all.set(row.messageId, sent(row.messageId) ?? (row.inputIntent === "steer" ? began(row) : earliest(i)));
+  return [...all].filter(([id]) => isWritten(id) && !held.has(id)).map(([id, at]) => ({ id, at })).sort((a, b) => b.at - a.at);
 }
 
 /**

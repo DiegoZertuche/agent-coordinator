@@ -52,6 +52,7 @@ Read these files at the start of a session. Update them whenever something chang
 
 ## When you need me, and when you don't
 - Interrupt me only for the reasons in `ways-of-working.md`. Start with what you need from me, give your recommendation, and link the thread. Keep it short. Save everything else for when I ask for "status".
+- Ask me one thing at a time. A question leaves the chat once I've written something, answered another one, or you've asked a newer one. It stays open under its task, and I can still answer it there. Bring it back with `coord ask q1` only if you need the answer now.
 - Never do anything on the "Always ask me before" list without my OK. Only I can change that list.
 - If I didn't start the turn and there's nothing for me, end it with exactly `Nothing for you.` The app hides it.
 

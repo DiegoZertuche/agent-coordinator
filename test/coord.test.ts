@@ -9,7 +9,7 @@ import { Store } from "../src/store.ts";
 import { readThreadId } from "../src/thread-id.ts";
 import { temp } from "./temp.ts";
 
-const NOW = new Date(2026, 11, 24, 10, 32).getTime();
+const NOW = new Date(2026, 11, 24, 10, 32).getTime(), HOUR = 3_600_000;
 /** Two projects with their folders: Juniper's coordinator has a folder of its own, Postcard's sits in the project's. */
 function setup(t: TestContext) {
   const base = realpathSync(temp(t)), dir = join(base, "data"), store = new Store(dir);
@@ -84,6 +84,60 @@ If you've checked the work of its thread, say so, and T3 stops listing it: coord
   await ok(["link", "t1", "t-9", "--asked", "x"]);
   assert.equal(await ok(["remove", "t1"]), "Removed t1 Reminder emails, with 1 thread and 1 question. The thread itself is untouched in T3.");
   assert.equal(await ok(["remove", "t2"]), "Removed t2 Welcome.");
+});
+
+const ASK = (task: string, text: string) => ["ask", task, text, "--why", "x", "--answer", "Yes", "--answer", "No"];
+test("asking while another question is open says in one line which ones left the chat, and how one comes back", async (t) => {
+  const { board, ok, no } = setup(t), left = (said: string) => said.split("\n").filter((line) => line.includes("no longer in the chat"));
+  for (const title of ["Emails", "Logo", "Phones"]) board.addTask("juniper", { title });
+  assert.deepEqual(left(await ok(ASK("t1", "Send them?"))), []);
+  assert.deepEqual(left(await ok(ASK("t2", "Blue?"))), ["Ask one thing at a time. Still open, but no longer in the chat: q1 (left just now). Only if you need its answer now: coord ask q1"]);
+  assert.deepEqual(left(await ok(ASK("t3", "Old ones?"))), ["Ask one thing at a time. Still open, but no longer in the chat: q1, q2 (left just now). Only if you need an answer now: coord ask q1"]);
+  assert.equal(await ok(["ask", "q1"]), `q1 is back in the chat, as it was asked.
+End your reply with exactly this line, so it's in T3 too:
+
+Send them? (Yes / No)
+
+There's no answer yet. When the user answers, you get a message such as "Emails: Yes".
+
+Still open, but no longer in the chat: q2, q3 (left just now). Only if you need an answer now: coord ask q2`);
+  assert.equal(board.questions("juniper").length, 3);
+  assert.match(await no(["ask", "q1", "--why", "y"]), /^A question never changes\. To change q1, close it and ask again\.\nLike this: /);
+  assert.match(await no(["ask", "q1", "Something else?"]), /^A question never changes\./);
+  assert.equal(await no(["ask", "q9"]), "There's no question q9 in this project. See them all: coord --all");
+  const said = await ok([]);
+  assert.deepEqual(left(said), ["Still open, but no longer in the chat: q2, q3. Only if you need an answer now: coord ask q2"]);
+  assert.equal(left(await ok(["--all"])).length, 1);
+  for (const id of ["q2", "q3"]) await ok(["close", id]);
+  assert.deepEqual(left(await ok([])), []);
+});
+
+test("a coordinator that asks one thing at a time isn't told to, and one that brings back what's there hears that it is", async (t) => {
+  const { board, ok, no } = setup(t);
+  for (const title of ["Emails", "Logo"]) board.addTask("juniper", { title });
+  await ok(ASK("t1", "Send them?"));
+  assert.match(await no(ASK("t1", "Send them now?")), /^t1 already has an open question, q1\. To bring it back into the chat: coord ask q1\. To ask something else, close it first: coord close q1$/);
+  board.wrote("juniper", NOW + HOUR);
+  const said = await ok(ASK("t2", "Blue?"));
+  assert.doesNotMatch(said, /Ask one thing at a time/);
+  assert.match(said, /\n\nStill open, but no longer in the chat: q1\. Only if you need its answer now: coord ask q1$/);
+});
+
+test("with the clock set back, what coord says about the chat is true", async (t) => {
+  const { board, ok } = setup(t);
+  board.addTask("juniper", { title: "Emails" });
+  await ok(ASK("t1", "Send them?"));
+  board.wrote("juniper", NOW + HOUR);
+  assert.match(await ok(["ask", "q1"]), /^q1 is back in the chat/);
+  board.wrote("juniper", NOW + HOUR);
+  assert.doesNotMatch(await ok([]), /no longer in the chat/);
+});
+
+test("help ask says to ask one thing at a time, and when to bring one back", async (t) => {
+  const { ok } = setup(t), said = await ok(["help", "ask"]);
+  assert.match(said, /Ask one thing at a time/);
+  assert.match(said, /Only if you need the answer now/);
+  assert.match(said, /ask q1/);
 });
 
 test("the overview alone is enough to pick the work up again", async (t) => {
@@ -222,8 +276,8 @@ test("a picture is found from the folder coord runs in, and has to be one", asyn
   assert.doesNotMatch(await ok(["ask", "t2", "And this?", ...more, "a b.png"]), /only its name/);
   writeFileSync(join(base, "outside.png"), "x");
   const folder = join(base, "juniper");
-  assert.ok((await ok(["ask", "t3", "Or this?", ...more, join(base, "outside.png")])).endsWith(
-    `\n\nThe page can only show pictures inside ${folder} or a worktree of it. This one is outside, so the user may see only its name. If so, copy it there, take the question back with coord remove q3, and ask again.`));
+  assert.ok((await ok(["ask", "t3", "Or this?", ...more, join(base, "outside.png")])).includes(
+    `\n\nThe page can only show pictures inside ${folder} or a worktree of it. This one is outside, so the user may see only its name. If so, copy it there, take the question back with coord remove q3, and ask again.\n\nAsk one thing at a time. `), "what's wrong with this question comes first");
 });
 
 test("help explains all commands, and each with an example", async (t) => {

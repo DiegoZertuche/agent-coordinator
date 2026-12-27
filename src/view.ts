@@ -19,6 +19,8 @@ export type Card = {
   refused: boolean;
   /** What a coordinator wants changed in its instructions, whole, and on which page. `all` means that it's in force for every project. */
   change: { old: string | null; new: string | null; page: string; all: boolean } | null;
+  /** A question that has left the chat, because the talk moved on. It's only under its task and in the list. */
+  away: boolean;
 };
 /** An answer on its way. `undo` is null for a note that one wasn't sent. `no` is a suggestion that wasn't taken. */
 export type Settled = { id: string; card: string; no?: true; text: string; task: string | null; thread: string | null; undo: boolean | null };
@@ -29,12 +31,12 @@ type Shown = { of: Item; environmentId: string; json: string; pictures: string[]
 /** The words of a line without what a model may put around it: bold, a quote mark, quotation marks or spaces. */
 const words = (line: string) => line.replace(/^[\s>*_"“”]+|[\s*_"“”]+$/g, "").replace(/\s+/g, " ");
 
-/** Takes the lines of open questions off the end of a reply, because their cards stand on the page. */
-function withoutLines(text: string, asked: string[], live: boolean): string {
+/** Takes the lines of open questions off the end of a reply, because their cards stand there. The line of one whose card has `left` stays. */
+function withoutLines(text: string, asked: string[], left: string[], live: boolean): string {
   const lines = text.trimEnd().split("\n");
-  const known = (last: string) => last !== "" && asked.some((line) => line === last || (live && last.length > 8 && line.startsWith(last)));
-  while (lines.length > 0 && (lines.at(-1)!.trim() === "" || known(words(lines.at(-1)!)))) lines.pop();
-  return lines.join("\n");
+  const known = (last: string) => asked.some((line) => line === last || (live && last.length > 8 && line.startsWith(last)));
+  const end = lines.findLastIndex((line) => { const last = words(line); return last !== "" && !known(last) && !left.includes(last); }) + 1;
+  return [...lines.slice(0, end), ...lines.slice(end).filter((line) => words(line) === "" || !known(words(line)))].join("\n").trimEnd();
 }
 
 /** Puts a project together for the page, from T3's live state and the board. Its T3 IDs appear only inside links that open T3. */
@@ -55,12 +57,18 @@ export class View {
 
   /**
    * The open questions of `coord ask` that make room, because the user has written since and the coordinator is busy with
-   * that. Once it's through, those it didn't close are back. The board knows nothing of it, so for the coordinator they stay open.
+   * that: everywhere, with their marks. Once it's through, those it didn't close need the user again, though not in the chat.
    */
   aside(projectId: string): Set<number> {
     const board = this.#board, written = this.#link.handles(projectId).filter(({ id }) => !board.isAnswer(projectId, id)), last = Math.max(0, ...written.map(({ at }) => at));
-    const since = (question: Question) => Math.max(question.askedAt, board.againSince(projectId, `q${question.id}`));
-    return new Set(last === 0 ? [] : board.questions(projectId).filter((question) => question.state === "open" && since(question) < last).map((question) => question.id));
+    return new Set(last === 0 ? [] : board.questions(projectId).filter((question) => question.state === "open" && board.since(projectId, question) < last).map((question) => question.id));
+  }
+  /** The open questions that have left the chat. What the user has just written counts at once, before the board has noted it. */
+  #away(projectId: string, open: Question[]): Set<number> {
+    const board = this.#board, away = board.away(projectId), here = open.filter(({ id }) => !away.has(id));
+    if (here.length === 0) return away;
+    const at = this.#link.wroteAt(projectId, (id) => board.isAnswer(projectId, id));
+    return new Set([...away, ...here.filter((question) => board.since(projectId, question) < at).map(({ id }) => id)]);
   }
 
   of(project: Project) {
@@ -69,18 +77,19 @@ export class View {
     const tasks = board.tasks(id), links = board.links(id), open = board.questions(id).filter((question) => question.state === "open"), answers = board.answers(id);
     const onTheWay = answers.filter((answer) => answer.state === "held" || answer.state === "sending");
     const aside = this.aside(id), waiting = open.filter((question) => !aside.has(question.id) && !onTheWay.some((answer) => answer.target === `q${question.id}`));
+    const away = this.#away(id, open), lines = (gone: boolean) => open.filter((question) => away.has(question.id) === gone).map(lineOf);
     const refused = (target: string) => answers.some((answer) => answer.target === target && answer.state === "refused");
     const workers = links.flatMap((entry) => { const worker = link.worker(id, entry.id); return worker ? [{ entry, worker }] : []; });
 
     const cards: Card[] = [];
     const requests = (linkId: number | null, taskId: number | null, t3: string | null) => {
       const from = { task: taskId === null ? null : `t${taskId}`, thread: linkId === null ? null : `h${linkId}` }, { cards: asked, line } = link.requests(id, linkId);
-      for (const { requestId: _, picks, ...card } of asked) if (board.taken(id, card.id) === undefined) cards.push({ ...card, ...from, picks: picks.map((pick) => pick.label), link: null, picture: null, t3: null, refused: refused(card.id) });
+      for (const { requestId: _, picks, ...card } of asked) if (board.taken(id, card.id) === undefined) cards.push({ ...card, ...from, picks: picks.map((pick) => pick.label), link: null, picture: null, t3: null, refused: refused(card.id), away: false });
       if (line !== null) cards.push({ ...blank, ...from, id: `line-${from.thread ?? "own"}`, kind: "line", question: line, t3 });
     };
     const t3 = link.threadLink(project.threadId);
     requests(null, null, t3);
-    for (const question of waiting) cards.push({ ...blank, id: `q${question.id}`, kind: "ask", task: `t${question.taskId}`, question: question.text, why: question.why, picks: question.answers, link: question.link, picture: question.picture, refused: refused(`q${question.id}`) });
+    for (const question of waiting) cards.push({ ...blank, id: `q${question.id}`, kind: "ask", task: `t${question.taskId}`, question: question.text, why: question.why, picks: question.answers, link: question.link, picture: question.picture, refused: refused(`q${question.id}`), away: away.has(question.id) });
     for (const { entry, worker } of workers) requests(entry.id, entry.taskId, worker.t3);
 
     const suggested = this.#pages.suggestions(id);
@@ -105,7 +114,7 @@ export class View {
     return {
       id, name, t3, ...chat, mood: cards.length > 0 ? "needs" as const : busy ? "working" as const : "resting" as const,
       /** The coordinator itself, which is what the dots in the chat are about. */
-      replying: mood === "working", cards, settled, tasks: shownTasks, threads, items: this.#items(id, items, [...open.map(lineOf), ...suggested.map(lineFor)], [...threads, ...shownTasks]),
+      replying: mood === "working", cards, settled, tasks: shownTasks, threads, items: this.#items(id, items, [...lines(false), ...suggested.map(lineFor)], lines(true), [...threads, ...shownTasks]),
     };
   }
 
@@ -129,12 +138,12 @@ export class View {
     };
   }
 
-  #items(projectId: string, items: Item[], asked: string[], titled: { id: string; title: string }[]): Shown[] {
+  #items(projectId: string, items: Item[], asked: string[], left: string[], titled: { id: string; title: string }[]): Shown[] {
     const { environmentId } = this.#link, old = this.#shown.get(projectId), shown = new Map<string, Shown>();
-    const lines = asked.map(words), titles = titled.toSorted((a, b) => b.title.length - a.title.length);
+    const lines = asked.map(words), stay = left.map(words), titles = titled.toSorted((a, b) => b.title.length - a.title.length);
     for (let item of items) {
       if (item.who === "them" && lines.length > 0) {
-        const text = withoutLines(item.text, lines, item.live === true);
+        const text = withoutLines(item.text, lines, stay, item.live === true);
         if (text === "" && !item.files) continue;
         if (text !== item.text.trimEnd()) item = { ...item, text };
       }
@@ -158,7 +167,7 @@ export class View {
   }
 }
 
-const blank = { task: null, thread: null, why: null, detail: null, notes: [], picks: [], link: null, picture: null, t3: null, refused: false, change: null };
+const blank = { task: null, thread: null, why: null, detail: null, notes: [], picks: [], link: null, picture: null, t3: null, refused: false, change: null, away: false };
 
 /** What a tap on a suggestion did, or will do once the time for Undo is over. */
 function settledOf(one: Suggestion, name: string): Settled {

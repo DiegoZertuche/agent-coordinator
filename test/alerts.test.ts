@@ -1,7 +1,9 @@
 // What's worth an alert, to whom, and when. Pushes go to a stand-in.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Alerts } from "../src/alerts.ts";
 import { Instructions } from "../src/instructions.ts";
 import { Link } from "../src/link.ts";
@@ -805,6 +807,143 @@ test("the question's alert still gets to a device that couldn't be reached befor
   await pass(HOUR / 4);
   await pass(HOUR);
   assert.deepEqual(texts().map(([to, , body]) => [to, body]), [["phone", "When should reminders go out?"], ["phone 2", "When should reminders go out?"]]);
+});
+
+/** A second question, for a task of its own. */
+const another = ({ store }: Awaited<ReturnType<typeof setup>>) => { store.board.addTask("one", { title: "Logo", state: "working" }); store.board.ask("one", 2, { text: "Blue?", why: "x", answers: ["Yes", "No"] }); };
+const said = ({ texts }: Awaited<ReturnType<typeof setup>>) => texts().map(([, , body]) => body), WHEN = "When should reminders go out?";
+
+test("a question that leaves the chat for a newer one keeps its alert. Brought back it gives one more, and none while it's there", async (t) => {
+  const app = await setup(t), { ask, pass, alerts, devices, store } = app;
+  ask();
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  another(app);
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(said(app), [WHEN, "Blue?"]);
+  assert.equal(alerts.open(devices.phone).length, 2, "it still needs the user");
+  await pass(MINUTE);
+  store.board.bringBack("one", 1);
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(said(app), [WHEN, "Blue?", WHEN]);
+  await pass(MINUTE);
+  store.board.bringBack("one", 1);
+  await pass();
+  await pass(MINUTE);
+  store.board.close("one", 1);
+  for (let i = 0; i < 3; i++) await pass(HOUR / 4);
+  assert.deepEqual(said(app), [WHEN, "Blue?", WHEN]);
+});
+
+for (const [name, text, looks] of [["only its line", "", false], ["other words too", "The build is through.\n\n", false], ["its line, while the user looks at the chat", "", true]] as const) test(`brought back in a turn that the user didn't start, with ${name}: ${looks ? "no alert" : "one alert, for the question"}`, async (t) => {
+  const app = await setup(t), { ask, pass, alerts, devices, store, chat, standin } = app;
+  ask();
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  write(app);
+  store.board.wrote("one", Date.now());
+  await pass(MINUTE);
+  answer(app, "Fine, tomorrow.");
+  await pass();
+  await pass(WAIT);
+  const before = said(app);
+  await pass(HOUR);
+  chat.now = Date.now();
+  chat.ask("The build is done.", { from: "note" });
+  standin.push("one");
+  if (looks) alerts.here(devices.phone, { page: "a", view: "chat", project: "one", active: true });
+  await pass(SECOND);
+  store.board.bringBack("one", 1);
+  await pass(SECOND);
+  answer(app, `${text}${WHEN} (The day before / That morning)`);
+  await pass();
+  await pass(WAIT);
+  for (let i = 0; i < 4; i++) await pass(HOUR / 2);
+  assert.deepEqual(said(app), looks ? before : [...before, WHEN]);
+});
+
+for (const [name, wait] of [["at once", 0], ["after two seconds on the screen", 2 * SECOND]] as const) test(`with the chat on the phone, a question that a newer one replaced ${name} still alerts, and the newer one doesn't`, async (t) => {
+  const app = await setup(t), { ask, pass, alerts, devices } = app;
+  alerts.here(devices.phone, { page: "a", view: "chat", project: "one", active: true });
+  ask();
+  if (wait) await pass(), await pass(wait);
+  another(app);
+  await pass();
+  await pass(WAIT);
+  await pass(20 * SECOND);
+  assert.deepEqual(said(app), [WHEN]);
+  await pass(HOUR);
+  assert.equal(said(app).length, 1);
+});
+
+test("one that stood on the screen for a while before a newer one came was seen", async (t) => {
+  const app = await setup(t), { ask, pass, alerts, devices } = app;
+  alerts.here(devices.phone, { page: "a", view: "chat", project: "one", active: true });
+  ask();
+  await pass();
+  await pass(20 * SECOND);
+  another(app);
+  for (let i = 0; i < 4; i++) await pass(WAIT);
+  assert.deepEqual(said(app), []);
+});
+
+for (const wait of [2, 4]) test(`with the chat on the phone, a question alerts whose place an older one took again ${wait} seconds later, and the older one doesn't`, async (t) => {
+  const app = await setup(t), { ask, pass, alerts, devices, store } = app;
+  alerts.here(devices.phone, { page: "a", view: "chat", project: "one", active: true });
+  ask();
+  await pass();
+  await pass(20 * SECOND);
+  another(app);
+  await pass();
+  await pass(wait * SECOND);
+  store.board.bringBack("one", 1);
+  await pass();
+  await pass(WAIT);
+  await pass(20 * SECOND);
+  assert.deepEqual(said(app), ["Blue?"]);
+  await pass(HOUR);
+  assert.equal(said(app).length, 1);
+});
+
+test("two that were asked one right after the other and alerted before an update don't alert again after it", async (t) => {
+  const app = await setup(t), { ask, pass } = app, { askedAt } = ask();
+  await pass();
+  await pass(3 * SECOND);
+  another(app);
+  await pass();
+  await pass(WAIT);
+  await pass(WAIT);
+  assert.deepEqual(said(app).sort(), ["Blue?", WHEN]);
+  // The version before left the time of the first alert as it was.
+  const db = new DatabaseSync(join(app.dir, readdirSync(app.dir).find((name) => name.endsWith(".db"))!));
+  assert.equal(db.prepare("UPDATE alerts SET at = ? WHERE key = 'q1'").run(askedAt).changes, 1);
+  db.close();
+  app.restart();
+  await app.pass();
+  for (let i = 0; i < 3; i++) await app.pass(WAIT);
+  assert.equal(said(app).length, 2);
+});
+
+for (const device of ["phone", "mac"]) test(`a question that isn't in the chat counts as seen only where a page shows it: ${device}`, async (t) => {
+  const app = await setup(t, { on: [device] }), { ask, pass, alerts, devices } = app, here = (view: string, project: string | null, asks?: string[]) => alerts.here(devices[device], { page: "a", view, project, active: true, asks });
+  here("list", "one", ["one q2", "two q1"]);
+  ask();
+  another(app);
+  await pass();
+  here("list", "one", ["one q1"]);
+  await pass(WAIT);
+  assert.deepEqual([said(app), app.state("q1")], [[], "seen"]);
+  app.store.board.addTask("one", { title: "Phones", state: "working" });
+  app.store.board.ask("one", 3, { text: "Old ones?", why: "x", answers: ["Yes", "No"] });
+  app.store.board.bringBack("one", 1);
+  here("task", "one", []);
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(said(app), ["Old ones?"]);
 });
 
 // ---------- archived ----------
