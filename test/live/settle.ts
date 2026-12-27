@@ -1,4 +1,4 @@
-// Settling the threads of done tasks and of checked work: what T3 does with a settled thread, and the app as a user runs it. A stand-in for the model, so it costs nothing: about 3 minutes.
+// Settling the threads of done tasks and of checked work: what T3 does with a settled thread, and the app as a user runs it. A stand-in for the model, so it costs nothing: about 4 minutes.
 //   The parts: snoozed, ranOut, background, awaited, queued, pinned, between, takenBack, worktrees, app
 //   node test/live/settle.ts [folder] [only this part]
 import { execFileSync } from "node:child_process";
