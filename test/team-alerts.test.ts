@@ -23,7 +23,9 @@ import { temp } from "./temp.ts";
 import { Refused } from "../team/src/core/team.ts";
 import { pause, until } from "./until.ts";
 
-const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, START = Date.UTC(2026, 11, 24, 10), WAIT = 5 * SECOND;
+const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WAIT = 5 * SECOND;
+/** Today, because what reads the teams is a program of its own, with the computer's clock. For that one an access that began on a fixed day would be over some day. */
+const START = Date.now();
 const PHONE = "https://my-mac.example.ts.net:8444", PLAN = { briefs: [{ key: "a", role: "engineer", title: "Draw it", done: "it's drawn", files: [] }] };
 const YOU = { name: "you", role: "person" }, LEAD = { name: "coordinator", role: "coordinator" }, CREW = [{ name: "coordinator" }, { name: "engineer-1" }, { name: "engineer-2" }];
 

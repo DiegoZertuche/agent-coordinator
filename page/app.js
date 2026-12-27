@@ -502,7 +502,7 @@ function draw(changed = new Set()) {
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
   away.item($('#menu [data-do=archive]'), bare || setup ? undefined : p ?? t);
-  for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told());
+  for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told() && !(t && dots.id === 'headdots')); // a team's own menu has no Instructions
   const t3 = t3Now();
   if (t3) $('#open-t3').href = t3;
   hold(() => {

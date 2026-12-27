@@ -1,4 +1,5 @@
 // Teams on the page: in the list, on their own pages, and in the office. The teams are made up, and what they keep is read by the real reader.
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -19,6 +20,24 @@ test("the list has teams with the coordinators, and whoever needs you first", as
   assert.deepEqual(names.slice(-3), ["Weather Desk", "Choir Site", "Bike Shop"]);
   for (const [name, says] of [["Trail Map", "I have a plan. Shall we start?"], ["Recipe Box", "Save both recipes?"], ["Weather Desk", "5 at work"], ["Choir Site", "Goal met"], ["Bike Shop", "Stopped"]]) assert.equal(await row(name).locator(".says, .st").textContent(), says, name);
   assert.equal(await row("Weather Desk").locator("canvas").getAttribute("data-scene"), "team");
+});
+
+for (const size of ["wide", "phone"] as const) test(`the red dot at a menu shows only where something in it is marked (${size})`, async (t) => {
+  const { page, user, store, row } = await start(t, { size }), file = join(user, "juniper", "checklists.md"), had = "Run it, or see proof that it ran";
+  await until("the file is there", () => { try { return readFileSync(file, "utf8").includes(had); } catch { return false; } });
+  writeFileSync(file, readFileSync(file, "utf8").replace(had, "Run it twice"));
+  await until("the app has seen it", () => store.pages.outside().length === 1);
+  await page.locator("#listdots.told").waitFor();
+  for (const [name, marked] of [["Weather Desk", !isPhone(size)], ["Juniper", true]] as const) {
+    await (name === "Juniper" ? page.locator('#groups [data-project="juniper"]').first() : row(name)).click();
+    const dots = page.locator(".dots").filter({ visible: true });
+    await until(`the page shows ${name}`, async () => (await page.locator("#where").textContent()) === name);
+    assert.equal(await dots.evaluate((el) => el.classList.contains("told")), marked, name);
+    await dots.click();
+    assert.equal(await page.locator("#menu .told").filter({ visible: true }).count(), marked ? 1 : 0, name);
+    await page.keyboard.press("Escape");
+    if (isPhone(size)) await back(page);
+  }
 });
 
 test("while the list is pointed at it doesn't move, and the red mark shows at once", async (t) => {
