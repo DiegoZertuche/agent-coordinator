@@ -32,6 +32,7 @@ export class Talks extends EventEmitter<{ change: [] }> {
   #store: Store;
   #teams: Teams;
   #link: Link;
+  #may: ReturnType<typeof memberOf>;
   #every: number;
   #wait: (tries: number) => number;
   #timer: NodeJS.Timeout | undefined;
@@ -44,6 +45,7 @@ export class Talks extends EventEmitter<{ change: [] }> {
     this.#store = store;
     this.#teams = teams;
     this.#link = link;
+    this.#may = memberOf(store, teams);
     this.#every = every;
     this.#wait = wait;
   }
@@ -128,7 +130,10 @@ export class Talks extends EventEmitter<{ change: [] }> {
         wanted.add(key);
         if (session === null) { this.#followed.delete(key); continue; }
         let entry = this.#entry(id, name, session);
+        const over = entry?.state.projection && !this.#may(id, name); // it's no agent's any more, also when nothing new is said there
+        if (over) entry = null;
         if (!entry) this.#followed.set(key, (entry = { session, state: client.initialThreadStreamState, following: false, tries: 0, again: 0, lost: false, older: null, filling: false, memo: null }));
+        if (over) this.emit("change");
         if (!entry.following && this.#link.status === "connected" && Date.now() >= entry.again) void this.#follow(id, name, entry);
       }
     }

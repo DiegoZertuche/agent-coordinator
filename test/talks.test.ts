@@ -175,3 +175,28 @@ test("a thread that was deleted is gone from the page too", async (t) => {
   standin.remove("session-coordinator");
   await until("it's gone", () => all.of(id, "coordinator")?.loaded === false && all.of(id, "coordinator")!.lost);
 });
+
+for (const how of ["is linked to a task", "is named by a second team", "is linked to a task while T3 is away"]) test(`a conversation that's on the screen already goes when its thread ${how}`, async (t) => {
+  const { talks, says, all, id, store, stand, teams, standin, link } = await setup(t);
+  talks("coordinator", brief().says("SECRET").end());
+  await until("it's shown", () => says("coordinator")?.includes("SECRET"));
+  if (how.includes("away")) {
+    standin.problem = new Error("cut");
+    standin.drop();
+    await until("T3 is away", () => link.status !== "connected");
+    assert.ok(says("coordinator")!.includes("SECRET"), "that alone changes nothing");
+  }
+  let heard = false;
+  all.on("change", () => { heard ||= !says("coordinator")!.includes("SECRET"); });
+  if (how.includes("linked")) {
+    store.addProject({ id: "mine", name: "Mine", threadId: "another", t3ProjectId: "t3-trail", threadProjectId: "t3-trail" });
+    store.board.addTask("mine", { title: "Checkout", state: "working" });
+    store.board.link("mine", 1, "session-coordinator", "Do it.");
+  } else {
+    const second = stand.make("second", { goal: "Another.", agents: [{ name: "coordinator" }] }), two = store.addTeam({ name: "Second", repo: second.repo, place: second.place }).id;
+    await until("the second team is read", () => teams.of(two).team !== null);
+  }
+  await until("it's gone, although nothing new was said, and the page hears of it", () => heard);
+  assert.equal(says("coordinator")!.includes("SECRET"), false);
+  if (!how.includes("away")) await until("it's called lost", () => all.of(id, "coordinator")!.lost);
+});

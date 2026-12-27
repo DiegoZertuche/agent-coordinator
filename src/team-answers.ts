@@ -13,8 +13,8 @@ export function askOf(card: string): { id: number; at: number } | null {
   const [, id, at] = /^a(\d{1,15})-([0-9a-z]{1,10})$/.exec(card) ?? [];
   return id === undefined ? null : { id: Number(id), at: parseInt(at, 36) };
 }
-/** A tap that's still held this long after its time isn't sent any more: the app was away, and the user may have moved on. */
-const LATE = 60_000;
+/** A tap that didn't get to the team this long after its time isn't sent any more: the app was away, and the user may have moved on. */
+const LATE = 60_000, TOO_LATE = "This waited too long, so nothing was sent.";
 /** After this many tries without an answer the page says so, and after this many that failed the app gives up. */
 const TRIES = 3;
 /** `said` is what stands there after the tap. */
@@ -49,6 +49,8 @@ export class TeamAnswers {
   #next = new Map<string, number>();
   /** How often one was tried without an answer, or failed. */
   #tries = new Map<string, number>();
+  /** When one was last sent. */
+  #sent = new Map<string, number>();
 
   constructor({ store, teams, hold = HOLD, every = 200, again = 1000 }: { store: Store; teams: Teams; hold?: number; every?: number; again?: number }) {
     this.#store = store;
@@ -103,10 +105,12 @@ export class TeamAnswers {
       const first = tap.state === "held";
       if (first && tap.due > now + this.#hold) this.#store.hastenTeamTap(tap.id, now + this.#hold);
       if ((first && tap.due > now) || this.#busy.has(tap.id) || (this.#next.get(tap.id) ?? 0) > performance.now()) continue;
-      if (first && tap.due + LATE < now) { this.#drop(tap.id, "This waited too long, so nothing was sent.", "held"); continue; }
+      if (first && tap.due + LATE < now) { this.#drop(tap.id, TOO_LATE, "held"); continue; }
       if (first && !this.#store.moveTeamTap(tap.id, "held", "sending")) continue;
       this.#busy.add(tap.id);
-      void this.#send(tap, first).catch(() => {}).finally(() => {
+      // One that was on its way when the app ended or the Mac fell asleep. While the app is there, it tries again all the time.
+      const late = !first && tap.due + LATE < now && (this.#sent.get(tap.id) ?? 0) + LATE < now;
+      void this.#send(tap, first, late).catch(() => {}).finally(() => {
         this.#busy.delete(tap.id);
         this.#next.set(tap.id, performance.now() + this.#again);
       });
@@ -123,14 +127,20 @@ export class TeamAnswers {
     if (team && !stuckOf(team).includes(target.slice(2))) this.#store.moveTeamTap(id, "dropped", "undone");
   }
 
-  /** `first` is false if the team may have it already. The team knows it by its ID and takes it once. */
-  async #send({ id, teamId, target, why, call: { cmd, args } }: TeamTap, first: boolean) {
+  /** `first` is false if the team may have it already. The team knows it by its ID and takes it once. If it's `late`, the app only looks whether the team has it. */
+  async #send({ id, teamId, target, why, call: { cmd, args } }: TeamTap, first: boolean, late: boolean) {
     const drop = (why: string) => this.#drop(id, why), again = () => { const tries = (this.#tries.get(id) ?? 0) + 1; this.#tries.set(id, tries); return tries >= TRIES; };
+    const waits = () => { if (again() && !why) this.#store.moveTeamTap(id, "sending", "sending", "The team doesn’t answer. The app keeps trying, and your answer counts once."); };
     try {
+      if (late) {
+        const has = await this.#teams.has(teamId, id);
+        return void (has ? this.#store.moveTeamTap(id, "sending", "sent") : has === false ? drop(TOO_LATE) : waits());
+      }
+      this.#sent.set(id, Date.now());
       const reply = await this.#teams.call(teamId, cmd, { ...args, once: id });
       if (reply.is === "done") this.#store.moveTeamTap(id, "sending", "sent");
       else if (reply.is === "refused") drop(reply.gone ? "This was dealt with elsewhere, so nothing was sent." : `Not sent. The team said no: ${reply.why}`);
-      else if (reply.is === "failed") { if (again()) drop(`The team couldn’t do it, so nothing changed. It said: ${reply.why}`); }
+      else if (reply.is === "failed") { if (again()) drop(`${reply.stays ? "The team couldn’t finish it." : "The team couldn’t do it, so nothing changed."} It said: ${reply.why}`); }
       else if (reply.is === "down" || reply.is === "old") {
         if (!first) await this.#teams.refresh(teamId);
         const { team } = this.#teams.of(teamId), nothing = reply.is === "old" ? "The team has to be started again first, so nothing was sent." : "The team wasn’t running, so nothing was sent.";
@@ -139,7 +149,7 @@ export class TeamAnswers {
         else drop(team?.asks.some((ask) => cardOf(ask) === target) ? nothing : "The team stopped just then. It may have your answer.");
       }
       // Anything else is the connection. It stays on its way, and after a while the page says so.
-      else if (again() && !why) this.#store.moveTeamTap(id, "sending", "sending", "The team doesn’t answer. The app keeps trying, and your answer counts once.");
+      else waits();
     } catch (error) {
       if (!(error instanceof NotAllowed)) throw error;
       drop("The team isn’t on the list any more, so nothing was sent.");

@@ -117,7 +117,7 @@ test("what the user writes reaches the agent of a real team, its answer shows, a
   const say = (key: string, text: string, about: string | null = null, agent = "coordinator") => post("say", { id: `a-message-${key}`, agent, text, about });
   const woken = (): { id: string; text: string }[] => (existsSync(join(kept, "woken.jsonl")) ? readFileSync(join(kept, "woken.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
   const got = (text: string) => woken().filter((one) => one.text.includes(text)), shows = (agent: string) => app.talks.of(id, agent)!.items.map((item) => `${item.who}: ${item.text}${item.waiting ? " (unread)" : ""}`);
-  const plan = async () => { await until("a plan", () => app.shown().asks[0]?.kind === "plan"); return app.shown().asks[0].id; };
+  const planned = () => app.shown().asks.find((ask) => ask.kind === "plan")?.id, plan = async () => { await until("a plan", planned); return planned()!; };
 
   // The agents' sessions are threads in the stand-in, where each answers what it was woken with.
   standin.folders = [{ id: "t3-demo", workspaceRoot: repo }];
@@ -137,12 +137,13 @@ test("what the user writes reaches the agent of a real team, its answer shows, a
   await until("its answer shows", () => shows("coordinator").slice(-2).join() === "me: ok, how long will it take?,them: An hour.");
 
   // Words don't approve, not even "ok" as a change. That takes the plan back, and its button counts for nothing any more.
-  assert.equal(app.shown().asks[0].id, one);
+  assert.equal(planned(), one);
   assert.equal(await say("ok", "ok", one), 204);
-  await until("the plan is gone", () => app.shown().asks.length === 0);
+  await until("the plan is gone", () => !planned());
   assert.equal((await status()).tasks.length, 0);
   assert.equal(await post("answer", { card: one, pick: 0 }), 410);
-  await until("the coordinator rests", () => app.shown().state === "Resting");
+  // Its script does nothing about that. So the team wakes it once more and then asks the user, and from then on nobody is in the middle of anything.
+  await until("the team has gone quiet", () => app.shown().asks.some((ask) => ask.q.startsWith("The team has gone quiet")));
   assert.equal(await say("again", "Then add two files, as before."), 204);
 
   // The tap: two of them are one, and the work begins.

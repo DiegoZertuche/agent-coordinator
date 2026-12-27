@@ -5,6 +5,7 @@ import { Store } from "../src/store.ts";
 import { TeamAnswers } from "../src/team-answers.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Teams } from "../src/teams.ts";
+import { Stays } from "../team/src/core/team.ts";
 import { PLAN } from "./made-teams.ts";
 import { StandTeams } from "./stand-teams.ts";
 import { temp } from "./temp.ts";
@@ -305,19 +306,90 @@ test("a tap that waited while the app was away goes out within a minute, and lat
   await until("approved", () => briefs() === 3);
 });
 
-test("a tap on its way goes again however long the app was away", async (t) => {
-  const { stand, made, id, run, pass, waits } = await setup(t), ask = made.plan(PLAN), first = await run();
+test("a tap that was on its way when the app ended goes again within a minute", async (t) => {
+  const { stand, made, id, run, pass, waits, briefs } = await setup(t), ask = made.plan(PLAN), first = await run();
   await first.sees(ask);
   stand.cut = ["after"];
   first.answers.tap(id, made.card(ask), 0);
   pass();
   await until("the team has it", () => stand.calls.length === 1);
   await first.stop();
-  pass(24 * 3_600_000);
+  pass(50_000);
   const { answers } = await run();
   await until("it's through", () => waits(answers).length === 0);
   assert.equal(stand.calls[0].args.once, stand.calls[1].args.once);
   assert.equal(made.keeps.all("select 1 from log where kind='plan.approved'").length, 1);
+  assert.equal(briefs(), 3);
+});
+
+const DAYS = 3 * 24 * 3_600_000;
+for (const [what, kind, run_] of [["a plan", "plan", "up"], ["one that leaves no words behind", "limit", "up"], ["a team that's stopped by now", "plan", "stopped"]] as const) test(`a tap from days ago that the team has is through, without being sent again: ${what}`, async (t) => {
+  const { stand, store, made, id, run, pass } = await setup(t), ask = kind === "plan" ? made.plan(PLAN) : made.ask("Enough for now.", kind, "runner"), first = await run();
+  await first.sees(ask);
+  stand.cut = ["after"];
+  first.answers.tap(id, made.card(ask), 0);
+  pass();
+  await until("the team has it", () => stand.calls.length === 1);
+  await first.stop();
+  if (run_ === "stopped") made.stop();
+  pass(DAYS);
+  await run();
+  await until("it's through", () => store.teamTaps(id)[0].state === "sent");
+  assert.equal(stand.calls.length, 1);
+});
+
+test("a tap from days ago that never got there isn't sent any more, and its card comes back", async (t) => {
+  const x = await setup(t), { stand, made, id, run, pass, briefs, waits, calls } = x, ask = made.plan(PLAN), first = await run();
+  await first.sees(ask);
+  stand.cut = Array(1000).fill("before");
+  first.answers.tap(id, made.card(ask), 0);
+  pass();
+  await until("it's on its way", () => stand.cut.length < 1000);
+  await first.stop();
+  stand.cut = [];
+  pass(DAYS);
+  // Nobody knows whether a team has it that takes calls and says nothing. So it waits, and sends nothing meanwhile.
+  stand.silent = true;
+  const { answers, teams } = await run(), asked = t.mock.method(teams, "has");
+  await until("it has looked more than once", () => asked.mock.callCount() > 2);
+  assert.equal(waits(answers)[0][1], "sending");
+  stand.silent = false;
+  await until("it's dropped", () => waits(answers)[0]?.[1] === "dropped");
+  assert.deepEqual([calls(), briefs()], [[], 0]);
+  assert.match(shown(x, id, teams).asks[0].note, /waited too long, so nothing was sent/);
+  assert.equal(answers.tap(id, made.card(ask), 0), "held");
+  pass();
+  await until("approved", () => briefs() === 3);
+});
+
+test("a tap that the app keeps trying isn't sent after the Mac slept for days", async (t) => {
+  const { stand, made, id, run, pass, briefs, waits, calls } = await setup(t), ask = made.plan(PLAN), { answers, sees, teams } = await run(), call = t.mock.method(teams, "call");
+  await sees(ask);
+  stand.cut = Array(1000).fill("before");
+  answers.tap(id, made.card(ask), 0);
+  pass();
+  await until("it's tried", () => call.mock.callCount() > 1);
+  for (let n = 0; n < 4; n++) { // the team is away for a while, and the app is there all the time
+    const tries = call.mock.callCount();
+    pass(30_000);
+    await until("it's tried again", () => call.mock.callCount() > tries + 1);
+  }
+  const tries = call.mock.callCount();
+  pass(DAYS);
+  await until("it's dropped", () => waits(answers)[0]?.[1] === "dropped");
+  assert.equal(call.mock.callCount(), tries, "it only looked");
+  assert.deepEqual([calls(), briefs()], [[], 0]);
+});
+
+test("what a team has done although it failed is never called nothing", async (t) => {
+  const { made, id, run, pass, waits } = await setup(t), ask = made.plan(PLAN), { answers, sees } = await run();
+  await sees(ask);
+  made.team.approve = async () => { throw new Stays("the work is in `team/result` already"); };
+  t.mock.method(console, "error", () => {});
+  answers.tap(id, made.card(ask), 0);
+  pass();
+  await until("it's dropped", () => waits(answers)[0]?.[1] === "dropped");
+  assert.equal(answers.of(id)[0].why, "The team couldn’t finish it. It said: the work is in `team/result` already");
 });
 
 test("a clock that's set back holds a tap no longer than the time for Undo", async (t) => {

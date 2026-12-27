@@ -40,9 +40,9 @@ export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | 
 export type Cmd = "tell" | "answer" | "goal" | "retry";
 /**
  * How a call ended. `down`: the team isn't running, so it got nothing. `old`: neither did one whose program doesn't understand all of a call.
- * `refused`: `gone` if it was dealt with elsewhere. `failed`: the team couldn't do it, and nothing changed. `unknown`: it may have it, so only the same call may go again.
+ * `refused`: `gone` if it was dealt with elsewhere. `failed`: the team couldn't do it, and nothing changed, unless it says `stays`. `unknown`: it may have it, so only the same call may go again.
  */
-export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string } | { is: "unknown" };
+export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string; stays?: true } | { is: "unknown" };
 /** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it. */
 export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean };
 /** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
@@ -142,16 +142,27 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     return reply;
   }
 
+  /** Whether the team has the call with this ID. Null while nobody can say: it may still be taking it. */
+  async has(id: string, once: string): Promise<boolean | null> {
+    const { place } = this.#find(id);
+    try {
+      const { run, has, problem } = await this.#reader.ask({ ask: "where", place, once }, this.#o.patience);
+      return problem === "gone" ? false : has === true || (run !== "quiet" && has === false ? false : null);
+    } catch {
+      return null;
+    }
+  }
+
   async #post(id: string, dir: string, port: number, call: string): Promise<Reply> {
     try {
       const key = (await readFile(join(dir, "person.key"), "utf8")).trim(), [cmd, args] = JSON.parse(call);
       this.#find(id); // another program can take it off the list at any moment
       const response = await fetch(`http://127.0.0.1:${port}/rpc`, { method: "POST", headers: { "x-agent-team": "1" }, body: JSON.stringify({ key, cmd, args }), redirect: "error", signal: AbortSignal.timeout(this.#o.patience) });
-      const { text, error, gone } = (await response.json()) as { text?: string; error?: string; gone?: boolean };
+      const { text, error, gone, stays } = (await response.json()) as { text?: string; error?: string; gone?: boolean; stays?: boolean };
       if (response.status === 200 && typeof text === "string") return { is: "done" };
       const why = String(error).replaceAll(key, "…");
       if (response.status === 409) return { is: "refused", why, gone: gone === true };
-      if (response.status === 500) return { is: "failed", why: why.split("\n")[0].slice(0, 300) };
+      if (response.status === 500) return { is: "failed", why: why.split("\n")[0].slice(0, 300), ...(stays === true && { stays }) };
     } catch (error) {
       if (error instanceof NotAllowed) throw error;
     }
