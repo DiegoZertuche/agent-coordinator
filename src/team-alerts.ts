@@ -75,11 +75,12 @@ export class TeamAlerts {
         const all = new Map<string, Reason>();
         if (broke) all.set(...failed(setup?.step ?? (run === "up" || run === "quiet" ? "stop" : "coordinator")));
         if (!isRead) return all;
-        const now = this.#o.now(), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "") => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, ...this.#saidBy(told) });
+        const now = this.#o.now(), taps = store.teamTaps(id), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "", back?: number) => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, back, ...this.#saidBy(told) });
         if (run === "crashed" && !setup && !broke && !care.doing) card(`x${(known.since ?? 0).toString(36)}`, "The team stopped by itself. Nothing is lost.", undefined);
-        for (const ask of teamView.of(entry, known, store.teamTaps(id), care).asks) {
-          const of = team.asks.find((one) => cardOf(one) === ask.id);
-          card(ask.id, plain(ask.short), of?.at, team.alerts?.find(({ about }) => about === `ask:${of?.id}`), ask.id);
+        for (const ask of teamView.of(entry, known, taps, care).asks) {
+          const of = team.asks.find((one) => cardOf(one) === ask.id), told = team.alerts?.find(({ about }) => about === `ask:${of?.id}`), back = taps.find(({ target, state }) => target === ask.id && state === "dropped")?.endedAt ?? undefined;
+          // Whoever told the user did so before they answered.
+          card(ask.id, plain(ask.short), of?.at, back !== undefined && told?.when != null && told.when <= back ? undefined : told, ask.id, back);
         }
         const report = team.goal_state === "finished" ? team.reports.at(-1) : undefined;
         if (report) all.set(metKey(report), { kind: "reply", body: plain(`The goal is met. ${plain(report.text, 1000)}`), open: "", since: report.at, thread: null, ...this.#saidBy(team.alerts?.find(({ about }) => about === `report:${report.id}`)), ...(!GOAL_MET && { quiet: true }) });
@@ -111,17 +112,17 @@ export class TeamAlerts {
     };
   }
 
-  /** Lets each team know who tells the user. `known` gives the keys of what the user has heard of from here, or has seen or dealt with. */
-  async tell(known: (teamId: string) => Set<string>) {
-    const { store, teams, now, lasts } = this.#o, at = now(), entries = store.teams(), { on, phone } = this.#reach(at);
+  /** Lets each team know who tells the user. `known` gives the keys of what the user has seen, or got on some device. What a team in `broken` needs can't be told from here, so it speaks for itself. */
+  async tell(known: (teamId: string) => Set<string>, broken: Set<string> = new Set()) {
+    const { store, teams, now, lasts } = this.#o, at = now(), entries = store.teams(), { on: reached, phone } = this.#reach(at);
     for (const id of this.#shares.keys()) if (!entries.some((team) => team.id === id)) this.#shares.delete(id);
     await Promise.all(entries.map(async ({ id }) => {
-      const { team, problem, shares } = teams.of(id), last = this.#shares.get(id);
+      const { team, problem, shares } = teams.of(id), last = this.#shares.get(id), on = reached && !broken.has(id);
       if (!team || problem || !shares) return;
       if (last?.asking) return last.asking;
-      const holds = last !== undefined && last.self === team.self && last.until > at;
-      if ((last?.next ?? 0) > at || (!on && !holds)) return;
-      const open = team.alerts?.filter(({ told }) => told === null) ?? [], done = open.length ? known(id) : new Set<string>(), ids = open.filter((one) => done.has(keyOf(one, team))).map((one) => one.id);
+      const holds = last !== undefined && last.self === team.self && last.until > at && last.until <= at + lasts * SECOND; // further ahead is from before the clock was set back
+      if ((last && last.next > at && last.next <= at + AGAIN) || (!on && !holds)) return;
+      const open = team.alerts?.filter(({ told }) => told === null) ?? [], done = open.length ? known(id) : new Set<string>(), ids = open.filter((one) => done.has(keyOf(one, team)) || (on && !GOAL_MET && one.about.startsWith("report:"))).map((one) => one.id);
       if (on && holds && last.phone === phone && last.until - at > lasts * SECOND / 2 && ids.length === 0) return;
       const share: Share = { self: team.self, until: last?.until ?? 0, phone, next: 0, asking: null };
       this.#shares.set(id, share);

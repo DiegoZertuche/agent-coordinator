@@ -33,6 +33,8 @@ export type Reason = {
   since: number; thread: number | null;
   /** When it really came up, if that's known. It may be news, although nothing could be told about its subject until just now. */
   asked?: number;
+  /** The user's answer came to nothing at this time, and it's open again. So it's news once more. */
+  back?: number;
   /** Not worth one of its own, because a question came with it. */
   quiet?: true;
   /** For what agent-team can say too. It has said it on the Mac, or may do so at any moment, or nobody has yet, so it's news also when this app has only just begun to look. */
@@ -66,6 +68,8 @@ export class Alerts {
   #pages = new Map<string, { deviceId: string; view: string; project: string | null; until: number }>();
   /** Whom nothing was known about yet since alerts are on, and from when. What comes up from then on is news. */
   #unread = new Map<string, number>();
+  /** What couldn't be made sense of at the last look. Everything else goes on. */
+  #broken = new Set<string>();
   #sending = new Map<string, Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
   #soon: NodeJS.Timeout | undefined;
@@ -128,7 +132,7 @@ export class Alerts {
   open(deviceId: string): string[] {
     const rows: Row[] = this.#all("SELECT alerts.* FROM alerts JOIN deliveries ON alertId = alerts.id WHERE deviceId = ? AND alerts.state = 'sent' ORDER BY alerts.id", deviceId);
     // A question that steps aside doesn't need the user right now.
-    const aside = new Map(this.#subjects().map((one) => [one.id, one.aside?.()]));
+    const aside = new Map(this.#subjects().map((one) => [one.id, this.#sound(one, () => one.aside?.())]));
     return rows.filter(({ projectId, key }) => !aside.get(projectId)?.has(key)).map((row) => topicOf(topic(row)));
   }
 
@@ -142,19 +146,27 @@ export class Alerts {
     // Without a page teams are only read while someone could get an alert.
     if (devices.length > 0) this.#leave ??= teams?.watch() ?? null;
     else this.#leave = this.#leave?.() ?? null;
+    this.#broken.clear();
     if (devices.length === 0) this.#unread.clear(), this.#off();
     else {
       const subjects = this.#subjects();
       this.#drop(subjects);
       // What can't be confirmed right now stays as it is.
-      for (const one of subjects) if (one.ready) this.#decide(one, devices);
-        else if (!this.#unread.has(one.id)) this.#unread.set(one.id, now());
+      for (const one of subjects) if (!one.ready || !this.#sound(one, () => { this.#decide(one, devices); return true; })) { if (!this.#unread.has(one.id)) this.#unread.set(one.id, now()); }
     }
     this.#deliver();
-    const tell = () => teams?.tell(this.#known);
+    const tell = () => teams?.tell(this.#known, this.#broken);
     await tell();
     await Promise.all(this.#sending.values());
     await tell();
+  }
+
+  /** Nothing if this one's data makes no sense. A locked database is about all of them. */
+  #sound<T>({ id }: Subject, ask: () => T): T | undefined {
+    try { return ask(); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ERR_SQLITE_ERROR") throw error;
+      this.#broken.add(id);
+    }
   }
 
   #subjects(): Subject[] {
@@ -178,38 +190,49 @@ export class Alerts {
     if (left.length > 0) this.#write(() => { for (const { projectId } of left) this.#run("UPDATE alerts SET state = 'over' WHERE projectId = ? AND state IN ('waiting', 'sent')", projectId); });
   }
 
-  /** What the user has heard of from here, or has seen or dealt with. */
-  #known = (id: string): Set<string> => new Set(this.#all("SELECT key FROM alerts WHERE projectId = ? AND (state IN ('seen', 'over') OR (state = 'sent' AND id IN (SELECT alertId FROM deliveries WHERE state = 'sent')))", id).map(({ key }) => key));
+  /** What the user has seen, or some device got. One that's over without that is known to nobody: it was too old, or stepped aside for an answer that may still come to nothing. */
+  #known = (id: string): Set<string> => new Set(this.#all("SELECT key FROM alerts WHERE projectId = ? AND (state = 'seen' OR id IN (SELECT alertId FROM deliveries WHERE state = 'sent'))", id).map(({ key }) => key));
 
   #decide(subject: Subject, devices: DeviceRow[]) {
     const { now, wait } = this.#o, { id } = subject, at = now(), reasons = subject.reasons();
     const rows = new Map(this.#all("SELECT * FROM alerts WHERE projectId = ?", id).map((row: Row) => [row.key, row])), start = rows.get(START)?.at, from = this.#unread.get(id) ?? at;
-    this.#unread.delete(id);
     const add = (key: string, kind: Kind, body: string, state: Row["state"], when = at) => this.#run("INSERT INTO alerts (projectId, key, kind, body, at, state) VALUES (?, ?, ?, ?, ?, ?)", id, key, kind, body, when, state);
     const forget = (row: Row) => { this.#run("DELETE FROM deliveries WHERE alertId = ?", row.id); this.#run("DELETE FROM alerts WHERE id = ?", row.id); };
+    /** The user's answer to it came to nothing after its alert. Not one from a clock that has been set back since. */
+    const isBack = (row: Row | undefined, { back }: Reason) => row !== undefined && back !== undefined && row.at < back && back <= at;
     const work: (() => void)[] = [], aside = subject.aside?.() ?? new Set<string>();
     if (start === undefined) work.push(() => add(START, "reply", "", "over", from));
-    for (const [key, { kind, body, since, asked, quiet, news }] of reasons) {
+    for (const [key, reason] of reasons) {
+      const { kind, body, since, asked, quiet, news } = reason, before = rows.get(key);
+      if (before && isBack(before, reason)) {
+        // One that's still on its way comes after that anyway.
+        if (before.state === "waiting" || (before.state === "sent" && this.#isDue(before))) work.push(() => this.#run("UPDATE alerts SET at = ? WHERE id = ?", at, before.id));
+        else work.push(() => { forget(before); add(key, kind, body, "waiting"); });
+        continue;
+      }
       const isNew = start !== undefined || news || (asked ?? (kind === "card" ? 0 : since)) > from;
-      if (rows.has(key) || (kind !== "card" && (at - since > OLD || (since <= (start ?? from) && !news)))) continue;
+      if (rows.has(key) || (kind !== "card" && (isPast(reason, at) || (since <= (start ?? from) && !news)))) continue;
       work.push(() => add(key, kind, body, !isNew || quiet ? "over" : "waiting"));
     }
     for (const row of rows.values()) {
-      const reason = reasons.get(row.key), move = (state: Row["state"]) => work.push(() => this.#run("UPDATE alerts SET state = ? WHERE id = ?", state, row.id));
+      const reason = reasons.get(row.key);
+      if (reason && isBack(row, reason)) continue;
+      const move = (state: Row["state"]) => work.push(() => this.#run("UPDATE alerts SET state = ? WHERE id = ?", state, row.id));
       const isOld = at - row.at > KEPT && row.kind !== "card" && row.key !== START;
       if (!reason && subject.again?.(row.key)) work.push(() => forget(row));
       else if (!isOld && (row.state === "waiting" || row.state === "sent")) {
         // A question that only steps aside for now still alerts once it's back, where its alert hasn't got to yet.
         if (!reason) { if (subject.isGone(row.key) && !(aside.has(row.key) && this.#isDue(row))) move("over"); }
         else if (this.#isSeen(subject, row, reason)) move("seen");
-        else if (row.state === "waiting" && row.kind !== "card" && at - reason.since > OLD) move("over");
-        else if (row.state === "waiting" && at - row.at >= wait && !reason.later) {
+        else if (row.state === "waiting" && isPast(reason, at)) move("over");
+        else if (row.state === "waiting" && Math.abs(at - row.at) >= wait && !reason.later) {
           move("sent");
           work.push(() => { for (const { id: device, door } of devices) if (!reason.onMac || door !== "mac") this.#run("INSERT OR IGNORE INTO deliveries (alertId, deviceId, state, nextAt) VALUES (?, ?, 'waiting', ?)", row.id, device, at); });
         }
       } else if ((!reason || row.kind !== "card") && row.key !== START && at - row.at > KEPT) work.push(() => forget(row));
     }
     if (work.length > 0) this.#write(() => { for (const one of work) one(); });
+    this.#unread.delete(id);
   }
 
   /** A project with just a coordinator. */
@@ -231,9 +254,9 @@ export class Alerts {
     const { store: { board, pages }, link, view } = this.#o, { id } = project, all = new Map<string, Reason>();
     const { cards, items } = view.of(project), shown = new Set(cards.map((card) => card.id)), card = (key: string, reason: Omit<Reason, "kind">) => all.set(key, { kind: "card", ...reason });
     /** When the coordinator asked the open ones. */
-    const asks: number[] = [], aside = view.aside(id);
+    const asks: number[] = [], aside = view.aside(id), back = new Map(board.answers(id).flatMap(({ target, state, endedAt }) => (state === "refused" || state === "dropped" ? [[target, endedAt!]] : [])));
     for (const one of board.questions(id)) if (aside.has(one.id)) asks.push(one.askedAt);
-      else if (shown.has(`q${one.id}`)) asks.push(one.askedAt), card(`q${one.id}`, { body: one.text, open: `q${one.id}`, since: one.askedAt, asked: one.askedAt, thread: null });
+      else if (shown.has(`q${one.id}`)) asks.push(one.askedAt), card(`q${one.id}`, { body: one.text, open: `q${one.id}`, since: Math.max(one.askedAt, back.get(`q${one.id}`) ?? 0), asked: one.askedAt, thread: null, back: back.get(`q${one.id}`) });
     for (const one of pages.suggestions(id)) {
       const open = cards.find((entry) => entry.id.startsWith(`s${one.id}-`))?.id;
       if (open) asks.push(one.askedAt), card(`s${one.id}`, { body: one.question, open, since: one.askedAt, thread: null });
@@ -280,18 +303,18 @@ export class Alerts {
   #deliver() {
     const { store, push, now } = this.#o, at = now(), subjects = this.#subjects(), macs = new Set(store.devices.list(at).filter(({ door }) => door === "mac").map(({ id }) => id));
     const due: (Row & { alertId: number; deviceId: string; tries: number })[] = this.#all(
-      "SELECT alerts.*, alertId, deviceId, tries FROM deliveries JOIN alerts ON alerts.id = alertId WHERE deliveries.state = 'waiting' AND (nextAt <= ? OR alerts.state <> 'sent') ORDER BY alertId", at);
+      "SELECT alerts.*, alertId, deviceId, tries FROM deliveries JOIN alerts ON alerts.id = alertId WHERE deliveries.state = 'waiting' AND (nextAt <= ? OR nextAt > ? OR alerts.state <> 'sent') ORDER BY alertId", at, at + PACE);
     for (const row of due) {
       const key = `${row.alertId} ${row.deviceId}`, subject = subjects.find(({ id }) => id === row.projectId);
       const end = (state: "sent" | "failed") => this.#write(() => this.#run("UPDATE deliveries SET state = ? WHERE alertId = ? AND deviceId = ?", state, row.alertId, row.deviceId));
       if (this.#sending.has(key)) continue;
       if (!subject || row.state !== "sent") { end("failed"); continue; }
-      const reason = subject.ready ? subject.reasons().get(row.key) : undefined;
+      const reason = subject.ready ? this.#sound(subject, () => subject.reasons().get(row.key)) : undefined;
       if (!reason) continue;
       // Agent-team has said it there meanwhile, or is about to.
       if (macs.has(row.deviceId) && reason.onMac) { end("failed"); continue; }
       if (macs.has(row.deviceId) && reason.later) continue;
-      if (reason.kind !== "card" && at - reason.since > OLD) { end("failed"); continue; }
+      if (isPast(reason, at)) { end("failed"); continue; }
       this.#sending.set(key, push.send(row.deviceId, { topic: topic(row), title: subject.name, body: row.body, open: `#open=${encodeURIComponent(subject.opens ?? subject.id)}.${encodeURIComponent(reason.open)}` }).then((how) => {
         const wait = AGAIN[row.tries] ?? (row.kind === "card" && now() - row.at < TRIED ? PACE : null);
         if (how !== "later" || wait === null) end(how === "sent" ? "sent" : "failed");
@@ -305,6 +328,8 @@ export class Alerts {
   #write = (act: () => void) => this.#o.store.pages.write(act);
 }
 
+/** Whether it isn't worth an alert any more. What nobody has said yet still is, such as a goal that was met right before the Mac fell asleep. */
+const isPast = ({ kind, since, news }: Reason, at: number) => kind !== "card" && at - since > (news ? KEPT : OLD);
 const topic = ({ projectId, key }: Pick<Row, "projectId" | "key">) => `${projectId} ${key}`;
 
 /** The beginning of a text as a lock screen can show it: one line, without the marks of Markdown. */

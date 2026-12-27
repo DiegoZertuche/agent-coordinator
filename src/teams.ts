@@ -36,7 +36,7 @@ export type TeamState = {
   /** Each agent's own thread in T3, and since when it's at work there. */
   talks: Record<string, { session: string; since: number }>;
   /** What the team has for the user, until it's dealt with. `told` is who said it: `here` agent-team itself, `there` a program such as this app, `off` nobody, null nobody yet. `due` is until when agent-team leaves it to this app. Not there if its program is from before that. */
-  alerts?: { id: number; at: number; about: string; told: "here" | "there" | "off" | null; due: number; text?: string }[];
+  alerts?: { id: number; at: number; about: string; told: "here" | "there" | "off" | null; when: number | null; due: number; text?: string }[];
   /** What the user set for the team, and what its coordinator picked. Null if its folder isn't there any more. */
   set?: Settings | null;
 };

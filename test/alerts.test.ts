@@ -522,6 +522,31 @@ test("a database that is locked for a moment doesn't end the app, and the alert 
   await alerts.stop();
 });
 
+test("an answer that T3 refused leaves its question open, so that's news again, once", async (t) => {
+  const { ask, pass, texts, store } = await setup(t), question = ask(), { board } = store;
+  await pass();
+  await pass(WAIT);
+  assert.equal(texts().length, 1);
+  const tap = (id: string, how: "refused" | "undone") => {
+    board.hold({ id, projectId: "one", target: `q${question.id}`, what: { text: "x" }, label: "The day before", due: Date.now() });
+    return async () => { await pass(SECOND); if (how === "refused") board.move(id, "held", "sending"); board.move(id, how === "refused" ? "sending" : "held", how, "no"); await pass(); await pass(WAIT); await pass(5 * MINUTE); };
+  };
+  await tap("one", "refused")();
+  assert.deepEqual(texts().map(([, , body]) => body), ["When should reminders go out?", "When should reminders go out?"]);
+  await tap("two", "undone")();
+  assert.equal(texts().length, 2, "the user took that one back");
+});
+
+test("a project whose data can't be made sense of costs only its own alerts", async (t) => {
+  const { alerts, link, pass, turn, texts, ask } = await setup(t), requests = link.requests.bind(link);
+  t.mock.method(link, "requests", (id: string, thread: number | null) => { if (id === "two") throw new TypeError("no such thing"); return requests(id, thread); });
+  ask();
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(texts().map(([, title]) => title), ["Juniper"]);
+  assert.ok(alerts);
+});
+
 test("not tried again once it's answered", async (t) => {
   const { store, service, ask, pass } = await setup(t);
   service.answer = () => 503;

@@ -18,7 +18,7 @@ const HOLD = 3_600_000;
 const TEAM = join(import.meta.dirname, "../team/bin/team");
 
 /** A repo with a team that runs, and the app next to it with nothing on its list yet. */
-export async function world(t: TestContext, engine: string, { alerts = false, ...more }: { /** Whether the team's own notifications are on. They go to a file, and never to this Mac. */ alerts?: boolean } & Partial<Parameters<typeof parts>[0]> = {}) {
+export async function world(t: TestContext, engine: string, { alerts = false, page = true, ...more }: { /** Whether a page is open all the time. Without one the app reads the team only for its alerts. */ page?: boolean; /** Whether the team's own notifications are on. They go to a file, and never to this Mac. */ alerts?: boolean } & Partial<Parameters<typeof parts>[0]> = {}) {
   const home = realpathSync(temp(t)), repo = join(home, "demo"), state = join(home, "state"), dir = join(home, "data");
   // Everything of its own: its folder, its T3, its home and the `t3` command.
   const env = { ...process.env, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3"), HOME: home, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1", PATH: `${join(home, "bin")}:${process.env.PATH}` };
@@ -40,7 +40,7 @@ export async function world(t: TestContext, engine: string, { alerts = false, ..
     const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, agentSession: false, teamEvery: 50, every: 20, talkEvery: 20, hold: HOLD, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)), ...more });
     await app.web.listen();
     app.start();
-    const leave = app.teams.watch(), view = new TeamView(() => "env");
+    const leave = page ? app.teams.watch() : () => {}, view = new TeamView(() => "env");
     return { ...app, base: `http://127.0.0.1:${new URL(app.web.signInLink()).port}`, shown: () => view.of(store.teams()[0], app.teams.of(store.teams()[0].id)), async close() { leave(); await app.stop(); } };
   }
   const open = async () => (app = await begin()), close = async () => { await app?.close(); app = null; };
@@ -64,7 +64,10 @@ export async function world(t: TestContext, engine: string, { alerts = false, ..
   const first = await open(), found = await first.teams.find(repo);
   assert.ok("place" in found);
   const { id } = store.addTeam({ name: "Demo", repo: found.repo, place: found.place });
-  await until("the page shows the team", () => first.shown().state === "No goal yet");
+  await until("the page shows the team", async () => {
+    if (!page) await first.teams.refresh(id);
+    return first.shown().state === "No goal yet";
+  });
   /** The time for Undo goes by, for every tap until now. */
   const pass = () => store.pages.run("UPDATE teamTaps SET due = due - ?", HOLD);
   /** What the team's own notifications said. */

@@ -1,5 +1,5 @@
 // Who tells the user what a real team has for them, while the app is there, cut off from T3, closed, restarted and back. The team is agent-team's real program, and
-// its own notifications go to a file. Pushes go to a stand-in, for a phone and a Mac at once, and no page is open at any time.
+// its own notifications go to a file. Pushes go to a stand-in, for a phone and a Mac at once, and no page is open after they were turned on. So the app reads the team only for its alerts.
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -13,9 +13,12 @@ import { pause, until } from "./until.ts";
 /** How long the team leaves it to the app each time, in seconds. Three minutes in the real app. */
 const LASTS = 8, WHILE = LASTS * 1000 + 2500;
 
+const pids = (repo: string) => { try { return execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" }).trim().split("\n").map(Number); } catch { return []; } };
+const end = (repo: string, signal: NodeJS.Signals) => { for (const pid of pids(repo)) try { process.kill(pid, signal); } catch {} };
+
 /** A real team, the app beside it, and what a phone and a Mac got. */
 async function both(t: TestContext) {
-  const service = standPush(), w = await world(t, "asking-engine.ts", { alerts: true, post: service.post, alertWait: 200, alertLasts: LASTS, hold: 300 }), { store, id, first } = w;
+  const service = standPush(), w = await world(t, "asking-engine.ts", { alerts: true, page: false, post: service.post, alertWait: 200, alertLasts: LASTS, hold: 300 }), { store, id, first } = w;
   const got = (to: string) => service.shown.filter((one) => one.to === to && one.body !== "Alerts are on.").map(({ body }) => body), count = (all: string[], text: string) => all.filter((one) => one.includes(text)).length;
   const teller = () => { const s = new Keeps(join(w.kept, "team.db"), true); try { return JSON.parse(s.get("teller") ?? "null"); } finally { s.close(); } };
   return {
@@ -24,6 +27,7 @@ async function both(t: TestContext) {
     heard: (text: string) => [count(got("phone"), text), count(got("mac"), text) + count(w.said(), text)],
     arrives: (text: string) => until(`both have “${text}”`, () => count(got("phone"), text) > 0 && count(got("mac"), text) > 0),
     async turnOn() {
+      await first.teams.refresh(id); // they're turned on from a page, which has just read the team
       for (const door of ["phone", "mac"] as const) {
         const { id } = store.devices.add(`hash ${door}`, door, door, Date.now());
         assert.equal(first.push.subscribe(id, service.add(door), `https://${door}.example`), true);
@@ -35,7 +39,7 @@ async function both(t: TestContext) {
   };
 }
 
-describe("alerts of a real team, with none lost and none said twice", { skip: missing, concurrency: 3, timeout: 300_000 }, () => {
+describe("alerts of a real team, with none lost and none said twice", { skip: missing, concurrency: 4, timeout: 300_000 }, () => {
   test("from the app while it's there, also without T3, and from agent-team while it's closed", async (t) => {
     const w = await both(t), { first, open, close, said, got, service, standin, run, asks, arrives, heard } = w;
     await run("goal", "Ask me: Nobody has alerts on?");
@@ -85,11 +89,40 @@ describe("alerts of a real team, with none lost and none said twice", { skip: mi
     for (const i of [0, 1, 2]) assert.deepEqual(heard(`Restart ${i}?`), [1, 1], `Restart ${i}?`);
 
     const before = [got("phone").length, got("mac").length, said().length];
-    process.kill(Number(execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" })), "SIGKILL");
+    end(repo, "SIGKILL");
     await arrives("The team stopped by itself. Nothing is lost.");
     await run("up");
     await pause(WHILE);
     assert.deepEqual([got("phone").length, got("mac").length, said().length], [before[0] + 1, before[1] + 1, before[2]], "what was open before is no news");
+  });
+
+  test("the Mac restarts, which ends the app and the team: once the app is back it says that the team is off, and not after the user's own stop", async (t) => {
+    const w = await both(t), { open, close, said, run, asks, repo, arrives, heard, got, id } = w, OFF = "The team stopped by itself. Nothing is lost.";
+    await run("goal", "Ask me: Before it?");
+    await w.turnOn();
+    await arrives("Before it?");
+    await close();
+    end(repo, "SIGTERM"); // as the system does it
+    await until("it has ended", () => pids(repo).length === 0);
+    const again = await open();
+    await arrives(OFF);
+    assert.equal(again.shown().state, "Stopped by itself");
+    await pause(WHILE);
+    assert.deepEqual([heard(OFF), said()], [[1, 1], []]);
+
+    // It goes on where it was.
+    await run("up");
+    await asks("After it?");
+    await arrives("After it?");
+    assert.ok(again.teams.of(id).team!.asks.some(({ text }) => text === "Before it?"));
+
+    // The user stops it, and its program is killed before it's through.
+    const before = [got("phone").length, got("mac").length];
+    await run("down");
+    end(repo, "SIGKILL");
+    await until("the app knows", () => again.teams.of(id).run === "stopped");
+    await pause(WHILE);
+    assert.deepEqual([got("phone").length, got("mac").length, said().length], [...before, 0]);
   });
 
   test("a plan, the tap that approves it, and the goal that's met", async (t) => {

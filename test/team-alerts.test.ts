@@ -20,7 +20,8 @@ import { Standin } from "./standin.ts";
 import { StandTeams, type Made, type StandTeam } from "./stand-teams.ts";
 import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
-import { pause } from "./until.ts";
+import { Refused } from "../team/src/core/team.ts";
+import { pause, until } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, START = Date.UTC(2026, 11, 24, 10), WAIT = 5 * SECOND;
 const PHONE = "https://my-mac.example.ts.net:8444", PLAN = { briefs: [{ key: "a", role: "engineer", title: "Draw it", done: "it's drawn", files: [] }] };
@@ -176,7 +177,8 @@ test("a team that's only slow has not stopped by itself, and one whose port anot
   made.crash();
   writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
   writeFileSync(join(made.dir, "port"), String(port).trim());
-  await pass(20 * SECOND, 10 * SECOND);
+  for (let looks = 0; looks < 10 && teams.of(id).run !== "crashed"; looks++) await pass(10 * SECOND); // a busy computer may take a while to say whose port it is, and until then the team counts as slow
+  await pass(10 * SECOND);
   assert.deepEqual([teams.of(id).run, texts()], ["crashed", [["phone", "Trail Map", "The team stopped by itself. Nothing is lost."]]]);
 });
 
@@ -504,10 +506,175 @@ test("the team knows whether a phone is reached, so that T3 can stay quiet there
 });
 
 test("the team is told seldom, and not again and again when it doesn't take it", async (t) => {
-  const { stand, pass } = await setup(t), told = () => stand.calls.filter(({ cmd }) => cmd === "told").length;
+  const { stand, made, pass, asks, texts, said } = await setup(t), told = () => stand.calls.filter(({ cmd }) => cmd === "told").length;
   await pass(10 * MINUTE);
   assert.ok(told() >= 5 && told() <= 11, `${told()} times in 10 minutes`);
   assert.equal(stand.all[0].keeps.one("select count(*) n from once")!.n, 0, "and it keeps nothing about each");
+
+  // From here on it says no. The app looks every second, and asks again only every few.
+  const { team } = made, takes = team.told;
+  let asked = 0;
+  team.told = () => { asked++; throw new Refused("not now"); };
+  await pass(3 * MINUTE + 10 * SECOND, 10 * SECOND);
+  asked = 0;
+  await pass(MINUTE, SECOND);
+  assert.ok(asked >= 6 && asked <= 13, `${asked} times in a minute`);
+  await asks();
+  await pass(MINUTE);
+  assert.deepEqual([said.length, texts().length], [1, 1], "agent-team speaks for itself then, and the phone hears it too");
+  team.told = takes;
+  await pass(10 * SECOND);
+  await asks("Two?");
+  await pass(5 * MINUTE);
+  assert.deepEqual([said.length, texts().length], [1, 2]);
+});
+
+test("the clock is set back: the app tells the team at once again, and if it's closed, agent-team speaks within 3 minutes", async (t) => {
+  const { stand, pass, asks, close, said, texts } = await setup(t, { on: ["mac"] }), back = () => t.mock.timers.setTime(Date.now() - 2 * HOUR), told = () => stand.calls.filter(({ cmd }) => cmd === "told").length;
+  await pass(MINUTE);
+  const before = told();
+  back();
+  await pass();
+  assert.equal(told(), before + 1);
+  await asks("One?");
+  await pass();
+  back();
+  await pass(MINUTE);
+  assert.deepEqual([texts().length, said], [1, []], "it doesn't wait until the clock is there again");
+  await pass(5 * MINUTE);
+  assert.deepEqual([texts().length, said], [1, []]);
+  back();
+  await close();
+  await asks("Two?");
+  await pass(3 * MINUTE);
+  assert.deepEqual(said.at(-1), "coordinator needs you: Two?");
+});
+
+/** The team's goal is met, or it has something to say that needs nothing. */
+const news = { "a goal that's met": (made: StandTeam) => made.team.report(LEAD, "It works."), "a notice": async (made: StandTeam) => made.team.notice("your plan may be used up") };
+for (const [what, comes] of Object.entries(news)) for (const [on, closed] of [["phone", false], ["mac", false], ["mac", true]] as const) test(`${what} right before the Mac falls asleep is heard after that, on the ${on}${closed ? ", with the app gone" : ""}`, async (t) => {
+  const { made, pass, close, open, texts, said } = await setup(t, { on: [on] });
+  await pass(MINUTE);
+  await comes(made);
+  await pass(2 * SECOND, SECOND);
+  if (closed) await close();
+  await pass(8 * HOUR, 8 * HOUR);
+  await pass(4 * MINUTE);
+  if (closed) open();
+  await pass(4 * MINUTE);
+  assert.equal(texts().length + said.length, 1, JSON.stringify([texts(), said]));
+  if (!closed) assert.equal(texts()[0][0], on, "the app is awake again too, so it's the one that says it");
+});
+
+test("what is over here before any device got it is never named to the team", async (t) => {
+  const { made, asks, pass, said, texts, stand, id, store } = await setup(t), ids = () => stand.calls.filter(({ cmd }) => cmd === "told").flatMap(({ args }) => args.ids);
+  await asks("One?", ["Red", "Blue"]);
+  await pass(2 * SECOND, SECOND);
+  // A tap hides the card, so its alert is over here. The team doesn't have the tap yet.
+  store.holdTeamTap({ id: "tap", teamId: id, target: cardOf(made.team.openAsks()[0] as any), pick: 0, call: { cmd: "answer", args: {} }, label: "Red", due: Date.now() + DAY });
+  await pass(10 * SECOND);
+  assert.deepEqual([ids(), said, texts()], [[], [], []]);
+  await pass(4 * MINUTE);
+  assert.deepEqual([ids(), said], [[], ["coordinator needs you: One?"]]);
+});
+
+test("alerts are turned off while one is on its way: agent-team says it, and it's news here again after that", async (t) => {
+  const { asks, pass, service, store, devices, said, texts, turnOn } = await setup(t);
+  service.answer = () => null;
+  await asks("One?");
+  await pass(10 * SECOND);
+  assert.equal((store.pages.get("SELECT count(*) n FROM alerts WHERE state = 'sent' AND key <> 'start'") as any).n, 1, "it's sent, and no device has it");
+  store.devices.unsubscribe(devices.phone);
+  await pass();
+  assert.deepEqual(said, ["coordinator needs you: One?"]);
+  assert.equal((store.pages.get("SELECT count(*) n FROM alerts WHERE key <> 'start'") as any).n, 0, "nobody heard of it from here, so nothing says that someone did");
+  service.answer = () => 201;
+  turnOn("phone");
+  await pass(MINUTE);
+  assert.deepEqual([said.length, texts()], [1, []], "it's an old one by now");
+});
+
+/** Waits for what the app does by itself every few milliseconds. */
+const settles = async (what: string, is: () => unknown) => { await until(what, is); };
+for (const how of ["the Mac slept", "the team says no", "the team fails", "it's too old for it"]) test(`a tap that wasn't sent, because ${how}: the question is news again, once, on every device`, async (t) => {
+  const { made, asks, pass, texts, said, answers, id, teams, stand } = await setup(t, { on: ["phone", "mac"] });
+  await asks("Which color?", ["Red", "Blue"]);
+  await pass();
+  await pass(WAIT);
+  assert.equal(texts().length, 2);
+  const card = cardOf(teams.of(id).team!.asks[0]);
+  assert.equal(answers.tap(id, card, 0), "held");
+  await pass(SECOND);
+  const { team } = made, takes = team.answer;
+  if (how === "the team says no") team.answer = () => { throw new Refused("not like that"); };
+  if (how === "the team fails") team.answer = () => { throw new Error("disk full"); };
+  if (how === "it's too old for it") stand.forgets = "yes";
+  if (how === "the Mac slept") await pass(HOUR, HOUR);
+  else t.mock.timers.tick(5 * SECOND);
+  await teams.refresh(id);
+  answers.start();
+  t.after(() => answers.stop());
+  await settles("it's dropped", () => answers.of(id)[0]?.state === "dropped");
+  team.answer = takes;
+  stand.forgets = null;
+  await pass(20 * SECOND);
+  assert.deepEqual(texts().slice(2).map(([to, , body]) => [to, body]).sort(), [["mac", "Which color?"], ["phone", "Which color?"]]);
+  await pass(2 * HOUR, MINUTE);
+  assert.deepEqual([texts().length, said], [4, []], "and once");
+
+  // The same for the next try, and an Undo is no news.
+  answers.stop();
+  assert.equal(answers.tap(id, card, 1), "held");
+  await pass(SECOND);
+  answers.undo(id, answers.of(id)[0].id);
+  await pass(5 * MINUTE);
+  assert.equal(texts().length, 4);
+  assert.equal(answers.tap(id, card, 1), "held");
+  await pass(SECOND);
+  await pass(HOUR, HOUR);
+  answers.start();
+  await settles("dropped again", () => answers.of(id)[0]?.state === "dropped");
+  await pass(20 * SECOND);
+  assert.equal(texts().length, 6);
+});
+
+test("the same for a question that agent-team said on the Mac, which the app doesn't repeat there otherwise", async (t) => {
+  const app = await setup(t, { on: ["phone", "mac"] }), { asks, pass, close, open, texts, said, id } = app;
+  await close();
+  await asks("Which color?", ["Red", "Blue"]);
+  await pass(4 * MINUTE);
+  open();
+  await pass(MINUTE);
+  assert.deepEqual([said.length, texts().map(([to]) => to)], [1, ["phone"]]);
+  const { store, teams } = app; // the ones since then
+  store.holdTeamTap({ id: "tap", teamId: id, target: cardOf(teams.of(id).team!.asks[0]), pick: 0, call: { cmd: "answer", args: {} }, label: "Red", due: Date.now() });
+  await pass(SECOND);
+  store.moveTeamTap("tap", "held", "dropped", "no");
+  await pass(MINUTE);
+  assert.deepEqual([said.length, texts().slice(1).map(([to]) => to).sort()], [1, ["mac", "phone"]]);
+});
+
+test("a team whose data can't be made sense of costs only its own alerts, and agent-team speaks for it", async (t) => {
+  const { made, stand, add, speaks, pass, asks, texts, said, store } = await setup(t), other = stand.make("other", { goal: "Paint.", agents: CREW });
+  add(other, "Bird Song");
+  const theirs: string[] = [];
+  other.team.alert = (text) => theirs.push(text);
+  await pass(10 * SECOND);
+  made.keeps.set("plan", JSON.stringify({ briefs: 5 })); // no program of agent-team writes this
+  await made.team.askPerson("coordinator", "here is the plan", "plan");
+  await pass();
+  await pass(10 * SECOND);
+  assert.equal(said.length, 1, "at once, because the app says that it doesn't");
+  await other.team.ask(LEAD, "What color?");
+  await pass(10 * SECOND);
+  assert.deepEqual([texts(), theirs], [[["phone", "Bird Song", "What color?"]], []]);
+
+  made.keeps.run("delete from kv where key='plan'");
+  made.keeps.run("update asks set answer='x' where kind='plan'");
+  await pass(10 * SECOND);
+  await asks("Better now?");
+  await pass(5 * MINUTE);
+  assert.deepEqual([texts().at(-1), said.length], [["phone", "Trail Map", "Better now?"], 1], "it's the app's again");
 });
 
 test("a team whose program is from before this still alerts through the app", async (t) => {

@@ -254,7 +254,7 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
 - **Looking needs no key.** `person.key` lets someone speak as the user to a team. The app reads it only for one call at a time, after the check of the list, and it's never kept, logged or put into an error. Before that, the program at the team's port has to say that it's this very team: a port left behind by a team that ended can belong to another one by now.
 - **A team can't hold up the app.** What hangs or breaks is that other program. After 10 seconds the app ends it, blames the team it was reading, and asks about the others again. A team that can't be read is tried less and less often, up to once a minute, and the page keeps what it last knew.
 - **Only while someone looks, or wants alerts.** With a page open, each team is looked at once a second. With none open, but a device that has alerts on, it's every 5 seconds. If a team's files haven't changed, nothing is read. Otherwise nothing runs. With ten teams and no page open, the program that reads takes about 0.2% of one core and 100 MB.
-- **How a team is:** running, starting, stopped by its person, stopped by itself, or not answering. A team leaves the file `port` while it runs and takes it away when it's stopped, so a `port` that nobody answers means that it ended by itself. While it starts there's a file `starting`. An open port counts only if this team's own program answers there. It's asked with a sign of the team's folder, and says only whether that's the one it runs.
+- **How a team is:** running, starting, stopped by its person, stopped by itself, or not answering. The file `on` is there from a team's start until the user stops it. Any other end leaves it, also when the Mac restarts and asks every program to end. So a team that has it and doesn't run stopped by itself. A start that fails takes it away, because whoever started the team hears that. The file `port` is there while the team takes calls, and `starting` while it starts. A program from before there was `on` has only `port`, so a restart of the Mac still looks like a stop there. An open port counts only if this team's own program answers there. It's asked with a sign of the team's folder, and says only whether that's the one it runs.
 - **Text from agents** becomes HTML in `src/markdown.ts`, without pictures, or goes out as text that the page escapes. A page shows at most 4 MB of a team, and says so if there's more.
 - **T3 threads:** the app reads the conversations of a team's agents and does nothing else there. It sends nothing, and never stops, snoozes or settles one. agent-team tidies its own.
 - **Alerts** come from the app, and from agent-team when the app can't: [below](#alerts-about-teams).
@@ -347,10 +347,14 @@ T3 0.1.18 can add the end of a thread to a running turn, and then marks the answ
 - if it was answered or taken back by then
 - if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
 - if the chat was opened in T3 after it came up
-- for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night
+- for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night. A team's goal that's met still alerts then, if nobody has said it yet
 - for what was already there when alerts are turned on for the first time. What comes up right after that is news, also if its chat or team couldn't be read yet
 
 If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it's back. A device that its alert hadn't reached by then still gets it.
+
+**A tap that came to nothing** leaves its question open, although the user thinks they answered. So the question alerts once more on each device, whatever the reason: the Mac slept, or the team or T3 said no. An Undo doesn't, because that was the user.
+
+**What can't be made sense of** in one project or team costs only that one's alerts, and agent-team speaks for such a team.
 
 **How it gets there:** a hidden page gets no updates, so the server sends them: [Web Push](https://www.rfc-editor.org/rfc/rfc8030), encrypted with Node's own crypto, through the push service of each browser. It calls only the known hosts of Apple, Google, Mozilla and Microsoft, only over `https`, and follows no redirects. On the iPhone this needs the app on the home screen. The alert is written so that iOS shows and opens it by itself ([Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/)), because a tap on the older kind [sometimes gets lost there](https://bugs.webkit.org/show_bug.cgi?id=268797).
 
@@ -377,14 +381,16 @@ Nothing comes for an agent that's done, progress, notes, posts between agents or
  a device gets alerts ─► the app tells each running team, with person.key: "I tell them, for 3 minutes"
                          and says it again after half of that
  something comes up ───► agent-team writes it down with the end of those 3 minutes, and waits
-      ├─ the app sent it, or the user saw or answered it ─► the app names it to the team, which stays quiet
+      ├─ a device got it, or the user saw it ─► the app names it to the team, which stays quiet
+      ├─ it was answered ─► nobody has to say it any more
       └─ nobody named it in time ─► agent-team says it itself
 ```
 
 - **The app is closed, crashes or hangs:** nobody has to notice. The 3 minutes run out, and agent-team says what's still open. From then on it speaks at once.
 - **The last device turns alerts off, or none gets through any more:** the app says so, and agent-team speaks at once. If all pushes failed, the app tries the next alert again after an hour, with agent-team still behind it.
 - **They can't both speak at once.** In the last 15 seconds before agent-team would, the app holds an alert back and looks who said it. What agent-team said on the Mac doesn't go to the Mac's devices again, but a phone still gets it while it's open.
-- **Sleep doesn't count.** After the Mac slept, the wait goes on where it was.
+- **Sleep doesn't count,** and neither does a clock that was set. The wait goes on where it was. An end that's more than 5 minutes ahead has passed, because nobody may ask for longer.
+- **What nobody got is never named.** An alert can be over in the app without that, for example when a tap hides its card or it got too old. agent-team then says it.
 - **Only the user's own key can say that.** An agent's key is refused, and it holds for 5 minutes at most. So no agent can hide that it needs the user.
 - **`"alerts": false` in `.team/config.json`** keeps agent-team's own quiet, as before. The app's alerts go by the devices.
 - **A team whose program is from before this** doesn't know the call. It speaks as it always did, so both can, until it's started again.

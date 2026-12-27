@@ -75,11 +75,11 @@ function said(s: Store): Said[] {
 }
 /** What the person has to hear of, as long as it is open or nobody has told them. `about` is `ask:` or `report:` with the number of that, or `notice` for what needs nothing from them.
  *  `due` is until when the team waits for the program that tells the person, before it does so itself. A notice has its text here, because nothing else says it.
- *  told: here, by the team's own notification. there: by the program that said so. off: by nobody, because the person has turned those of the team off. null: not yet. */
-export type Alert = { id: number; at: number; about: string; told: "here" | "there" | "off" | null; due: number; text?: string };
+ *  told: here, by the team's own notification. there: by the program that said so. off: by nobody, because the person has turned those of the team off. null: not yet. `when` is when that was. */
+export type Alert = { id: number; at: number; about: string; told: "here" | "there" | "off" | null; when: number | null; due: number; text?: string };
 function alerts(s: Store): Alert[] {
   if (!s.one("select 1 from sqlite_master where name='alerts'")) return []; // a team from before they were written down
-  return s.all("select * from alerts where told is null or about in (select 'ask:'||id from asks where answer is null) or about=(select 'report:'||max(id) from log where kind='report') order by id").map((a) => ({ id: a.id, at: a.at, about: a.about, told: a.told === null ? null : a.by === "over" ? "there" : a.by, due: a.due, ...(a.about === "notice" && { text: a.text }) }));
+  return s.all("select * from alerts where told is null or about in (select 'ask:'||id from asks where answer is null) or about=(select 'report:'||max(id) from log where kind='report') order by id").map((a) => ({ id: a.id, at: a.at, about: a.about, told: a.told === null ? null : a.by === "over" ? "there" : a.by, when: a.told, due: a.due, ...(a.about === "notice" && { text: a.text }) }));
 }
 /** What was reported about the latest goals. */
 const reports = (s: Store) => s.all("select id, at, data from log where kind='report' order by id desc limit 5").reverse().map((l) => ({ id: l.id as number, at: l.at as number, text: String(JSON.parse(l.data).text ?? "") }));

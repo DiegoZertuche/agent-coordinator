@@ -71,6 +71,8 @@ Your real app, your real teams and their data aren't touched. This copy has othe
    trash ~/Projects/hello-page
    ```
 
+   If there was no `~/Projects` before, it's empty now and can go too.
+
    The agents worked in copies of that folder. They're in `hello-page` inside T3's folder for worktrees, `~/.t3/worktrees`. Only that one can go, because the others belong to your real projects.
 
    If you also made a coordinator, its folder is in `~/Coordinators-next`. If you added a phone or turned on autostart, run `npm run phone -- off` and `npm run autostart -- off` before step 5.
