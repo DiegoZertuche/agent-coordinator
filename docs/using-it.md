@@ -84,7 +84,7 @@ A team stands in the list with three robots, and has a room under **Office**. It
 
 - **Stop** a team with one tap. Whoever is in the middle of something finishes that, and nothing new starts. Undo or **Start again** lets it go on where it was. A team doesn't stop when the app does.
 - **Pause** lets everyone rest while the team stays on.
-- **T3.** Without an access of their own, T3 lists every agent of your teams and alerts you each time one pauses. **Connect to T3** changes that for all your teams at once. The page says what they can do with it. It ends after 30 days, and the app reminds you a week before.
+- **T3.** Without an access of their own, T3 lists every agent of your teams and alerts you each time one pauses. **Connect to T3** changes that for all your teams at once. The page says what they can do with it. It ends after 30 days. The app shows that a week before, and sends an alert if you have them on.
 - **Upper limits:** how many agents work at once, how many there are, and for how long. The coordinator never goes above them.
 - **Models:** the coordinator picks one for each kind of work. If you pick one, yours counts. You can also choose which ones it may pick.
 - **Pull requests** are off until you turn them on. The page says which GitHub account they'd come from. To use another one, run `gh auth switch` in Terminal, then open the page again.
@@ -131,6 +131,12 @@ The Mac has to be on and awake.
 Under **… → Devices and alerts**, tap **Turn on**, on each device. On an iPhone that works only in the app on the home screen.
 
 An alert comes for a question, a suggested change, a permission request, a turn that ended with an error, and a reply you haven't seen. A tap on it opens the right place. Nothing comes for work that needs nothing from you.
+
+**A team** alerts you for what's on its cards, such as a plan or a question, when its goal is met, when it stopped by itself or couldn't start, and when your Claude plan may be used up. You also hear when your teams' access to T3 is about to end.
+
+- **On the Mac, agent-team can speak instead,** as a notification from "Script Editor". It does so when no device has the app's alerts on. When the app is closed or crashes, it takes over within 3 minutes.
+- **[Connect your teams to T3](#your-teams), or you hear most things twice.** Without that, T3 alerts you each time any agent pauses. With it, T3 still speaks up when an agent answers what you wrote or tapped, for a permission request, and for an error.
+- **After the Mac restarts,** each team that was running tells you that it stopped by itself. Tap **Start again**.
 
 **With a phone that gets alerts,** the app keeps T3 quiet about its projects: T3 no longer sends an alert for each finished thread. For a permission request, a question asked through T3 or an error, T3 still sends its own, so those can come twice.
 

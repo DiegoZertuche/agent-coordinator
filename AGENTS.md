@@ -11,8 +11,8 @@ Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins w
 1. Both apps in this repo, side by side, kept apart from the real ones.
 2. See your teams in the app.
 3. Talk to them and approve plans.
-4. Start and manage them from the page. This is where it stands now.
-5. Joined alerts, and a small real team.
+4. Start and manage them from the page.
+5. Joined alerts, and a small real team. The alerts are there. The team is something only the user starts, with [docs/first-team.md](docs/first-team.md).
 
 How to read these pages where they leave a question open:
 
@@ -21,7 +21,7 @@ How to read these pages where they leave a question open:
 - **The app's office shows only teams made or added in it.** agent-team's own office still shows all of them.
 - **Robots may move a little where they are.** In the app's office, nobody walks around or gets coffee just for show.
 - **Green is both "working" and a goal that's met.** The tick and the words tell them apart.
-- **Still open:** whether a goal that's met sends an alert. Ask before step 5.
+- **Still open:** whether a goal that's met sends an alert. It does for now, and `GOAL_MET` in `src/team-alerts.ts` turns it off. The user hasn't said yet.
 
 ## This copy is kept apart from the real ones
 
@@ -65,6 +65,8 @@ While the two apps are merged here, the real ones run on the same Mac, with the 
 - **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It's the only file that opens `person.key`, the key that speaks as the user to a team. It reads the key for one call and keeps it out of the page, logs and errors.
 - **Only a button approves something of a team.** `src/team-answers.ts` says so with each answer, and the user's own words always go as words. Every message, answer and goal carries an ID, so the team takes it once. What the page shows of a team is put together in `src/team-view.ts`.
 - **Only a tap on a signed-in page makes, starts, stops or sets a team, or connects teams to T3.** `src/team-setup.ts` makes them, and `src/team-care.ts` does the rest. Each tap carries which team it's for (`self`), and does nothing to one that was started over since. A new part of a call goes into `TAKES` in `team/src/core/commands.ts` and `NEEDS` in `src/teams.ts`.
+- **Either the app or agent-team tells the user, never neither.** `src/team-alerts.ts` tells each team for a few minutes at a time that the app does. An alert is named to the team only once a device took it or the user saw or answered it. Whatever isn't named, agent-team says by itself. A new kind of alert needs its place on both sides, and a test in `test/team-alerts.test.ts`.
+- **The app never snoozes, settles or tidies a team's threads in T3.** agent-team does that.
 - **`team/src/act.ts` refuses in an agent's session,** as the command does. Don't get around that. Tests act as the user on made-up data only.
 - **The key for T3 stays in `src/device.ts` and its file.** Never in a log, an error or anything the page gets.
 - **A linked thread can only be read and answered,** and snoozed during its turns, for 5 minutes at most, so that T3 stays quiet. Once all its tasks are done, the app may also settle it, only while T3 shows nothing open or running there. No message, stop or other change, and only while T3 says it sits in the project.

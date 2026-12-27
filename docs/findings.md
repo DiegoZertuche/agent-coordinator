@@ -2,6 +2,22 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## What T3 still says about a team
+
+Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/team-alerts.ts`): agent-team's real program with its agents in T3, and a stand-in for the model. "Rings" means that T3 doesn't count the turn's end as silent, by its own rule. No phone was there to hear it.
+
+| | T3 | The app | agent-team on the Mac |
+|---|---|---|---|
+| Without the teams' access, the coordinator asks | Rings | One alert | Quiet |
+| Without it, any other agent ends a turn | Rings | Nothing | Quiet |
+| With it, the coordinator asks, and the app reaches a phone | Silent | One alert | Quiet |
+| With it, the coordinator ends the turn after an answer | Rings | Nothing | Quiet |
+| With it, the coordinator answers a message of the user | Rings | Nothing | Quiet |
+| With it, the coordinator asks, and no device has the app's alerts on | Rings | Nothing | One notification |
+
+- **So without the access there are doubles that the app can't avoid,** and an alert for every turn of every agent. With it, only T3 or only the app speaks about each of these.
+- **Not tried:** a permission request and a failed turn of a team's agent. By T3's source it always alerts for those.
+
 ## Reading what a team's agents say
 
 With T3 0.1.18 and a stand-in for the model (`test/live/teams.ts`):

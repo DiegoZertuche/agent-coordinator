@@ -69,7 +69,7 @@ const main = async () => {
 
   talks.open(entry.id, "engineer-2");
   await sleep(1500);
-  check("a thread in another T3 project isn't read, whatever the team says", says("engineer-2").length === 0 && talks.of(entry.id, "engineer-2")!.lost);
+  check("a thread in another T3 project isn't read, whatever the team says", says("engineer-2").length === 0 && !talks.of(entry.id, "engineer-2")!.loaded);
 
   // T3 goes away and comes back.
   const before = says("coordinator");

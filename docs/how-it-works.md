@@ -68,7 +68,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/team-setup.ts`, `src/team-care.ts`, `src/team-words.ts`, with `team/src/act.ts` | Making a team, starting, stopping and pausing it, its settings, the teams' access to T3, and what went wrong in plain words |
 | `page/teams.js`, `page/team-new.js`, `page/team-set.js`, `page/office.js`, `page/order.js` | A team's pages, New project with a team, Team settings, the office, and the order of the list on a computer |
 | `src/notes.ts` with `changes.ts`, `messages.ts`, `stuck.ts` | What the app tells a coordinator |
-| `src/alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, a quiet T3, and settling the threads of done tasks |
+| `src/alerts.ts`, `src/team-alerts.ts`, `src/push.ts`, `src/quiet.ts`, `src/settle.ts` | Alerts, what a team has for them and who tells the user, a quiet T3, and settling the threads of done tasks |
 | `src/autostart.ts`, `src/running.ts`, `src/build.ts`, `src/log.ts`, `src/starter.ts`, `src/command.ts` | Starting with the Mac, asking the app that runs, its version, its log, the small start scripts, and finding other programs |
 
 ## Projects
@@ -253,11 +253,11 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
 - **agent-team reads its own files.** The app doesn't know how a team keeps its state, so it runs a small program of agent-team's and asks it. That program takes a place, never a path, opens the database only to read, and gives everything from one moment. It gets no more of the app's environment than it needs, and ends with the app.
 - **Looking needs no key.** `person.key` lets someone speak as the user to a team. The app reads it only for one call at a time, after the check of the list, and it's never kept, logged or put into an error. Before that, the program at the team's port has to say that it's this very team: a port left behind by a team that ended can belong to another one by now.
 - **A team can't hold up the app.** What hangs or breaks is that other program. After 10 seconds the app ends it, blames the team it was reading, and asks about the others again. A team that can't be read is tried less and less often, up to once a minute, and the page keeps what it last knew.
-- **Only while someone looks.** With a page open, each team is looked at once a second. If its files haven't changed, nothing is read. Otherwise nothing runs.
+- **Only while someone looks, or wants alerts.** With a page open, each team is looked at once a second. With none open, but a device that has alerts on, it's every 5 seconds. If a team's files haven't changed, nothing is read. Otherwise nothing runs. With ten teams and no page open, the program that reads takes about 0.2% of one core and 100 MB.
 - **How a team is:** running, starting, stopped by its person, stopped by itself, or not answering. A team leaves the file `port` while it runs and takes it away when it's stopped, so a `port` that nobody answers means that it ended by itself. While it starts there's a file `starting`. An open port counts only if this team's own program answers there. It's asked with a sign of the team's folder, and says only whether that's the one it runs.
 - **Text from agents** becomes HTML in `src/markdown.ts`, without pictures, or goes out as text that the page escapes. A page shows at most 4 MB of a team, and says so if there's more.
 - **T3 threads:** the app reads the conversations of a team's agents and does nothing else there. It sends nothing, and never stops, snoozes or settles one. agent-team tidies its own.
-- **No alerts for teams yet.** agent-team sends its own.
+- **Alerts** come from the app, and from agent-team when the app can't: [below](#alerts-about-teams).
 
 ### Talking to a team
 
@@ -345,16 +345,61 @@ T3 0.1.18 can add the end of a thread to a running turn, and then marks the answ
 **Each reason goes out once** to each device with alerts on, 5 seconds after it came up. It doesn't:
 
 - if it was answered or taken back by then
-- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. On the Mac that also needs a key or the mouse within the last minute
+- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
 - if the chat was opened in T3 after it came up
 - for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night
-- for what was already there when alerts are turned on for the first time
+- for what was already there when alerts are turned on for the first time. What comes up right after that is news, also if its chat or team couldn't be read yet
 
 If a push service doesn't answer, the app tries again after 5 seconds, 30 seconds and 2 minutes. A question that's still open is tried every 10 minutes for 12 hours. A question that steps aside takes its alert along, and doesn't alert again when it's back. A device that its alert hadn't reached by then still gets it.
 
 **How it gets there:** a hidden page gets no updates, so the server sends them: [Web Push](https://www.rfc-editor.org/rfc/rfc8030), encrypted with Node's own crypto, through the push service of each browser. It calls only the known hosts of Apple, Google, Mozilla and Microsoft, only over `https`, and follows no redirects. On the iPhone this needs the app on the home screen. The alert is written so that iOS shows and opens it by itself ([Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/)), because a tap on the older kind [sometimes gets lost there](https://bugs.webkit.org/show_bug.cgi?id=268797).
 
 **Once it's answered,** the alert goes from the phone when the app is opened there, because iOS allows no silent removal. On the Mac an open page clears it within a minute.
+
+### Alerts about teams
+
+A team that needs the user alerts as a coordinator does. `src/team-alerts.ts` says what there is, and `src/alerts.ts` decides and sends as above, so all of its rules hold here too.
+
+| Reason | What it says, under the project's name |
+|---|---|
+| Anything on a card: a plan, a question, work to check, an agent that failed or waits in its session, hours that are over, a limit, a thread that rests | What the card asks |
+| The goal is met, once for each goal | "The goal is met." and the start of the report. `GOAL_MET` in `src/team-alerts.ts` turns it off |
+| The team stopped by itself | "The team stopped by itself. Nothing is lost." |
+| The app couldn't make, start or stop it | "The team didn't start.", for example |
+| Something agent-team tells the user that isn't a question, such as that the Claude plan may be used up | agent-team's own words |
+| The teams' access to T3 ends in a week, or has ended while a team runs | That, under the app's name. Once each. A tap opens the place to connect again |
+
+Nothing comes for an agent that's done, progress, notes, posts between agents or what the user wrote.
+
+**Who speaks when.** agent-team has notifications of its own on the Mac. Only one of the two should speak, and never none:
+
+```text
+ a device gets alerts ─► the app tells each running team, with person.key: "I tell them, for 3 minutes"
+                         and says it again after half of that
+ something comes up ───► agent-team writes it down with the end of those 3 minutes, and waits
+      ├─ the app sent it, or the user saw or answered it ─► the app names it to the team, which stays quiet
+      └─ nobody named it in time ─► agent-team says it itself
+```
+
+- **The app is closed, crashes or hangs:** nobody has to notice. The 3 minutes run out, and agent-team says what's still open. From then on it speaks at once.
+- **The last device turns alerts off, or none gets through any more:** the app says so, and agent-team speaks at once. If all pushes failed, the app tries the next alert again after an hour, with agent-team still behind it.
+- **They can't both speak at once.** In the last 15 seconds before agent-team would, the app holds an alert back and looks who said it. What agent-team said on the Mac doesn't go to the Mac's devices again, but a phone still gets it while it's open.
+- **Sleep doesn't count.** After the Mac slept, the wait goes on where it was.
+- **Only the user's own key can say that.** An agent's key is refused, and it holds for 5 minutes at most. So no agent can hide that it needs the user.
+- **`"alerts": false` in `.team/config.json`** keeps agent-team's own quiet, as before. The app's alerts go by the devices.
+- **A team whose program is from before this** doesn't know the call. It speaks as it always did, so both can, until it's started again.
+- **A Mac whose browser was quit counts as reached,** because the push service takes the alert and brings it later. The app can't see that.
+
+**What T3 itself still says** ([findings.md](findings.md#what-t3-still-says-about-a-team)):
+
+| | With the teams' access to T3 | Without it |
+|---|---|---|
+| An agent's turn ends and nobody needs to know | Nothing | An alert, for each agent and each turn |
+| An agent asks, a plan waits, the goal is met | Nothing if a phone gets the app's alerts, otherwise one | One, beside the app's |
+| An agent answers what the user wrote or tapped | One. The app sends none, so it's not twice | One |
+| A permission request, a question asked through T3, a failure | One, as for coordinators | One |
+
+Only agent-team snoozes and tidies its agents' threads. The app doesn't, because two programs doing it would undo each other's snoozes.
 
 ### Keeping T3 quiet
 
@@ -473,7 +518,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 - **The parts, `coord` and the server:** `npm test`.
 - **The page:** `npm run test:browser` clicks through it in Chrome against a stand-in for T3, at the seven sizes in `test/look.ts`.
-- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. `test/real-team-made.test.ts` makes a team from the app in a new and an existing folder, stops it while a plan waits and again in the middle of work, and lets it finish. Both are skipped without `openboard`. `test/live/teams.ts` reads agents' conversations from a throwaway T3, and `test/live/connect.ts` gives teams their access to one and takes it back.
+- **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. `test/real-team-alerts.test.ts` checks with such a team who tells the user: with the page closed, T3 away, the app closed, killed and back, and a phone and a Mac at once. `test/real-team-made.test.ts` makes a team from the app in a new and an existing folder, stops it while a plan waits and again in the middle of work, and lets it finish. Both are skipped without `openboard`. `test/live/teams.ts` reads agents' conversations from a throwaway T3, and `test/live/connect.ts` gives teams their access to one and takes it back.
 - **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
 - **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
 - **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.

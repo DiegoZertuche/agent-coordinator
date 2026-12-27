@@ -244,6 +244,20 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     assert.equal(store.devices.list().length, 1);
   });
 
+  test("a page that crashed or was closed without a word doesn't count as looked at", async (t) => {
+    const threads = chats(), { page, service, standin, looking } = await start(t, threads, { away: true });
+    await turnOn(page);
+    await page.locator("#back").click();
+    await page.locator(".project").first().click();
+    await page.getByText("The first one.").waitFor();
+    await until("the server knows that someone looks", () => [...looking.values()].some(({ view, project }) => view === "chat" && project === "one"));
+    await page.close({ runBeforeUnload: false });
+    assert.notEqual(looking.size, 0, "it had no time to say so");
+    reply(standin, threads.one, "one", "Nobody sees this.");
+    await until("the alert", () => service.shown.length === 2);
+    assert.equal(service.shown[1].body, "Nobody sees this.");
+  });
+
   test("on the Mac a window that nobody has touched for a minute doesn't count", async (t) => {
     const threads = chats(), { page, service, standin, looking } = await start(t, threads, { clock: true });
     await turnOn(page);

@@ -31,6 +31,8 @@ export type Reason = {
   open: string;
   /** Since when it's there, and in which thread T3 shows it. Null is the coordinator's own. */
   since: number; thread: number | null;
+  /** When it really came up, if that's known. It may be news, although nothing could be told about its subject until just now. */
+  asked?: number;
   /** Not worth one of its own, because a question came with it. */
   quiet?: true;
   /** For what agent-team can say too. It has said it on the Mac, or may do so at any moment, or nobody has yet, so it's news also when this app has only just begun to look. */
@@ -62,6 +64,8 @@ export class Alerts {
   #o: Required<Omit<Options, "teams">> & Pick<Options, "teams">;
   #leave: (() => void) | null = null;
   #pages = new Map<string, { deviceId: string; view: string; project: string | null; until: number }>();
+  /** Whom nothing was known about yet since alerts are on, and from when. What comes up from then on is news. */
+  #unread = new Map<string, number>();
   #sending = new Map<string, Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
   #soon: NodeJS.Timeout | undefined;
@@ -98,6 +102,11 @@ export class Alerts {
     else this.#pages.delete(key);
     this.#changed();
   }
+  /** A device has no page open any more. One that crashed or was closed can't say that itself, and what it showed would count as seen. */
+  gone(deviceId: string) {
+    for (const [key, page] of this.#pages) if (page.deviceId === deviceId) this.#pages.delete(key);
+    this.#changed();
+  }
   /**
    * This app itself is about to tell T3 that a chat is open, which doesn't say that someone looks at it. T3 may still
    * show an earlier one of these, also after a restart, so the last ones are kept.
@@ -129,12 +138,13 @@ export class Alerts {
     // Without a page teams are only read while someone could get an alert.
     if (devices.length > 0) this.#leave ??= teams?.watch() ?? null;
     else this.#leave = this.#leave?.() ?? null;
-    if (devices.length === 0) this.#off();
+    if (devices.length === 0) this.#unread.clear(), this.#off();
     else {
       const subjects = this.#subjects();
       this.#drop(subjects);
       // What can't be confirmed right now stays as it is.
       for (const one of subjects) if (one.ready) this.#decide(one, devices);
+        else if (!this.#unread.has(one.id)) this.#unread.set(one.id, now());
     }
     this.#deliver();
     const tell = () => teams?.tell(this.#known);
@@ -169,14 +179,16 @@ export class Alerts {
 
   #decide(subject: Subject, devices: DeviceRow[]) {
     const { now, wait } = this.#o, { id } = subject, at = now(), reasons = subject.reasons();
-    const rows = new Map(this.#all("SELECT * FROM alerts WHERE projectId = ?", id).map((row: Row) => [row.key, row])), start = rows.get(START)?.at;
-    const add = (key: string, kind: Kind, body: string, state: Row["state"]) => this.#run("INSERT INTO alerts (projectId, key, kind, body, at, state) VALUES (?, ?, ?, ?, ?, ?)", id, key, kind, body, at, state);
+    const rows = new Map(this.#all("SELECT * FROM alerts WHERE projectId = ?", id).map((row: Row) => [row.key, row])), start = rows.get(START)?.at, from = this.#unread.get(id) ?? at;
+    this.#unread.delete(id);
+    const add = (key: string, kind: Kind, body: string, state: Row["state"], when = at) => this.#run("INSERT INTO alerts (projectId, key, kind, body, at, state) VALUES (?, ?, ?, ?, ?, ?)", id, key, kind, body, when, state);
     const forget = (row: Row) => { this.#run("DELETE FROM deliveries WHERE alertId = ?", row.id); this.#run("DELETE FROM alerts WHERE id = ?", row.id); };
     const work: (() => void)[] = [], aside = subject.aside?.() ?? new Set<string>();
-    if (start === undefined) work.push(() => add(START, "reply", "", "over"));
-    for (const [key, { kind, body, since, quiet, news }] of reasons) {
-      if (rows.has(key) || (kind !== "card" && (at - since > OLD || (since <= (start ?? at) && !news)))) continue;
-      work.push(() => add(key, kind, body, (start === undefined && !news) || quiet ? "over" : "waiting"));
+    if (start === undefined) work.push(() => add(START, "reply", "", "over", from));
+    for (const [key, { kind, body, since, asked, quiet, news }] of reasons) {
+      const isNew = start !== undefined || news || (asked ?? (kind === "card" ? 0 : since)) > from;
+      if (rows.has(key) || (kind !== "card" && (at - since > OLD || (since <= (start ?? from) && !news)))) continue;
+      work.push(() => add(key, kind, body, !isNew || quiet ? "over" : "waiting"));
     }
     for (const row of rows.values()) {
       const reason = reasons.get(row.key), move = (state: Row["state"]) => work.push(() => this.#run("UPDATE alerts SET state = ? WHERE id = ?", state, row.id));
@@ -217,7 +229,7 @@ export class Alerts {
     /** When the coordinator asked the open ones. */
     const asks: number[] = [], aside = view.aside(id);
     for (const one of board.questions(id)) if (aside.has(one.id)) asks.push(one.askedAt);
-      else if (shown.has(`q${one.id}`)) asks.push(one.askedAt), card(`q${one.id}`, { body: one.text, open: `q${one.id}`, since: one.askedAt, thread: null });
+      else if (shown.has(`q${one.id}`)) asks.push(one.askedAt), card(`q${one.id}`, { body: one.text, open: `q${one.id}`, since: one.askedAt, asked: one.askedAt, thread: null });
     for (const one of pages.suggestions(id)) {
       const open = cards.find((entry) => entry.id.startsWith(`s${one.id}-`))?.id;
       if (open) asks.push(one.askedAt), card(`s${one.id}`, { body: one.question, open, since: one.askedAt, thread: null });

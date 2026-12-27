@@ -272,6 +272,23 @@ test("someone is looking at it: none, for no device, and agent-team says nothing
   assert.equal(texts().length, 4);
 });
 
+for (const alerts of [true, false]) test(`what comes after alerts were turned on, but before the team could be read, is news${alerts ? "" : ", also if agent-team's own are off"}`, async (t) => {
+  const { asks, pass, bodies, alerts: ours, made, said } = await setup(t, { look: false });
+  if (!alerts) made.team.alert = undefined;
+  await asks("An old one?");
+  made.team.speak();
+  t.mock.timers.tick(SECOND);
+  await ours.look(); // the first one, without knowing anything of the team
+  t.mock.timers.tick(SECOND);
+  await asks("A new one?");
+  made.team.speak();
+  t.mock.timers.tick(4 * SECOND);
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(bodies(), ["A new one?"]);
+  assert.equal(said.length, alerts ? 2 : 0);
+});
+
 test("what was there when alerts were turned on, or when the team came on the list, stays quiet", async (t) => {
   const { asks, turnOn, pass, texts, stand, add, speaks, said, made } = await setup(t, { on: [], look: false });
   await asks("Old?");

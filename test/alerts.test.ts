@@ -344,6 +344,22 @@ test("a page that's hidden, or stops reporting for 45 seconds, doesn't count, an
   assert.equal(texts().length, 2, "another window is hidden, this one isn't");
 });
 
+test("once a device has no page open any more, nobody looks there, and other devices go on", async (t) => {
+  const { alerts, devices, turn, pass, texts, turnOn } = await setup(t), here = (name: string) => alerts.here(devices[name], { page: name, view: "chat", project: "one", active: true });
+  turnOn("mac");
+  await pass();
+  here("phone");
+  here("mac");
+  alerts.gone(devices.phone);
+  await turn((thread) => thread.says("One."));
+  await pass(WAIT);
+  assert.equal(texts().length, 0, "someone still looks on the Mac");
+  alerts.gone(devices.mac);
+  await turn((thread) => thread.says("Two."));
+  await pass(WAIT);
+  assert.deepEqual(texts().map(([to, , body]) => [to, body]).sort(), [["mac", "Two."], ["phone", "Two."]]);
+});
+
 test("opened in T3 after it appeared: none. That this app's own page was open there says nothing", async (t) => {
   const { alerts, chat, standin, turn, pass, texts } = await setup(t);
   await turn((thread) => thread.says("Read in T3."));
@@ -412,6 +428,23 @@ test("what was there when alerts were turned on for the first time stays quiet, 
   await turn((thread) => thread.says("Now."), { thread: other, id: "three" });
   await pass(WAIT);
   assert.deepEqual(texts(), [["phone", "Lantern", "Now."]]);
+});
+
+test("a question that comes before the first look at its chat, but after alerts are on, is news", async (t) => {
+  const { store, standin, link, alerts, pass, texts } = await setup(t), slow = t.mock.method(link, "ready", (id: string) => id !== "three");
+  store.addProject({ ...standin.add("three", new Thread().ask("Hi").says("Hello.").end()), name: "Lantern" });
+  for (const title of ["Light it", "Put it out"]) store.board.addTask("three", { title, state: "working" });
+  const ask = (task: number, text: string) => store.board.ask("three", task, { text, why: "Because.", answers: ["Yes", "No"] });
+  ask(2, "An old one?");
+  t.mock.timers.tick(SECOND);
+  await alerts.look();
+  t.mock.timers.tick(SECOND);
+  ask(3, "A new one?");
+  slow.mock.restore();
+  while (!link.ready("three", null)) await pause(10);
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(texts(), [["phone", "Lantern", "A new one?"]]);
 });
 
 test("turned off and on again: what came in between stays quiet", async (t) => {

@@ -41,7 +41,11 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
 
   of(teamId: string): Care {
     const power = this.#power.get(teamId);
-    return power ? { doing: power.runs ? (power.want === "up" ? "starting" : "stopping") : null, problem: power.runs ? null : power.problem } : NONE;
+    return power ? { doing: power.runs ? (power.want === "up" ? "starting" : "stopping") : null, problem: power.runs || (power.want === "down" && this.#ended(teamId)) ? null : power.problem } : NONE;
+  }
+  /** It may still end after a stop that nobody answered. */
+  #ended(teamId: string): boolean {
+    try { return ["stopped", "crashed"].includes(this.#teams.of(teamId).run ?? ""); } catch { return false; }
   }
 
   /** Only a team on the list, and only if it's still the one that was on the screen. One that's started over in the same folder is another. */

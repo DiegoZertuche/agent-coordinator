@@ -50,7 +50,7 @@ const SCREENS = {
   'set-t3'(t, { t3 }) {
     if (!t3) return `<article class="set" data-k="t3">${head('T3', 'Looking…')}</article>`;
     const on = t3.is === 'on', button = (does, name, second) => `<button class="btn${second ? ' second' : ''}" data-t3="${does}" data-k="t3-${does}">${name}</button>`;
-    const about = on ? 'Connected. T3 only lists the coordinators of your teams, and alerts you only when one needs you.' : t3.is === 'ended' ? 'The access has ended. T3 lists every agent again, and alerts you each time one of them pauses.' : 'Your teams work without this. But T3 then lists every agent, and alerts you each time one of them pauses.';
+    const about = on ? 'Connected. T3 only lists the coordinators of your teams, and alerts you only when one needs or answers you.' : t3.is === 'ended' ? 'The access has ended. T3 lists every agent again, and alerts you each time one of them pauses.' : 'Your teams work without this. But T3 then lists every agent, and alerts you each time one of them pauses.';
     const wrong = `${t3.problem ? `<p class="wrong" role="alert" data-k="wrong">${esc(t3.problem)}</p>` : ''}${t3.half && !t3.doing ? '<p class="wrong" data-k="half">Something broke off here, so T3 may still have an access that nobody uses. Connect or disconnect once more, and that one ends too.</p>' : ''}`;
     const means = `<p class="hint">Your teams can then see, start, write in and archive threads in your T3. The agents they start work in its auto mode at most. T3 can’t limit this to your teams’ own projects. It lasts 30 days, and you can end it here at any time.</p>`;
     return `<article class="set" data-k="t3">${head('T3', about)}${

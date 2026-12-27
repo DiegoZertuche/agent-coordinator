@@ -92,6 +92,18 @@ test("a team that doesn't answer a stop isn't said to be stopped, and a lost ans
   assert.deepEqual([care.of(id).problem, teams.of(id).run, cmds()], [null, "stopped", ["down"]]);
 });
 
+test("a team that stops after all, once the app gave up on it, has no problem any more", async (t) => {
+  const { stand, care, teams, id, still, self } = await setup(t, { patience: 200 });
+  stand.silent = true;
+  care.turn(id, "down", self);
+  await still();
+  assert.match(care.of(id).problem!, /may still be running/);
+  stand.silent = false;
+  await teams.call(id, "down", { once: "stop-from-elsewhere", of: self });
+  await until("it's seen", () => teams.of(id).run === "stopped");
+  assert.deepEqual(care.of(id), { doing: null, problem: null });
+});
+
 test("only a team on the list can be started, stopped or changed", async (t) => {
   const { stand, store, care, teams, id, did, self } = await setup(t), other = stand.make("other", {});
   for (const wrong of [other.place, "nothing"]) {

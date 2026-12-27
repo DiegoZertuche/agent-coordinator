@@ -75,11 +75,11 @@ export class TeamAlerts {
         const all = new Map<string, Reason>();
         if (broke) all.set(...failed(setup?.step ?? (run === "up" || run === "quiet" ? "stop" : "coordinator")));
         if (!isRead) return all;
-        const now = this.#o.now(), card = (key: string, body: string, told?: Told, open = "") => all.set(key, { kind: "card", body, open, since: now, thread: null, ...this.#saidBy(told) });
-        if (run === "crashed" && !setup && !broke && !care.doing) card(`x${(known.since ?? 0).toString(36)}`, "The team stopped by itself. Nothing is lost.");
+        const now = this.#o.now(), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "") => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, ...this.#saidBy(told) });
+        if (run === "crashed" && !setup && !broke && !care.doing) card(`x${(known.since ?? 0).toString(36)}`, "The team stopped by itself. Nothing is lost.", undefined);
         for (const ask of teamView.of(entry, known, store.teamTaps(id), care).asks) {
           const of = team.asks.find((one) => cardOf(one) === ask.id);
-          card(ask.id, plain(ask.short), team.alerts?.find(({ about }) => about === `ask:${of?.id}`), ask.id);
+          card(ask.id, plain(ask.short), of?.at, team.alerts?.find(({ about }) => about === `ask:${of?.id}`), ask.id);
         }
         const report = team.goal_state === "finished" ? team.reports.at(-1) : undefined;
         if (report) all.set(metKey(report), { kind: "reply", body: plain(`The goal is met. ${plain(report.text, 1000)}`), open: "", since: report.at, thread: null, ...this.#saidBy(team.alerts?.find(({ about }) => about === `report:${report.id}`)), ...(!GOAL_MET && { quiet: true }) });

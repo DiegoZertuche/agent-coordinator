@@ -594,6 +594,7 @@ export class Web {
     res.on("close", () => {
       clearInterval(beat);
       this.#feeds.delete(res);
+      if (![...this.#feeds.values()].some((feed) => feed.id === id)) this.#alerts.gone(id); // one that only lost its connection says so again once it's back
       this.#link.off("change", changed);
       this.#store.board.off("change", changed);
       this.#teams.off("change", changed);
