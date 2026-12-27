@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { allowPrs } from "../team/src/pr.ts";
 import { isPhone, sideways } from "./look.ts";
 import { start as begin } from "./page-teams.ts";
 import { button, open, picture, tap, until } from "./page.ts";
@@ -278,6 +279,7 @@ for (const size of SIZES) test(`limits, models and pull requests, each told apar
   await into(app, "set-prs");
   const allow = view.getByRole("switch");
   assert.equal(await allow.getAttribute("aria-checked"), "false", "off until the user allows them");
+  await view.getByText("Signed in to GitHub as made-up-name. They come from this account.").waitFor();
   await allow.click();
   await until("they're allowed", () => config().pull_requests === true);
   await picture(page, `team-prs-${size}`);
@@ -285,6 +287,37 @@ for (const size of SIZES) test(`limits, models and pull requests, each told apar
   await until("the settings say so", async () => /Pull requestsOn/.test((await view.textContent())!));
   await view.getByRole("heading", { name: "Team settings" }).waitFor();
   assert.equal(git(made.Lab.repo, "rev-list", "--all", "--count").trim(), "0", "changing them commits nothing");
+});
+
+for (const size of SIZES) test(`pull requests can only be allowed once the page says which account they come from (${size})`, async (t) => {
+  let answer = () => {};
+  const app = await lab(t, { size }), { page, view, stand, config } = app, { act } = stand, allow = view.getByRole("switch"), again = async () => { await up(app); await into(app, "set-prs"); };
+  stand.act = async (what) => { if (what.do === "github") await new Promise<void>((done) => { answer = done; }); return act.call(stand, what); };
+  await app.settings();
+  await into(app, "set-prs");
+  await view.getByText("Looking up your GitHub account").waitFor();
+  assert.equal(await allow.isDisabled(), true, "nobody knows the account yet");
+  stand.act = act;
+  answer();
+  await view.getByText("GitHub as made-up-name").waitFor();
+  assert.equal(await allow.isDisabled(), false);
+  stand.github = { gh: "ready", account: "the-other-name" };
+  await again();
+  await view.getByText("GitHub as the-other-name").waitFor();
+  assert.equal(await page.getByText("made-up-name").count(), 0, "it's looked up each time");
+  for (const [github, says] of [[{ gh: "ready", account: null }, "couldn’t be looked up"], [{ gh: "missing" }, "brew install gh"], [{ gh: "signed-out" }, "gh auth login"]] as const) {
+    stand.github = github;
+    await again();
+    await view.getByText(says).waitFor();
+    assert.equal(await allow.isDisabled(), true, says);
+    assert.deepEqual(await sideways(page), []);
+  }
+  await picture(page, `team-prs-signed-out-${size}`);
+  assert.notEqual(config().pull_requests, true);
+  allowPrs(app.made.Lab.repo, true); // as `team prs on` does
+  await until("it shows", async () => (await allow.getAttribute("aria-checked")) === "true");
+  await allow.click();
+  await until("taking it back always works", () => config().pull_requests === false);
 });
 
 test("a settings file with a mistake is said, and nothing can be changed over it", async (t) => {

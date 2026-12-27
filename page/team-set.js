@@ -86,8 +86,12 @@ const SCREENS = {
   },
 
   'set-prs'(t, { kept, hub }) {
-    const { set } = t, needs = !set.prs || !hub ? '' : !hub.remote ? 'This folder has no address online yet, such as one at GitHub. Until it has one, there’s nowhere to open a pull request.' : hub.gh === 'missing' ? 'GitHub’s own command isn’t installed on this Mac. In Terminal: brew install gh && gh auth login' : hub.gh === 'signed-out' ? 'GitHub’s own command isn’t signed in on this Mac. In Terminal: gh auth login' : '';
-    return `<article class="set" data-k="prs">${head('Pull requests', 'How you get the work is something you agree on with the coordinator. This only says whether pull requests are allowed.')}${set.broken ? broken : ''}<div data-k="allow"><button class="pickrow" role="switch" aria-checked="${set.prs}" data-prs="${!set.prs}" data-k="prs" ${kept.has(`${t.id} prs`) || set.broken ? 'disabled' : ''}><span class="t">The team may open pull requests<small>Signed in to GitHub as you</small></span><span class="switch"></span></button></div>${
+    const { set } = t, then = 'Then open this page again.';
+    const needs = !hub ? '' : hub.gh === 'missing' ? `GitHub’s own command isn’t installed on this Mac. In Terminal: brew install gh && gh auth login. ${then}` : hub.gh === 'signed-out' ? `GitHub’s own command isn’t signed in on this Mac. In Terminal: gh auth login. ${then}` : !hub.account ? 'Your GitHub account couldn’t be looked up. Open this page again to try once more.'
+      : set.prs && !hub.remote ? 'This folder has no address online yet, such as one at GitHub. Until it has one, there’s nowhere to open a pull request.' : '';
+    // Whoever allows them has to know the account first. Taking it back always works.
+    const as = !hub ? 'Looking up your GitHub account' : hub.account ? `Signed in to GitHub as ${hub.account}. They come from this account.` : '', off = kept.has(`${t.id} prs`) || set.broken || (!set.prs && !hub?.account);
+    return `<article class="set" data-k="prs">${head('Pull requests', 'How you get the work is something you agree on with the coordinator. This only says whether pull requests are allowed.')}${set.broken ? broken : ''}<div data-k="allow"><button class="pickrow" role="switch" aria-checked="${set.prs}" data-prs="${!set.prs}" data-k="prs" ${off ? 'disabled' : ''}><span class="t">The team may open pull requests${as ? `<small>${esc(as)}</small>` : ''}</span><span class="switch"></span></button></div>${
       needs ? `<p class="wrong" data-k="needs">${esc(needs)}</p>` : ''}<p class="hint" data-k="hint">The team can put only its own branches online. It never merges. Only you do.</p></article>`;
   },
 };
@@ -147,9 +151,10 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
     html(t, open, unfold) {
       const [which, role] = open.split(/:(.*)/s);
       if (!t.set && which !== 'settings' && which !== 'set-t3') return `<article class="set" data-k="away">${head('Team settings', 'The team’s settings can’t be read right now.')}</article>`;
-      if (which === 'set-prs' && asked !== t.id) {
-        [asked, hub] = [t.id, null];
-        call(`/api/teams/${encodeURIComponent(t.id)}/github`, {}).then((response) => response.json()).then((found) => { if (asked === t.id) { hub = found; draw(); } }, () => {});
+      if (which === 'set-prs' && asked?.id !== t.id) {
+        const one = asked = { id: t.id }, has = (found) => { if (asked === one) { hub = found; draw(); } }; // the account can be another one by now, so each visit looks again
+        hub = null;
+        call(`/api/teams/${encodeURIComponent(t.id)}/github`, {}).then((response) => response.json()).then(has, () => has({}));
       } else if (which !== 'set-prs') asked = null;
       return (SCREENS[which] ?? SCREENS.settings)(t, { t3: S.live?.t3 ?? null, kept, unfold, hub }, role);
     },

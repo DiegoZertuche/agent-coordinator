@@ -163,6 +163,83 @@ test("an answer that waits for a stopped team can be taken back, and another one
   assert.deepEqual([calls(), briefs()], [[], 0]);
 });
 
+/** A tap that waits because its team was stopped before it went out. */
+async function waiting(t: TestContext) {
+  const x = await setup(t), ask = x.made.plan(PLAN), app = await x.run();
+  await app.sees(ask);
+  app.answers.tap(x.id, x.made.card(ask), 0);
+  x.made.stop();
+  await until("the page knows that it's stopped", () => app.teams.of(x.id).run === "stopped");
+  x.pass();
+  await pause(60);
+  assert.deepEqual([x.waits(app.answers).map(([, state]) => state), x.calls()], [["held"], []]);
+  const state = () => x.waits(app.answers)[0]?.[1];
+  return { ...x, ...app, ask, state };
+}
+
+test("an answer that waits for a stopped team goes out however long that takes, while the app is there", async (t) => {
+  const { made, pass, state, briefs, teams, answers, id } = await waiting(t);
+  for (let n = 0; n < 6; n++) { pass(30_000); await pause(60); }
+  assert.equal(state(), "held");
+  made.up();
+  await until("it runs again", () => teams.of(id).run === "up");
+  await until("Undo has its time again", () => answers.of(id)[0]!.due > Date.now() + HOLD / 2);
+  pass();
+  await until("approved", () => briefs() === PLAN.briefs.length);
+});
+
+test("an answer that waits for a stopped team isn't sent after the Mac slept, and its card comes back", async (t) => {
+  const x = await waiting(t), { made, id, pass, state, calls, briefs, teams, answers, ask } = x;
+  pass(DAYS);
+  await until("it's dropped", () => state() === "dropped");
+  assert.match(shown(x, id, teams).asks[0].note, /waited too long, so nothing was sent/);
+  made.up();
+  await until("it runs again", () => teams.of(id).run === "up");
+  pass(HOLD / 2);
+  await pause(60);
+  assert.deepEqual([calls(), briefs()], [[], 0]);
+  assert.equal(answers.tap(id, made.card(ask), 0), "held");
+});
+
+test("an answer that waits for a stopped team isn't sent if its question was dealt with meanwhile", async (t) => {
+  const { made, id, pass, state, calls, briefs, teams, answers } = await waiting(t);
+  made.keeps.run("update asks set answer='no'");
+  made.up();
+  await until("it's dropped, without waiting for Undo", () => teams.of(id).run === "up" && state() === "dropped");
+  assert.match(answers.of(id)[0].why!, /dealt with elsewhere, so nothing was sent/);
+  pass(HOLD / 2);
+  await pause(60);
+  assert.deepEqual([calls(), briefs()], [[], 0]);
+});
+
+test("an answer that waits for a stopped team isn't sent to one that was started over", async (t) => {
+  const { made, id, pass, state, calls, briefs, answers, ask } = await waiting(t), [{ at }] = made.keeps.all("select at from asks");
+  made.startOver();
+  assert.equal(made.plan({ briefs: [{ ...PLAN.briefs[0], title: "Never seen" }] }), ask);
+  made.keeps.run("update asks set at=?", at); // the very same card, of another team
+  made.up();
+  await until("it's dropped", () => state() === "dropped");
+  assert.match(answers.of(id)[0].why!, /started over/);
+  pass(HOLD / 2);
+  await pause(60);
+  assert.deepEqual([calls(), briefs()], [[], 0]);
+});
+
+test("a tap that a stopped team has already doesn't wait to go out again, also if it leaves no words behind", async (t) => {
+  const { stand, store, made, id, run, pass } = await setup(t), ask = made.ask("Enough for now.", "limit", "runner"), { answers, sees, teams } = await run();
+  await sees(ask);
+  const looks = t.mock.method(teams, "has", async () => null); // nobody can say yet
+  stand.cut = ["after"];
+  stand.onCall = () => made.stop();
+  answers.tap(id, made.card(ask), 0);
+  pass();
+  await until("it looked more than once", () => looks.mock.callCount() > 1);
+  assert.equal(store.teamTaps(id)[0].state, "sending", "it isn't sent, and doesn't wait either");
+  looks.mock.restore();
+  await until("it's through", () => store.teamTaps(id)[0].state === "sent");
+  assert.equal(stand.calls.length, 1);
+});
+
 test("a team that ended after it had the tap is asked what it kept", async (t) => {
   const { stand, made, id, run, pass, waits } = await setup(t), ask = made.plan(PLAN), { answers, sees } = await run();
   await sees(ask);

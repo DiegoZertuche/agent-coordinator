@@ -9,6 +9,9 @@ export function allowPrs(repo: string, yes: boolean): string {
     : "The team opens no pull requests here, and pushes nothing.";
 }
 
+/** Where the team's branches go. */
+export const remoteOf = (repo: string): string | undefined => { const all = git(repo, "remote").trim().split("\n").filter(Boolean); return all.includes("origin") ? "origin" : all[0]; };
+
 const said = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message).trim();
 
 /** Put one branch online and open a pull request for it, or bring the one that is open up to date. The `team` command does this
@@ -16,7 +19,7 @@ const said = (e: unknown) => String((e as { stderr?: string }).stderr || (e as E
 export function openPr(dir: string, o: { branch: string; title: string; body: string; base?: string; gh?: string }): string {
   const { TEAM_KEY, ...env } = process.env, gh = o.gh ?? "gh", base = o.base ? ["--base", o.base] : [];
   const run = (cmd: string, args: string[], input = "") => execFileSync(cmd, args, { cwd: dir, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } });
-  const remotes = git(dir, "remote").trim().split("\n").filter(Boolean), remote = remotes.includes("origin") ? "origin" : remotes[0];
+  const remote = remoteOf(dir);
   if (!remote) throw new Error("this repo has no remote, so there is nowhere to open a pull request");
   try { run(gh, ["--version"]); } catch { throw new Error("pull requests need GitHub's own command, `gh`, installed and signed in: https://cli.github.com"); }
   try { run("git", ["push", "--porcelain", remote, `refs/heads/${o.branch}:refs/heads/${o.branch}`]); }

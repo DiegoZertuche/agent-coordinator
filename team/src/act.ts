@@ -7,7 +7,7 @@ import { Store } from "./core/store.ts";
 import { goalOf } from "./core/team.ts";
 import { setLimit } from "./limits.ts";
 import { setMay, setWish } from "./models.ts";
-import { allowPrs } from "./pr.ts";
+import { allowPrs, remoteOf } from "./pr.ts";
 import { git, home, project, settings } from "./project.ts";
 import { runs } from "./runs.ts";
 import { engineOf, look, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
@@ -24,7 +24,7 @@ import { join } from "node:path";
  *    {"do":"model","repo":"/a/repo","role":"engineer","model":"…","effort":"low"}    without a model, the choice is taken back
  *    {"do":"may","repo":"/a/repo","models":["…"]}                         what the coordinator can choose from. null: anything
  *    {"do":"prs","repo":"/a/repo","on":true}
- *    {"do":"github","repo":"/a/repo"}                                     whether pull requests can work from this computer
+ *    {"do":"github","repo":"/a/repo"}                                     whether pull requests can work from this computer, and which account they would come from
  *    {"do":"connect"}, {"do":"disconnect"}                                the access to T3 that all teams share
  *  With "of", what is about one repo is only done if the team there still is that one, as `show.ts` names it in "self". Empty: it has no name yet.
  *  The answer has "ok", or "no" with a word for why. "said" is for a log or for whoever wants to know more. It never has a key in it.
@@ -34,6 +34,8 @@ type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gon
 class Not extends Error { no: No; more: object; constructor(no: No, said = "", more: object = {}) { super(said); this.no = no; this.more = more; } }
 
 const works = (bin: string, ...a: string[]) => { try { execFileSync(bin, a, { stdio: "ignore", timeout: 20_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "ETIMEDOUT"; } };
+/** What such a program says. Nothing if it fails, or doesn't answer soon: someone waits for it on a page. */
+const says = (bin: string, ...a: string[]) => { try { return execFileSync(bin, a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } }).trim(); } catch { return ""; } };
 /** The programs that a team in this folder needs and that are not on this computer. */
 function missing(folder: string) {
   const at = existsSync(folder) ? folder : "/", uses = { git: true, openboard: messagesOf(at) === "openboard", t3: engineOf(at) === "t3" };
@@ -91,7 +93,7 @@ async function act(q: any): Promise<object> {
   }
   if (q.do === "stop") return { already: !(await end(project(mine(q)).dir)) };
   if (q.do === "limit") { const repo = mine(q); return { said: refused(() => setLimit(repo, String(q.name), String(q.value))) }; }
-  if (q.do === "prs") { allowPrs(mine(q), q.on === true); return github(q.repo); }
+  if (q.do === "prs") { allowPrs(mine(q), q.on === true); return {}; }
   if (q.do === "github") return github(mine(q));
   if (q.do === "model") {
     const repo = mine(q), all = known(repo);
@@ -112,7 +114,19 @@ async function act(q: any): Promise<object> {
 const known = (repo: string) => JSON.parse(kept(repo, (s) => s.get("engine-models")) ?? "[]");
 /** Something that the team of this repo wrote down. Null if there was none yet. */
 function kept<T>(repo: string, what: (s: Store) => T): T | null { const file = join(project(repo).dir, "team.db"); if (!existsSync(file)) return null; const s = new Store(file, true); try { return what(s); } finally { s.close(); } }
-const github = (repo: string) => ({ remote: !!git(repo, "remote").trim(), gh: !works("gh", "--version") ? "missing" : works("gh", "auth", "token") ? "ready" : "signed-out" });
+/** What `openPr` would find. The name of the account goes only to whoever asks, and is asked for each time: GitHub's command can hold several, and takes the active one. */
+function github(repo: string) {
+  const at = remoteOf(repo), remote = !!at, host = (at && hostOf(repo, at)) || "github.com";
+  if (!works("gh", "--version")) return { remote, gh: "missing" };
+  if (!works("gh", "auth", "token", "--hostname", host)) return { remote, gh: "signed-out" };
+  const name = says("gh", "api", "user", "--hostname", host, "--jq", ".login");
+  return { remote, gh: "ready", account: /^[\w-]{1,60}(\[bot\])?$/.test(name) ? name : null };
+}
+/** Where a remote leads. A short name of the person's own, such as `git@work:a/b`, is one that only ssh knows. */
+function hostOf(repo: string, remote: string): string | null {
+  const at = git(repo, "remote", "get-url", remote).trim(), url = /^(\w[\w+.-]*):\/\//.test(at) && URL.canParse(at) ? new URL(at) : null, ssh = url ? url.protocol === "ssh:" && url.hostname : /^(?:[^@/\s]+@)?([\w][\w.-]*):/.exec(at)?.[1];
+  return ssh ? /^hostname (\S+)$/m.exec(says("ssh", "-G", ssh))?.[1] ?? ssh : url?.hostname || null;
+}
 
 let answer: object;
 try { answer = { ok: true, ...(await act(JSON.parse(readFileSync(0, "utf8")))) }; }

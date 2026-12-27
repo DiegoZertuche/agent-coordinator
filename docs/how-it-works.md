@@ -302,7 +302,7 @@ New project asks who should do it: just a coordinator, or a team. Each way has i
 - **Nothing is lost.** What agents hand in while the team is off waits in their branches. Messages, a plan and questions stand in the team's file. An agent whose session was being made at that moment gets a new one. The time a team is off doesn't count toward the hours of its goal.
 - **An older program,** one that doesn't say which team it is, never gets a call or a key. `act.ts` finds the program that listens on the team's port and also has that team's file open, and ends it as Ctrl+C would. "Start again" does that first.
 - **Pause** is a call to the team, as `team pause` is.
-- **Upper limits, models and pull requests** are written into `.team/config.json` with agent-team's own code, also while the team is off. A running team reads them within seconds. The file stays uncommitted, as with the command. For models the page tells apart the user's pick, the coordinator's and the usual one. Pull requests are off until the user allows them, and the page says what GitHub's command still needs.
+- **Upper limits, models and pull requests** are written into `.team/config.json` with agent-team's own code, also while the team is off. A running team reads them within seconds. The file stays uncommitted, as with the command. For models the page tells apart the user's pick, the coordinator's and the usual one. Pull requests are off until the user allows them. GitHub's command can hold several accounts and takes the active one, so the page names it first, and the switch can't be turned on before that. The name is asked for on each visit and kept nowhere. If the command is missing or not signed in, the page says so.
 
 ### The teams' access to T3
 

@@ -116,5 +116,17 @@ test("limits, models and pull requests are changed where the team reads them, an
 test("whether pull requests can work is said without showing what GitHub's command knows", async (t) => {
   const c = computer(t); c.repo(); c.recorded(); await c.act({ do: "setup", folder: c.at }); const is = async () => { const { ok: _, ...r } = await c.act({ do: "github", repo: c.at }); return r; };
   assert.deepEqual(await is(), { remote: false, gh: "missing" }); c.put(join(c.bin, "gh"), '#!/bin/sh\n[ "$1" = auth ] && exit 1\nexit 0\n', 0o755); c.git(c.at, "remote", "add", "origin", "https://example.com/x.git"); assert.deepEqual(await is(), { remote: true, gh: "signed-out" });
-  c.put(join(c.bin, "gh"), "#!/bin/sh\necho SECRET\n", 0o755); assert.deepEqual(await is(), { remote: true, gh: "ready" });
+  c.put(join(c.bin, "gh"), "#!/bin/sh\necho 'SECRET: no name'\n", 0o755); assert.deepEqual(await is(), { remote: true, gh: "ready", account: null });
+});
+test("the account that pull requests would come from is the active one, for the place this repo is at, and is asked for each time", async (t) => {
+  const c = computer(t), is = async (): Promise<[string, string | null]> => { const r = await c.act({ do: "github", repo: c.at }); return [r.gh, r.account]; }; c.repo(); c.recorded(); await c.act({ do: "setup", folder: c.at });
+  // Two accounts, as `gh auth switch` leaves them, and another one at a company's own address.
+  c.put(join(c.bin, "gh"), `#!/bin/sh\nhost=github.com; for a in "$@"; do [ "$last" = --hostname ] && host=$a; last=$a; done\n[ "$1" = --version ] && exit 0\n[ -f "${c.home}/$host" ] || exit 1\n[ "$1 $2" = "auth token" ] && echo SECRET && exit 0\n[ "$1 $2" = "api user" ] && cat "${c.home}/$host"\n`, 0o755);
+  c.put(join(c.bin, "ssh"), '#!/bin/sh\n[ "$1" = -G ] && echo "user git" && echo "hostname git.example.com"\n', 0o755);
+  c.put(join(c.home, "github.com"), "first-one\n"); c.git(c.at, "remote", "add", "origin", "https://github.com/a/b.git"); assert.deepEqual(await is(), ["ready", "first-one"]);
+  c.put(join(c.home, "github.com"), "second-one\n"); assert.deepEqual(await is(), ["ready", "second-one"]);
+  c.git(c.at, "remote", "set-url", "origin", "https://git.example.com:8443/a/b.git"); assert.deepEqual(await is(), ["signed-out", undefined]); c.put(join(c.home, "git.example.com"), "at-work\n"); assert.deepEqual(await is(), ["ready", "at-work"]);
+  c.git(c.at, "remote", "set-url", "origin", "git@work-alias:a/b.git"); assert.deepEqual(await is(), ["ready", "at-work"]);
+  c.put(join(c.home, "git.example.com"), "<b>not a name</b>\n"); assert.deepEqual(await is(), ["ready", null]);
+  assert.throws(() => execFileSync("grep", ["-rlE", "first-one|second-one|at-work", c.at, c.env.AGENT_TEAM_HOME!]), { status: 1 }, "it's written down nowhere");
 });

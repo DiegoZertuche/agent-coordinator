@@ -87,7 +87,7 @@ A team stands in the list with three robots, and has a room under **Office**. It
 - **T3.** Without an access of their own, T3 lists every agent of your teams and alerts you each time one pauses. **Connect to T3** changes that for all your teams at once. The page says what they can do with it. It ends after 30 days, and the app reminds you a week before.
 - **Upper limits:** how many agents work at once, how many there are, and for how long. The coordinator never goes above them.
 - **Models:** the coordinator picks one for each kind of work. If you pick one, yours counts. You can also choose which ones it may pick.
-- **Pull requests** are off until you turn them on.
+- **Pull requests** are off until you turn them on. The page says which GitHub account they'd come from. To use another one, run `gh auth switch` in Terminal, then open the page again.
 
 Only you can change these, start or stop a team, or approve a plan. No agent can.
 

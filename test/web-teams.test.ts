@@ -121,7 +121,7 @@ test("a signed-in page can make, start, stop and set a team, and nobody else can
   assert.equal((await post(`teams/${id}/set`, { of: made.self, limit: "max_working", value: 100_000 }))[0], 400);
   for (const does of ["start", "stop", "pause", "resume", "set"]) for (const other of [undefined, "0123456789abcdef"]) assert.match((await post(`teams/${id}/${does}`, { of: other, prs: true }))[1].error ?? "", /started over/, does);
   assert.equal(is(), "up");
-  assert.deepEqual(await post(`teams/${id}/github`), [200, { remote: true, gh: "ready" }]);
+  assert.deepEqual(await post(`teams/${id}/github`), [200, { remote: true, gh: "ready", account: "made-up-name" }]);
   assert.equal((await post(`teams/${id}/off`))[0], 409, "it's still there, so it isn't taken off by a page that's behind");
 
   assert.deepEqual(await post("t3/connect"), [204, ""]);

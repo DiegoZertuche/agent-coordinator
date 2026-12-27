@@ -159,6 +159,8 @@ export class StandTeams {
   silent = false;
   /** Their programs are from before they said what they understand. */
   old = false;
+  /** What GitHub's command would say. */
+  github: Pick<Acted, "gh" | "account"> = { gh: "ready", account: "made-up-name" };
   /** Every call that came in, without its key. */
   calls: { place: string; cmd: string; args: any }[] = [];
   /** Breaks off the next calls: `before` the team has them, or `after`, so that only the answer is lost. */
@@ -217,7 +219,7 @@ export class StandTeams {
       if (what.do === "model") setWish(what.repo, what.role, what.model === undefined ? undefined : { model: what.model, ...(what.effort && { effort: what.effort }) });
       if (what.do === "may") setMay(what.repo, what.models);
       if (what.do === "prs") allowPrs(what.repo, what.on);
-      if (what.do === "prs" || what.do === "github") return { ok: true, remote: true, gh: "ready" };
+      if (what.do === "github") return { ok: true, remote: true, ...this.github };
       if (what.do === "connect" || what.do === "disconnect") this.t3(what.do === "connect" ? 30 : null);
       return { ok: true };
     } catch (error) {
