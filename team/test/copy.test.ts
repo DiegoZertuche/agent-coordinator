@@ -48,6 +48,18 @@ test("without a T3 that someone named, nothing starts and nothing changes", { sk
   for (const a of ["setup", "up"]) { const r = c.team({ T3CODE_HOME: join(c.home, ".t3") }, a); assert.equal(r.code, 1); assert.match(r.said, /^team: .*AGENT_TEAM_T3_HOME=\S+ .*\n$/); }
   assert.deepEqual(readdirSync(c.at), []); assert.equal(c.calls(), ""); assert.equal(existsSync(join(c.home, FOLDER)), false);
 });
+test("a folder of the teams or of T3 has to be given in full, because a team works in several places", (t) => {
+  const c = computer(t);
+  for (const more of [{ AGENT_TEAM_HOME: "state" }, { AGENT_TEAM_T3_HOME: "../t3" }]) for (const a of ["setup", "up"]) {
+    const r = c.team({ AGENT_TEAM_T3_HOME: c.t3, ...more }, a); assert.equal(r.code, 1, r.said); assert.match(r.said, new RegExp(`^team: ${Object.keys(more)[0]} has to be a full path[^\\n]*\\n$`));
+  }
+  assert.match(c.team({ AGENT_TEAM_HOME: "state" }, "office").said, /^team: AGENT_TEAM_HOME has to be a full path/);
+  assert.deepEqual(readdirSync(c.at), []); assert.equal(c.calls(), ""); assert.equal(existsSync(join(c.home, FOLDER)), false);
+});
+test("the office of this copy opens at a port of its own", (t) => {
+  const c = computer(t), told = `data:text/javascript,${encodeURIComponent('import { Server } from "node:net"; Server.prototype.listen = function (port) { console.log(port); process.exit(); };')}`; // it says the port instead of taking it
+  assert.equal(execFileSync(process.execPath, ["--no-warnings", "--import", told, join(ROOT, "src/office/main.ts")], { env: { ...c.env, AGENT_TEAM_HOME: join(c.home, "state") }, encoding: "utf8" }), `${OFFICE}\n`);
+});
 test("T3's command goes to the T3 that was named", (t) => {
   const c = computer(t); c.team({ AGENT_TEAM_T3_HOME: c.t3, T3CODE_HOME: join(c.home, ".t3") }, "setup"); assert.equal(c.calls(), `${c.t3} project add ${c.at}\n`);
 });

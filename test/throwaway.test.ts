@@ -6,7 +6,8 @@ import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
-import { SAVING, onceSaved, throwaway } from "./live/throwaway.ts";
+import { names } from "../src/copy.ts";
+import { SAVING, onceSaved, portOf, throwaway } from "./live/throwaway.ts";
 import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { LIMIT, until } from "./until.ts";
@@ -16,6 +17,18 @@ delete process.env.PORTS_UP;
 const refused = (reason: string) => ({ _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "ThreadWorkspaceError", reason } }] });
 /** T3's side: it gives these answers in turn, and the last one from then on. */
 const t3 = (...answers: { _tag: string }[]) => { let asked = 0; return { ask: async () => answers[Math.min(asked++, answers.length - 1)], asked: () => asked }; };
+
+test("a live check never uses a port of the real T3, the real app or this copy", (t) => {
+  t.after(() => { delete process.env.PORTS_UP; });
+  for (const { port, phonePort } of [names(""), names()]) for (const taken of [3773, port, phonePort]) {
+    delete process.env.PORTS_UP;
+    assert.throws(() => portOf(taken), /Refusing/, String(taken));
+    process.env.PORTS_UP = String(taken - 3000);
+    assert.throws(() => portOf(3000), /Refusing/, `${taken}, after moving`);
+  }
+  delete process.env.PORTS_UP;
+  assert.equal(portOf(3799), 3799);
+});
 
 test("a move is tried again while T3 still saves a checkpoint", async () => {
   const { ask, asked } = t3(refused(SAVING), refused(SAVING), { _tag: "Success" });

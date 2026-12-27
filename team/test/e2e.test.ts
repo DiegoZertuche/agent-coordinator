@@ -22,7 +22,7 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
   try {
     writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n");
     git("init", "-qb", "main"); writeFileSync(join(repo, "README.md"), "demo\n"); git("add", "."); git("commit", "-qm", "start");
-    await team("init", "--protect", "tests/**", "--check", "! grep -n BROKEN *.txt"); assert.equal(readFileSync(join(home, "t3-calls"), "utf8"), `project add ${repo}\n`);
+    await team("init", "--protect", "tests/**", "--check", '[ -z "$TEAM_KEY$TEAM_DIR" ] && ! grep -n BROKEN *.txt'); assert.equal(readFileSync(join(home, "t3-calls"), "utf8"), `project add ${repo}\n`);
     const cfg = JSON.parse(readFileSync(join(repo, ".team/config.json"), "utf8"));
     cfg.engine = { use: join(import.meta.dirname, "scripted-engine.ts") }; cfg.tick_ms = 100; cfg.alerts = false;
     writeFileSync(join(repo, ".team/config.json"), JSON.stringify(cfg)); git("add", "-A"); git("commit", "-qm", "team");

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { FOLDER } from "./copy.ts";
 import type { Limits } from "./core/types.ts";
 import { limitsOf } from "./limits.ts";
@@ -11,8 +11,14 @@ export const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", d
 /** What git itself said when it failed. */
 export const gitSaid = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message).trim();
 export const inRepo = (dir: string): boolean => existsSync(join(dir, ".git")) || (dirname(dir) !== dir && inRepo(dirname(dir)));
+/** A folder that someone named in a variable. The command, the program that runs a team and the agents all work in different places, so a part of a path would mean a different folder in each. */
+export function named(variable: string): string | undefined {
+  const at = process.env[variable]; if (!at) return;
+  if (!isAbsolute(at)) throw new Error(`${variable} has to be a full path, one that starts with "/". It is "${at}" now`);
+  return resolve(at);
+}
 /** Where everything of the teams is, also the command that their hooks call. */
-export const home = () => (process.env.AGENT_TEAM_HOME ? resolve(process.env.AGENT_TEAM_HOME) : join(homedir(), FOLDER));
+export const home = () => named("AGENT_TEAM_HOME") ?? join(homedir(), FOLDER);
 /** The same as a person would write it: from the home folder, if it is in there. */
 export const homeFrom = (start: string) => { const at = relative(homedir(), home()); return at.startsWith("..") ? home() : `${start}/${at}`; };
 

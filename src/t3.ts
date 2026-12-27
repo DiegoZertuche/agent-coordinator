@@ -102,7 +102,7 @@ function messageIn(out: string): string | null {
 }
 
 /** Connects to T3 as this app's paired device. */
-export async function connect({ t3Url, dir, t3Command = "t3", t3Home }: { t3Url: string | null; dir: string; t3Command?: string; t3Home?: string | null }): Promise<Connection> {
+export async function connect({ t3Url, dir, t3Command = "t3", t3Home }: { t3Url: string | null; dir: string; t3Command?: string; t3Home?: string | null }, open: typeof client.openSession = client.openSession): Promise<Connection> {
   // Read from disk each time, so a new pairing is picked up without a restart.
   const device = t3Url === null ? null : Device.load(t3Url, dir);
   if (t3Url === null) throw new NotPaired(NO_T3);
@@ -113,7 +113,7 @@ export async function connect({ t3Url, dir, t3Command = "t3", t3Home }: { t3Url:
   const socketUrl = await device.socketUrl();
   let session: Session;
   try {
-    session = await client.openSession({ httpBase: t3Url, socketUrl, environmentId: about.environmentId });
+    session = await open({ httpBase: t3Url, socketUrl, environmentId: about.environmentId });
   } catch (error) {
     throw TESTED.has(about.serverVersion) ? error : new Refused("This T3 version doesn't accept the connection.");
   }

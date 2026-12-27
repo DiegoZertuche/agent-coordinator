@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COPY } from "../src/copy.ts";
 import { command } from "../src/core/commands.ts";
 import { Store } from "../src/core/store.ts";
 import { playbook } from "../src/playbook.ts";
+import { homeFrom } from "../src/project.ts";
 import { as, boxes, e1, lead, r1, running, team, v1, wakes, you } from "./helpers.ts";
 
 const no = (f: () => unknown, why: RegExp) => assert.throws(f, why);
@@ -105,6 +107,9 @@ test("the others read which roles were made, and nothing about it when there are
   const x = await team({}, ["engineer-1", "verifier-1"]), { of } = await told(t, x); for (const n of ["coordinator", "engineer-1", "verifier-1"]) { assert.doesNotMatch(of(n), /made for this project|\{\{/); assert.match(of(n), new RegExp(`You are \\*\\*${n}\\*\\*`)); }
   await x.t.role(lead, "analyst", JOB); for (const n of ["coordinator", "engineer-1"]) assert.match(of(n), /made for this project[\s\S]*- \*\*analyst\*\*: You read the numbers/);
   assert.match(of("coordinator"), /team role NAME -/); // how to make one
+});
+test("agents are told to stay out of the folder where this copy keeps its teams", async (t) => {
+  const x = await team({}, ["engineer-1"]), p = (await told(t, x)).of("engineer-1"); assert.ok(p.includes(`out of \`${homeFrom("~")}\`, which holds everyone's keys`)); if (COPY) assert.ok(!homeFrom("~").endsWith("/.agent-team"));
 });
 test("a repo's own copy of a page comes first, also for made roles", async (t) => {
   const x = await team({}, []); await x.t.role(lead, "analyst", JOB); x.t.join("analyst"); const { repo, of } = await told(t, x); mkdirSync(join(repo, ".team/playbook/roles"), { recursive: true });

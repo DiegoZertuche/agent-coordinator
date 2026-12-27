@@ -5,7 +5,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { LABEL, autostart } from "../src/autostart.ts";
 import { build } from "../src/build.ts";
 import { config as readConfig } from "../src/config.ts";
@@ -122,6 +122,22 @@ describe("starting with the Mac", { concurrency: 4 }, () => {
     rmSync(join(dir, "t3-device.json"));
     assert.equal(await run(), 0);
     assert.match(log(), /^\S+ The app isn't connected to T3\. Run npm start in .+\n$/);
+  });
+
+  test("with its T3 named by the folder alone, it still knows at login which one and where that listens", async (t) => {
+    const { env: { COORDINATOR_T3_URL: address, ...env }, io, script } = await setup(t), home = env.COORDINATOR_T3_HOME;
+    mkdirSync(join(home, "userdata"), { recursive: true });
+    writeFileSync(join(home, "userdata", "server-runtime.json"), JSON.stringify({ origin: address }));
+    const typed = { ...env, COORDINATOR_T3_HOME: relative(process.cwd(), home), COORDINATOR_HOMES: relative(process.cwd(), env.COORDINATOR_HOMES) };
+    await autostart(readConfig(typed), ["on"], io, { env: typed, patience: 300 });
+    const saved = Object.fromEntries(readFileSync(script, "utf8").split("\n").flatMap((line) => { const is = /^export (\w+)=(.*)$/.exec(line); return is ? [[is[1], is[2]]] : []; }));
+    assert.deepEqual([saved.COORDINATOR_T3_HOME, saved.COORDINATOR_HOMES, saved.COORDINATOR_T3_URL], [home, env.COORDINATOR_HOMES, address]);
+  });
+
+  test("a start in the background without a T3 says what to do and ends well", async (t) => {
+    const { config, io, printed } = await setup(t);
+    assert.equal(await start({ ...config, t3Url: null, t3Home: null }, io, { background: true, root: ROOT }), null);
+    assert.deepEqual(printed, [`The app isn't connected to T3. Run npm start in ${ROOT}.`]);
   });
 
   test("the script needs nothing of the terminal, finds another node, and ends well without one or without the app", async (t) => {

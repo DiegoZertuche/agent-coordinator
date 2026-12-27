@@ -121,15 +121,15 @@ test("what another coordinator says goes only from one on the list, also if it's
 test("the note's text goes through standard input, and what goes wrong is said without it", async () => {
   const { base } = setup(), command = join(base, "t3"), seen = join(base, "seen"), script = (end: string) => { writeFileSync(command, `#!/bin/sh\necho "$@" > '${seen}'\ncat >> '${seen}'\n${end}\n`); chmodSync(command, 0o755); };
   script("echo '{\"threadId\":\"thread-1\",\"messageId\":\"message:1\"}'");
-  assert.equal(await sendNote(command, "thread-1", "SECRET $(x) `y`\nline"), "message:1");
+  assert.equal(await sendNote(command, "thread-1", "SECRET $(x) `y`\nline", join(base, "t3-home")), "message:1");
   assert.equal(readFileSync(seen, "utf8"), "thread send thread-1 - --json\nSECRET $(x) `y`\nline");
   for (const said of ["", "Sent.", "null", "{}", '{"messageId":7}']) {
     script(`echo '${said}'`);
-    assert.equal(await sendNote(command, "thread-1", "x"), null, "it arrived, and the app looks for it in the thread");
+    assert.equal(await sendNote(command, "thread-1", "x", join(base, "t3-home")), null, "it arrived, and the app looks for it in the thread");
   }
   script("echo 'No running T3 Code server.' >&2; exit 1");
-  await assert.rejects(() => sendNote(command, "thread-1", "SECRET"), (error: Error) => /No running T3 Code server/.test(error.message) && !error.message.includes("SECRET"));
-  await assert.rejects(() => sendNote(join(base, "none"), "thread-1", "SECRET"), /The t3 command wasn't found/);
+  await assert.rejects(() => sendNote(command, "thread-1", "SECRET", join(base, "t3-home")), (error: Error) => /No running T3 Code server/.test(error.message) && !error.message.includes("SECRET"));
+  await assert.rejects(() => sendNote(join(base, "none"), "thread-1", "SECRET", join(base, "t3-home")), /The t3 command wasn't found/);
   await assert.rejects(() => sendNote(command, "--help", "x"), /thread ID/);
 });
 

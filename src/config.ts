@@ -1,15 +1,16 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { TAILSCALE_PLACES, findCommand } from "./command.ts";
 import { COPY, names } from "./copy.ts";
 
-/** Where things are. The variables exist for tests, which must never touch the user's real T3 or data. */
+/** Where things are. The variables exist for tests, which must never touch the user's real T3 or data.
+ *  Folders are kept in full, because macOS starts the app in another place than a terminal does. */
 export function config(env: NodeJS.ProcessEnv = process.env, copy = COPY) {
-  const own = names(copy), t3Home = env.COORDINATOR_T3_HOME ?? null;
+  const own = names(copy), t3Home = env.COORDINATOR_T3_HOME ? resolve(env.COORDINATOR_T3_HOME) : null;
   return {
-    dir: env.COORDINATOR_DIR ?? join(homedir(), own.data),
-    homes: env.COORDINATOR_HOMES ?? join(homedir(), own.homes),
+    dir: resolve(env.COORDINATOR_DIR || join(homedir(), own.data)),
+    homes: resolve(env.COORDINATOR_HOMES || join(homedir(), own.homes)),
     port: Number(env.COORDINATOR_PORT ?? own.port),
     /** Null if it has no T3. A copy needs the data folder too, because T3's own command goes by that and not by the address. */
     t3Url: copy && !t3Home ? null : env.COORDINATOR_T3_URL ?? (t3Home ? addressOf(t3Home) : own.t3Url),
@@ -35,5 +36,9 @@ export type Config = ReturnType<typeof config>;
 function addressOf(t3Home: string): string | null {
   try { return JSON.parse(readFileSync(join(t3Home, "userdata", "server-runtime.json"), "utf8")).origin ?? null; } catch { return null; }
 }
-/** What T3's own command needs to know to reach the T3 that was named. */
-export const t3Env = (t3Home?: string | null): NodeJS.ProcessEnv => (t3Home ? { ...process.env, T3CODE_HOME: t3Home } : process.env);
+/** What T3's own command needs to know to reach the T3 that was named. Without one a copy has nothing to call: T3 tells every agent it runs where its folder is, so the command would go to the real one. */
+export function t3Env(t3Home?: string | null): NodeJS.ProcessEnv {
+  if (t3Home) return { ...process.env, T3CODE_HOME: t3Home };
+  if (COPY) throw new Error(NO_T3);
+  return process.env;
+}

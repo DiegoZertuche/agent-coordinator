@@ -1,9 +1,10 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { COPY } from "../src/copy.ts";
 import { Declined, NotPaired, Refused, Unreachable, connect, declined } from "../src/t3.ts";
 import { temp } from "./temp.ts";
 
@@ -40,6 +41,30 @@ test("a connection that fails means another version only if this one wasn't test
     const t3Url = await answering(t, 200, { ...about, serverVersion, ticket: "x" });
     await assert.rejects(() => connect({ t3Url, dir }), (error) => { assert.equal(error instanceof Refused, refused, `${serverVersion}: ${error}`); return true; });
   }
+});
+
+/** A connection whose T3 command writes down which T3 it was called for. This runs inside another T3, as an agent does. */
+async function noting(t: TestContext, t3Home?: string) {
+  const at = temp(t), t3Command = join(at, "t3"), called = join(at, "called"), was = process.env.T3CODE_HOME;
+  writeFileSync(t3Command, `#!/bin/sh\necho "$T3CODE_HOME" >> '${called}'\necho '{"messageId":"m1"}'\n`, { mode: 0o755 });
+  writeFileSync(join(at, "t3-device.json"), JSON.stringify({ key, token: "x", expires: Date.now() + 3600_000 }));
+  process.env.T3CODE_HOME = "/the/real/one";
+  t.after(() => { if (was === undefined) delete process.env.T3CODE_HOME; else process.env.T3CODE_HOME = was; });
+  const { t3, close } = await connect({ t3Url: await answering(t, 200, { ...about, ticket: "x" }), dir: at, t3Command, t3Home }, async () => ({ call: async () => ({}), stream: async () => {}, close: async () => {} }));
+  t.after(close);
+  return { t3, called: () => (existsSync(called) ? readFileSync(called, "utf8") : "") };
+}
+
+test("a note goes to the T3 that was named, also from inside another one", async (t) => {
+  const { t3, called } = await noting(t, "/named/t3");
+  assert.equal(await t3.note("thread-1", "hi"), "m1");
+  assert.equal(called(), "/named/t3\n");
+});
+
+test("in a copy, a note without a named T3 goes nowhere", { skip: COPY === "" && "this is the real one" }, async (t) => {
+  const { t3, called } = await noting(t);
+  await assert.rejects(t3.note("thread-1", "hi"), /COORDINATOR_T3_HOME=/);
+  assert.equal(called(), "");
 });
 
 test("T3's no is told apart from a connection that broke", () => {

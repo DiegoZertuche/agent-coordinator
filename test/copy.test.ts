@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { LABEL } from "../src/autostart.ts";
 import { config } from "../src/config.ts";
 import { COPY, names } from "../src/copy.ts";
@@ -47,6 +47,13 @@ test("a T3 is named by its data folder, and its address is where that T3 says it
   // An address alone would leave T3's own command with the real one.
   assert.equal(config({ COORDINATOR_T3_URL: "http://127.0.0.1:9" }, "next").t3Url, null);
   assert.equal(config({ COORDINATOR_T3_URL: "http://127.0.0.1:8", COORDINATOR_T3_HOME: base }, "next").t3Url, "http://127.0.0.1:8");
+});
+
+test("a folder that isn't given in full is one place from then on, wherever the app goes", () => {
+  const { dir, homes, t3Home } = config({ COORDINATOR_DIR: "data", COORDINATOR_HOMES: "homes", COORDINATOR_T3_HOME: "t3" }, "next");
+  assert.deepEqual([dir, homes, t3Home], ["data", "homes", "t3"].map((name) => resolve(name)));
+  const empty = config({ COORDINATOR_DIR: "", COORDINATOR_HOMES: "", COORDINATOR_T3_HOME: "" }, "next"), usual = config({}, "next");
+  assert.deepEqual([empty.dir, empty.homes, empty.t3Home], [usual.dir, usual.homes, null], "nothing isn't the folder it runs in");
 });
 
 /** Runs a command of the app on a Mac where nothing is set. */

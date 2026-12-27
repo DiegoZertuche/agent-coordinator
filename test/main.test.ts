@@ -28,7 +28,7 @@ async function setup(t: TestContext) {
   const printed: string[] = [], opened: string[] = [], asked: string[] = [];
   let answer = "yes";
   const io = { print: (text: string) => { printed.push(text); }, open: (url: string) => { opened.push(url); }, ask: async (question: string) => { asked.push(question); return answer; } };
-  const config = { dir: join(base, "data"), port: 0, t3Url: t3.url, t3Command };
+  const config = { dir: join(base, "data"), port: 0, t3Url: t3.url, t3Command, t3Home: join(base, "t3-home") };
   const called = () => (existsSync(join(base, "called")) ? readFileSync(join(base, "called"), "utf8") : "");
   return { t3, config, io, printed, opened, asked, called, say: (text: string) => { answer = text; } };
 }

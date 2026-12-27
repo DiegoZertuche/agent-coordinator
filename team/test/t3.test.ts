@@ -13,9 +13,10 @@ function fakeT3(options: object = {}) {
   const thread = { threadId: "th1", link: "https://app.t3.codes/threads/e/th1", projectId: "p1", status: "completed", activeRunId: null, runtimeMode: "auto", worktreePath: "/w/engineer-1", runCount: 1, pendingRequestCount: 0 };
   writeFileSync(join(dir, "thread.json"), JSON.stringify({ thread, messages: [], error: null }));
   writeFileSync(join(dir, "list.json"), "[]");
-  writeFileSync(bin, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> "${dir}/calls"; done\nif [ "$2" = list ]; then cat "${dir}/list.json"; elif [ "$2" = start ]; then echo '{"threadId":"th1","thread":{"threadId":"th1"}}'; else cat "${dir}/thread.json"; fi\n`);
+  writeFileSync(bin, `#!/bin/sh\necho "$T3CODE_HOME" >> "${dir}/homes"\nfor a in "$@"; do printf '%s\\n' "$a" >> "${dir}/calls"; done\nif [ "$2" = list ]; then cat "${dir}/list.json"; elif [ "$2" = start ]; then echo '{"threadId":"th1","thread":{"threadId":"th1"}}'; else cat "${dir}/thread.json"; fi\n`);
   chmodSync(bin, 0o755);
   return { engine: t3({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin, ...options } }), calls: () => readFileSync(join(dir, "calls"), "utf8"),
+    homes: () => [...new Set(readFileSync(join(dir, "homes"), "utf8").trim().split("\n"))],
     /** From now on the command fails, and says this. */
     fails: (text: string) => writeFileSync(bin, `#!/bin/sh\necho "${text}" >&2; exit 1\n`),
     /** What T3 says about this thread in its list. */
@@ -61,6 +62,11 @@ test("a T3 thread with full access is reported as unsafe", async () => {
 test("after a message is sent the thread counts as busy until T3 shows the new run", async () => {
   const x = fakeT3(); await x.engine.wake("th1", "- go"); assert.equal((await x.engine.status("th1")).state, "busy");
   x.set({ runCount: 2 }); assert.equal((await x.engine.status("th1")).state, "idle");
+});
+test("everything about threads goes to the T3 that was named, also from inside another one", async (t) => {
+  const was = process.env.T3CODE_HOME; process.env.T3CODE_HOME = "/the/real/one"; t.after(() => { if (was === undefined) delete process.env.T3CODE_HOME; else process.env.T3CODE_HOME = was; });
+  const f = fakeT3(), id = await f.engine.start({ agent: "engineer-1", role: "engineer", repo: "/repo", branch: "team/engineer-1", base: "abc", message: "hi" }); await f.engine.wake(id, "more"); await f.engine.status(id);
+  assert.deepEqual(f.homes(), ["/nowhere/t3"]);
 });
 test("a T3 thread starts in its own worktree and branch", async () => {
   const x = fakeT3(); assert.equal(await x.engine.start({ agent: "engineer-1", role: "engineer", repo: "/repo", branch: "team/engineer-1", base: "main", message: "hi" }), "th1");

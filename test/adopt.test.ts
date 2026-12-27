@@ -147,3 +147,12 @@ test("a copy of the app leaves the folders of the real one's coordinators alone"
   assert.match(printed.join("\n"), /belongs to the real app/);
   assert.deepEqual(all(), before);
 });
+
+test("a copy also knows them by the real app's coord, wherever they are", { skip: COPY === "" && "this is the real one" }, async (t) => {
+  const { run, all, printed, home } = setup(t);
+  writeFileSync(join(home, "status.md"), "# Status\n\n- **Your command:** `/somewhere/.coordinator/coord`. Run it alone and it explains itself.\n");
+  const before = all();
+  assert.equal(await run(...FOR), false);
+  assert.match(printed.join("\n"), /belongs to the real app/);
+  assert.deepEqual(all(), before);
+});

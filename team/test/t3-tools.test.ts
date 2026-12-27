@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COPY, NAME } from "../src/copy.ts";
 import t3 from "../src/connectors/engine/t3.ts";
 
 process.env.AGENT_TEAM_T3_HOME = "/nowhere/t3"; // the stand-in does not look at it
@@ -14,11 +15,12 @@ const BACK = "http://127.0.0.1:5555/connected";
 const pageIn = (told: string) => new URL(told.match(/^http\S+$/m)![0]);
 /** A stand-in for T3 Code's server. Addresses, fields and errors are those of T3 Code 0.1.16; the person's approval is `approve`. */
 async function fakeServer() {
-  const calls: { name: string; args: any }[] = [], codes = new Map<string, any>(); const x = { archived: false, valid: true, sessions: 0, refuse: "" };
+  const calls: { name: string; args: any }[] = [], codes = new Map<string, any>(); const x = { archived: false, valid: true, sessions: 0, refuse: "", program: "" };
   const server = createServer((req, res) => {
     let body = ""; req.on("data", (d) => (body += d)); req.on("end", () => {
       const say = (code: number, o: unknown, h = {}) => { res.writeHead(code, { "content-type": "application/json", ...h }); res.end(o === undefined ? "" : JSON.stringify(o)); }, u = new URL(req.url!, origin);
       if (u.pathname === "/.well-known/oauth-authorization-server") return say(200, { issuer: origin, authorization_endpoint: `${origin}/oauth/mcp/authorize`, token_endpoint: `${origin}/oauth/mcp/token`, registration_endpoint: `${origin}/oauth/mcp/register` });
+      if (u.pathname === "/oauth/mcp/register") x.program = JSON.parse(body).client_name;
       if (u.pathname === "/oauth/mcp/register") return say(200, { client_id: "c1", ...JSON.parse(body) });
       if (u.pathname === "/oauth/mcp/token") {
         const p = new URLSearchParams(body), c = codes.get(p.get("code")!); codes.delete(p.get("code")!);
@@ -58,6 +60,11 @@ test("the person approves on T3's own page, and the key is kept for this user on
   const yes = s.approve(page); assert.match(await e.connected!(yes), /can now/); await assert.rejects(e.connected!(yes), /team connect/); assert.equal(statSync(s.file).mode & 0o077, 0); assert.equal(e.advice!(), undefined);
   assert.equal(await s.make().tidy!("th1", false), true); // a later start of the program, or another project, needs no new approval
   writeFileSync(s.file, JSON.stringify({ ...JSON.parse(readFileSync(s.file, "utf8")), until: Date.now() - 1 })); assert.match(s.make().advice!()!, /team connect/); assert.equal(await s.make().tidy!("th1", false), false); assert.equal(s.calls.length, 1); s.stop(); // the key has ended
+});
+test("the person approves on the T3 that was named, under the name of this copy", async (t) => {
+  const s = await fakeServer(), other = await fakeServer(), was = { ...process.env }; t.after(() => { for (const k of ["AGENT_TEAM_T3_HOME", "T3CODE_HOME"]) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; s.stop(); other.stop(); });
+  for (const [k, { dir, origin }] of [["AGENT_TEAM_T3_HOME", s], ["T3CODE_HOME", other]] as const) { mkdirSync(join(dir, "userdata")); writeFileSync(join(dir, "userdata/server-runtime.json"), JSON.stringify({ origin })); process.env[k] = dir; }
+  assert.equal(pageIn(await s.make({ url: undefined }).connect!(BACK)).origin, s.origin); assert.deepEqual([s.x.program, other.x.program], [NAME, ""]); if (COPY) assert.notEqual(NAME, "agent-team");
 });
 test("the person hears how to get the code that T3's page asks for, and what it is worth", async () => {
   const s = await fakeServer(), told = await s.make().connect!(BACK); s.stop();

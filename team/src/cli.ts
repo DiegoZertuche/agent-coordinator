@@ -154,7 +154,7 @@ async function pr() {
 const lines = (...l: (string | undefined)[]) => l.filter(Boolean).join("\n");
 
 /** Said before anything is changed. */
-function mayStartHere() { onlyOurs(process.cwd()); if (engineOf(process.cwd()) === "t3") t3Home(); }
+function mayStartHere() { home(); onlyOurs(process.cwd()); if (engineOf(process.cwd()) === "t3") t3Home(); }
 async function setupOnly() {
   mayStartHere();
   const did = await setUp(); placeCommand();
