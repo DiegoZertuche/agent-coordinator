@@ -1,6 +1,6 @@
 # Security
 
-*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
+*Agreed with the user on 2026-12-24, with the lines on phones, alerts and coordinators that talk to each other added on 2026-12-25, and those on settled threads and files on 2026-12-26. Changing it needs their OK. The rules hold for each person's own copy in the same way.*
 
 **Who uses it:** one person per copy, on their own Mac and later their phone. Nobody else uses that copy.
 
@@ -13,12 +13,15 @@
 ## What must never happen
 - The T3 key reaches the page, a log, a repo or an outside service.
 - The app acts on a project or thread that isn't on its list.
+- Settling a done task's thread in T3 ends something an agent left running there, or throws away a message.
 - Text in a chat, from an agent or the web, runs as code or loads something from outside.
 - The app can be reached from the public internet, or by another web page open in the browser.
 - An agent changes the instructions, or gives itself more permission, without the user's tap.
 - Something is merged, deployed, deleted, paid for or sent to someone without the user's OK.
 
-The app itself enforces the first four. The last two also depend on the agents following their instructions, and on auto mode, which checks their commands.
+The app itself enforces the first five. The last two also depend on the agents following their instructions, and on auto mode, which checks their commands.
+
+Files go to T3 only through the gate, which checks their size and number. Only real pictures are shown on the page. Everything else is only a name.
 
 With phones, alerts and coordinators that talk to each other, these must never happen either:
 - Someone in the user's Tailscale network who isn't signed in sees or does anything in the app.
@@ -37,6 +40,7 @@ With phones, alerts and coordinators that talk to each other, these must never h
 - An agent running as the user on the Mac could pose as a coordinator, or change the app's data by hand.
 - To tell a coordinator something, the app uses T3's own command, which has full access for about a quarter of a second. It's only used for coordinators on the list.
 - If an agent changes a coordinator's instructions file, another one could read the changed file until the app puts it back, about three seconds later.
+- Once its tasks are done, a thread is settled in T3 without a tap. The user's own T3 settings then apply to it, such as deleting settled worktrees after some days or a script for settled threads. The app doesn't see programs in T3's own terminals.
 
 ## If something goes wrong
 End the app's access in T3 under Settings → Sharing & access. That cuts it off at once. A lost phone is signed out from the Mac.

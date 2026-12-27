@@ -1,6 +1,6 @@
 # Look and feel
 
-*Agreed with the user on 2026-12-24. Changing it needs their OK.*
+*Agreed with the user on 2026-12-24, with the paperclip added on 2026-12-26. Changing it needs their OK.*
 
 The approved look is `look/index.html`. It's a sibling of `agent-team`: same characters, fonts and colors, but calmer.
 
@@ -12,4 +12,5 @@ The approved look is `look/index.html`. It's a sibling of `agent-team`: same cha
 - **Two fonts:** Bricolage Grotesque for names, titles and questions, IBM Plex Mono for the rest.
 - **Light only,** on warm cream with navy text.
 - **Nothing jumps.** New messages and updates never move what's being read.
+- **One paperclip at the message box.** Nothing else shows until something is added.
 - **Nothing is added to an approved screen without asking the user.** New screens are shown as a mockup first.
