@@ -7,6 +7,7 @@ import type { Answers } from "./answers.ts";
 import { Problem } from "./board.ts";
 import { build } from "./build.ts";
 import { Codes, hash } from "./codes.ts";
+import { names } from "./copy.ts";
 import type { Door } from "./devices.ts";
 import { FilesGone, NotAllowed } from "./gate.ts";
 import type { Instructions } from "./instructions.ts";
@@ -59,6 +60,8 @@ const FILES: Record<string, string> = {
 /** What a phone keeps, so the page opens without this Mac. */
 const KEPT = Object.keys(FILES).filter((path) => !/^\/(sw\.js|manifest\.webmanifest|icon-\d+\.png)$/.test(path));
 const PAGE = new URL("../page/", import.meta.url);
+/** What the app is called, and the files that say so. */
+const APP = names().app, NAMED = new Set(["/", "/sw.js", "/manifest.webmanifest"]);
 const BODY_LIMIT = 1024 * 1024;
 /** T3 refuses longer messages. */
 const TEXT_LIMIT = 120_000;
@@ -346,6 +349,7 @@ export class Web {
   async #file(door: Door, req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.method !== "GET" || !Object.hasOwn(FILES, path)) throw new Failure(404, "not found");
     let body: Buffer | string = await readFile(new URL(path === "/" ? "index.html" : path.slice(1), PAGE));
+    if (NAMED.has(path)) body = body.toString().replaceAll("{{app}}", APP);
     if (path === "/") body = body.toString().replace("<html", `<html data-door="${door}" data-build="${this.build}"`);
     else if (path === "/sw.js") body = `const BUILD = "${this.build}", KEEP = ${JSON.stringify(door === "phone" ? KEPT : [])};\n${body}`;
     res.writeHead(200, { "content-type": FILES[path] }).end(body);
@@ -397,7 +401,7 @@ export class Web {
     if (again === true && !this.#push.has(id)) throw new Failure(409, "alerts are off");
     if (!this.#push.subscribe(id, subscription, origin)) throw new Failure(400, "not a push service");
     void this.#alerts.look(); // what comes up from now on is news
-    const sent = again === true ? null : await this.#push.send(id, { topic: "on", title: "Coordinators", body: "Alerts are on.", open: "" });
+    const sent = again === true ? null : await this.#push.send(id, { topic: "on", title: APP, body: "Alerts are on.", open: "" });
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sent }));
   }
 

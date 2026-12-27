@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Coordinators",
-  "short_name": "Coordinators",
+  "name": "{{app}}",
+  "short_name": "{{app}}",
   "display": "standalone",
   "background_color": "#e1e5f0",
   "theme_color": "#e1e5f0",

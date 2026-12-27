@@ -1,5 +1,5 @@
 // Runs beside the page. On a phone it keeps the page's own files, so the app opens without the Mac too. No chat is ever kept.
-// The server puts BUILD and KEEP in front: which version this is, and which files to keep. On the Mac it keeps none.
+// The server puts BUILD and KEEP in front: which version this is, and which files to keep. On the Mac it keeps none. It also fills in the app's name.
 const NAME = `page-${BUILD}`;
 
 self.addEventListener('install', (e) => {
@@ -26,7 +26,7 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 
 // An alert, in the form that newer iPhones also understand by themselves. Every push has to show something.
 self.addEventListener('push', (e) => {
-  let alert = { title: 'Coordinators', navigate: '/' };
+  let alert = { title: '{{app}}', navigate: '/' };
   try {
     alert = e.data.json().notification;
   } catch {}

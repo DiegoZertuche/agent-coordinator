@@ -97,7 +97,7 @@ export function alerts({ FAR, call, draw, note, at }) {
       if (!can) return text(`${name[0].toUpperCase()}${name.slice(1)} can’t show alerts.`);
       if (Notification.permission === 'denied') {
         return text(!FAR ? 'This browser is blocking them. To allow them, click the icon next to the address and allow notifications.'
-          : /^this iP/.test(name) ? `iOS is blocking them on ${name}. To allow them, open Settings › Notifications › Coordinators.`
+          : /^this iP/.test(name) ? `iOS is blocking them on ${name}. To allow them, open Settings › Notifications › ${document.title}.`
             : `The browser is blocking them on ${name}. To allow them, open this page’s settings in the browser.`);
       }
       if (state === 'off' || Notification.permission !== 'granted') return text(`Off for ${name}`, press('on', 'Turn on'));

@@ -17,13 +17,15 @@ const skip = COPY === "" && "this is the real one";
 test("without a name of its own it's the real app, with everything where it always was", () => {
   const { dir, homes, port, phonePort, t3Url } = config({}, "");
   assert.deepEqual([dir, homes, port, phonePort, t3Url], [join(homedir(), ".coordinator"), join(homedir(), "Coordinators"), 4747, 4748, "http://127.0.0.1:3773"]);
-  const { label, httpsPort, inT3 } = names("");
-  assert.deepEqual([label, httpsPort, inT3], ["app.coordinator-ui", 8444, "Coordinator"]);
+  const { label, httpsPort, inT3, app } = names("");
+  assert.deepEqual([label, httpsPort, inT3, app], ["app.coordinator-ui", 8444, "Coordinator", "Coordinators"]);
 });
 
 test("a copy has nothing in common with the real app", () => {
   const real = { ...names(""), ...config({}, "") }, copy = { ...names("next"), ...config({}, "next") };
-  for (const what of ["dir", "homes", "port", "phonePort", "t3Url", "label", "inT3"] as const) assert.notEqual(copy[what], real[what], what);
+  for (const what of ["dir", "homes", "port", "phonePort", "t3Url", "label", "inT3", "app"] as const) assert.notEqual(copy[what], real[what], what);
+  // A phone shows only about the first 10 letters below an icon.
+  assert.notEqual(copy.app.slice(0, 8), real.app.slice(0, 8));
   // The app takes the first free one of 17, and the office of the real teams starts at 4870.
   assert.ok(Math.abs(copy.httpsPort - real.httpsPort) >= 17);
   assert.equal(new Set([real.port, real.phonePort, 3773, 4870, copy.port, copy.phonePort]).size, 6);

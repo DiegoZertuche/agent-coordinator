@@ -1,6 +1,7 @@
 // The page on a phone, through a stand-in for Tailscale Serve.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { names } from "../src/copy.ts";
 import { SIZES, sideways } from "./look.ts";
 import { drawn, open, pause, picture, tap, until } from "./page.ts";
 import { team } from "./samples.ts";
@@ -187,7 +188,8 @@ describe("the page on a phone", { concurrency: 4 }, () => {
   test("it can go on the home screen: a name, icons that exist, and no start address, so the sign-in code comes along", async (t) => {
     const { page, base } = await open(t, chat(), { size: "phone", away: true });
     const at = await page.locator("link[rel=manifest]").getAttribute("href"), manifest = await page.evaluate(async (at) => (await fetch(at!)).json(), at);
-    assert.deepEqual([manifest.name, manifest.display, "start_url" in manifest], ["Coordinators", "standalone", false]);
+    assert.deepEqual([manifest.name, manifest.short_name, manifest.display, "start_url" in manifest], [names().app, names().app, "standalone", false]);
+    assert.deepEqual([await page.title(), await page.locator("meta[name=apple-mobile-web-app-title]").getAttribute("content")], [names().app, names().app]);
     for (const src of [...manifest.icons.map((icon: any) => icon.src), await page.locator("link[rel=apple-touch-icon]").getAttribute("href")]) {
       const size = await page.evaluate(async (src) => { const image = new Image(); image.src = src; await image.decode(); return image.naturalWidth; }, `${base}${src}`);
       assert.ok(src.includes(String(size)), src);

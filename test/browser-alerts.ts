@@ -2,6 +2,7 @@
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
+import { names } from "../src/copy.ts";
 import { SIZES, sideways } from "./look.ts";
 import { button, open, pause, picture, until } from "./page.ts";
 import { homes, team } from "./samples.ts";
@@ -114,8 +115,8 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await button(page, "Turn on").click();
     await page.getByText(`On for ${this_}`).waitFor();
     assert.equal(has.key, await page.evaluate(async () => (await (await fetch("/api/devices", { headers: { "x-page-token": localStorage.token } })).json()).pushKey));
-    assert.deepEqual(service.shown.map(({ title, body }) => [title, body]), [["Coordinators", "Alerts are on."]]);
-    assert.deepEqual(await deliver(), ["Coordinators", "Alerts are on."]);
+    assert.deepEqual(service.shown.map(({ title, body }) => [title, body]), [[names().app, "Alerts are on."]]);
+    assert.deepEqual(await deliver(), [names().app, "Alerts are on."]);
     await button(page, "Turn off").click();
     await page.getByText(`Off for ${this_}`).waitFor();
     assert.equal(has.sub, null);
@@ -151,7 +152,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await settings(page);
     await page.getByText("Off for this iPhone").waitFor();
     await button(page, "Turn on").click();
-    await page.getByText("iOS is blocking them on this iPhone. To allow them, open Settings › Notifications › Coordinators.").waitFor();
+    await page.getByText(`iOS is blocking them on this iPhone. To allow them, open Settings › Notifications › ${names().app}.`).waitFor();
   });
 
   test("turned off in the phone's settings, the app knows once it's opened", async (t) => {

@@ -291,6 +291,7 @@ test("only a phone keeps the page's files, and each page knows its door and its 
     assert.ok((await ask(door, "/")).body.includes(`<html data-door="${door}" data-build="${web.build}" lang="en">`));
     const [, build, keep] = /^const BUILD = "(\w+)", KEEP = (.*);\n/.exec((await ask(door, "/sw.js")).body)!;
     assert.equal(build, web.build);
+    for (const path of ["/", "/sw.js", "/manifest.webmanifest"]) { const { body } = await ask(door, path); assert.ok(body.includes(names().app) && !body.includes("{{"), path); }
     if (door === "mac") { assert.equal(keep, "[]"); continue; }
     for (const path of JSON.parse(keep)) assert.equal((await ask(door, path)).status, 200, path);
     assert.ok(JSON.parse(keep).includes("/") && JSON.parse(keep).includes("/setup.js"));
