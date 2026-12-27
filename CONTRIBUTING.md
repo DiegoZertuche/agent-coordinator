@@ -9,11 +9,11 @@ git clone https://github.com/DiegoZertuche/agent-coordinator.git
 cd agent-coordinator
 npm install
 npm run demo             # the app with made-up projects, to try by hand
-npm test                 # the parts and the server, without T3
+npm test                 # the parts and the server, without T3, and the teams
 npm run test:browser     # the page in Chrome, against a stand-in for T3
 ```
 
-Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, your Tailscale or `~/.coordinator`.
+Node runs the TypeScript files as they are, so there is no build step. The browser tests need Google Chrome. None of these touch your T3, your Tailscale, `~/.coordinator` or your teams.
 
 **`npm start` is the real thing.** It connects to your own T3. To try a change with data of its own, start it with `COORDINATOR_DIR=<an empty folder> COORDINATOR_HOMES=<another one> COORDINATOR_PORT=4847 COORDINATOR_PHONE_PORT=4848 npm start`, and keep in mind that it's still your T3.
 
@@ -26,6 +26,7 @@ Node runs the TypeScript files as they are, so there is no build step. The brows
 | `src` | the server and the `coord` command. [How it works](docs/how-it-works.md#the-parts) says which file does what |
 | `page` | the page, in plain HTML, CSS and JavaScript |
 | `texts` | what coordinators are told |
+| `team` | agent-team, a program of its own that runs teams of agents. [Its own page](team/CONTRIBUTING.md) says what is where |
 | `vendor/t3-client` | T3's own client code in one file. [Its README](vendor/t3-client/README.md) says how to rebuild it for a new T3 |
 | `test` | the tests. `test/standin.ts` plays T3 |
 | `docs/look` | the approved mockups and screens |

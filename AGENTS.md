@@ -2,12 +2,35 @@
 
 A page on the user's own computer for talking to the coordinator of each project. It shows the same conversation as T3 Code. [README.md](README.md) says how to use it.
 
+**`team/` is agent-team,** which runs teams of agents with the `team` command. It's a program of its own: teams have to keep running without the app, so neither imports the other's code, and nothing connects them yet. [team/README.md](team/README.md) says how to use it, and [team/CONTRIBUTING.md](team/CONTRIBUTING.md) where things are.
+
 Read first: [docs/PRODUCT.md](docs/PRODUCT.md) for what it's for and what wins when two good things conflict, [docs/SECURITY.md](docs/SECURITY.md) for what must never happen, and [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel. [docs/how-it-works.md](docs/how-it-works.md) has the whole design and the decisions behind it.
+
+## This copy is kept apart from the real ones
+
+While the two apps are merged here, the real ones run on the same Mac, with the user's real data and teams. So here everything has another name, in [`src/copy.ts`](src/copy.ts) and [`team/src/copy.ts`](team/src/copy.ts):
+
+| | The real ones | This copy |
+|---|---|---|
+| The app's data | `~/.coordinator` | `~/.coordinator-next` |
+| New coordinators' folders | `~/Coordinators` | `~/Coordinators-next` |
+| The app's ports, for the Mac and for phones | 4747, 4748 | 4947, 4948 |
+| The phone's address in Tailscale, first port | 8444 | 8464 |
+| Its name when it starts with the Mac | `app.coordinator-ui` | `app.coordinator-ui.next` |
+| Teams, their keys, and the command their hooks call | `~/.agent-team` | `~/.agent-team-next` |
+| The office, first port | 4870 | 4970 |
+| The command, if installed | `team` | `team-next` |
+| T3 | the one that runs | none, until someone names one |
+
+- **Never touch the real ones:** their folders above, `~/.t3`, or T3 on port 3773.
+- **T3 is named by its data folder,** with `COORDINATOR_T3_HOME` for the app and `AGENT_TEAM_T3_HOME` for teams. Name only a throwaway one, as `test/live/` does. Naming the real T3 is something only the user does, in step 5.
+- **Something new that both could share,** such as a file, a port or a name, gets its own name in `copy.ts`, and a line in `test/copy.test.ts` or `team/test/copy.test.ts`.
+- **To turn it back** when the merged app replaces the real one: set `COPY` to `""` in both files, take `-next` out of `name` and `bin` in `team/package.json`, and run `npm install`. The tests say if one was forgotten.
 
 ## Run and test
 
-- `npm run demo` starts the app with made-up projects, tasks and a `coord` command. `npm start` connects to the user's real T3, so only the user runs it.
-- `npm test` takes about 15 seconds and `npm run test:browser` about 50. The second needs Chrome.
+- `npm run demo` starts the app with made-up projects, tasks and a `coord` command. `npm start` is the real start, so only the user runs it.
+- `npm test` runs the fast tests of the app and of the teams, and the teams' type check, in about 35 seconds. `npm run test:app` and `npm test --workspace team` run one side alone. `npm run test:browser` tests the app's page and takes about 60. It needs Chrome, and the teams' tests skip some without Chrome or `openboard`.
 - `test/live/` holds checks against a throwaway T3. [docs/findings.md](docs/findings.md) has what they showed.
 - `docs/look/` has the approved mockups and screens. `node docs/pictures/make.ts` makes the pictures in the README again, after a change to how the page looks.
 
