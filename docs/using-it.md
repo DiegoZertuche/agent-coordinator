@@ -135,7 +135,7 @@ An alert comes for a question, a suggested change, a permission request, a turn 
 **A team** alerts you for what's on its cards, such as a plan or a question, when its goal is met, when it stopped by itself or couldn't start, and when your Claude plan may be used up. You also hear when your teams' access to T3 is about to end.
 
 - **On the Mac, agent-team can speak instead,** as a notification from "Script Editor". It does so when no device has the app's alerts on. When the app is closed or crashes, it takes over within 3 minutes.
-- **[Connect your teams to T3](#your-teams), or you hear most things twice.** Without that, T3 alerts you each time any agent pauses. With it, T3 still speaks up when an agent answers what you wrote or tapped, for a permission request, and for an error.
+- **[Connect your teams to T3](#your-teams), or you hear most things twice.** Without that, T3 alerts you each time any agent pauses. With it, T3 still speaks up when an agent answers what you wrote or tapped, for a permission request, and for an error. If no phone gets the app's alerts, T3 also tells you about a plan, a question and a goal that's met.
 - **After the Mac restarts,** each team that was running tells you that it stopped by itself. Tap **Start again**.
 
 **With a phone that gets alerts,** the app keeps T3 quiet about its projects: T3 no longer sends an alert for each finished thread. For a permission request, a question asked through T3 or an error, T3 still sends its own, so those can come twice.

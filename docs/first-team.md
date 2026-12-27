@@ -1,6 +1,6 @@
 # A first small team
 
-This starts the app next to the ones you use now, and lets a real team do one small thing in a folder you can throw away. It takes about half an hour, and most of that is waiting. It uses your Claude plan.
+This starts the app next to the ones you use now, and lets a real team do one small thing in a folder you can throw away. It uses your Claude plan. How long it takes with a real model isn't known yet.
 
 **Only you do this,** in your own terminal. An app that an agent started can't make a team.
 
@@ -48,7 +48,11 @@ Your real app, your real teams and their data aren't touched. This copy has othe
   open index.html
   ```
 
-**Write down** each alert that came twice, came for nothing, or didn't come. With the team connected to T3, only T3 tells you that an agent answered what you wrote, and only the app tells you the rest. For a permission request or an error you may hear from both.
+**Write down** each alert that came twice, came for nothing, or didn't come. This is how it should be once the team is connected to T3:
+
+- **An agent answers what you wrote or tapped:** only T3 tells you.
+- **A plan, a question, a goal that's met:** only the app, if a phone gets its alerts. If only your Mac does, T3 tells you too, because you may not be there.
+- **A permission request or an error:** maybe both.
 
 ## Stop it
 
