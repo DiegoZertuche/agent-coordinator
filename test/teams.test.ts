@@ -103,9 +103,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 }).on("close", () => process.exit(0));`);
   return path;
 };
-for (const [how, what] of [["hangs", "for (;;);"], ["ends", "process.exit(1);"]] as const) {
+// Only the one that hangs is waited for. The time for that also counts for the program's own start, so on a busy computer it can't be short.
+for (const [how, what, patience] of [["hangs", "for (;;);", 5_000], ["ends", "process.exit(1);", undefined]] as const) {
   test(`a team on which reading ${how} is marked, and the others are still read`, async (t) => {
-    const { dir, store } = await setup(t), door = new Teams({ store, session: false, home: dir, every: 20, patience: 400, program: program(dir, what) });
+    const { dir, store } = await setup(t), door = new Teams({ store, session: false, home: dir, every: 20, patience, program: program(dir, what) });
     t.after(() => door.stop());
     const bad = store.addTeam({ name: "Bad", repo: "/bad", place: "bad" }).id, good = store.addTeam({ name: "Good", repo: "/good", place: "good" }).id;
     door.watch();

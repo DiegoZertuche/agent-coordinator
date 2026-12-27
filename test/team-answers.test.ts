@@ -23,7 +23,7 @@ async function setup(t: TestContext) {
   const id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
   /** Starts the app's part, as `npm start` does. */
   const run = async () => {
-    const teams = new Teams({ store, session: false, home: stand.home, every: 20, patience: 1500 }), answers = new TeamAnswers({ store, teams, hold: HOLD, every: 5, again: 20 });
+    const teams = new Teams({ store, session: false, home: stand.home, every: 20 }), answers = new TeamAnswers({ store, teams, hold: HOLD, every: 5, again: 20 });
     const leave = teams.watch();
     answers.start();
     const stop = async () => { answers.stop(); leave(); await teams.stop(); };

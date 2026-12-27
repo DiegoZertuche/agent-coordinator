@@ -13,9 +13,9 @@ import { temp } from "./temp.ts";
 import { pause, until } from "./until.ts";
 
 // Starting, stopping, pausing and what the user sets, against made-up teams.
-async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}, patience = 1500) {
+async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), store = new Store(join(dir, "data"));
-  const teams = new Teams({ store, home: stand.home, t3Home: stand.t3Home, act: stand.act, every: 20, patience: 1500, ...options }), care = new TeamCare({ teams, home: stand.home, patience });
+  const teams = new Teams({ store, home: stand.home, t3Home: stand.t3Home, act: stand.act, every: 20, ...options }), care = new TeamCare({ teams, home: stand.home });
   const leave = teams.watch();
   t.after(async () => { care.stop(); leave(); await teams.stop(); await stand.close(); store.close(); });
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }] }), id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
@@ -77,7 +77,7 @@ test("a start that doesn't work says why in plain words, and never in the team's
 
 test("a team that doesn't answer a stop isn't said to be stopped, and a lost answer is no problem", async (t) => {
   // No answer comes at all, and the time that it has for that passes only when the test says so.
-  const { stand, care, teams, id, still, cmds, self } = await setup(t, { patience: 30_000 }, 60_000), { now } = Date;
+  const { stand, care, teams, id, still, cmds, self } = await setup(t), { now } = Date;
   let shift = 0;
   t.mock.method(Date, "now", () => now() + shift);
   stand.cut = Array(1000).fill("before");
@@ -179,17 +179,15 @@ test("a program that doesn't understand every part of a call gets none", async (
 });
 
 test("a stop that nobody answered isn't sent again once the computer was asleep", async (t) => {
-  const { stand, care, teams, id, self, still, cmds } = await setup(t, { patience: 200 }), { now } = Date, call = teams.call.bind(teams);
+  const { stand, care, teams, id, self, still, cmds } = await setup(t), { now } = Date, call = teams.call.bind(teams);
   let shift = 0, tried = 0;
-  teams.call = async (...what) => { const reply = await call(...what); tried++; return reply; };
+  // It falls asleep right after the first try, and the team could take the next one.
+  teams.call = async (...what) => { const reply = await call(...what); tried++; shift = 3_600_000; return reply; };
   t.mock.method(Date, "now", () => now() + shift);
-  stand.silent = true;
+  stand.cut = ["before"];
   care.turn(id, "down", self);
-  await until("it got no answer", () => tried === 1);
-  shift = 3_600_000;
-  stand.silent = false;
   await still();
-  assert.deepEqual([care.of(id).problem !== null, cmds()], [true, []]);
+  assert.deepEqual([care.of(id).problem !== null, tried, cmds()], [true, 1, []]);
 });
 
 test("limits, models and pull requests are set one after the other, also while the team is stopped", async (t) => {
