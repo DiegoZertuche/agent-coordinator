@@ -83,7 +83,7 @@ function place(t: TestContext) {
   writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n"); mkdirSync(join(repo, ".team"));
   const { AGENT_TEAM_HOME: _h, TEAM_KEY: _k, TEAM_DIR: _d, CLAUDECODE: _c, TEAM_AS_PERSON: _p, ...rest } = process.env;
   const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: state, TEAM_NODE: process.execPath };
-  const engine = `const made = new FakeEngine(); const wake = made.wake.bind(made); made.wake = async (id, text) => { if (process.env.SLOW) await new Promise((r) => setTimeout(r, Number(process.env.SLOW))); return wake(id, text); };\n`;
+  const engine = `import { existsSync, writeFileSync } from "node:fs";\nconst made = new FakeEngine(); const wake = made.wake.bind(made); made.wake = async (id, text) => { if (process.env.SLOW) { writeFileSync(process.env.SLOW, ""); while (!existsSync(process.env.SLOW + "-go")) await new Promise((r) => setTimeout(r, 20)); } return wake(id, text); };\n`;
   writeFileSync(join(repo, ".team/config.json"), JSON.stringify({ messages: fake("messages", "FakeMessages"), engine: fake("engine", "FakeEngine", engine), alerts: false, tick_ms: 50 }));
   const command = (more: object, ...a: string[]) => new Promise<string>((ok, bad) => execFile(join(import.meta.dirname, "../bin/team"), a, { cwd: repo, env: { ...env, ...more }, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o)) : ok(o.trim()))).stdin!.end());
   process.env.AGENT_TEAM_HOME = state; git(repo, "init", "-q"); const { dir } = project(repo); delete process.env.AGENT_TEAM_HOME;
@@ -101,10 +101,11 @@ test("two that start a team at the same time start one", { timeout: 60_000 }, as
   await p.team("down"); await p.until("it has ended", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "stopped");
 });
 test("a team that is started again while the last one still ends waits for it", { timeout: 60_000 }, async (t) => {
-  const p = place(t); await p.team("setup"); await p.command({ SLOW: "1500" }, "up"); await p.team("goal", "g");
-  await p.until("it is in the middle of something", () => { const s = p.kept(); try { return s.get("goal"); } finally { s.close(); } }); await new Promise((r) => setTimeout(r, 200));
+  const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g");
+  await p.until("it is in the middle of something", () => existsSync(slow));
   await p.team("down"); await p.until("it takes no more calls", async () => (await runs(p.dir)) === "stopped"); assert.equal((await p.pids()).length, 1, "it still ends what it began");
-  assert.match(await p.team("up"), /running/); assert.equal((await p.pids()).length, 1);
+  const up = p.team("up"); await p.until("the next one is there and waits", async () => (await p.pids()).length === 2 && (await runs(p.dir)) === "starting"); writeFileSync(`${slow}-go`, "");
+  assert.match(await up, /running/); assert.equal((await p.pids()).length, 1);
   const s = p.kept(); try { assert.equal(s.agents().filter((a) => a.name === "coordinator" && a.session).length, 1); assert.ok(Number(s.get("alive")) > 0); } finally { s.close(); }
 });
 test("a stop with an ID counts once, also when the team runs again by then", { timeout: 60_000 }, async (t) => {
