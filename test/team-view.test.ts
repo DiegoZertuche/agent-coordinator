@@ -179,6 +179,26 @@ test("each card says what can be tapped, and whether it takes words", () => {
   assert.deepEqual(of("other", "x", "limit"), [["OK"], null, null]);
   assert.deepEqual(of("other", "x", "quiet"), [[], "answer", null]);
 });
+const ODD_PLANS: [string, unknown][] = [
+  ["a body that's a list", { briefs: [{ key: "a", role: "engineer", title: "One", done: "it works", body: ["First this", "then that"] }] }], ["a file that's an object", { briefs: [{ key: "a", role: "engineer", title: "One", done: "it works", files: [{ path: "a.ts" }] }] }],
+  ["nothing in it", {}], ["no pieces of work", { briefs: [] }], ["a piece without its end", { briefs: [{ key: "a", role: "engineer", title: "One" }] }], ["a piece that's a word", { briefs: ["One"] }], ["a list", []], ["a word", "yes"],
+  ["a title that's an object", { briefs: [{ key: "a", role: "engineer", title: { is: "One" }, done: "it works" }] }], ["a role without a text", { roles: [{ name: "map-maker" }], briefs: [{ key: "a", role: "engineer", title: "One", done: "it works" }] }],
+  ["needs that are a word", { briefs: [{ key: "a", role: "engineer", title: "One", done: "it works", needs: "b" }] }],
+];
+for (const [what, plan] of ODD_PLANS) test(`a plan with ${what} says that it can't be shown, can't be approved, and can still be changed`, () => {
+  const shown = view({ ...asks("plan", 'here is the plan. Reply "approve", or say what to change.\n\n1. **One** <b>'), plan: plan as TeamState["plan"] }), [card] = shown.asks;
+  assert.deepEqual([shown.mood, card.id, card.kind, card.plan, card.picks, card.words], ["needs", "a7-5", "plan", null, [], "changes"]);
+  assert.match(card.q, /can’t be shown/);
+  assert.match(card.html!, /One/);
+  assert.doesNotMatch(card.html!, /<b>|Reply/);
+});
+test("a plan that leaves out what it may is shown", () => {
+  const plan = { roles: null, briefs: [{ key: "a", role: "engineer", title: "One", done: "it works", body: null, files: null, needs: null, branch: null, reviewer: null }] };
+  assert.deepEqual(view({ ...asks("plan", "x"), plan: plan as unknown as TeamState["plan"] }).asks[0].plan!.briefs, [{ title: "One", line: "Engineer. it works.", more: null }]);
+});
+test("a brief that isn't text is never handed on as something else", () => {
+  for (const more of [{ body: { 0: 1 } }, { title: { 0: 1 } }, { note: { 0: 1 }, state: "blocked" }]) assert.throws(() => view({ briefs: [work(1, "blocked", more as unknown as Partial<Work>)] }), /isn't text/);
+});
 test("a session that waits in T3 leads there, and its thread's ID is nowhere else", () => {
   const [card] = view({ ...asks("session", "engineer-1 is waiting for you in its own session: x", "session:engineer-1"), talks: { "engineer-1": { session: "thread-7", since: 0 } } }).asks;
   assert.deepEqual([card.picks, card.words, card.agent, card.t3], [[], null, "engineer-1", "t3code://threads/env-1/thread-7"]);

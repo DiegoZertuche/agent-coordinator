@@ -1,4 +1,6 @@
 // Teams on the page: in the list, on their own pages, and in the office. The teams are made up, and what they keep is read by the real reader.
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
@@ -331,4 +333,50 @@ test("someone signed out sees no team", async (t) => {
   await other.getByText("This page isn’t signed in.").first().waitFor();
   assert.equal((await other.locator("body").innerText()).includes("Choir"), false);
   await other.context().close();
+});
+
+for (const size of ["wide", "phone"] as const) test(`a coordinator's project whose data makes no sense says so, and everything else goes on (${size})`, async (t) => {
+  const { page, store, made, dir } = await start(t, { size, names: ["Choir Site"] }), { id } = store.projects().find((one) => store.board.tasks(one.id).length > 0)!, steps = store.board.tasks(id)[0].steps;
+  const db = new DatabaseSync(join(dir, "data", "coordinator.db")), set = (text: string) => { db.prepare("UPDATE tasks SET steps = ? WHERE projectId = ?").run(text, id); store.board.emit("change"); }, mine = page.locator(`#groups [data-project="${id}"]`).first();
+  t.after(() => db.close());
+  set("{rubbish");
+  await mine.getByText("Can’t be read").waitFor();
+  await mine.click();
+  await page.getByText("This project can’t be read right now. Trying again.").waitFor();
+  assert.equal(await page.locator("#box").isVisible(), false);
+  for (const what of ["#side", "#toggle"]) assert.equal(await page.locator(what).isVisible(), false, "it doesn't say that there are no tasks");
+  await picture(page, `project-unread-${size}`);
+  if (size === "phone") {
+    // The same while its tasks are open.
+    set(JSON.stringify(steps));
+    await page.locator("#tabs").getByRole("tab", { name: "Tasks" }).click();
+    await page.locator("#lists li").first().waitFor();
+    set("{rubbish");
+    await page.getByText("This project can’t be read right now. Trying again.").waitFor();
+    assert.equal(await page.locator("#tabs").isVisible(), false);
+    await back(page);
+  }
+  if (size === "wide") await page.mouse.move(900, 500); // the list stays still while it's pointed at
+  made["Choir Site"].ask("Which day? I’d take Friday.");
+  await page.locator("#groups", { hasText: "Which day?" }).first().waitFor();
+  assert.deepEqual(await sideways(page), []);
+  if (size === "wide") {
+    await page.getByRole("tab", { name: "Office" }).click();
+    await page.locator(`.seat[data-project="${id}"]`, { hasText: "Can’t be read" }).waitFor();
+    await page.getByRole("tab", { name: "Projects" }).click();
+  }
+  set(JSON.stringify(steps));
+  await until("it's back", async () => !(await page.locator("#groups").textContent())!.includes("Can’t be read"));
+  await mine.click();
+  await page.locator("#box").waitFor();
+});
+
+test("a plan that can't be shown says so, can't be approved, and takes what to change", async (t) => {
+  const { page, made, row, view } = await start(t, { names: ["Choir Site"] }), team = made["Choir Site"];
+  team.keeps.set("plan", JSON.stringify({ briefs: [{ key: "a", role: "engineer", title: "One", done: "it works", body: ["First this", "then that"] }] }));
+  team.ask('here is the plan. Reply "approve", or say what to change.', "plan");
+  await row("Choir Site").click();
+  await view.getByText("This plan can’t be shown, so it can’t start.").waitFor();
+  assert.deepEqual(await view.locator(".ask .answers .btn").allTextContents(), ["Ask for changes"]);
+  await picture(page, "team-plan-unread");
 });

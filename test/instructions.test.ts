@@ -195,3 +195,15 @@ test("what can't be suggested is refused with a reason", (t) => {
   store.pages.write(() => store.pages.run("DELETE FROM homes WHERE projectId = 'one'"));
   no({}, /doesn't have its files from the app yet/);
 });
+
+test("a tap that can't be applied right now holds no other up, and comes at the next look", (t) => {
+  const { instructions, offer, card, state, wait, store, pages } = setup(t), one = offer().id, two = suggest(store, "two", "ways", { question: "Q?", why: "W.", old: "two", new: "2" }).id, { addVersion } = pages;
+  instructions.tap("one", card(one), 0);
+  instructions.tap("two", card(two), 0);
+  const mock = t.mock.method(pages, "addVersion", (version: Parameters<typeof addVersion>[0]) => { if (version.suggestedBy === "one") throw new Error("database is locked"); return addVersion.call(pages, version); });
+  wait(6_000);
+  assert.deepEqual([state(one), pages.suggestions("two").find((entry) => entry.id === two)!.state], ["held", "applied"]);
+  mock.mock.restore();
+  wait(1_000);
+  assert.equal(state(one), "applied");
+});

@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -363,4 +364,36 @@ test("a project that another program takes off the list while the page is being 
   await until("it's back", () => again() !== undefined);
   const back = again().projects.find((one: any) => one.id === "mine");
   assert.deepEqual([back.name, back.items.length, back.order.length], ["mine", 2, 2]);
+});
+
+test("a project whose own data makes no sense costs only that one, and is back once it does", async (t) => {
+  const { live, link, store, standin, dir } = await setup(t), { lines, next } = await live(), db = new DatabaseSync(join(dir, "data", "coordinator.db")), last = (id: string) => lines.flatMap((line) => line.projects).findLast((one: any) => one.id === id);
+  t.after(() => db.close());
+  await next(1);
+  store.addProject(standin.add("second", new Thread().ask("Still here").end()));
+  const task = store.board.addTask("mine", { title: "Emails" }), steps = (text: string) => { db.prepare("UPDATE tasks SET steps = ? WHERE id = ?").run(text, task.id); store.board.emit("change"); };
+  await until("both are there", () => lines.flatMap((line) => line.projects).some((one: any) => one.id === "second" && one.items.length === 1) && lines.at(-1).list.includes("mine"));
+  steps("{rubbish");
+  await until("it says so", () => last("mine").refused === "unread");
+  const fresh = await live();
+  await until("a new page has both", () => fresh.lines[0]?.projects.length === 2);
+  assert.deepEqual(fresh.lines[0].projects.map((one: any) => [one.name, one.mood, one.refused, one.items.length]), [["mine", "unsure", "unread", 0], ["second", "resting", null, 1]]);
+  standin.threads.get("thread-second")!.ask("Two").says("Goes on.").end();
+  standin.push("second");
+  await until("the other one goes on", () => JSON.stringify(last("second")).includes("Goes on."));
+  steps("[]");
+  await until("it's back", () => last("mine").refused === null && last("mine").items?.length === 2);
+  assert.equal(link.status, "connected");
+});
+
+test("data that can't be read for a while ends neither the app nor an open page's news", async (t) => {
+  const { live, store } = await setup(t), { lines, next } = await live(), locked = () => { throw new Error("database is locked"); };
+  await next(1);
+  const mocks = [t.mock.method(store, "projects", locked), t.mock.method(store, "teams", locked), t.mock.method(store.pages, "all", locked), t.mock.method(store.pages, "homes", locked), t.mock.method(store, "teamTaps", locked), t.mock.method(store.board, "answers", locked)];
+  store.board.emit("change");
+  await new Promise((r) => setTimeout(r, 2_500));
+  for (const mock of mocks) mock.mock.restore();
+  assert.equal(lines.length, 1);
+  const again = await live();
+  await until("a page has everything", () => again.lines[0]?.list.includes("mine"));
 });

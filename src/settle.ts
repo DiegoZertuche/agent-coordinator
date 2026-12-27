@@ -40,7 +40,7 @@ export class Settle {
     const due = store.board.due(), now = Date.now();
     if (due.length === 0 || (now - this.#asked.at < AGAIN && due.every(({ id }) => this.#asked.ids.has(id)))) return;
     this.#asked = { ids: new Set(due.map(({ id }) => id)), at: now };
-    for (const { id } of store.projects()) {
+    for (const { id } of store.projects()) try { // one that makes no sense, or that T3 says nothing about, holds no other up
       const links = store.board.links(id).filter(({ threadId }) => due.some((one) => one.threadId === threadId));
       if (links.length === 0) continue;
       const standing = await link.gate.standing(id);
@@ -48,7 +48,7 @@ export class Settle {
         const [one] = store.board.due(threadId), stands = standing.get(linkId);
         if (one && stands && stands !== "open") await this.#settle(id, linkId, one).catch(() => {});
       }
-    }
+    } catch {}
   }
 
   /** What T3 did is seen in its list, also if its answer got lost: then the next look finds the thread settled, or taken out again. */

@@ -125,25 +125,25 @@ export class Talks extends EventEmitter<{ change: [] }> {
 
   #look() {
     const wanted = new Set<string>();
-    for (const { id } of this.#store.teams()) {
-      const { team } = this.#teams.of(id);
-      if (!team) { // not read yet, or for now
-        for (const key of [...this.#opened, ...this.#followed.keys()]) if (key.startsWith(`${id} `)) wanted.add(key);
-        continue;
-      }
-      for (const name of this.shown(id)) {
-        const key = keyOf(id, name), session = Object.hasOwn(team.talks, name) ? team.talks[name].session : null;
-        wanted.add(key);
-        if (session === null) { this.#followed.delete(key); continue; }
-        let entry = this.#entry(id, name, session);
-        const over = entry?.state.projection && !this.#may(id, name); // it's no agent's any more, also when nothing new is said there
-        if (over) entry = null;
-        if (!entry) this.#followed.set(key, (entry = { at: Date.now(), was: Boolean(over), session, state: client.initialThreadStreamState, following: false, tries: 0, again: 0, lost: false, older: null, filling: false, memo: null }));
-        if (over) this.emit("change");
-        if (!entry.following && this.#link.status === "connected" && Date.now() >= entry.again) void this.#follow(id, name, entry);
-      }
-    }
+    const keep = (id: string) => { for (const key of [...this.#opened, ...this.#followed.keys()]) if (key.startsWith(`${id} `)) wanted.add(key); };
+    // A team that makes no sense holds no other up, and loses none of its own.
+    for (const { id } of this.#store.teams()) try { this.#lookAt(id, wanted, keep); } catch { keep(id); }
     for (const key of [...this.#opened, ...this.#followed.keys()]) if (!wanted.has(key)) { this.#opened.delete(key); this.#followed.delete(key); }
+  }
+  #lookAt(id: string, wanted: Set<string>, keep: (id: string) => void) {
+    const { team } = this.#teams.of(id);
+    if (!team) return keep(id); // not read yet, or for now
+    for (const name of this.shown(id)) {
+      const key = keyOf(id, name), session = Object.hasOwn(team.talks, name) ? team.talks[name].session : null;
+      wanted.add(key);
+      if (session === null) { this.#followed.delete(key); continue; }
+      let entry = this.#entry(id, name, session);
+      const over = entry?.state.projection && !this.#may(id, name); // it's no agent's any more, also when nothing new is said there
+      if (over) entry = null;
+      if (!entry) this.#followed.set(key, (entry = { at: Date.now(), was: Boolean(over), session, state: client.initialThreadStreamState, following: false, tries: 0, again: 0, lost: false, older: null, filling: false, memo: null }));
+      if (over) this.emit("change");
+      if (!entry.following && this.#link.status === "connected" && Date.now() >= entry.again) void this.#follow(id, name, entry);
+    }
   }
 
   /** Always from the start, because only a full picture tells the gate again where the thread sits. */

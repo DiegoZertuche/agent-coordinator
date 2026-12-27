@@ -562,3 +562,14 @@ test("what a note says", () => {
   assert.equal(noteFor([page("- a\n", `- ${"b".repeat(1600)}\n`), page("- a\n", "- c\n", "Checklists", "checklists.md")]), `${START}Read these files in your folder again now: ways-of-working.md, checklists.md.${END}`);
   assert.equal(noteFor([page(null, "- a\n")]), `${START}Read this file in your folder again now: ways-of-working.md.${END}`);
 });
+
+test("a coordinator whose note can't be made sense of holds no other up", async (t) => {
+  const { standin, run, save, pass, later, pages } = await setup(t);
+  pages.run("INSERT INTO notes VALUES (?, ?, ?, ?)", "one", "x", "{rubbish", Date.now());
+  run();
+  save("checklists", null, (body) => `${body}\n## Extra\n- one\n`);
+  await pass(WAIT);
+  assert.deepEqual(standin.notes.map(([thread]) => thread), ["thread-two"]);
+  await later();
+  assert.deepEqual(standin.notes.map(([thread]) => thread), ["thread-two", "thread-one"], "what makes no sense is given up in the end");
+});

@@ -77,7 +77,9 @@ export class Files {
   }
 
   #each(work: (known: Known, home: Home) => void) {
-    for (const known of this.#store.pages.homes()) {
+    let all: Known[] = [];
+    try { all = this.#store.pages.homes(); } catch {} // a locked database can be read at the next look
+    for (const known of all) {
       try {
         const home = Home.open(known);
         if (home === null) throw new Error(`${known.folder} isn't there any more, or is another folder now.`);

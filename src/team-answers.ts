@@ -5,7 +5,7 @@ import { HOLD, NOTE } from "./answers.ts";
 import { NotAllowed } from "./gate.ts";
 import type { Store, TeamTap } from "./store.ts";
 import { OVER } from "./team-words.ts";
-import type { Cmd, TeamState, Teams } from "./teams.ts";
+import type { Cmd, Planned, TeamState, Teams } from "./teams.ts";
 
 type Ask = TeamState["asks"][number];
 /** The name of a question's card. With the moment it was asked, so that a team that's started over never has the same one again. */
@@ -21,6 +21,17 @@ const LATE = 60_000, TOO_LATE = "This waited too long, so nothing was sent.", EL
 const TRIES = 3;
 /** `said` is what stands there after the tap. */
 type Choice = { label: string; said: string; cmd: Cmd; args: Record<string, unknown> };
+
+const isText = (value: unknown): value is string => typeof value === "string", isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const orNone = (is: (value: unknown) => boolean) => (value: unknown) => value === undefined || value === null || is(value), listOf = (is: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(is);
+const isPiece = (one: unknown) => isObject(one) && [one.key, one.role, one.title, one.done].every(isText) && [one.body, one.branch, one.reviewer].every(orNone(isText)) && [one.files, one.needs].every(orNone(listOf(isText)));
+/** What waits for the user's yes, if all of it can be shown. An agent wrote it, so it can be anything: agent-team refuses an odd one, and an earlier version of it kept some. */
+export function planOf({ plan }: TeamState): { roles: { name: string; text: string }[]; briefs: Planned[] } | null {
+  if (!isObject(plan) || !listOf(isPiece)(plan.briefs) || plan.briefs.length === 0 || !orNone(listOf((role) => isObject(role) && isText(role.name) && isText(role.text)))(plan.roles)) return null;
+  return { roles: plan.roles ?? [], briefs: plan.briefs };
+}
+/** Whether a card is about a plan that can't be shown. Nobody approves what they can't see, but they can still say what to change. */
+export const isHidden = ({ kind }: Pick<Ask, "kind">, team: TeamState) => kind === "plan" && team.plan !== null && planOf(team) === null;
 
 /** What can be tapped on a card. Whether a yes is one is said here, and never read out of a text. */
 export function choicesOf({ id, at, kind, about, answers }: Ask): Choice[] {
@@ -78,7 +89,7 @@ export class TeamAnswers {
     const { run, team, old } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
     if (before) return before.pick === pick ? "same" : "other";
     const ask = team?.asks.find((one) => cardOf(one) === card), stuck = card.startsWith("r-") && team ? stuckOf(team).find((name) => `r-${name}` === card) : undefined;
-    const choice = (ask ? choicesOf(ask) : stuck === undefined ? [] : again(stuck))[pick];
+    const choice = (ask ? (isHidden(ask, team!) ? [] : choicesOf(ask)) : stuck === undefined ? [] : again(stuck))[pick];
     if (!choice) return "changed";
     if (run === "stopped" || run === "crashed") return "down";
     if (old) return "old";
@@ -107,34 +118,36 @@ export class TeamAnswers {
     const now = Date.now();
     if (this.#looked + LATE < now) this.#waits.clear();
     this.#looked = now;
-    for (const tap of this.#store.teamTaps()) {
-      if (tap.state === "dropped") this.#forget(tap);
-      if (tap.state !== "held" && tap.state !== "sending") continue;
-      const first = tap.state === "held";
-      if (first && tap.due > now + this.#hold) this.#store.hastenTeamTap(tap.id, now + this.#hold);
-      if ((first && tap.due > now) || this.#busy.has(tap.id) || (this.#next.get(tap.id) ?? 0) > performance.now()) continue;
-      if (first && tap.due + LATE < now && !this.#waits.has(tap.id)) { this.#drop(tap.id, TOO_LATE, "held"); continue; }
-      if (first && this.#isDown(tap.teamId)) {
-        this.#waits.add(tap.id);
-        this.#next.set(tap.id, performance.now() + this.#again);
-        void this.#teams.refresh(tap.teamId).catch(() => {}); // nobody else may be looking
-        continue;
-      }
-      if (first && this.#waits.delete(tap.id)) {
-        const not = this.#stale(tap);
-        if (not) this.#drop(tap.id, not, "held");
-        else this.#store.keepTeamTap(tap.id, now + this.#hold);
-        continue;
-      }
-      if (first && !this.#store.moveTeamTap(tap.id, "held", "sending")) continue;
-      this.#busy.add(tap.id);
-      // One that was on its way when the app ended or the Mac fell asleep. While the app is there, it tries again all the time.
-      const late = !first && tap.due + LATE < now && (this.#sent.get(tap.id) ?? 0) + LATE < now;
-      void this.#send(tap, first, late).catch(() => {}).finally(() => {
-        this.#busy.delete(tap.id);
-        this.#next.set(tap.id, performance.now() + this.#again);
-      });
+    // One that makes no sense holds no other up.
+    for (const tap of this.#store.teamTaps()) try { this.#move(tap, now); } catch {}
+  }
+  #move(tap: TeamTap, now: number) {
+    if (tap.state === "dropped") this.#forget(tap);
+    if (tap.state !== "held" && tap.state !== "sending") return;
+    const first = tap.state === "held";
+    if (first && tap.due > now + this.#hold) this.#store.hastenTeamTap(tap.id, now + this.#hold);
+    if ((first && tap.due > now) || this.#busy.has(tap.id) || (this.#next.get(tap.id) ?? 0) > performance.now()) return;
+    if (first && tap.due + LATE < now && !this.#waits.has(tap.id)) { this.#drop(tap.id, TOO_LATE, "held"); return; }
+    if (first && this.#isDown(tap.teamId)) {
+      this.#waits.add(tap.id);
+      this.#next.set(tap.id, performance.now() + this.#again);
+      void this.#teams.refresh(tap.teamId).catch(() => {}); // nobody else may be looking
+      return;
     }
+    if (first && this.#waits.delete(tap.id)) {
+      const not = this.#stale(tap);
+      if (not) this.#drop(tap.id, not, "held");
+      else this.#store.keepTeamTap(tap.id, now + this.#hold);
+      return;
+    }
+    if (first && !this.#store.moveTeamTap(tap.id, "held", "sending")) return;
+    this.#busy.add(tap.id);
+    // One that was on its way when the app ended or the Mac fell asleep. While the app is there, it tries again all the time.
+    const late = !first && tap.due + LATE < now && (this.#sent.get(tap.id) ?? 0) + LATE < now;
+    void this.#send(tap, first, late).catch(() => {}).finally(() => {
+      this.#busy.delete(tap.id);
+      this.#next.set(tap.id, performance.now() + this.#again);
+    });
   }
 
   #drop(id: string, why: string, from: "held" | "sending" = "sending") {

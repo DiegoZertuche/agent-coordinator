@@ -22,7 +22,7 @@ export class Instructions {
   }
 
   start() {
-    this.#timer = setInterval(() => this.#look(), 200).unref();
+    this.#timer = setInterval(() => { try { this.#look(); } catch {} }, 200).unref(); // a locked database can be read at the next look
   }
   stop() {
     clearInterval(this.#timer);
@@ -112,7 +112,7 @@ export class Instructions {
 
   #look() {
     const { pages } = this.#store, due = (id?: number): Suggestion[] => pages.all("SELECT * FROM suggestions WHERE state = 'held' AND due <= ? AND id = coalesce(?, id)", Date.now(), id ?? null);
-    for (const { id } of due()) pages.write(() => {
+    for (const { id } of due()) try { pages.write(() => {
       // Read again inside the write, so that two programs can't both apply it.
       for (const one of due(id)) {
         if (one.pick !== 0) { this.#end(one, "declined"); continue; }
@@ -120,7 +120,7 @@ export class Instructions {
         if (body === null) this.#end(one, "stale");
         else this.#end(one, "applied", this.#add(current, { body, name: current.name, by: "suggestion", suggestedBy: one.projectId, label: labelOf(current.body, body) }));
       }
-    });
+    }); } catch {} // it holds no other up, and is tried again
   }
 
   #end(one: Suggestion, state: Suggestion["state"], versionId: number | null = null) {

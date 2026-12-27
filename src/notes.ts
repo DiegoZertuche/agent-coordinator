@@ -58,7 +58,7 @@ export class Notes {
   async #look() {
     const { store } = this.#o, making = new Set(store.pages.setups().map((setup) => setup.id));
     // A new coordinator's hello comes first. T3 would take a note for its first message.
-    for (const { id } of store.projects()) if (!making.has(id)) await this.#bring(id).catch((error) => this.#failing(id, null, error));
+    for (const { id } of store.projects()) if (!making.has(id)) await this.#bring(id).catch((error) => this.#failing(id, null, error)).catch(() => {}); // one that makes no sense holds no other up
   }
 
   async #bring(projectId: string) {

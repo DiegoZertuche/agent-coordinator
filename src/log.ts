@@ -20,12 +20,16 @@ export class Log {
     } catch {} // a full disk is no reason to stop the app
   }
 
-  /** Its message can hold a key or what someone wrote, so only the kind and the place are kept. */
   crash(error: unknown) {
-    const { name, message, stack, code } = error instanceof Error ? (error as NodeJS.ErrnoException) : { name: "unknown", message: "", stack: "", code: undefined };
-    // The message stands before the calls, and could look like one.
-    const calls = (stack ?? "").slice(Math.max(0, (stack ?? "").indexOf(message)) + message.length), place = /^ {4}at .*\/((?:src|vendor)\/[\w./-]+:\d+:\d+)\)?$/m.exec(calls)?.[1];
-    const words = [/^\w{1,40}$/.test(name) ? name : "Error", ...(typeof code === "string" && /^[A-Z][A-Z\d_]{1,40}$/.test(code) ? [code] : []), ...(place ? [`at ${place}`] : [])];
-    this.line(`The app stopped unexpectedly: ${words.join(" ")}`);
+    this.line(`The app stopped unexpectedly: ${traceOf(error)}`);
   }
+}
+
+/** What went wrong, for a log. An error's message can hold a key or what someone wrote, so only its kind and the place are told. */
+export function traceOf(error: unknown): string {
+  const { name, message, stack, code } = error instanceof Error ? (error as NodeJS.ErrnoException) : { name: "unknown", message: "", stack: "", code: undefined };
+  // The message stands before the calls, and could look like one.
+  const calls = (stack ?? "").slice(Math.max(0, (stack ?? "").indexOf(message)) + message.length), place = /^ {4}at .*\/((?:src|vendor)\/[\w./-]+:\d+:\d+)\)?$/m.exec(calls)?.[1];
+  const words = [/^\w{1,40}$/.test(name) ? name : "Error", ...(typeof code === "string" && /^[A-Z][A-Z\d_]{1,40}$/.test(code) ? [code] : []), ...(place ? [`at ${place}`] : [])];
+  return words.join(" ");
 }

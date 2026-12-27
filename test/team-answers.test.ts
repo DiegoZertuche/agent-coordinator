@@ -529,3 +529,27 @@ for (const [what, method] of [["read", "teamTaps"], ["written to", "moveTeamTap"
   locked.mock.restore();
   await until("approved", () => briefs() === 3 && waits(answers).length === 0);
 });
+
+test("a plan that can't be shown isn't approved by a tap, and the user can still ask for changes", async (t) => {
+  const { made, id, run, calls } = await setup(t);
+  made.keeps.set("plan", JSON.stringify({ briefs: [{ ...PLAN.briefs[0], body: ["First this", "then that"] }] }));
+  const ask = made.ask("here is the plan.", "plan"), { answers, teams, sees } = await run();
+  await sees(ask);
+  assert.equal(answers.tap(id, made.card(ask), 0), "changed");
+  assert.deepEqual([answers.of(id), calls()], [[], []]);
+  const { at } = teams.of(id).team!.asks[0];
+  assert.equal((await teams.call(id, "answer", { id: ask, at, text: "Write it again", yes: false, once: "words", of: made.self })).is, "done");
+  await until("it's dealt with", () => teams.of(id).team!.asks.length === 0);
+});
+test("one tap that can't be looked at holds no other up", async (t) => {
+  const { stand, store, made, id, run, pass, calls } = await setup(t), other = stand.make("other", { goal: "Another.", agents: [{ name: "coordinator" }] }), second = store.addTeam({ name: "Other", repo: other.repo, place: other.place }).id;
+  const asks = [made.ask("Which?", "question", "coordinator", ["Both"]), other.ask("What?", "question", "coordinator", ["All"])], { answers, teams, sees } = await run();
+  await sees(asks[0]);
+  await until("the other one too", () => teams.of(second).team?.asks.length === 1);
+  answers.tap(id, made.card(asks[0]), 0);
+  answers.tap(second, other.card(asks[1]), 0);
+  const move = store.moveTeamTap.bind(store), [{ id: odd }] = store.teamTaps(id);
+  t.mock.method(store, "moveTeamTap", (...what: Parameters<typeof move>) => { if (what[0] === odd) throw new TypeError("odd"); return move(...what); });
+  pass();
+  await until("the other team has its answer", () => calls().some(([, args]) => (args as { text?: string }).text === "All"));
+});

@@ -81,6 +81,41 @@ test("a team that can't be read says so, and holds nothing else up", async (t) =
   await until("the coordinator's chat goes on", () => JSON.stringify(lines).includes("Second."));
 });
 
+const ONE = { key: "a", role: "engineer", title: "One", done: "it works" };
+const ODD: [string, (team: StandTeam) => void, string][] = [
+  ["a plan whose body is a list", (team) => plans(team, { briefs: [{ ...ONE, body: ["First this", "then that"] }] }), "Has a plan for you"],
+  ["a plan with a file that's an object", (team) => plans(team, { briefs: [{ ...ONE, files: [{ path: "a.ts" }] }] }), "Has a plan for you"],
+  ["an empty plan", (team) => plans(team, {}), "Has a plan for you"],
+  ["a plan with a piece that never ends", (team) => plans(team, { briefs: [{ ...ONE, done: undefined }] }), "Has a plan for you"],
+  ["a brief that isn't text", (team) => { team.keeps.run("update tasks set body=? where id=?", new Uint8Array([1, 2]), team.brief({ title: "One", done: "it works" })); }, "Can’t be read"],
+];
+function plans(team: StandTeam, plan: object) { team.keeps.set("plan", JSON.stringify(plan)); team.ask("here is the plan.", "plan"); }
+
+for (const [what, spoil, state] of ODD) test(`${what} costs only that team, on an open page and on a new one`, async (t) => {
+  const { stand, add, live, standin } = await setup(t), bad = stand.make("bad", MADE["Choir Site"]), good = stand.make("good", MADE["Weather Desk"]);
+  const ids = [add("Bad", bad), add("Good", good)], open = await live();
+  await until("both are there", () => ids.every((id) => open.teams.get(id)?.goal));
+  spoil(bad);
+  await until("it says so", () => open.teams.get(ids[0]).state === state);
+  const fresh = await live();
+  await until("a new page has both", () => fresh.teams.get(ids[0])?.state === state && fresh.teams.get(ids[1])?.goal);
+  good.step("engineer-1", "Went on");
+  standin.threads.get("thread-mine")?.ask("Two").says("Second.").end();
+  standin.push("mine");
+  for (const { lines, teams } of [open, fresh]) {
+    await until("the other team goes on", () => teams.get(ids[1]).agents.some((agent: any) => agent.steps.at(-1) === "Went on"));
+    await until("the coordinator's chat goes on", () => JSON.stringify(lines).includes("Second."));
+  }
+});
+
+test("a team that couldn't be read is back once it can be", async (t) => {
+  const { stand, add, live } = await setup(t), made = stand.make("one", MADE["Choir Site"]), id = add("One", made), { teams } = await live(), brief = made.brief({ title: "One", done: "it works" });
+  made.keeps.run("update tasks set body=? where id=?", new Uint8Array([1, 2]), brief);
+  await until("it says so", () => teams.get(id)?.state === "Can’t be read");
+  made.keeps.run("update tasks set body='Done when: it works' where id=?", brief);
+  await until("it's back", () => teams.get(id).state === "Goal met" && teams.get(id).goal);
+});
+
 test("without a sign-in there are no teams", async (t) => {
   const { stand, add, base } = await setup(t);
   add("One", stand.make("one", MADE["Choir Site"]));

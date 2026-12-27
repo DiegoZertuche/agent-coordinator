@@ -215,3 +215,18 @@ for (const how of ["is linked to a task", "is named by a second team", "is linke
   assert.equal(says("coordinator")!.includes("SECRET"), false);
   if (!how.includes("away")) await until("it's called lost", () => all.of(id, "coordinator")!.lost);
 });
+
+test("a team that can't be made sense of holds no other team's conversations up, and loses none of its own", async (t) => {
+  const { stand, standin, store, id, talks, all, says } = await setup(t), other = stand.make("other", { goal: "Another.", sessions: "other", agents: [{ name: "coordinator" }] });
+  talks("coordinator", brief().says("One.").end());
+  await until("the first one's", () => says("coordinator")?.includes("One."));
+  const shown = all.shown.bind(all), mock = t.mock.method(all, "shown", (team: string) => { if (team === id) throw new TypeError("odd"); return shown(team); });
+  standin.folders.push({ id: "t3-second", workspaceRoot: other.repo });
+  const thread = brief().says("Two.").end();
+  thread.projectId = "t3-second";
+  standin.threads.set("other-coordinator", thread);
+  store.addTeam({ name: "Other", repo: other.repo, place: other.place });
+  await until("the other one's is followed", () => standin.calls.some(([what, which]) => what === "follow" && which === "other-coordinator"));
+  mock.mock.restore();
+  assert.ok(says("coordinator")?.includes("One."));
+});

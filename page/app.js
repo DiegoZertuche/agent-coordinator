@@ -83,6 +83,7 @@ function viewNow() {
   if (inRules(S.view) || PAGES.includes(S.view)) return S.view;
   if (isPhone() ? S.view === 'office' : S.main === 'office' && !(S.inRoom && team())) return 'office';
   if (S.setups.has(S.pid) && !(isPhone() && S.view === 'home')) return 'setup';
+  if (here()?.refused === 'unread' && S.view === 'list') return 'chat'; // it has no tasks to list, and says why
   if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief', 'set'].includes(S.view)) return 'chat';
   if (!isPhone() && S.live && S.projects.size + S.setups.size + S.teams.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
   return !isPhone() && ['home', 'office', 'list', 'room'].includes(S.view) ? 'chat' : S.view;
@@ -412,12 +413,13 @@ function opened() {
 }
 /** A coordinator that has only said hello waves. */
 const moodOf = (p) => (p.mood === 'resting' && p.items.size === 1 && [...p.items.values()][0].who === 'them' ? 'hello' : p.mood);
+const doing = (p) => ({ working: 'Working', unsure: 'Can’t be read' })[p.mood] ?? 'Resting';
 function draw(changed = new Set()) {
   const line = lineNow(), view = viewNow(), talk = talking(), main = mainNow(), room = inRoom();
   const p = view === 'office' ? undefined : here(), t = view === 'office' ? undefined : team(), setup = S.setups.get(S.pid), teams = [...S.teams.values()].filter((t) => !S.setups.has(t.id)), making = [...S.setups.values()], all = [...S.projects.values()].filter((p) => !S.setups.has(p.id));
   // Who is being set up sits after the others, and keeps that seat.
   const seats = [...new Set([...S.projects.keys(), ...[...S.setups.values()].filter((s) => !s.team).map((s) => s.id)])], seat = (p) => (p.team ? p.seat : seats.indexOf(p.id));
-  const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && !bare && !room && view !== 'set' && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
+  const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && p?.refused !== 'unread' && !bare && !room && view !== 'set' && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
   const focused = document.activeElement?.closest('[data-k]')?.dataset.k, on = !bare && view !== 'office' ? talkNow() : undefined;
   if (S.words && S.words.on !== on?.id) S.words = null;
   // Before anything else changes the page, or what was being read is measured wrong.
@@ -434,7 +436,7 @@ function draw(changed = new Set()) {
   fill($('#me'), cast(isPhone() ? 'you' : 'me'));
   const homeline = line ? `<p class="homeline" role="status">${options(line)}</p>` : '';
   const row = (p) => `<button class="project" data-project="${esc(p.id)}" data-k="p-${esc(p.id)}" ${!isPhone() && !bare && p === here() ? 'aria-current="true"' : ''}>${cast('list', seat(p), moodOf(p))}<span class="card"><span class="name">${esc(p.name)}</span>${
-    isPhone() ? `<span class="st">${p.mood === 'working' ? `${mark('working')}Working` : 'Resting'}</span>` : p.cards.length && order.open.has(p.id) ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
+    p.mood === 'unsure' ? stateHTML({ mood: p.mood, state: doing(p) }) : isPhone() ? `<span class="st">${p.mood === 'working' ? mark('working') : ''}${doing(p)}</span>` : p.cards.length && order.open.has(p.id) ? `<span class="says">${esc(p.cards[0].question)}</span>` : ''}</span>${isPhone() ? arrow() : ''}</button>`;
   const teamRow = (t) => `<button class="project" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}" ${!isPhone() && !bare && t === team() ? 'aria-current="true"' : ''}>${cast('team', t.seat, t.mood)}<span class="card"><span class="name">${esc(t.name)}</span>${
     !isPhone() && needy(t) && order.open.has(t.id) ? `<span class="says">${esc(t.asks[0].short)}</span>` : stateHTML(t, !isPhone())}</span>${isPhone() ? arrow() : ''}</button>`;
   const arriving = (setup) => `<button class="project" data-project="${esc(setup.id)}" data-k="p-${esc(setup.id)}" ${!isPhone() && view === 'setup' && setup.id === S.pid ? 'aria-current="true"' : ''}>${cast(setup.team ? 'team' : 'list', seat(setup), setup.problem === null ? 'setup' : 'needs')}<span class="card"><span class="name">${esc(setup.name)}</span>${
@@ -443,7 +445,7 @@ function draw(changed = new Set()) {
   const t3Row = teams.length && t3Tells(S.live?.t3) ? `<button class="reminds" data-t3-of="${esc((t ?? teams[0]).id)}" data-k="t3-ends">${esc(t3Line(S.live.t3))}. <span>Connect again</span></button>` : '';
   const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '');
   const floors = () => {
-    const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: p.mood === 'working' ? 'Working' : 'Resting', says: p.cards[0]?.question, picture: cast('desk', seat(p), moodOf(p)) })),
+    const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: doing(p), says: p.cards[0]?.question, picture: cast('desk', seat(p), moodOf(p)) })),
       ...making.map((s) => ({ id: s.id, name: s.name, seat: seat(s), mood: s.problem === null ? 'working' : 'needs', state: 'Setting up', says: s.problem, picture: atDesk('desk', s, seat(s)) }))];
     return homeline + officeHTML({ desks, teams, phone: isPhone() });
   };
@@ -472,7 +474,7 @@ function draw(changed = new Set()) {
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
   $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || backTo();
   $('#toroom').hidden = $('#toset').hidden = isPhone() || !t || room || bare;
-  $('#toggle').hidden = isPhone() || side || !(p ?? t) || room || bare || view === 'set';
+  $('#toggle').hidden = isPhone() || side || p?.refused === 'unread' || !(p ?? t) || room || bare || view === 'set';
   $('#toggle span').textContent = t ? 'Briefs' : 'Tasks';
   $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
@@ -506,7 +508,7 @@ function draw(changed = new Set()) {
     else $('#added').hidden = $('#going').hidden = true;
     size();
   }
-  $('#tabs').hidden = !isPhone() || !(p ?? t) || !['chat', 'list', 'room'].includes(view);
+  $('#tabs').hidden = !isPhone() || !(p ?? t) || p?.refused === 'unread' || !['chat', 'list', 'room'].includes(view);
   if (p) morph($('#tabs'), tabsHTML(p, [['chat', 'Chat'], ['tasks', 'Tasks'], ['threads', 'Threads']], view === 'chat' ? 'chat' : S.tab, true));
   if (t) morph($('#tabs'), tabsHTML({ cards: needy(t) ? t.asks : [] }, [['chat', 'Chat'], ['briefs', 'Briefs'], ['room', 'Room']], view === 'list' ? 'briefs' : view, true));
   if (S.open !== null && !item && !bare && (p ?? t)) lost();
@@ -526,7 +528,7 @@ function draw(changed = new Set()) {
   else if (S.open === null) {
     leaveChat();
     S.item = null;
-    const alone = !p ? line : p.refused === 'gone' ? `This thread is gone in T3. To take it off the list: npm run remove -- --name '${p.name}'` : p.refused === 'trouble' ? 'T3 can’t show this thread right now. Trying again.' : p.refused ? 'This thread has moved in T3. Open it there.' : '';
+    const alone = !p ? line : p.refused === 'gone' ? `This thread is gone in T3. To take it off the list: npm run remove -- --name '${p.name}'` : p.refused === 'trouble' ? 'T3 can’t show this thread right now. Trying again.' : p.refused === 'unread' ? 'This project can’t be read right now. Trying again.' : p.refused ? 'This thread has moved in T3. Open it there.' : '';
     middle.replaceChildren(...(alone ? [make(`<p class="alone quiet">${options(alone)}</p>`)] : []));
   }
 

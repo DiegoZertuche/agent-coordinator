@@ -673,7 +673,8 @@ test("a team whose data can't be made sense of costs only its own alerts, and ag
   const theirs: string[] = [];
   other.team.alert = (text) => theirs.push(text);
   await pass(10 * SECOND);
-  made.keeps.set("plan", JSON.stringify({ briefs: 5 })); // no program of agent-team writes this
+  const brief = made.brief({ title: "One", done: "it's done" });
+  made.keeps.run("update tasks set body=? where id=?", new Uint8Array([1, 2]), brief); // no program of agent-team writes this
   await made.team.askPerson("coordinator", "here is the plan", "plan");
   await pass();
   await pass(10 * SECOND);
@@ -682,12 +683,21 @@ test("a team whose data can't be made sense of costs only its own alerts, and ag
   await pass(10 * SECOND);
   assert.deepEqual([texts(), theirs], [[["phone", "Bird Song", "What color?"]], []]);
 
-  made.keeps.run("delete from kv where key='plan'");
+  made.keeps.run("delete from tasks where id=?", brief);
   made.keeps.run("update asks set answer='x' where kind='plan'");
   await pass(10 * SECOND);
   await asks("Better now?");
   await pass(5 * MINUTE);
   assert.deepEqual([texts().at(-1), said.length], [["phone", "Trail Map", "Better now?"], 1], "it's the app's again");
+});
+
+test("a plan that can't be shown gives one alert, which says what to do", async (t) => {
+  const { made, pass, texts, said } = await setup(t);
+  await pass(10 * SECOND);
+  made.keeps.set("plan", JSON.stringify({ briefs: [{ key: "a", role: "engineer", title: "One", done: "it works", body: ["First this", "then that"] }] }));
+  await made.team.askPerson("coordinator", "here is the plan", "plan");
+  await pass(MINUTE);
+  assert.deepEqual([texts(), said], [[["phone", "Trail Map", "My plan can’t be shown. Ask me to write it again."]], []]);
 });
 
 test("a team whose program is from before this still alerts through the app", async (t) => {

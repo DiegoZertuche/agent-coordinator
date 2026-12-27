@@ -77,23 +77,25 @@ export class Answers {
 
   #look() {
     const now = Date.now();
-    for (const answer of this.#board.answers()) {
-      if ((answer.state !== "held" && answer.state !== "sending") || (answer.state === "held" && answer.due > now)) continue;
-      if (this.#busy.has(answer.id) || (this.#next.get(answer.id) ?? 0) > now) continue;
-      const what: What = answer.what, link = "text" in what ? null : what.link;
-      if (this.#link.status === "connected" && link !== null && !this.#link.belongs(answer.projectId, link)) this.#drop(answer);
-      else if (this.#link.ready(answer.projectId, link)) {
-        if (answer.state === "held") {
-          // The last look at what the user saw. If it's another request by now, or gone, nothing is sent.
-          if (!("text" in what) && !this.#find(answer.projectId, answer.target)) { this.#drop(answer); continue; }
-          if (!this.#board.move(answer.id, "held", "sending")) continue;
-        }
-        this.#busy.add(answer.id);
-        void this.#send(answer, what).catch(() => {}).finally(() => {
-          this.#busy.delete(answer.id);
-          this.#next.set(answer.id, Date.now() + this.#again);
-        });
+    // One that makes no sense holds no other up.
+    for (const answer of this.#board.answers()) try { this.#move(answer, now); } catch {}
+  }
+  #move(answer: Answer, now: number) {
+    if ((answer.state !== "held" && answer.state !== "sending") || (answer.state === "held" && answer.due > now)) return;
+    if (this.#busy.has(answer.id) || (this.#next.get(answer.id) ?? 0) > now) return;
+    const what: What = answer.what, link = "text" in what ? null : what.link;
+    if (this.#link.status === "connected" && link !== null && !this.#link.belongs(answer.projectId, link)) this.#drop(answer);
+    else if (this.#link.ready(answer.projectId, link)) {
+      if (answer.state === "held") {
+        // The last look at what the user saw. If it's another request by now, or gone, nothing is sent.
+        if (!("text" in what) && !this.#find(answer.projectId, answer.target)) { this.#drop(answer); return; }
+        if (!this.#board.move(answer.id, "held", "sending")) return;
       }
+      this.#busy.add(answer.id);
+      void this.#send(answer, what).catch(() => {}).finally(() => {
+        this.#busy.delete(answer.id);
+        this.#next.set(answer.id, Date.now() + this.#again);
+      });
     }
   }
 

@@ -61,7 +61,9 @@ export class Messages implements Source {
     this.#look = () => {
       this.#looking ??= setTimeout(() => {
         this.#looking = undefined;
-        for (const { id } of this.#store.projects()) try {
+        let projects: { id: string }[] = [];
+        try { projects = this.#store.projects(); } catch {} // a locked database can be read after the next change
+        for (const { id } of projects) try {
           const { items } = link.chat(id), last = items === heard.get(id) ? undefined : items.findLast((item) => item.who === "me");
           heard.set(id, items);
           if (last) this.wrote(id, Date.parse(last.at));

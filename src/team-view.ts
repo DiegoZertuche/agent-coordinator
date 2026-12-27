@@ -2,7 +2,7 @@
 import { render } from "./markdown.ts";
 import { NOTE } from "./answers.ts";
 import type { TeamEntry, TeamTap } from "./store.ts";
-import { cardOf, choicesOf, stuckOf, wordsFor } from "./team-answers.ts";
+import { cardOf, choicesOf, isHidden, planOf, stuckOf, wordsFor } from "./team-answers.ts";
 import { questionOf, type TalkItem } from "./team-chat.ts";
 import type { Talk } from "./talks.ts";
 import { LIMITS, type Care } from "./team-care.ts";
@@ -136,12 +136,13 @@ export class TeamView {
     };
   }
 
-  #ask(ask: TeamState["asks"][number], { plan, talks }: TeamState): ShownAsk {
-    const { who, kind, about, text } = ask, agent = kind === "session" || kind === "restart" ? (about.split(":")[1] ?? who) : null, session = agent !== null && kind === "session" && Object.hasOwn(talks, agent) ? talks[agent].session : null;
-    const how = { ...blank, picks: choicesOf(ask).map(({ label }) => label), words: wordsFor(ask), agent, t3: session === null || this.#environment() === "" ? null : `t3code://threads/${this.#environment()}/${encodeURIComponent(session)}` };
+  #ask(ask: TeamState["asks"][number], team: TeamState): ShownAsk {
+    const { talks } = team, plan = planOf(team), hidden = isHidden(ask, team), { who, kind, about, text } = ask, agent = kind === "session" || kind === "restart" ? (about.split(":")[1] ?? who) : null, session = agent !== null && kind === "session" && Object.hasOwn(talks, agent) ? talks[agent].session : null;
+    const how = { ...blank, picks: hidden ? [] : choicesOf(ask).map(({ label }) => label), words: wordsFor(ask), agent, t3: session === null || this.#environment() === "" ? null : `t3code://threads/${this.#environment()}/${encodeURIComponent(session)}` };
     if (kind === "plan" && plan) return { ...how, id: cardOf(ask), kind: "plan", q: "Here’s the plan. Shall we start?", short: "I have a plan. Shall we start?", plan: this.#plan(plan, text) };
     // How to answer in the team's own way doesn't belong here, and a thread in T3 gets a link.
     const said = text.replace(/ (?:Run `team resume` to give it another ([\d.]+)\.|`team retry [\w-]+` starts a new one\.)/, (_, hours) => (hours ? ` If they go on, they have another ${hours}.` : "")).replace(/When that is fixed, run `team retry [\w-]+`\./, "When that is fixed, start it again here.").replace(/(?: |^here is the plan\. )Reply "approve"(?: in this thread)?, or say what to change\./, "").replace(/\b(?:t3code:\/\/threads|t3-thread:\/\/v2)\/([\w.:-]+)\/([\w.:-]+)/g, "[open it in T3](t3-thread://v2/$1/$2)").trim();
+    if (hidden) return { ...how, id: cardOf(ask), kind: "plan", q: "This plan can’t be shown, so it can’t start. Ask for changes, and the coordinator writes it again.", short: "My plan can’t be shown. Ask me to write it again.", html: this.#html(said) };
     const heading = headingOf(kind, about, nameOf(about.split(":")[1] ?? who));
     if (heading) return { ...how, id: cardOf(ask), kind: kind === "plan" ? "plan" : "other", q: heading, short: heading, html: this.#html(said) };
     const { q, rest } = questionOf(said), line = q ?? "A question for you";
@@ -149,7 +150,7 @@ export class TeamView {
   }
 
   /** From the plan itself, because only that is what a yes would start. Around it the team's own words, about its branches and models. */
-  #plan({ briefs, roles = [] }: NonNullable<TeamState["plan"]>, text: string): ShownPlan {
+  #plan({ briefs, roles }: NonNullable<ReturnType<typeof planOf>>, text: string): ShownPlan {
     const place = (key: string) => briefs.findIndex((brief) => brief.key === key), lines = text.split("\n"), last = lines.findLastIndex((line) => /^\d+\. \*\*/.test(line)), models = lines.slice(0, last).find((line) => line.startsWith("Models: "));
     const check = (brief: Planned) => (brief.reviewer === "you" ? " You check it." : brief.verify ? " A verifier checks it too." : "");
     const files = (brief: Planned) => [brief.files?.length ? `Files: ${brief.files.map(code).join(", ")}` : "", brief.branch ? `Branch: ${code(brief.branch)}` : ""];
@@ -164,6 +165,7 @@ export class TeamView {
   }
 
   #brief({ id, title, state, holder, reviewer, verify, body, note }: Work, crew: Member[]): ShownBrief {
+    for (const text of [title, body, note]) if (typeof text !== "string") throw new TypeError(`Something in piece of work ${id} isn't text.`);
     const at = body.lastIndexOf("Done when: "), here = (name: string | null) => (name && crew.some((agent) => agent.name === name) ? [name] : []), mark = ({ ready: "next", working: "working", blocked: "asks", review: "review", done: "done" } as Record<string, Mark>)[state] ?? "next";
     const who = [...here(holder), ...(state === "review" ? here(reviewer) : [])];
     return {

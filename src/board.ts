@@ -278,7 +278,8 @@ export class Board extends EventEmitter {
   watch(every = 500): () => void {
     let last = this.#version();
     const timer = setInterval(() => {
-      const now = this.#version();
+      let now: number;
+      try { now = this.#version(); } catch { return; } // the next look can say it
       if (now === last) return;
       last = now;
       this.emit("change");

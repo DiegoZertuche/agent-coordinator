@@ -12,6 +12,7 @@ import type { Door } from "./devices.ts";
 import { FilesGone, NotAllowed } from "./gate.ts";
 import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
+import { traceOf } from "./log.ts";
 import { blocks } from "./markdown.ts";
 import { LIMIT, kindOf, openPicture } from "./pictures.ts";
 import { squares } from "./qr.ts";
@@ -19,7 +20,7 @@ import type { Push } from "./push.ts";
 import type { Page } from "./render.ts";
 import { Screen } from "./screen.ts";
 import { Refusal, type Setups } from "./setup.ts";
-import type { Store } from "./store.ts";
+import type { Project, Store } from "./store.ts";
 import { BUILT_FOR, Declined } from "./t3.ts";
 import type { Reach } from "./tailscale.ts";
 import type { Talks } from "./talks.ts";
@@ -27,7 +28,7 @@ import { askOf, type TeamAnswers } from "./team-answers.ts";
 import type { TeamCare } from "./team-care.ts";
 import { Changed, type TeamSetups } from "./team-setup.ts";
 import type { TeamView } from "./team-view.ts";
-import type { Teams } from "./teams.ts";
+import type { Known, Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
 import type { View } from "./view.ts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT as ONLY_FILES } from "../vendor/t3-client/client.js";
@@ -132,6 +133,8 @@ export class Web {
   /** How many pages are getting a code for a phone right now. Its address has to stay until they have it. */
   adding = 0;
   /** The open live feeds, with the device each belongs to. */
+  /** What can't be shown right now and was said to be so. */
+  #oddOnes = new Set<string>();
   #feeds = new Map<ServerResponse, { id: string; changed: () => void }>();
   /** Goes up when the list of devices changes, so a page that shows it asks again. */
   #devicesAt = 0;
@@ -523,23 +526,38 @@ export class Web {
     this.#teamView.keepOnly(list.map((team) => team.id));
     return list.flatMap((team) => {
       try {
-        return [this.#teamView.of(team, this.#teams.of(team.id), this.#store.teamTaps(team.id), this.#teamCare.of(team.id))];
+        const shown = this.#teamView.of(team, this.#teams.of(team.id), this.#store.teamTaps(team.id), this.#teamCare.of(team.id));
+        this.#oddOnes.delete(team.id);
+        return [shown];
       } catch (error) {
         if (error instanceof NotAllowed) return []; // taken off the list just now
-        throw error;
+        // The alerts notice it too, and leave this team's to agent-team.
+        this.#odd(team.id, "a team", error);
+        return [this.#teamView.of(team, { ...UNREAD, ...this.#known(team.id), problem: "unreadable", team: null })];
       }
     });
+  }
+  #known(id: string) { try { return this.#teams.of(id); } catch { return {}; } }
+  /** Says once why something can't be shown, until it can be again. Never what's in it: that's the user's. */
+  #odd(id: string, what: string, error: unknown) {
+    if (this.#oddOnes.has(id)) return;
+    this.#oddOnes.add(id);
+    console.error(`Couldn't show ${what}: ${traceOf(error)}`);
   }
 
   /** The conversations that the page gets: with each team's coordinator, and with whoever was opened. */
   #talksNow() {
     return this.#store.teams().flatMap(({ id }) => {
-      try {
-        return this.#talks.shown(id).flatMap((agent) => { const talk = this.#talks.of(id, agent); return talk ? [this.#teamView.talk(id, agent, talk)] : []; });
-      } catch (error) {
-        if (error instanceof NotAllowed) return [];
-        throw error;
-      }
+      let agents: string[] = [];
+      try { agents = this.#talks.shown(id); } catch {} // off the list, or its team can't be read, which its page says
+      return agents.flatMap((agent) => {
+        try {
+          const talk = this.#talks.of(id, agent);
+          return talk ? [this.#teamView.talk(id, agent, talk)] : [];
+        } catch (error) {
+          return error instanceof NotAllowed ? [] : [{ id: `${id}/${agent}`, team: id, agent, loaded: false, lost: true, replying: false, hasOlder: false, t3: null, items: [] }];
+        }
+      });
     });
   }
 
@@ -551,14 +569,21 @@ export class Web {
 
     const send = () => {
       timer = null;
+      // The page connects again by itself, and gets everything anew.
+      try { write(); } catch (error) { this.#odd("", "the page what's new", error); res.destroy(); }
+    };
+    const write = () => {
       const { status, versionNote } = this.#link;
       const all = this.#store.projects().flatMap((project) => {
         try {
-          return [this.#view.of(project)];
+          const shown = this.#view.of(project);
+          this.#oddOnes.delete(project.id);
+          return [shown];
         } catch (error) {
           // Another program may have taken it off the list just now.
           if (error instanceof NotAllowed) return [];
-          throw error;
+          this.#odd(project.id, "a project", error);
+          return [unread(project)];
         }
       });
       const teams = this.#teamsNow();
@@ -571,6 +596,7 @@ export class Web {
       const projects = before.projects(all), talks = before.talks(shown);
       if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
       before.top = top;
+      this.#oddOnes.delete("");
       res.write(`${top.slice(0, -1)},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}],"talks":[${talks.join()}]}\n`);
       if (res.writableLength > BACKLOG_LIMIT) res.destroy();
     };
@@ -631,6 +657,10 @@ export class Web {
   }
 }
 
+/** A team that nothing is known of. */
+const UNREAD: Known = { run: null, problem: null, team: null, old: false, since: null, shares: false };
+/** A project whose data makes no sense. The others go on, and it's tried again with each change. */
+const unread = ({ id, name }: Project) => ({ id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
 type Chatty = { id: string; items: { of: { id: string }; json: string }[] };
 /** Tells what is new about conversations since the last time, as JSON. One that is all the same is left out. */
 function news(): (all: Chatty[]) => string[] {

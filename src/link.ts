@@ -383,7 +383,7 @@ export class Link extends EventEmitter {
       };
       update();
       if (pending.size === 0) ready();
-      this.#watch = setInterval(update, LIST_EVERY).unref();
+      this.#watch = setInterval(() => { try { update(); } catch {} }, LIST_EVERY).unref(); // a locked database can be read at the next look
     });
   }
 

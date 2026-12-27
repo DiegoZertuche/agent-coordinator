@@ -49,8 +49,10 @@ export class Quiet {
 
   #isDue(projectId: string, linkId: number | null): boolean {
     const { link, now } = this.#o;
-    if (!link.ready(projectId, linkId)) return false;
-    const { working, waits, snoozedUntil } = link.rest(projectId, linkId);
-    return working && !waits && snoozedUntil - now() < RENEW;
+    try {
+      if (!link.ready(projectId, linkId)) return false;
+      const { working, waits, snoozedUntil } = link.rest(projectId, linkId);
+      return working && !waits && snoozedUntil - now() < RENEW;
+    } catch { return false; } // one that makes no sense holds no other up
   }
 }
