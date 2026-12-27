@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Agent, Task } from "./types.ts";
 
@@ -49,11 +50,13 @@ export class Store {
     later("tasks", "target"); // a team from before its work could go into several branches
     later("asks", "answers"); // and from before a question could have answers to pick from
     this.db.exec(`pragma user_version=${VERSION}`);
+    this.run("insert or ignore into kv values('self',?)", randomBytes(8).toString("hex")); // one that is started over at the same place counts everything from 1 again, so its numbers alone do not say which team it is
   }
   all(sql: string, ...a: any[]): Row[] { return this.db.prepare(sql).all(...a) as Row[]; }
   one(sql: string, ...a: any[]): Row | undefined { return this.db.prepare(sql).get(...a) as Row | undefined; }
   run(sql: string, ...a: any[]) { return this.db.prepare(sql).run(...a); }
-  private within = false;
+  /** Whether a change is being written right now. */
+  within = false;
   /** One inside another is part of that one. */
   tx<T>(f: () => T): T {
     if (this.within) return f();

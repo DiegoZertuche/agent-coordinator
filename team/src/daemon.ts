@@ -10,6 +10,7 @@ import { command } from "./core/commands.ts";
 import { Runner } from "./core/runner.ts";
 import { Store } from "./core/store.ts";
 import { Refused, Team } from "./core/team.ts";
+import { asking, greeting } from "./greeting.ts";
 import { follow } from "./guardrails/transcript.ts";
 import { setWish, wishesOf } from "./models.ts";
 import { playbook } from "./playbook.ts";
@@ -90,6 +91,7 @@ async function local(role: string, cmd: string, args: any): Promise<string | und
   if (!s) throw new Refused(`${args.agent} has no session yet`);
   return engine.link(s);
 }
+const here = asking(dir);
 const server = createServer((req, res) => {
   const say = (code: number, body: object) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (req.method === "GET" && req.url?.startsWith("/connected?") && engine.connected) { // the person's browser, back from the page of `team connect`
@@ -97,7 +99,7 @@ const server = createServer((req, res) => {
     return void engine.connected(new URL(req.url, "http://localhost").searchParams).then((t) => tell(200, t), (e) => tell(400, `That did not work: ${(e as Error).message}`));
   }
   // A web page can send a plain request to localhost, but it cannot add this header.
-  if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return say(403, { error: "not allowed" });
+  if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return say(403, greeting(req.url, here));
   let s = ""; req.setEncoding("utf8");
   req.on("data", (d) => { s += d; if (s.length > 4 << 20) req.destroy(); });
   req.on("end", async () => {

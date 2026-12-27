@@ -26,14 +26,16 @@ Node runs the TypeScript files as they are, so there is no build step.
 | `src/connectors` | what plugs into the core: `messages/` and `engine/` |
 | `src/guardrails` | the hooks and deny rules for Claude Code |
 | `src/office` | the page that shows your teams |
-| `src/show.ts` | shows teams to another program on the same computer, as lines of JSON. It only reads, and needs no key. Such a program sends what its person says to the team's own port, with an ID (`once`) so that nothing counts twice |
+| `src/show.ts` | shows teams to another program on the same computer, as lines of JSON. It only reads, and needs no key. Such a program sends what its person says to the team's own port, with an ID (`once`) so that nothing counts twice, and with which team (`of`) and which question (`at`) it is for |
+| `src/greeting.ts` | what the team's program answers before it gets a key: whether it runs the team that was asked for, and what a call can say (`TAKES` in `src/core/commands.ts`). Something new in a call has to be added there |
 | `playbook` | what the agents are told. Plain text, with a page for each role |
 | `docs/pictures` | makes the pictures: `node docs/pictures/make.ts` |
 
-## Two rules
+## Three rules
 
 1. **The core never names a product.** It knows about messages and an engine, not about Openboard or T3. A test checks this.
 2. **A change comes with a test that failed before it.**
+3. **A command that fails has changed nothing.** All it changes goes through `oneStep` in `src/core/team.ts`, once. What has to be there before, such as a question on the board, comes before that, and news for others after it. `test/whole.test.ts` checks it.
 
 One more thing about the playbook: it says what the team needs, and leaves how to work to the agents. Before you add a rule, have a run at hand where it was missing.
 

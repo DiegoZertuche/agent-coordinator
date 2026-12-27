@@ -9,6 +9,8 @@ export class Code {
   /** A branch for a new goal. It starts at what the person has now. */
   begin(): string { const b = this.free("team/result"); this.git(this.repo, "branch", "--no-track", b, "HEAD"); return b; }
   make(branch: string, at: string) { this.git(this.repo, "branch", "--no-track", branch, at); }
+  /** Take back a branch that was made a moment ago. */
+  drop(branch: string) { this.git(this.repo, "update-ref", "-d", `refs/heads/${branch}`); }
   /** Can git have a branch with this name? */
   fine(name: unknown): name is string { try { return typeof name === "string" && this.git(this.repo, "check-ref-format", "--branch", name).trim() === name; } catch { return false; } }
   /** Every branch that is here, or that a remote had when it was last asked. */

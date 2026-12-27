@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
+import { look } from "../src/office/look.ts";
 
 test("a project keeps its data over a restart, and data from an earlier version is refused by name", () => {
   const dir = mkdtempSync(join(tmpdir(), "team-store-")), now = join(dir, "now.db"), old = join(dir, "old.db");
@@ -19,5 +20,13 @@ test("a team from before its work could go into several branches goes on, and th
     const s = new Store(file); s.run("insert into tasks(title,role,created_by) values('a','engineer','you')"); s.db.exec("alter table tasks drop column target"); s.close();
     const read = new Store(file, true); assert.equal(read.task(1)!.target, ""); read.close();
     const now = new Store(file); assert.equal(now.task(1)!.target, ""); now.run("update tasks set target='login' where id=1"); now.close(); const again = new Store(file); assert.equal(again.tasks()[0].target, "login"); again.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test("a team from before questions had answers and calls had IDs goes on, and can be read before it does", () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-store-")), file = join(dir, "team.db"); try {
+    const s = new Store(file); s.run("insert into asks(agent,text,kind,at) values('coordinator','Which?','question',1)"); s.db.exec("alter table asks drop column answers; drop table once; delete from kv where key='self'"); s.close();
+    const read = new Store(file, true); assert.deepEqual(look(read).asks.map((a) => a.text), ["Which?"]); assert.equal(read.get("self"), null); read.close();
+    const now = new Store(file); now.run("insert into asks(agent,text,kind,at,answers) values('coordinator','And?','question',2,'[\"A\"]')"); now.run("insert into once(id,at) values('k',1)"); assert.deepEqual(now.all("select answers from asks").map((a) => a.answers), ["", '["A"]']); assert.deepEqual(look(now).asks.map((a) => a.text), ["Which?", "And? (A)"]);
+    const self = now.get("self"); assert.match(self!, /^[0-9a-f]{16}$/); now.close(); const again = new Store(file); assert.equal(again.get("self"), self, "it stays the same team"); again.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

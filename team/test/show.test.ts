@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
-import { command } from "../src/core/commands.ts";
+import { command, TAKES } from "../src/core/commands.ts";
+import { asking, greeting } from "../src/greeting.ts";
 import { as, e1, lead, running, you } from "./helpers.ts";
 
 const B = (title: string, f = {}) => ({ to: "engineer", title, body: "The words of it.", done: "it works", files: ["a.ts"], ...f });
@@ -27,11 +28,12 @@ function shown(t: TestContext) {
   return { home, child, ended, ask, team: (place: string) => ask({ ask: "team", place }), keep };
 }
 /** Something that answers on a port, or takes a call and says nothing. */
-async function answers(t: TestContext, code: number | null, body = "") {
-  const s = createServer((_q, r) => { if (code !== null) { r.writeHead(code); r.end(body); } }); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); t.after(() => { s.closeAllConnections(); s.close(); });
+async function answers(t: TestContext, code: number | null, body: string | ((url?: string) => string) = "") {
+  const s = createServer((q, r) => { if (code !== null) { r.writeHead(code); r.end(typeof body === "string" ? body : body(q.url)); } }); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); t.after(() => { s.closeAllConnections(); s.close(); });
   return String((s.address() as AddressInfo).port);
 }
-const OURS = JSON.stringify({ error: "not allowed" });
+/** What the program of the team in this folder says, and what one from before it said that much. */
+const ours = (dir: string) => (url?: string) => JSON.stringify(greeting(url, asking(dir))), OLD = JSON.stringify({ error: "not allowed" });
 
 test("it shows a team as the office does, with what a brief says and the plan as it was made", async (t) => {
   const x = await running(), s = shown(t); x.t.brief(lead, B("one", { verify: true })); await x.runner.tick();
@@ -48,7 +50,8 @@ test("it says how the team's program is", async (t) => {
   assert.equal(await run(), "stopped");
   starting(process.pid); assert.equal(await run(), "starting");
   starting(2 ** 30); assert.equal(await run(), "stopped", "the one that was starting is gone");
-  port(await answers(t, 403, OURS)); assert.equal(await run(), "up");
+  port(await answers(t, 403, ours(dir))); assert.equal(await run(), "up"); port(await answers(t, 403, OLD)); assert.equal(await run(), "up", "it is there, and from an earlier version");
+  port(await answers(t, 403, ours(s.keep("other-0123abcd", x.store)))); assert.equal(await run(), "crashed", "its port went to another team");
   port(await answers(t, 200, "another program")); assert.equal(await run(), "crashed", "its port went to someone else");
   port(await answers(t, null)); assert.equal(await run(), "quiet", "busy is not gone");
   port("nonsense"); assert.equal(await run(), "crashed"); starting(process.pid); assert.equal(await run(), "starting", "it comes up again, and its old port is still there");
@@ -104,10 +107,15 @@ test("a stopped team from before all this can still be shown", async (t) => {
 });
 test("it says where a team is and which port answers, and only while that is really the team's", async (t) => {
   const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), where = (place = "demo-0123abcd") => s.ask({ ask: "where", place });
-  assert.deepEqual(await where(), { run: "stopped", dir, port: null }); const port = await answers(t, 403, OURS); writeFileSync(join(dir, "port"), port); assert.deepEqual(await where(), { run: "up", dir, port: Number(port) });
-  writeFileSync(join(dir, "port"), await answers(t, 200, "another program")); assert.equal((await where()).port, null); assert.equal((await where("../projects/demo-0123abcd")).problem, "gone");
+  assert.deepEqual(await where(), { run: "stopped", dir, port: null }); const port = await answers(t, 403, ours(dir)); writeFileSync(join(dir, "port"), port); assert.deepEqual(await where(), { run: "up", dir, port: Number(port), takes: TAKES });
+  for (const other of [await answers(t, 200, "another program"), await answers(t, 403, ours(s.keep("other-0123abcd", x.store)))]) { writeFileSync(join(dir, "port"), other); assert.deepEqual(await where(), { run: "crashed", dir, port: null }); } assert.equal((await where("../projects/demo-0123abcd")).problem, "gone");
 });
 test("what was reported stays, also after the next goal", async (t) => {
   const x = await running(), s = shown(t); x.store.log("coordinator", "report", { text: "All done." }); x.t.setGoal(you, "more"); s.keep("demo-0123abcd", x.store); const { team } = await s.team("demo-0123abcd");
   assert.deepEqual(team.reports.map((r: any) => r.text), ["All done."]); assert.equal(team.report, "");
+});
+test("it says what a running team understands, and which team it is", async (t) => {
+  const x = await running(), s = shown(t), dir = s.keep("demo-0123abcd", x.store), port = async (body: Parameters<typeof answers>[2]) => writeFileSync(join(dir, "port"), await answers(t, 403, body));
+  await port(ours(dir)); const { team, stamp, takes } = await s.team("demo-0123abcd"); assert.deepEqual(takes, TAKES); assert.equal(team.self, x.store.get("self"));
+  await port(OLD); assert.deepEqual(await s.ask({ ask: "team", place: "demo-0123abcd", since: stamp }), { same: true, run: "up", takes: [] }, "one from before this says nothing of it"); assert.deepEqual((await s.ask({ ask: "where", place: "demo-0123abcd" })).takes, []);
 });
