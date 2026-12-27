@@ -382,7 +382,7 @@ T3 0.1.18 can add the end of a thread to a running turn, and then marks the answ
 **Each reason goes out once** to each device with alerts on, 5 seconds after it came up. It doesn't:
 
 - if it was answered or taken back by then
-- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. A question that has left the chat counts only where the page says that its words can be read. One that a newer question replaced within 5 seconds still alerts. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
+- if someone was looking at it: a page said within the last 45 seconds that it's visible and in use, on that project or, for a card, on the list. A question that has left the chat counts only where the page says that its words can be read. One that another question replaced within 5 seconds still alerts. On the Mac that also needs a key or the mouse within the last minute. Once a device has no page connected any more, such as after a crash, nobody looks there
 - if the chat was opened in T3 after it came up
 - for a reply, if the same turn also has a card or failed, or if it's more than an hour old when the app notices it, such as after a night. A team's goal that's met still alerts then, if nobody has said it yet
 - for what was already there when alerts are turned on for the first time. What comes up right after that is news, also if its chat or team couldn't be read yet

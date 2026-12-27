@@ -33,7 +33,7 @@ export type Reason = {
   since: number; thread: number | null;
   /** When it really came up, if that's known. It may be news, although nothing could be told about its subject until just now. */
   asked?: number;
-  /** At this time the user's answer came to nothing, or the coordinator brought it back, or a newer one took its place before anyone could read it. So it's news once more. */
+  /** At this time the user's answer came to nothing, or the coordinator brought it back, or another one took its place before anyone could read it. So it's news once more. */
   back?: number;
   /** A question that isn't in the chat. Only the page knows whether it can be read somewhere else. */
   away?: boolean;
@@ -257,12 +257,14 @@ export class Alerts {
     const { cards, items } = view.of(project), shown = new Set(cards.map((card) => card.id)), away = new Set(cards.filter((card) => card.away).map((card) => card.id)), questions = board.questions(id), card = (key: string, reason: Omit<Reason, "kind">) => all.set(key, { kind: "card", ...reason });
     /** When the coordinator asked the open ones, or brought them back. */
     const asks: number[] = [], aside = view.aside(id), lost = new Map(board.answers(id).flatMap(({ target, state, endedAt }) => (state === "refused" || state === "dropped" ? [[target, endedAt!]] : [])));
+    const told = new Set(this.#all("SELECT key FROM alerts WHERE projectId = ? AND id IN (SELECT alertId FROM deliveries)", id).map((row) => row.key));
     for (const one of questions) {
       const key = `q${one.id}`, again = board.backAt(one.id) ?? 0, back = Math.max(lost.get(key) ?? 0, again), since = Math.max(one.askedAt, back);
       if (!aside.has(one.id) && !shown.has(key)) continue;
       asks.push(one.askedAt, again);
       if (aside.has(one.id)) continue;
-      const next = away.has(key) ? questions.find((other) => other.id > one.id && other.askedAt >= since && other.askedAt - since < this.#o.wait)?.askedAt ?? 0 : 0;
+      // One that was asked or brought back so soon after it that nobody could read this one. If its alert went out, they know of it.
+      const next = away.has(key) && !told.has(key) ? questions.filter((other) => other.id !== one.id).map((other) => Math.max(other.askedAt, board.backAt(other.id) ?? 0)).find((at) => at >= since && at - since < this.#o.wait) ?? 0 : 0;
       card(key, { body: one.text, open: key, since, asked: Math.max(one.askedAt, again), thread: null, back: Math.max(back, next) || undefined, away: away.has(key) });
     }
     for (const one of pages.suggestions(id)) {

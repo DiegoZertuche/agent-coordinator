@@ -1,7 +1,9 @@
 // What's worth an alert, to whom, and when. Pushes go to a stand-in.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Alerts } from "../src/alerts.ts";
 import { Instructions } from "../src/instructions.ts";
 import { Link } from "../src/link.ts";
@@ -887,6 +889,43 @@ test("one that stood on the screen for a while before a newer one came was seen"
   another(app);
   for (let i = 0; i < 4; i++) await pass(WAIT);
   assert.deepEqual(said(app), []);
+});
+
+for (const wait of [2, 4]) test(`with the chat on the phone, a question alerts whose place an older one took again ${wait} seconds later, and the older one doesn't`, async (t) => {
+  const app = await setup(t), { ask, pass, alerts, devices, store } = app;
+  alerts.here(devices.phone, { page: "a", view: "chat", project: "one", active: true });
+  ask();
+  await pass();
+  await pass(20 * SECOND);
+  another(app);
+  await pass();
+  await pass(wait * SECOND);
+  store.board.bringBack("one", 1);
+  await pass();
+  await pass(WAIT);
+  await pass(20 * SECOND);
+  assert.deepEqual(said(app), ["Blue?"]);
+  await pass(HOUR);
+  assert.equal(said(app).length, 1);
+});
+
+test("two that were asked one right after the other and alerted before an update don't alert again after it", async (t) => {
+  const app = await setup(t), { ask, pass } = app, { askedAt } = ask();
+  await pass();
+  await pass(3 * SECOND);
+  another(app);
+  await pass();
+  await pass(WAIT);
+  await pass(WAIT);
+  assert.deepEqual(said(app).sort(), ["Blue?", WHEN]);
+  // The version before left the time of the first alert as it was.
+  const db = new DatabaseSync(join(app.dir, readdirSync(app.dir).find((name) => name.endsWith(".db"))!));
+  assert.equal(db.prepare("UPDATE alerts SET at = ? WHERE key = 'q1'").run(askedAt).changes, 1);
+  db.close();
+  app.restart();
+  await app.pass();
+  for (let i = 0; i < 3; i++) await app.pass(WAIT);
+  assert.equal(said(app).length, 2);
 });
 
 for (const device of ["phone", "mac"]) test(`a question that isn't in the chat counts as seen only where a page shows it: ${device}`, async (t) => {
