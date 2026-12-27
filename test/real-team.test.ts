@@ -1,73 +1,14 @@
 // The app with a real team: what the user writes and taps gets there, and the team keeps working while the app is closed or cut off from T3.
 // The team is the real program with its real board, git and hooks. Only its agents are scripted, so no model is asked, and T3 is the stand-in.
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parts } from "../src/parts.ts";
-import { Store } from "../src/store.ts";
-import { TeamView } from "../src/team-view.ts";
 import { signInAsPerson } from "../team/test/person.ts";
-import { Standin } from "./standin.ts";
-import { temp } from "./temp.ts";
+import { missing, world } from "./real-team-world.ts";
 import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
-
-const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
-/** How long a tap waits for Undo. Far longer than a test takes, so that only `pass` makes it go by. */
-const HOLD = 3_600_000;
-const TEAM = join(import.meta.dirname, "../team/bin/team");
-
-/** A repo with a team that runs, and the app next to it with nothing on its list yet. */
-async function world(t: TestContext, engine: string) {
-  const home = realpathSync(temp(t)), repo = join(home, "demo"), state = join(home, "state"), dir = join(home, "data");
-  // Everything of its own: its folder, its T3, its home and the `t3` command.
-  const env = { ...process.env, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3"), HOME: home, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1", PATH: `${join(home, "bin")}:${process.env.PATH}` };
-  mkdirSync(repo);
-  mkdirSync(join(home, "bin"));
-  writeFileSync(join(home, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
-  writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n");
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" });
-  const run = (...args: string[]) => new Promise<string>((done, failed) => execFile(TEAM, args, { cwd: repo, env, encoding: "utf8" }, (error, out, err) => (error ? failed(new Error(err || out || error.message)) : done(out.trim()))).stdin!.end());
-  const status = async () => JSON.parse(await run("status", "--json"));
-
-  const store = new Store(dir), standin = new Standin();
-  store.addProject(standin.add("mine", new Thread().ask("One").says("First.").end()));
-  let app: Awaited<ReturnType<typeof begin>> | null = null;
-  async function begin() {
-    const app = parts({ store, connect: standin.connect, port: 0, dir, homes: join(home, "homes"), user: home, coord: "coord", teamHome: state, agentSession: false, teamEvery: 50, every: 20, talkEvery: 20, hold: HOLD, noteWait: 3_600_000, delay: () => new Promise((resolve) => setTimeout(resolve, 20)) });
-    await app.web.listen();
-    app.start();
-    const leave = app.teams.watch(), view = new TeamView(() => "env");
-    return { ...app, base: `http://127.0.0.1:${new URL(app.web.signInLink()).port}`, shown: () => view.of(store.teams()[0], app.teams.of(store.teams()[0].id)), async close() { leave(); await app.stop(); } };
-  }
-  const open = async () => (app = await begin()), close = async () => { await app?.close(); app = null; };
-  t.after(async () => {
-    await run("down").catch(() => {});
-    await close();
-    store.close();
-  });
-
-  git("init", "-qb", "main");
-  writeFileSync(join(repo, "README.md"), "demo\n");
-  git("add", ".");
-  git("commit", "-qm", "start");
-  await run("init", "--protect", "tests/**", "--check", '[ -z "$TEAM_KEY$TEAM_DIR" ] && ! grep -n BROKEN *.txt'); // the scripted agents count on this check
-  const file = join(repo, ".team/config.json"), config = JSON.parse(readFileSync(file, "utf8"));
-  writeFileSync(file, JSON.stringify({ ...config, engine: { use: join(import.meta.dirname, engine) }, tick_ms: 100, alerts: false }));
-  git("add", "-A");
-  git("commit", "-qm", "team");
-  assert.match(await run("up"), /^running$/m);
-
-  const first = await open(), found = await first.teams.find(repo);
-  assert.ok("place" in found);
-  const { id } = store.addTeam({ name: "Demo", repo: found.repo, place: found.place });
-  await until("the page shows the team", () => first.shown().state === "No goal yet");
-  /** The time for Undo goes by, for every tap until now. */
-  const pass = () => store.pages.run("UPDATE teamTaps SET due = due - ?", HOLD);
-  return { first, open, close, pass, standin, run, status, git, repo, id, kept: join(state, "projects", found.place) };
-}
 
 test("a real team goes on while the app is closed or cut off from T3", { skip: missing, timeout: 300_000 }, async (t) => {
   const { first, open, close, standin, run, status, git, repo } = await world(t, "../team/test/scripted-engine.ts");

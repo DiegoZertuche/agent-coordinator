@@ -15,12 +15,12 @@ import type { TeamState, Teams } from "./teams.ts";
 const GOAL_MET = true;
 
 const SECOND = 1000, HOUR = 3600 * SECOND, DAY = 24 * HOUR;
-/** So long a team leaves it to this app after each time it hears from it, and with less than this left it hears again. */
-const FOR = 180, RENEW = 90 * SECOND;
+/** So many seconds a team leaves it to this app after each time it hears from it. With half of that left it hears again. */
+const LASTS = 180;
 /** After a team didn't take it. */
 const AGAIN = 5 * SECOND;
-/** This close to the end of its wait, agent-team may say it at any moment. If it hasn't this long after, it's gone. */
-const CLOSE = 15 * SECOND, GONE = 60 * SECOND;
+/** In the last twelfth of its wait agent-team may say it at any moment. If it hasn't this long after, it's gone. */
+const CLOSE = 1 / 12, GONE = 60 * SECOND;
 /** Alerts that got through nowhere are left to agent-team for so long. Then the next one is tried from here again, with agent-team ready behind it. */
 const REST = HOUR;
 /** So long before the teams' access to T3 ends, as on the page. */
@@ -31,7 +31,7 @@ const IN_TEAM = new Set(["chat", "list", "room", "agent", "brief", "set", "setup
 const FAILED = "failed";
 
 type Told = NonNullable<TeamState["alerts"]>[number];
-type Options = { store: Store; teams: Teams; teamCare: TeamCare; teamView: TeamView; push: Push; now?: () => number };
+type Options = { store: Store; teams: Teams; teamCare: TeamCare; teamView: TeamView; push: Push; now?: () => number; lasts?: number };
 type Share = { self: string; until: number; phone: boolean; next: number; asking: Promise<void> | null };
 
 const metKey = ({ id, at }: { id: number; at: number }) => `g${id}-${at.toString(36)}`;
@@ -44,7 +44,7 @@ export class TeamAlerts {
   /** How many tries failed on the devices that aren't reached, and since when none was added. */
   #fails = { count: 0, at: 0 };
 
-  constructor(options: Options) { this.#o = { ...options, now: options.now ?? Date.now }; }
+  constructor(options: Options) { this.#o = { ...options, now: options.now ?? Date.now, lasts: options.lasts ?? LASTS }; }
 
   on(changed: () => void) { this.#o.teams.on("change", changed); this.#o.teamCare.on("change", changed); }
   off(changed: () => void) { this.#o.teams.off("change", changed); this.#o.teamCare.off("change", changed); }
@@ -75,18 +75,26 @@ export class TeamAlerts {
         const all = new Map<string, Reason>();
         if (broke) all.set(...failed(setup?.step ?? (run === "up" || run === "quiet" ? "stop" : "coordinator")));
         if (!isRead) return all;
-        const now = this.#o.now(), card = (key: string, body: string, told?: Told, open = "") => all.set(key, { kind: "card", body, open, since: now, thread: null, ...saidBy(told, now) });
+        const now = this.#o.now(), card = (key: string, body: string, told?: Told, open = "") => all.set(key, { kind: "card", body, open, since: now, thread: null, ...this.#saidBy(told) });
         if (run === "crashed" && !setup && !broke && !care.doing) card(`x${(known.since ?? 0).toString(36)}`, "The team stopped by itself. Nothing is lost.");
         for (const ask of teamView.of(entry, known, store.teamTaps(id), care).asks) {
           const of = team.asks.find((one) => cardOf(one) === ask.id);
           card(ask.id, plain(ask.short), team.alerts?.find(({ about }) => about === `ask:${of?.id}`), ask.id);
         }
         const report = team.goal_state === "finished" ? team.reports.at(-1) : undefined;
-        if (report) all.set(metKey(report), { kind: "reply", body: plain(`The goal is met. ${plain(report.text, 1000)}`), open: "", since: report.at, thread: null, ...saidBy(team.alerts?.find(({ about }) => about === `report:${report.id}`), now), ...(!GOAL_MET && { quiet: true }) });
-        for (const one of team.alerts ?? []) if (one.about === "notice" && one.told === null) all.set(noticeKey(one), { kind: "failed", body: plain(capital(one.text ?? "")), open: "", since: one.at, thread: null, ...saidBy(one, now) });
+        if (report) all.set(metKey(report), { kind: "reply", body: plain(`The goal is met. ${plain(report.text, 1000)}`), open: "", since: report.at, thread: null, ...this.#saidBy(team.alerts?.find(({ about }) => about === `report:${report.id}`)), ...(!GOAL_MET && { quiet: true }) });
+        for (const one of team.alerts ?? []) if (one.about === "notice" && one.told === null) all.set(noticeKey(one), { kind: "failed", body: plain(capital(one.text ?? "")), open: "", since: one.at, thread: null, ...this.#saidBy(one) });
         return all;
       },
     };
+  }
+
+  /** What agent-team has to do with it: `onMac` once it said so itself, `later` while it may do so at any moment, and `news` as long as nobody has. */
+  #saidBy(told: Told | undefined): Partial<Reason> {
+    if (!told) return {};
+    if (told.told !== null) return told.told === "here" ? { onMac: true } : told.told === "there" ? { quiet: true } : {};
+    const left = told.due - this.#o.now();
+    return { news: true, ...(left < this.#o.lasts * SECOND * CLOSE && left > -GONE && { later: true }) };
   }
 
   /** Nothing renews it but the user, and without it T3 alerts them at each turn of each agent. */
@@ -105,7 +113,7 @@ export class TeamAlerts {
 
   /** Lets each team know who tells the user. `known` gives the keys of what the user has heard of from here, or has seen or dealt with. */
   async tell(known: (teamId: string) => Set<string>) {
-    const { store, teams, now } = this.#o, at = now(), entries = store.teams(), { on, phone } = this.#reach(at);
+    const { store, teams, now, lasts } = this.#o, at = now(), entries = store.teams(), { on, phone } = this.#reach(at);
     for (const id of this.#shares.keys()) if (!entries.some((team) => team.id === id)) this.#shares.delete(id);
     await Promise.all(entries.map(async ({ id }) => {
       const { team, problem, shares } = teams.of(id), last = this.#shares.get(id);
@@ -114,11 +122,11 @@ export class TeamAlerts {
       const holds = last !== undefined && last.self === team.self && last.until > at;
       if ((last?.next ?? 0) > at || (!on && !holds)) return;
       const open = team.alerts?.filter(({ told }) => told === null) ?? [], done = open.length ? known(id) : new Set<string>(), ids = open.filter((one) => done.has(keyOf(one, team))).map((one) => one.id);
-      if (on && holds && last.phone === phone && last.until - at > RENEW && ids.length === 0) return;
+      if (on && holds && last.phone === phone && last.until - at > lasts * SECOND / 2 && ids.length === 0) return;
       const share: Share = { self: team.self, until: last?.until ?? 0, phone, next: 0, asking: null };
       this.#shares.set(id, share);
-      share.asking = teams.told(id, { of: team.self, for: on ? FOR : 0, ids, phone }).then(async (took) => {
-        if (took) share.until = on ? at + FOR * SECOND : 0;
+      share.asking = teams.told(id, { of: team.self, for: on ? lasts : 0, ids, phone }).then(async (took) => {
+        if (took) share.until = on ? at + lasts * SECOND : 0;
         else share.next = now() + AGAIN;
         if (took && ids.length) await teams.refresh(id);
       }).catch((error) => { if (!(error instanceof NotAllowed)) throw error; }).finally(() => { share.asking = null; });
@@ -139,12 +147,6 @@ const isFailed = (key: string) => key === FAILED;
 function failed(step: TeamSetup["step"] | "stop"): [string, Reason] {
   const body = step === "stop" ? "The team didn’t stop, so it may still be running." : step === "coordinator" ? "The team didn’t start." : "The team couldn’t be made.";
   return [FAILED, { kind: "card", body, open: "", since: 0, thread: null }];
-}
-/** What agent-team has to do with it: `onMac` once it said so itself, `later` while it may do so at any moment, and `news` as long as nobody has. */
-function saidBy(told: Told | undefined, now: number): Partial<Reason> {
-  if (!told) return {};
-  if (told.told !== null) return told.told === "here" ? { onMac: true } : told.told === "there" ? { quiet: true } : {};
-  return { news: true, ...(told.due - now < CLOSE && now - told.due < GONE && { later: true }) };
 }
 const noticeKey = ({ id, at }: Told) => `n${id}-${at.toString(36)}`;
 /** The reason that one of agent-team's own alerts is here. "" if there's none any more. */
