@@ -339,3 +339,19 @@ test("nor does one whose failed note is looked for", async (t) => {
   store.takeOff("a");
   assert.equal(link.heard("a", "Your instructions changed.", 0), undefined);
 });
+
+for (const [what, method, states] of [["read", "answers", ["held"]], ["written to", "move", ["held", "sending"]]] as const) for (const state of states) test(`a database that can't be ${what} for a while ends nothing, and what's ${state} goes out later`, async (t) => {
+  const { run, said, question, board, pass } = await setup(t), { answers } = await run(), real = (board[method] as (...args: any[]) => any).bind(board);
+  answers.tap("a", "q1", 0);
+  let tries = 0, locked = true;
+  t.mock.method(board, method, (...args: any[]) => {
+    if (!locked || (method === "move" && args[1] !== state) || (method === "answers" && args[0] !== undefined)) return real(...args);
+    tries++;
+    throw new Error("database is locked");
+  });
+  pass();
+  await until("it tried more than once", () => tries > 2);
+  locked = false;
+  await until("sent", () => question().state === "answered");
+  assert.deepEqual(said(), ["Reminder emails: The day before"]);
+});

@@ -7,6 +7,7 @@ import { PLAN } from "./made-teams.ts";
 import { start } from "./page-teams.ts";
 import { atOnce, button, open, pause, picture, rest, tap, until } from "./page.ts";
 import { Thread } from "./threads.ts";
+import { command } from "../team/src/core/commands.ts";
 
 const SIZES = ["wide", "phone"] as const;
 type App = Awaited<ReturnType<typeof start>>;
@@ -338,4 +339,128 @@ test("a project with just a coordinator writes to T3 as before, next to a team",
   await page.locator("#send").click();
   await until("T3 has it", () => sent().length === 1);
   assert.deepEqual([sent()[0].text, stand.calls.length], ["For you only", 0]);
+});
+
+const GONE = "This was dealt with elsewhere, so nothing was sent. Your words are still here.";
+const you = { name: "you", role: "person" } as const;
+
+test("a first goal that’s being typed stays when another is set elsewhere", async (t) => {
+  const app = await start(t, { names: [], solo: false, extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, made } = app;
+  await row(app, "Fresh");
+  await until("the box is for the goal", async () => (await app.box.getAttribute("placeholder")) === "What do you want done?");
+  await app.box.fill("A long first goal.");
+  await command(made.Fresh.team, you, "goal", { text: "From the terminal." });
+  await until("the box is for messages", async () => (await app.box.getAttribute("placeholder")) === "Message Fresh");
+  assert.equal(await app.box.inputValue(), "A long first goal.");
+  await page.locator("#line", { hasText: GONE }).waitFor();
+});
+
+test("words for a card that’s dealt with go back to the box, also from another page, and join what’s there", async (t) => {
+  const app = await small(t, { extra: (stand) => ({ Other: stand.make("other", { goal: "h", agents: [{ name: "coordinator" }] }) }) }), { page, view, made, stand } = app;
+  const [one, two] = [made.Lab.ask("Which colour?"), made.Lab.ask("Which size?")];
+  await row(app, "Lab");
+  await app.box.fill("A message.");
+  for (const [i, words] of ["Green.", "Small."].entries()) {
+    await button(view, "Answer in your own words").nth(i).click();
+    await app.box.fill(words);
+    await page.keyboard.press("Escape");
+  }
+  await row(app, "Other");
+  await until("the other one is open", async () => (await app.box.getAttribute("placeholder")) === "Message Other");
+  made.Lab.answered(one);
+  await until("the first words are back", () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("#")).length === 1));
+  await row(app, "Lab");
+  await until("they’re in the box", async () => (await app.box.inputValue()) === "A message.\n\nGreen.");
+  await page.locator("#line", { hasText: GONE }).waitFor();
+  made.Lab.answered(two); // while the box is open, and nothing is written for this card
+  await until("these too", async () => (await app.box.inputValue()) === "A message.\n\nGreen.\n\nSmall.");
+  assert.deepEqual(stand.calls, []);
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("#"))), []);
+});
+
+test("that words are back is said in each window and after a reload, until the user writes on", async (t) => {
+  const app = await small(t), { page, view, made, web, context } = app, ask = made.Lab.ask("Which colour?"), line = (one: Page) => one.locator("#line", { hasText: GONE });
+  await row(app, "Lab");
+  const other: Page = await context.newPage();
+  await other.goto(web.signInLink());
+  await button(other.locator("#view"), "Answer in your own words").waitFor();
+  await button(view, "Answer in your own words").click();
+  await app.box.fill("Green.");
+  await page.keyboard.press("Escape");
+  made.Lab.answered(ask);
+  for (const one of [page, other]) {
+    await line(one).waitFor();
+    assert.equal(await one.locator("#text").inputValue(), "Green.");
+  }
+  await page.reload();
+  await line(page).waitFor();
+  await app.box.fill("Green!");
+  for (const one of [page, other]) await line(one).waitFor({ state: "detached" });
+  assert.equal(await other.locator("#text").inputValue(), "Green!");
+});
+
+test("words for a card stay with it while a tap on it can be undone", async (t) => {
+  const app = await small(t), { page, view, made } = app;
+  made.Lab.ask("Which size?", "question", "coordinator", ["Small"]);
+  await row(app, "Lab");
+  await button(view, "Answer in your own words").click();
+  await app.box.fill("Something between.");
+  await page.keyboard.press("Escape");
+  await tap(button(view, "Small"));
+  await tap(button(view, "Undo"));
+  await button(view, "Answer in your own words").click();
+  assert.equal(await app.box.inputValue(), "Something between.");
+  assert.equal(await page.locator("#line", { hasText: GONE }).count(), 0);
+});
+
+for (const size of SIZES) test(`an approval that the team can’t do never looks done, and its card comes back and says why (${size})`, async (t) => {
+  const app = await small(t, { size }), { page, view, made, pass, stand } = app, { tx } = made.Lab.keeps, note = "The team couldn’t do it, so nothing changed. It said: the disk is full";
+  t.mock.method(console, "error", () => {});
+  made.Lab.plan(PLAN);
+  await row(app, "Lab");
+  await tap(button(view, "Approve the plan"));
+  await view.locator(".settled", { hasText: "You approved the plan" }).waitFor();
+  stand.silent = true;
+  await pass();
+  await view.locator(".settled", { hasText: "The team doesn’t answer. The app keeps trying, and your answer counts once." }).waitFor();
+  assert.equal(await view.locator(".settled svg").count(), 0, "no tick");
+  assert.equal(await view.getByText("You approved the plan").count(), 0);
+  await picture(page, `team-stuck-${size}`);
+  made.Lab.keeps.tx = () => { throw new Error("the disk is full"); };
+  stand.silent = false;
+  await view.locator(".ask", { hasText: note }).waitFor();
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `team-not-done-${size}`);
+  assert.equal(await view.locator(".settled").count(), 0, "it’s said once");
+  assert.equal(tasks(app), 0);
+  made.Lab.keeps.tx = tx;
+  await tap(button(view, "Approve the plan"));
+  await button(view, "Undo").waitFor();
+  await pass();
+  await until("the work begins", () => tasks(app) === 3);
+});
+
+for (const size of SIZES) test(`a team whose program is from an earlier version says that it has to be started again (${size})`, async (t) => {
+  const app = await small(t, { size, extra: (stand) => ({ Met: stand.make("met", { goal: "Done.", state: "finished", report: "All done.", agents: [{ name: "coordinator" }] }) }) }), { page, view, made, stand } = app;
+  made.Lab.ask("Which size?", "question", "coordinator", ["Small"]);
+  await row(app, "Lab");
+  await button(view, "Small").waitFor();
+  await app.box.fill("Wait for me.");
+  stand.old = true;
+  await view.getByText("You can answer once the team was started again.").waitFor();
+  await view.locator(".end", { hasText: "run team-next down in its folder, and then team-next up. Nothing is lost." }).waitFor();
+  assert.equal(await button(view, "Small").count(), 0);
+  await page.locator("#send").click();
+  await page.locator("#line", { hasText: "The team has to be started again first, so nothing was sent. Your words are still here." }).waitFor();
+  assert.equal(await app.box.inputValue(), "Wait for me.");
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `team-earlier-${size}`);
+  if (isPhone(size)) await page.locator("#back").click();
+  await app.row("Met").click();
+  await view.getByText("All done.").waitFor();
+  assert.equal(await button(view, "Set the next goal").count(), 0);
+  assert.equal(await app.box.isVisible(), false);
+  assert.deepEqual(stand.calls, []);
+  stand.old = false;
+  await button(view, "Set the next goal").waitFor();
 });

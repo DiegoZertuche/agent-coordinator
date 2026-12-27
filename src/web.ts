@@ -23,7 +23,7 @@ import type { Store } from "./store.ts";
 import { BUILT_FOR, Declined } from "./t3.ts";
 import type { Reach } from "./tailscale.ts";
 import type { Talks } from "./talks.ts";
-import type { TeamAnswers } from "./team-answers.ts";
+import { askOf, type TeamAnswers } from "./team-answers.ts";
 import type { TeamView } from "./team-view.ts";
 import type { Teams } from "./teams.ts";
 import { MOST, NotTaken, receive } from "./uploads.ts";
@@ -324,17 +324,18 @@ export class Web {
   };
 
   #teamActions: Record<string, (teamId: string, body: any) => Promise<void>> = {
-    /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after. It never approves anything, whatever it says. */
+    /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after and the team that has it. It never approves anything, whatever it says. */
     say: async (teamId, { id, agent, text, about = null }) => {
-      const [, ask, goal] = /^(?:a(\d{1,15})|goal:(\d{1,15}))$/.exec(String(about)) ?? [];
-      if (!isId(id) || !isShort(agent) || typeof text !== "string" || text.trim() === "" || (about !== null && ask === undefined && goal === undefined)) throw new Failure(400, "bad message");
+      const ask = askOf(String(about)), [, goal, self] = /^goal:(\d{1,15})-([0-9a-f]{16})$/.exec(String(about)) ?? [], of = this.#teams.of(teamId).team?.self;
+      if (!isId(id) || !isShort(agent) || typeof text !== "string" || text.trim() === "" || (about !== null && !ask && goal === undefined)) throw new Failure(400, "bad message");
       if (text.length > TEAM_LIMIT) throw new Failure(413, "too long");
-      if (ask !== undefined && this.#teamAnswers.taken(teamId).includes(`a${ask}`)) throw new Failure(410, "dealt with elsewhere");
-      const reply = await (ask !== undefined ? this.#teams.call(teamId, "answer", { id: Number(ask), text, yes: false, once: id })
-        : goal !== undefined ? this.#teams.call(teamId, "goal", { text, after: Number(goal), once: id })
-        : this.#teams.call(teamId, "tell", { agent, text, reads: true, once: id }));
+      if (ask && this.#teamAnswers.taken(teamId).includes(about)) throw new Failure(410, "dealt with elsewhere");
+      const reply = await (ask ? this.#teams.call(teamId, "answer", { ...ask, text, yes: false, of, reads: true, once: id })
+        : goal !== undefined ? this.#teams.call(teamId, "goal", { text, after: Number(goal), of: self, reads: true, once: id })
+        : this.#teams.call(teamId, "tell", { agent, text, of, reads: true, once: id }));
       if (reply.is === "down") throw new Failure(409, "stopped");
-      if (reply.is === "unknown") throw new Failure(502, "the team didn't answer");
+      if (reply.is === "old") throw new Failure(409, "old");
+      if (reply.is === "unknown" || reply.is === "failed") throw new Failure(502, "the team didn't take it");
       if (reply.is === "refused") throw reply.gone ? new Failure(410, "dealt with elsewhere") : new Failure(409, "refused");
     },
     answer: async (teamId, { card, pick }) => {
@@ -342,6 +343,7 @@ export class Web {
       const result = this.#teamAnswers.tap(teamId, card, pick);
       if (result === "other") throw new Failure(409, "already answered");
       if (result === "down") throw new Failure(409, "stopped");
+      if (result === "old") throw new Failure(409, "old");
       if (result === "changed") throw new Failure(410, "not there any more");
     },
     undo: async (teamId, { id }) => {

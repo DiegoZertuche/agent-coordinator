@@ -142,6 +142,14 @@ export class Store {
     return this.pages.write(() => this.pages.run("UPDATE teamTaps SET state = ?, why = ?, endedAt = ? WHERE id = ? AND state = ?", to, why, to === "sending" ? null : Date.now(), id, from)) > 0;
   }
 
+  /** A clock that was set back would hold it for longer than it should be. */
+  hastenTeamTap(id: string, due: number) { this.pages.write(() => this.pages.run("UPDATE teamTaps SET due = ? WHERE id = ? AND state = 'held'", due, id)); }
+
+  /** Whether a thread belongs to a coordinator: its own, now or before, or one linked to a task. An agent of a team never sits in one of those. */
+  isTaken(threadId: string): boolean {
+    return this.#db.prepare("SELECT 1 FROM known WHERE threadId = ? UNION SELECT 1 FROM links WHERE threadId = ?").get(threadId, threadId) !== undefined;
+  }
+
   /** The ID a coordinator's thread has here, also after its project was taken off the list. */
   idFor(threadId: string): string | undefined {
     return (this.#db.prepare("SELECT projectId FROM known WHERE threadId = ?").get(threadId) as { projectId: string } | undefined)?.projectId;

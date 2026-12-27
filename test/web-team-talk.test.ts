@@ -72,17 +72,17 @@ test("a message goes to the agent once, waits until it's read, and the answer co
 
 test("only the button approves a plan, whatever is typed", async (t) => {
   const { post, made, teams, id, pass } = await setup(t), first = made.plan(PLAN), tasks = () => made.keeps.all("select 1 from tasks").length;
-  await until("the plan", () => teams.get(id).asks[0]?.id === `a${first}`);
+  await until("the plan", () => teams.get(id).asks[0]?.id === made.card(first));
   for (const [i, text] of ["yes", "ok", "approve"].entries()) assert.equal((await post("say", say(text, { id: `a-message-${i}` })))[0], 204);
   assert.equal(tasks(), 0);
   assert.equal(teams.get(id).asks.length, 1, "it still waits");
-  assert.equal((await post("say", say("yes", { id: "some-changes", about: `a${first}` })))[0], 204);
+  assert.equal((await post("say", say("yes", { id: "some-changes", about: made.card(first) })))[0], 204);
   assert.equal(tasks(), 0);
   const second = made.plan(PLAN);
-  await until("the next plan", () => teams.get(id).asks[0]?.id === `a${second}`);
-  assert.deepEqual(await post("answer", { card: `a${first}`, pick: 0 }), [410, "not there any more"]);
-  assert.deepEqual(await post("answer", { card: `a${second}`, pick: 0 }), [204, ""]);
-  assert.deepEqual(await post("answer", { card: `a${second}`, pick: 0 }), [204, ""]);
+  await until("the next plan", () => teams.get(id).asks[0]?.id === made.card(second));
+  assert.deepEqual(await post("answer", { card: made.card(first), pick: 0 }), [410, "not there any more"]);
+  assert.deepEqual(await post("answer", { card: made.card(second), pick: 0 }), [204, ""]);
+  assert.deepEqual(await post("answer", { card: made.card(second), pick: 0 }), [204, ""]);
   await until("it's held", () => teams.get(id).settled[0]?.undo === true && teams.get(id).asks.length === 0);
   assert.equal(tasks(), 0);
   pass();
@@ -94,7 +94,7 @@ test("approving works while T3 is away", async (t) => {
   await until("the plan", () => teams.get(id).asks.length === 1);
   standin.problem = new Error("cut");
   standin.drop();
-  assert.equal((await post("answer", { card: `a${ask}`, pick: 0 }))[0], 204);
+  assert.equal((await post("answer", { card: made.card(ask), pick: 0 }))[0], 204);
   pass();
   assert.equal((await post("say", say("Also use tabs.")))[0], 204);
   await until("both are there", () => made.keeps.all("select 1 from tasks").length === 3 && says("coordinator").includes("Also use tabs. (unread)"));
@@ -103,17 +103,18 @@ test("approving works while T3 is away", async (t) => {
 
 test("a goal follows the one on the screen, and no other", async (t) => {
   const { post, teams, id, made } = await setup(t);
-  assert.equal(teams.get(id).goalId, 0);
-  assert.equal((await post("say", say("Show it offline.", { about: "goal:0" })))[0], 204);
-  await until("it's there", () => teams.get(id).goal === "Show it offline." && teams.get(id).goalId > 0);
-  assert.deepEqual(await post("say", say("Another one.", { id: "another-goal", about: "goal:0" })), [410, "dealt with elsewhere"]);
+  const about = `goal:${teams.get(id).goalId}`;
+  assert.equal(about, `goal:0-${made.self}`);
+  assert.equal((await post("say", say("Show it offline.", { about })))[0], 204);
+  await until("it's there", () => teams.get(id).goal === "Show it offline." && teams.get(id).goalId !== about.slice(5));
+  assert.deepEqual(await post("say", say("Another one.", { id: "another-goal", about })), [410, "dealt with elsewhere"]);
   assert.equal(made.keeps.get("goal"), "Show it offline.");
 });
 
 test("what can't be sent says why and leaves nothing behind", async (t) => {
   const { post, made, stand, teams, id } = await setup(t), ask = made.ask("Which size?");
   assert.equal((await post("say", say("x", { agent: "nobody" })))[0], 409);
-  for (const body of [say(" "), say("x", { id: "short" }), say("x", { about: "t1" }), say("x", { about: 5 }), { ...say("x"), text: 5 }, { ...say("x"), agent: 5 }]) assert.equal((await post("say", body))[0], 400);
+  for (const body of [say(" "), say("x", { id: "short" }), say("x", { about: "t1" }), say("x", { about: "a1" }), say("x", { about: "goal:0" }), say("x", { about: "goal:0-" }), say("x", { about: 5 }), { ...say("x"), text: 5 }, { ...say("x"), agent: 5 }]) assert.equal((await post("say", body))[0], 400);
   assert.equal((await post("say", say("x".repeat(100_001))))[0], 413);
   assert.equal((await post("say", say("x"), "nothing"))[0], 404);
   assert.equal((await post("say", say("x"), "mine"))[0], 404, "a project isn't a team");
@@ -121,7 +122,7 @@ test("what can't be sent says why and leaves nothing behind", async (t) => {
   assert.equal((await post("constructor", {}))[0], 404);
   await until("the question", () => teams.get(id).asks.length === 1);
   made.answered(ask);
-  assert.deepEqual(await post("say", say("Small", { about: `a${ask}` })), [410, "dealt with elsewhere"]);
+  assert.deepEqual(await post("say", say("Small", { about: made.card(ask) })), [410, "dealt with elsewhere"]);
   stand.cut = ["before"];
   assert.equal((await post("say", say("x")))[0], 502);
   made.stop();
@@ -155,4 +156,65 @@ test("a threads page of a project still can't be written to through a team", asy
   assert.equal((await fetch(`${base}/api/teams/${id}/say`, { method: "POST", body: JSON.stringify(say("x")) })).status, 401);
   assert.equal((await fetch(`${base}/api/teams/${id}/say`, { headers })).status, 404);
   assert.equal((await post("undo", { id: "nothing-here" }))[0], 410);
+});
+
+test("words for a card or a goal count once, also if the answer to them was lost", async (t) => {
+  const { post, made, teams, id, stand } = await setup(t), ask = made.ask("Which size?");
+  await until("the question", () => teams.get(id).asks.length === 1);
+  for (const [about, text, key] of [[made.card(ask), "Small", "words-for-a-card"], [`goal:0-${made.self}`, "Show it offline.", "words-for-a-goal"]]) {
+    stand.cut = ["after"];
+    assert.equal((await post("say", say(text, { id: key, about })))[0], 502);
+    assert.deepEqual(await post("say", say(text, { id: key, about })), [204, ""], "the same words again");
+  }
+  assert.equal(made.hears("coordinator").length, 2);
+});
+
+test("each call says which team it's for, and that the user reads the session it lands in", async (t) => {
+  const { post, made, teams, id, stand } = await setup(t), ask = made.ask("Which size?"), of = made.self, reads = true;
+  await until("the question", () => teams.get(id).asks.length === 1);
+  await post("say", say("Hello", { id: "message-1" }));
+  await post("say", say("Small", { id: "message-2", about: made.card(ask) }));
+  await post("say", say("More.", { id: "message-3", about: `goal:0-${of}` }));
+  const at = made.keeps.one("select at from asks where id=?", ask)!.at;
+  assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args]), [
+    ["tell", { agent: "coordinator", text: "Hello", of, reads, once: "message-1" }],
+    ["answer", { id: ask, at, text: "Small", yes: false, of, reads, once: "message-2" }],
+    ["goal", { text: "More.", after: 0, of, reads, once: "message-3" }]]);
+  for (const text of made.hears("coordinator")) assert.match(text, /They read this session/);
+});
+
+test("words for a card that has a tap on its way are not taken", async (t) => {
+  const { post, made, teams, id, stand } = await setup(t), ask = made.plan(PLAN);
+  await until("the plan", () => teams.get(id).asks.length === 1);
+  assert.equal((await post("answer", { card: made.card(ask), pick: 0 }))[0], 204);
+  assert.deepEqual(await post("say", say("Make it smaller", { about: made.card(ask) })), [410, "dealt with elsewhere"]);
+  assert.deepEqual(stand.calls, []);
+});
+
+test("a team that's started over gets none of the words that were for the one before", async (t) => {
+  const { post, made, teams, id } = await setup(t), ask = made.ask("Which size?"), card = made.card(ask), goal = `goal:0-${made.self}`, before = made.self;
+  await until("the question", () => teams.get(id).asks.length === 1);
+  made.startOver();
+  made.ask("Which colour?");
+  await until("it's read", () => teams.get(id).goalId !== `0-${before}`);
+  assert.deepEqual(await post("say", say("Small", { about: card })), [410, "dealt with elsewhere"]);
+  assert.deepEqual(await post("say", say("More.", { about: goal })), [410, "dealt with elsewhere"]);
+  assert.deepEqual(made.hears("coordinator"), []);
+});
+
+test("a team whose program is from an earlier version gets no words and no taps", async (t) => {
+  const { post, made, teams, id, stand } = await setup(t), ask = made.plan(PLAN);
+  await until("the plan", () => teams.get(id).asks.length === 1);
+  stand.old = true;
+  await until("the page knows", () => teams.get(id).old);
+  assert.deepEqual(await post("answer", { card: made.card(ask), pick: 0 }), [409, "old"]);
+  for (const about of [null, made.card(ask), `goal:0-${made.self}`]) assert.deepEqual(await post("say", say("ok", { about })), [409, "old"]);
+  assert.deepEqual(stand.calls, []);
+});
+
+test("what the team can't do is not sent, and says so", async (t) => {
+  const { post, made } = await setup(t);
+  t.mock.method(console, "error", () => {});
+  made.keeps.tx = () => { throw new Error("the disk is full"); };
+  assert.equal((await post("say", say("Hello")))[0], 502);
 });

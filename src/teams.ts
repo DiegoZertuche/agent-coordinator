@@ -22,9 +22,11 @@ export type Work = { id: number; title: string; role: string; state: string; hol
 export type Planned = { key: string; role: string; title: string; body?: string; done: string; files?: string[]; needs?: string[]; verify?: boolean; reviewer?: string; branch?: string };
 /** What agent-team says about a team. All text in it was written by agents. */
 export type TeamState = {
-  goal: string | null; goal_state: string; paused: boolean; branch: string; asks: { id: number; who: string; kind: string; about: string; text: string; answers: string[] }[];
+  goal: string | null; goal_state: string; paused: boolean; branch: string; asks: { id: number; /** When it was asked. Its number alone could be another one's, if the team was started over. */ at: number; who: string; kind: string; about: string; text: string; answers: string[] }[];
   done: number; total: number; report: string; agents: Member[]; briefs: Work[]; plan: { roles?: { name: string; text: string }[]; briefs: Planned[] } | null;
   notes: { id: number; by: string; to: string; text: string }[]; topics: number; problems: string[];
+  /** Which team it is. One that's started over in the same folder is another one. Empty if its program is from before that was said. */
+  self: string;
   /** Goes up with each goal. 0 before the first. */
   goal_id: number;
   /** What the user said to the team, and the latest results it reported. */
@@ -36,10 +38,16 @@ export type TeamState = {
 export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
 /** What the user can say to a team. */
 export type Cmd = "tell" | "answer" | "goal" | "retry";
-/** How a call ended. `down`: the team isn't running, so it got nothing. `refused`: `gone` if it was dealt with elsewhere. `unknown`: it may have it, so only the same call may go again. */
-export type Reply = { is: "done" } | { is: "down" } | { is: "refused"; why: string; gone: boolean } | { is: "unknown" };
-/** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. */
-export type Known = { run: Run | null; problem: Why | null; team: TeamState | null };
+/**
+ * How a call ended. `down`: the team isn't running, so it got nothing. `old`: neither did one whose program doesn't understand all of a call.
+ * `refused`: `gone` if it was dealt with elsewhere. `failed`: the team couldn't do it, and nothing changed. `unknown`: it may have it, so only the same call may go again.
+ */
+export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string } | { is: "unknown" };
+/** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it. */
+export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean };
+/** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
+const NEEDS = ["once", "of", "at", "yes", "after", "reads"];
+const isOld = (run: Run | undefined, takes: string[] = []) => run === "up" && !NEEDS.every((word) => takes.includes(word));
 
 const PROGRAM = fileURLToPath(new URL("../team/src/show.ts", import.meta.url));
 const PROBLEMS = new Set<string>(["gone", "version", "long", "unreadable"]);
@@ -86,8 +94,8 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   }
 
   of(id: string): Known {
-    const { run, problem, team } = this.#known.get(this.#find(id).id) ?? fresh();
-    return { run, problem, team };
+    const { run, problem, team, old } = this.#known.get(this.#find(id).id) ?? fresh();
+    return { run, problem, team, old };
   }
 
   /** Teams are read only while someone looks. Gives a way to stop looking. */
@@ -117,7 +125,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
    */
   async call(id: string, cmd: Cmd, args: { once: string; [name: string]: unknown }): Promise<Reply> {
     const { place } = this.#find(id);
-    let where: { run?: Run; dir?: string; port?: number | null; problem?: string };
+    let where: { run?: Run; takes?: string[]; dir?: string; port?: number | null; problem?: string };
     try {
       where = await this.#reader.ask({ ask: "where", place }, this.#o.patience);
     } catch {
@@ -127,6 +135,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
       await this.refresh(id);
       return { is: "down" };
     }
+    if (isOld(where.run, where.takes)) return { is: "old" };
     if (where.run !== "up" || !where.port || !where.dir) return { is: "unknown" };
     const reply = await this.#post(id, where.dir, where.port, JSON.stringify([cmd, args]));
     if (reply.is !== "unknown") await this.refresh(id);
@@ -140,7 +149,9 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
       const response = await fetch(`http://127.0.0.1:${port}/rpc`, { method: "POST", headers: { "x-agent-team": "1" }, body: JSON.stringify({ key, cmd, args }), redirect: "error", signal: AbortSignal.timeout(this.#o.patience) });
       const { text, error, gone } = (await response.json()) as { text?: string; error?: string; gone?: boolean };
       if (response.status === 200 && typeof text === "string") return { is: "done" };
-      if (response.status === 409) return { is: "refused", why: String(error).replaceAll(key, "…"), gone: gone === true };
+      const why = String(error).replaceAll(key, "…");
+      if (response.status === 409) return { is: "refused", why, gone: gone === true };
+      if (response.status === 500) return { is: "failed", why: why.split("\n")[0].slice(0, 300) };
     } catch (error) {
       if (error instanceof NotAllowed) throw error;
     }
@@ -186,11 +197,12 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     this.emit("asked", place);
     const before = entry.said, had = entry.problem;
     try {
-      const { run, team, stamp, same, problem } = await this.#reader.ask({ ask: "team", place, since: entry.stamp }, this.#o.patience);
+      const { run, takes, team, stamp, same, problem } = await this.#reader.ask({ ask: "team", place, since: entry.stamp }, this.#o.patience);
       entry.problem = problem === undefined ? null : PROBLEMS.has(problem) ? problem : "unreadable";
       if (entry.problem) entry.stamp = undefined;
       else {
         entry.run = run;
+        entry.old = isOld(run, takes);
         if (!same) [entry.team, entry.stamp] = [team, stamp];
       }
     } catch (error) {
@@ -200,11 +212,11 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     }
     entry.failed = entry.problem ? entry.failed + 1 : 0;
     entry.next = entry.problem ? performance.now() + Math.min(SELDOM, this.#o.every * 2 ** Math.min(entry.failed, 10)) : 0;
-    entry.said = JSON.stringify([entry.run, entry.problem, entry.stamp]);
+    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp]);
     if (entry.said !== before || entry.problem !== had) this.emit("change");
   }
 }
-const fresh = (): Entry => ({ run: null, problem: null, team: null, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
+const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
 
 type Question = { place?: string; done: (answer: any) => void; failed: (error: Error) => void; timer: NodeJS.Timeout };
 

@@ -8,9 +8,9 @@ import { planText } from "./stand-teams.ts";
 const entry = { id: "team-1", name: "Trail Map", repo: "/r", place: "trail-00000000", seat: 8 };
 const member = (name: string, doing: Member["doing"] = "idle", more: Partial<Member> = {}): Member => ({ name, role: name === "coordinator" ? name : name.endsWith("-checker") ? "checker" : name.replace(/-\d+$/, ""), watches: null, doing, question: "", waits: null, steps: [], task: null, ...more });
 const work = (id: number, state: string, more: Partial<Work> = {}): Work => ({ id, title: `Brief ${id}`, role: "engineer", state, holder: null, reviewer: null, verify: false, needs: [], files: [], body: "Done when: it works", note: "", ...more });
-const state = (more: Partial<TeamState> = {}): TeamState => ({ goal: "Work without signal.", goal_state: "active", paused: false, branch: "team/result", asks: [], done: 0, total: 0, report: "", agents: [member("coordinator")], briefs: [], plan: null, notes: [], topics: 0, problems: [], goal_id: 1, said: [], reports: [], talks: {}, ...more });
-const view = (team: Partial<TeamState> | null = {}, known: Partial<Known> = {}, shows = new TeamView(() => "env-1")) => shows.of(entry, { run: "up", problem: null, team: team && state(team), ...known });
-const asks = (kind: string, text: string, about = kind, answers: string[] = []) => ({ asks: [{ id: 7, who: "coordinator", kind, about, text, answers }] });
+const state = (more: Partial<TeamState> = {}): TeamState => ({ goal: "Work without signal.", goal_state: "active", paused: false, branch: "team/result", asks: [], done: 0, total: 0, report: "", agents: [member("coordinator")], briefs: [], plan: null, notes: [], topics: 0, problems: [], goal_id: 1, self: "0123456789abcdef", said: [], reports: [], talks: {}, ...more });
+const view = (team: Partial<TeamState> | null = {}, known: Partial<Known> = {}, shows = new TeamView(() => "env-1")) => shows.of(entry, { run: "up", problem: null, old: false, team: team && state(team), ...known });
+const asks = (kind: string, text: string, about = kind, answers: string[] = []) => ({ asks: [{ id: 7, at: 5, who: "coordinator", kind, about, text, answers }] });
 
 test("a team's state is said in plain words, with whoever needs you first", () => {
   const crew = [member("coordinator"), member("engineer-1", "working"), member("engineer-1-checker", "working", { watches: "engineer-1" }), member("engineer-2", "review"), member("researcher-1")];
@@ -63,7 +63,7 @@ test("a plan is shown whole: every brief, what's new and what it leads to", () =
     { key: "b", role: "engineer", title: "Save <b>an area</b>", body: "In `store.ts`.\n\nKeep it small.", done: "It opens in flight mode.", files: ["store.ts"], needs: ["a"], verify: true },
     { key: "c", role: "map-maker", title: "Show the route", done: "It’s there!", files: ["map.ts"], needs: ["a", "b"], reviewer: "you" as const, branch: "team/route" }] };
   const [card] = view({ ...asks("plan", planText(plan, "**engineer** on Opus")), plan }).asks;
-  assert.deepEqual([card.id, card.kind, card.q, card.short], ["a7", "plan", "Here’s the plan. Shall we start?", "I have a plan. Shall we start?"]);
+  assert.deepEqual([card.id, card.kind, card.q, card.short], ["a7-5", "plan", "Here’s the plan. Shall we start?", "I have a plan. Shall we start?"]);
   assert.deepEqual(card.plan!.briefs.map(({ title, line, more }) => ({ title, line, more })), [
     { title: "How much fits?", line: "Researcher. there’s a size for each zoom level.", more: null },
     { title: "Save <b>an area</b>", line: "Engineer, after the first one. It opens in flight mode. A verifier checks it too.", more: "<p>In <code>store.ts</code>.</p>\n<p>Keep it small.</p>\n<p>Files: <code>store.ts</code></p>\n" },
@@ -137,10 +137,10 @@ test("a desk stays someone's own while others come and go", () => {
 });
 
 test("what's the same isn't made again", () => {
-  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, team: state() }, one = shows.of(entry, known);
+  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, old: false, team: state() }, one = shows.of(entry, known);
   assert.equal(shows.of(entry, { ...known }), one);
   assert.notEqual(shows.of(entry, { ...known, team: state() }), one);
-  assert.notEqual(shows.of(entry, known, [tap("a7", "held")]), one);
+  assert.notEqual(shows.of(entry, known, [tap("a7-5", "held")]), one);
 });
 
 test("how far it is, in one line", () => {
@@ -171,15 +171,32 @@ test("a session that waits in T3 leads there, and its thread's ID is nowhere els
   assert.deepEqual([card.picks, card.words, card.agent, card.t3], [[], null, "engineer-1", "t3code://threads/env-1/thread-7"]);
 });
 test("a tapped card makes room for what was tapped, and the team doesn't need you for it any more", () => {
-  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, team: state(asks("question", "Which one?", "question", ["Both"])) }, of = (...taps: TeamTap[]) => { const { asks, settled, mood } = shows.of(entry, known, taps); return [asks.length, settled, mood]; };
-  const line = { id: "tap-a7", card: "a7", text: "Both" };
+  const shows = new TeamView(() => "env-1"), known: Known = { run: "up", problem: null, old: false, team: state(asks("question", "Which one?", "question", ["Both"])) }, of = (...taps: TeamTap[]) => { const { asks, settled, mood } = shows.of(entry, known, taps); return [asks.length, settled, mood]; };
+  const line = { id: "tap-a7-5", card: "a7-5", text: "Both" };
   assert.deepEqual(of(), [1, [], "needs"]);
-  assert.deepEqual(of(tap("a7", "held")), [0, [{ ...line, undo: true }], "resting"]);
-  assert.deepEqual(of(tap("a7", "sending")), [0, [{ ...line, undo: false }], "resting"]);
-  assert.deepEqual(of(tap("a7", "sent")), [0, [], "resting"]);
-  assert.deepEqual(of(tap("a7", "undone")), [1, [], "needs"]);
-  assert.deepEqual(of(tap("a7", "dropped", { why: "Not sent.", endedAt: Date.now() })), [1, [{ ...line, text: "Not sent.", undo: null }], "needs"]);
-  assert.deepEqual(of(tap("a7", "dropped", { why: "Not sent.", endedAt: Date.now() - 61_000 })), [1, [], "needs"]);
+  assert.deepEqual(of(tap("a7-5", "held")), [0, [{ ...line, undo: true }], "resting"]);
+  assert.deepEqual(of(tap("a7-5", "sending")), [0, [{ ...line, text: "Your answer is on its way to the team.", undo: null }], "resting"], "nobody says yet that it's done");
+  assert.deepEqual(of(tap("a7-5", "sending", { why: "The team doesn’t answer." })), [0, [{ ...line, text: "The team doesn’t answer.", undo: null }], "resting"]);
+  assert.deepEqual(of(tap("a7-5", "sent")), [0, [], "resting"]);
+  assert.deepEqual(of(tap("a7-5", "undone")), [1, [], "needs"]);
+  assert.deepEqual(of(tap("a7-6", "sent")), [1, [], "needs"], "that was another question with the same number");
+});
+test("a tap that wasn't sent says why on its card, or for a minute in its place if the card is gone", () => {
+  const team = { ...asks("question", "Which one?"), agents: [member("coordinator"), member("engineer-1", "stuck")] }, of = (target: string, ago: number) => {
+    const { asks, restarts, settled } = new TeamView(() => "env-1").of(entry, { run: "up", problem: null, old: false, team: state(team) }, [tap(target, "dropped", { why: "Not sent.", endedAt: Date.now() - ago })]);
+    return [...asks, ...restarts].map(({ note }) => note).concat(settled.map(({ text, undo }) => `${undo}: ${text}`));
+  };
+  for (const ago of [0, 3_600_000]) {
+    assert.deepEqual(of("a7-5", ago), ["Not sent.", ""]);
+    assert.deepEqual(of("r-engineer-1", ago), ["", "Not sent."]);
+  }
+  assert.deepEqual(of("a6-5", 0), ["", "", "null: Not sent."]);
+  assert.deepEqual(of("a6-5", 61_000), ["", ""]);
+});
+test("a team that can't hear anyone yet says what to do, and only then", () => {
+  assert.match(view({}, { old: true }).line, /can’t hear you yet: its program is from an earlier version\. To start it again, run team-next down in its folder, and then team-next up\./);
+  assert.deepEqual([view({}, { old: true }).old, view().old], [true, false]);
+  assert.doesNotMatch(view({}, { old: true, run: "stopped" }).line, /earlier version/);
 });
 test("an agent that can't go on can be started from its own page, also if nothing asks about it", () => {
   const stuck = view({ agents: [member("coordinator"), member("engineer-1", "stuck")] });

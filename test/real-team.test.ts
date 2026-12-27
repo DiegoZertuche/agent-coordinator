@@ -125,7 +125,7 @@ test("what the user writes reaches the agent of a real team, its answer shows, a
   standin.threads.set("coordinator", thread);
   const answers = (text: string, answer: string) => { thread.now = Date.now(); thread.ask(got(text)[0].text, { from: "note" }).says(answer).end(); standin.push("coordinator"); };
 
-  assert.equal(await say("goal", "add two files", "goal:0"), 204);
+  assert.equal(await say("goal", "add two files", `goal:${app.shown().goalId}`), 204);
   const one = await plan();
   assert.equal((await status()).goal, "add two files");
 

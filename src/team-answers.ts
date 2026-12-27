@@ -6,19 +6,30 @@ import type { Store, TeamTap } from "./store.ts";
 import type { Cmd, TeamState, Teams } from "./teams.ts";
 
 type Ask = TeamState["asks"][number];
+/** The name of a question's card. With the moment it was asked, so that a team that's started over never has the same one again. */
+export const cardOf = ({ id, at }: Pick<Ask, "id" | "at">) => `a${id}-${at.toString(36)}`;
+/** What a card's name says of its question, for the team. Null if it isn't one. */
+export function askOf(card: string): { id: number; at: number } | null {
+  const [, id, at] = /^a(\d{1,15})-([0-9a-z]{1,10})$/.exec(card) ?? [];
+  return id === undefined ? null : { id: Number(id), at: parseInt(at, 36) };
+}
+/** A tap that's still held this long after its time isn't sent any more: the app was away, and the user may have moved on. */
+const LATE = 60_000;
+/** After this many tries without an answer the page says so, and after this many that failed the app gives up. */
+const TRIES = 3;
 /** `said` is what stands there after the tap. */
 type Choice = { label: string; said: string; cmd: Cmd; args: Record<string, unknown> };
 
 /** What can be tapped on a card. Whether a yes is one is said here, and never read out of a text. */
-export function choicesOf({ id, kind, about, answers }: Ask): Choice[] {
-  const yes = (label: string, said: string): Choice[] => [{ label, said, cmd: "answer", args: { id, yes: true } }];
+export function choicesOf({ id, at, kind, about, answers }: Ask): Choice[] {
+  const yes = (label: string, said: string): Choice[] => [{ label, said, cmd: "answer", args: { id, at, yes: true } }];
   if (kind === "plan") return yes("Approve the plan", "You approved the plan");
   if (kind === "review") return yes("Approve it", "You approved it");
   if (kind === "restart") return yes("Start it again", "It starts again");
   if (kind === "resume") return yes("Let the team go on", "The team goes on");
   if (kind === "board") return yes("Let them go on", "They go on");
   if (about === "limit") return yes("OK", "Seen");
-  return kind === "question" ? answers.map((text) => ({ label: text, said: text, cmd: "answer", args: { id, text, yes: false } })) : [];
+  return kind === "question" ? answers.map((text) => ({ label: text, said: text, cmd: "answer", args: { id, at, text, yes: false } })) : [];
 }
 /** What the user's own words are on a card, if it takes any. */
 export const wordsFor = ({ kind, about }: Ask): "answer" | "changes" | null => (kind === "plan" || kind === "review" ? "changes" : kind === "question" || about === "quiet" ? "answer" : null);
@@ -36,6 +47,8 @@ export class TeamAnswers {
   /** On their way right now, and when to try the others again. */
   #busy = new Set<string>();
   #next = new Map<string, number>();
+  /** How often one was tried without an answer, or failed. */
+  #tries = new Map<string, number>();
 
   constructor({ store, teams, hold = HOLD, every = 200, again = 1000 }: { store: Store; teams: Teams; hold?: number; every?: number; again?: number }) {
     this.#store = store;
@@ -46,21 +59,22 @@ export class TeamAnswers {
   }
 
   start() {
-    this.#timer = setInterval(() => this.#look(), this.#every).unref();
+    this.#timer = setInterval(() => { try { this.#look(); } catch {} }, this.#every).unref(); // a locked database can be read at the next look
   }
   stop() {
     clearInterval(this.#timer);
   }
 
-  /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it. */
-  tap(teamId: string, card: string, pick: number): "held" | "same" | "other" | "changed" | "down" {
-    const { run, team } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
+  /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it, and `old` that it can't before it's started again. */
+  tap(teamId: string, card: string, pick: number): "held" | "same" | "other" | "changed" | "down" | "old" {
+    const { run, team, old } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
     if (before) return before.pick === pick ? "same" : "other";
-    const ask = team?.asks.find((one) => `a${one.id}` === card), stuck = card.startsWith("r-") && team ? stuckOf(team).find((name) => `r-${name}` === card) : undefined;
+    const ask = team?.asks.find((one) => cardOf(one) === card), stuck = card.startsWith("r-") && team ? stuckOf(team).find((name) => `r-${name}` === card) : undefined;
     const choice = (ask ? choicesOf(ask) : stuck === undefined ? [] : again(stuck))[pick];
     if (!choice) return "changed";
     if (run === "stopped" || run === "crashed") return "down";
-    this.#store.holdTeamTap({ id: randomUUID(), teamId, target: card, pick, call: { cmd: choice.cmd, args: choice.args }, label: choice.said, due: Date.now() + this.#hold });
+    if (old) return "old";
+    this.#store.holdTeamTap({ id: randomUUID(), teamId, target: card, pick, call: { cmd: choice.cmd, args: { ...choice.args, of: team!.self } }, label: choice.said, due: Date.now() + this.#hold });
     return "held";
   }
 
@@ -83,38 +97,49 @@ export class TeamAnswers {
 
   #look() {
     const now = Date.now();
-    let taps: TeamTap[];
-    try { taps = this.#store.teamTaps(); } catch { return; } // a locked database can say so at the next look
-    for (const tap of taps) {
-      if ((tap.state !== "held" && tap.state !== "sending") || (tap.state === "held" && tap.due > now)) continue;
-      if (this.#busy.has(tap.id) || (this.#next.get(tap.id) ?? 0) > now) continue;
+    for (const tap of this.#store.teamTaps()) {
+      if (tap.state === "dropped") this.#forget(tap);
+      if (tap.state !== "held" && tap.state !== "sending") continue;
       const first = tap.state === "held";
+      if (first && tap.due > now + this.#hold) this.#store.hastenTeamTap(tap.id, now + this.#hold);
+      if ((first && tap.due > now) || this.#busy.has(tap.id) || (this.#next.get(tap.id) ?? 0) > performance.now()) continue;
+      if (first && tap.due + LATE < now) { this.#drop(tap.id, "This waited too long, so nothing was sent.", "held"); continue; }
       if (first && !this.#store.moveTeamTap(tap.id, "held", "sending")) continue;
       this.#busy.add(tap.id);
       void this.#send(tap, first).catch(() => {}).finally(() => {
         this.#busy.delete(tap.id);
-        this.#next.set(tap.id, Date.now() + this.#again);
+        this.#next.set(tap.id, performance.now() + this.#again);
       });
     }
   }
 
+  #drop(id: string, why: string, from: "held" | "sending" = "sending") {
+    if (this.#store.moveTeamTap(id, from, "dropped", why)) setTimeout(() => this.#store.board.emit("change"), NOTE + 100).unref();
+  }
+  /** An agent that went on and fails again later has the same card, so what was said about the last time goes first. */
+  #forget({ id, teamId, target, endedAt }: TeamTap) {
+    if (!target.startsWith("r-") || endedAt! + NOTE > Date.now() || !this.#store.teams().some((team) => team.id === teamId)) return;
+    const { team } = this.#teams.of(teamId);
+    if (team && !stuckOf(team).includes(target.slice(2))) this.#store.moveTeamTap(id, "dropped", "undone");
+  }
+
   /** `first` is false if the team may have it already. The team knows it by its ID and takes it once. */
-  async #send({ id, teamId, target, call: { cmd, args } }: TeamTap, first: boolean) {
-    const drop = (why: string) => {
-      if (this.#store.moveTeamTap(id, "sending", "dropped", why)) setTimeout(() => this.#store.board.emit("change"), NOTE + 100).unref();
-    };
+  async #send({ id, teamId, target, why, call: { cmd, args } }: TeamTap, first: boolean) {
+    const drop = (why: string) => this.#drop(id, why), again = () => { const tries = (this.#tries.get(id) ?? 0) + 1; this.#tries.set(id, tries); return tries >= TRIES; };
     try {
       const reply = await this.#teams.call(teamId, cmd, { ...args, once: id });
       if (reply.is === "done") this.#store.moveTeamTap(id, "sending", "sent");
       else if (reply.is === "refused") drop(reply.gone ? "This was dealt with elsewhere, so nothing was sent." : `Not sent. The team said no: ${reply.why}`);
-      else if (reply.is === "down") {
+      else if (reply.is === "failed") { if (again()) drop(`The team couldn’t do it, so nothing changed. It said: ${reply.why}`); }
+      else if (reply.is === "down" || reply.is === "old") {
         if (!first) await this.#teams.refresh(teamId);
-        const { team } = this.#teams.of(teamId);
-        if (first) drop("The team isn’t running, so nothing was sent.");
+        const { team } = this.#teams.of(teamId), nothing = reply.is === "old" ? "The team has to be started again first, so nothing was sent." : "The team wasn’t running, so nothing was sent.";
+        if (first) drop(nothing);
         else if (team?.said.some(({ once }) => once === id)) this.#store.moveTeamTap(id, "sending", "sent");
-        else drop(team?.asks.some((ask) => `a${ask.id}` === target) ? "The team isn’t running, so nothing was sent." : "The team stopped just then. It may have your answer.");
+        else drop(team?.asks.some((ask) => cardOf(ask) === target) ? nothing : "The team stopped just then. It may have your answer.");
       }
-      // Anything else is the connection. It stays on its way.
+      // Anything else is the connection. It stays on its way, and after a while the page says so.
+      else if (again() && !why) this.#store.moveTeamTap(id, "sending", "sending", "The team doesn’t answer. The app keeps trying, and your answer counts once.");
     } catch (error) {
       if (!(error instanceof NotAllowed)) throw error;
       drop("The team isn’t on the list any more, so nothing was sent.");

@@ -118,3 +118,60 @@ test("nothing of a team's threads is ever changed in T3", async (t) => {
   assert.equal(stand.calls.length, 1);
   assert.deepEqual([standin.taken, standin.notes, lead.seen], [[], [], null]);
 });
+
+test("a thread that can't be an agent's is never shown, whatever the team's data says", async (t) => {
+  const { talks, all, id, made, link, store, teams, stand, standin } = await setup(t), session = (thread: string, name = "coordinator") => made.keeps.run("update agents set session=? where name=?", thread, name);
+  talks("coordinator", brief().says("Its own.").end());
+  /** All of these sit in the T3 project of the team's folder. */
+  const other = (thread: string) => { const one = new Thread().ask("Hi.").says("SECRET").end(); one.projectId = "t3-trail"; standin.threads.set(thread, one); return thread; };
+  const shown = () => { throw new Error("it was shown"); };
+  const mine = other("a-coordinator"), linked = other("a-linked-thread"), two = other("one-of-two"), across = other("of-two-teams");
+  store.addProject({ id: "mine", name: "Mine", threadId: mine, t3ProjectId: "t3-trail", threadProjectId: "t3-trail" });
+  store.board.addTask("mine", { title: "Checkout", state: "working" });
+  store.board.link("mine", 1, linked, "Do it.");
+  session(two, "engineer-1");
+  const second = stand.make("second", { goal: "Another.", agents: [{ name: "coordinator" }] });
+  second.keeps.run("update agents set session=? where name='coordinator'", across);
+  store.addTeam({ name: "Second", repo: second.repo, place: second.place });
+  for (const thread of [mine, linked, two, across]) {
+    session("session-coordinator");
+    await until("its own thread is there", () => all.of(id, "coordinator")?.loaded === true);
+    session(thread);
+    await until(`the team names ${thread}`, () => teams.of(id).team?.talks.coordinator.session === thread);
+    await assert.rejects(link.gate.followAgent(id, "coordinator", shown), NotAllowed, thread);
+    await until("nothing is shown", () => all.of(id, "coordinator")?.lost === true);
+    assert.equal(all.of(id, "coordinator")!.items.some(({ text }) => text === "SECRET"), false, thread);
+  }
+  store.removeProject("Mine");
+  session(mine);
+  await until("the team names it", () => teams.of(id).team?.talks.coordinator.session === mine);
+  await assert.rejects(link.gate.followAgent(id, "coordinator", shown), NotAllowed, "one that was a coordinator's");
+});
+
+test("with every item it's checked again whose thread it is", async (t) => {
+  const { talks, id, made, link, teams, standin } = await setup(t), thread = talks("engineer-1", brief().says("Handed in.").end()), got: unknown[] = [];
+  let shows = true;
+  const ended = assert.rejects(link.gate.followAgent(id, "engineer-1", (item) => { if (!shows) throw new Error("it was shown"); got.push(item); }), /another thread now/);
+  await until("it's there", () => got.length > 0);
+  made.keeps.run("update agents set session='session-new' where name='engineer-1'");
+  await until("the team says so", () => teams.of(id).team!.talks["engineer-1"].session === "session-new");
+  shows = false;
+  thread.ask("x", { from: "note" }).says("SECRET").end();
+  standin.push("session-engineer-1");
+  await ended;
+});
+
+test("only a team on the list has agents, whoever else is known", () => {
+  const team = { talks: { coordinator: { session: "a-thread", since: 0 } } }, member = (list: object[]) => memberOf({ teams: () => list, isTaken: () => false } as never, { of: () => ({ team }) } as never)("team-1", "coordinator");
+  assert.deepEqual(member([{ id: "team-1", repo: "/r" }]), { repo: "/r", threadId: "a-thread" });
+  assert.equal(member([]), null);
+  assert.equal(member([{ id: "team-2", repo: "/r" }]), null);
+});
+
+test("a thread that was deleted is gone from the page too", async (t) => {
+  const { talks, says, all, id, standin } = await setup(t);
+  talks("coordinator", brief().says("One.").end());
+  await until("it's there", () => says("coordinator")?.includes("One."));
+  standin.remove("session-coordinator");
+  await until("it's gone", () => all.of(id, "coordinator")?.loaded === false && all.of(id, "coordinator")!.lost);
+});

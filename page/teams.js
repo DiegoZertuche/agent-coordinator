@@ -17,15 +17,19 @@ function planHTML(id, { briefs, roles, foot }, unfold) {
   return `<ol class="plan">${briefs.map((brief, i) => `<li data-k="${id}-${i}"><div><b>${esc(brief.title)}</b><span>${esc(brief.line)}</span>${brief.more ? fold(`${id}-b${i}`, 'All of it', unfold, brief.more) : ''}</div></li>`).join('')}</ol>${
     roles.map((role, i) => `<div class="newrole" data-k="${id}-r${i}"><p>New kind of agent: ${esc(role.name)}</p>${fold(`${id}-r${i}`, 'What it’s told', unfold, role.html)}</div>`).join('')}<div class="planfoot rich">${foot}</div>`;
 }
+/** Whether nothing can be said to it: it isn't there, or its program is from an earlier version. */
+export const deaf = (t) => t.off || t.old;
+/** Why a tap on this card wasn't sent. */
+const noteHTML = ({ note }) => (note ? `<p class="why" role="status">${esc(note)}</p>` : '');
 /** What can be tapped, and the way to the user's own words. Only a button approves something. */
 function answersHTML(t, { id, picks, words, t3 }) {
-  if (t.off) return '<p class="waitsoff">You can answer once the team runs again.</p>';
+  if (deaf(t)) return `<p class="waitsoff">You can answer once the team ${t.off ? 'runs' : 'was started'} again.</p>`;
   const own = (name, how) => `<button class="${how}" data-words="${esc(id)}" data-of="${esc(t.id)}" data-k="words-${esc(id)}">${name}</button>`;
   const buttons = picks.map((pick, i) => `<button class="btn" data-card="${esc(id)}" data-pick="${i}" data-of="${esc(t.id)}" data-k="pick-${esc(id)}-${i}">${esc(pick)}</button>`).join('') + (t3 ? inT3(t3, `Open in T3${arrow('out')}`, 'class="btn"') : '')
     + (words === 'changes' ? own('Ask for changes', 'btn second') : words === 'answer' && !picks.length ? own('Answer in your own words', 'btn') : '');
   return `${buttons ? `<div class="answers">${buttons}</div>` : ''}${words === 'answer' && picks.length ? own('Answer in your own words', 'own') : ''}`;
 }
-const askHTML = (t, ask, unfold) => `<div class="ask" ${slot(ask.id)}><p class="q">${esc(ask.q)}</p>${ask.plan ? planHTML(ask.id, ask.plan, unfold) : ask.html ? `<div class="rich">${ask.html}</div>` : ''}${answersHTML(t, ask)}</div>`;
+const askHTML = (t, ask, unfold) => `<div class="ask" ${slot(ask.id)}><p class="q">${esc(ask.q)}</p>${ask.plan ? planHTML(ask.id, ask.plan, unfold) : ask.html ? `<div class="rich">${ask.html}</div>` : ''}${noteHTML(ask)}${answersHTML(t, ask)}</div>`;
 /** Where the cards of a team stand. Each keeps its place while others come and go, and a tapped one makes room for what was tapped. */
 const places = new Map();
 function cardsOf(t, asks, settled, key = t.id) {
@@ -41,14 +45,14 @@ export function needHTML(t) {
 function needCard(t, ask) {
   const plan = ask.plan, n = plan?.briefs.length;
   return `<section class="need" ${slot(ask.id)}><button class="whose" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}-${esc(ask.id)}">${cast('team', t.seat, t.mood)}<span class="name">${esc(t.name)}</span>${arrow()}</button><div class="ask"><p class="q">${esc(ask.q)}</p>${
-    plan ? `<p class="why">${n === 1 ? 'One piece' : `${n} pieces`} of work. Nothing starts before you say yes.</p>` : ''}${
-    ask.kind === 'question' ? `${ask.html ? `<div class="rich">${ask.html}</div>` : ''}${answersHTML(t, ask)}`
+    plan ? `<p class="why">${n === 1 ? 'One piece' : `${n} pieces`} of work. Nothing starts before you say yes.</p>` : ''}${ask.kind === 'question' ? '' : noteHTML(ask)}${
+    ask.kind === 'question' ? `${ask.html ? `<div class="rich">${ask.html}</div>` : ''}${noteHTML(ask)}${answersHTML(t, ask)}`
       : `<div class="answers"><button class="btn" data-project="${esc(t.id)}" data-k="read-${esc(ask.id)}">${plan ? 'Read the plan' : 'Read it'}</button></div>`}</div></section>`;
 }
 
 /** A command such as "team-next up" stays on one line. */
-const whole = (text) => esc(text).replace(/\bteam(?:-next)? up\b/g, '<span class="whole">$&</span>').replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
-const canGo = (t) => t.mood === 'met' && !t.off;
+const whole = (text) => esc(text).replace(/\bteam(?:-next)? (?:up|down)\b/g, '<span class="whole">$&</span>').replace(/--\w{0,20}/g, '<span class="whole">$&</span>');
+const canGo = (t) => t.mood === 'met' && !deaf(t);
 const NEXT = '<div class="answers" data-k="next"><button class="btn" data-words="goal" data-k="set-goal">Set the next goal</button></div>';
 /** The end of the coordinator's chat: how far the team is, what it needs from you, and whether the coordinator is answering. */
 export function endHTML(t, talk, unfold) {

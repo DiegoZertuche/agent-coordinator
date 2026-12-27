@@ -35,7 +35,7 @@ export class Answers {
   }
 
   start() {
-    this.#timer = setInterval(() => this.#look(), this.#every).unref();
+    this.#timer = setInterval(() => { try { this.#look(); } catch {} }, this.#every).unref(); // a locked database can be read at the next look
   }
   stop() {
     clearInterval(this.#timer);
@@ -89,7 +89,7 @@ export class Answers {
           if (!this.#board.move(answer.id, "held", "sending")) continue;
         }
         this.#busy.add(answer.id);
-        void this.#send(answer, what).finally(() => {
+        void this.#send(answer, what).catch(() => {}).finally(() => {
           this.#busy.delete(answer.id);
           this.#next.set(answer.id, Date.now() + this.#again);
         });

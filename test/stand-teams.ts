@@ -1,6 +1,6 @@
 // Made-up teams for tests and the demo. What they keep is written with agent-team's own code, and a small server answers in place of their program.
 import { createServer, type Server } from "node:http";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -11,6 +11,7 @@ import { command } from "../team/src/core/commands.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
 import { Refused, Team } from "../team/src/core/team.ts";
 import { DEFAULT_LIMITS } from "../team/src/core/types.ts";
+import { asking, greeting } from "../team/src/greeting.ts";
 
 export type Brief = { title: string; role?: string; who?: string; state?: "ready" | "working" | "blocked" | "review" | "done"; done: string; body?: string; reviewer?: string; verify?: boolean; needs?: number[]; files?: string[]; note?: string; evidence?: string };
 export type Agent = { name: string; busy?: boolean; state?: string; steps?: string[]; watches?: string; note?: string };
@@ -32,7 +33,7 @@ export function planText({ roles = [], briefs }: Plan, models = "") {
 }
 
 /** Stands in for git, where a made-up team's results would go. */
-const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], land() {} };
+const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], drop() {}, land() {} };
 
 /** One made-up team. `keeps` is its database, for whatever else a test wants to change. */
 export class StandTeam {
@@ -114,6 +115,16 @@ export class StandTeam {
     if (waits.length) this.keeps.tx(() => { for (const { id } of waits) this.keeps.run("update wakes set delivered=? where id=?", Date.now(), id); });
     return waits.map(({ text }) => text as string);
   }
+  /** The name of a question's card on the page. */
+  card(id: number) { return `a${id}-${(this.keeps.one("select at from asks where id=?", id)!.at as number).toString(36)}`; }
+  /** Which team this is. */
+  get self() { return this.keeps.get("self")!; }
+  /** What it kept is deleted, and it's set up again in the same folder. So all its numbers begin again. */
+  startOver() {
+    this.keeps.tx(() => { for (const all of ["wakes", "asks", "log", "tasks", "once", "sqlite_sequence"]) this.keeps.run(`delete from ${all}`); });
+    this.keeps.set("plan", null);
+    this.keeps.set("self", createHash("sha256").update(this.self).digest("hex").slice(0, 16));
+  }
   answered(id: number) { this.keeps.run("update asks set answer='yes' where id=?", id); }
   close() { if (!this.#spoiled) this.keeps.close(); }
   #spoiled = false;
@@ -133,6 +144,8 @@ export class StandTeams {
   #server: Server | null = null;
   /** Takes calls and says nothing, as a team's program does that is very busy. */
   silent = false;
+  /** Their programs are from before they said what they understand. */
+  old = false;
   /** Every call that came in, without its key. */
   calls: { place: string; cmd: string; args: any }[] = [];
   /** Breaks off the next calls: `before` the team has them, or `after`, so that only the answer is lost. */
@@ -149,7 +162,7 @@ export class StandTeams {
     this.#server = createServer((req, res) => {
       const say = (code: number, body: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
       if (this.silent) return;
-      if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return void say(403, { error: "not allowed" });
+      if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return void say(403, this.old ? { error: "not allowed" } : greeting(req.url, ...this.all.filter((team) => existsSync(team.dir)).map((team) => asking(team.dir))));
       let all = "";
       req.setEncoding("utf8").on("data", (part) => { all += part; }).on("end", async () => {
         const { key, cmd, args } = JSON.parse(all), team = this.all.find((one) => one.key === key), cut = this.cut.shift();

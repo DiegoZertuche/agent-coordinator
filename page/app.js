@@ -9,7 +9,7 @@ import { cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
-import { TABS, agentHTML, agentOf, briefHTML, briefOf, endHTML, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing } from './teams.js';
+import { TABS, agentHTML, agentOf, briefHTML, briefOf, deaf, endHTML, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing } from './teams.js';
 
 /** This page was opened on a phone, through Tailscale. */
 const { door, build: BUILD } = document.documentElement.dataset, FAR = door === 'phone';
@@ -69,9 +69,10 @@ function talkNow() {
 function boxNow() {
   const talk = talkNow(), t = team();
   if (!talk || !t) return talk?.id;
-  const about = S.words?.on === talk.id ? S.words.about : t.goal === null && !t.off && agentOf(t, talk.agent)?.role !== 'worker' ? `goal:${t.goalId}` : null;
-  return about === null ? talk.id : `${talk.id}#${about}`;
+  return S.words?.on === talk.id ? `${talk.id}#${S.words.about}` : plainBox(t, talk);
 }
+/** What it writes for when nothing else was picked: a message, or the first goal of a team that has none. */
+const plainBox = (t, { id, agent }) => (t.goal === null && agentOf(t, agent)?.role !== 'worker' ? `${id}#goal:${t.goalId}` : id);
 const aboutOf = (key) => key.split('#')[1] ?? null;
 function viewNow() {
   // Before a phone is in: how to put this on the home screen, the digits to type, or that the Mac can't be reached.
@@ -386,15 +387,16 @@ function lineNow() {
   if (S.cut) return FAR ? 'Can’t reach your Mac. Trying again.' : 'Not connected. Reconnecting.';
   const t = team(), talk = t && ['chat', 'agent'].includes(viewNow()) ? talkNow() : undefined, key = boxNow();
   if (S.failed.has(key) && (t || status === 'connected') && (!isPhone() || talking())) return S.failed.get(key);
+  if (t && key && draftOf(key).back && (!isPhone() || talking())) return GONE;
   if (status !== 'connected') {
     return `${{
       offline: 'T3 isn’t running. Trying again.',
       'signed-out': 'T3 signed this page out. Run npm run pair.',
       'not-paired': 'Not connected to T3 yet. Run npm run pair.',
       refused: 'T3 has changed too much for this page. Use T3 for now.',
-    }[status] ?? 'Not connected. Reconnecting.'}${talk && !t.off ? ' Until then no new answers show here, but what you send still gets there.' : ''}`;
+    }[status] ?? 'Not connected. Reconnecting.'}${talk && !deaf(t) ? ' Until then no new answers show here, but what you send still gets there.' : ''}`;
   }
-  if (talk?.lost) return `T3 can’t show this conversation right now. Trying again.${t.off ? '' : ' What you send still gets there.'}`;
+  if (talk?.lost) return `T3 can’t show this conversation right now. Trying again.${deaf(t) ? '' : ' What you send still gets there.'}`;
   return versionNote ? `T3 is ${versionNote} now. This page was made for ${builtFor}.` : '';
 }
 
@@ -458,7 +460,7 @@ function draw(changed = new Set()) {
   $('#head').hidden = (!p && !t && !bare) || outside;
   const key = boxNow(), about = t && key ? aboutOf(key) : null;
   // A team that's stopped hears nobody. What was typed for it stays to be seen.
-  $('#box').hidden = t ? !on || (t.off && !draftOf(key).text) : !p || p.refused || !talk;
+  $('#box').hidden = t ? !on || (deaf(t) && !draftOf(key).text) : !p || p.refused || !talk;
   $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
   $('#tochat span').textContent = backTo();
   $('#toroom').hidden = isPhone() || !t || room || bare;
@@ -1003,20 +1005,35 @@ function closeWords() {
   draw();
   visibly(`[data-words="${CSS.escape(slot?.startsWith('goal:') ? 'goal' : slot ?? '')}"]`)?.focus({ preventScroll: true });
 }
-/** What they were for was dealt with elsewhere, so they stay as they are and go nowhere by themselves. */
+const GONE = 'This was dealt with elsewhere, so nothing was sent. Your words are still here.';
+/**
+ * Words for a card or a goal that's gone go back to the box, also those of another page or window. They stay as they are and go nowhere by themselves.
+ * While a tap on the card is on its way, they stay with it.
+ */
 function endWords(t) {
-  const { on, about } = S.words ?? {}, key = `${on}#${about}`;
-  if (!on?.startsWith(`${t.id}/`) || S.sending.has(key) || (about.startsWith('goal:') ? about === `goal:${t.goalId}` : t.asks.some(({ id }) => id === about))) return;
-  const { text: left } = draftOf(key);
-  S.words = null;
-  if (!left.trim()) return;
-  keep(key, { text: '' });
-  S.failed.delete(key);
-  if (!draftOf(on).text.trim()) keep(on, { text: left });
-  failed(on, 'This was dealt with elsewhere, so nothing was sent. Your words are still here.');
+  if (t.goalId.endsWith('-')) return; // nothing was read of it yet, so nobody knows what's gone
+  const open = (about) => about === `goal:${t.goalId}` || t.asks.some(({ id }) => id === about);
+  if (S.words?.on.startsWith(`${t.id}/`) && !S.sending.has(`${S.words.on}#${S.words.about}`) && !open(S.words.about)) S.words = null;
+  for (const key of draftsOf(t.id)) {
+    const [on, about = null] = key.split('#'), box = plainBox(t, { id: on, agent: on.split('/')[1] }), { text: words, id, posted, tried = [] } = draftOf(key);
+    if (about === null || open(about) || t.settled.some(({ card }) => card === about) || S.sending.has(key) || S.sending.has(box)) continue;
+    keep(key, { text: '' });
+    S.failed.delete(key);
+    if (!words.trim()) continue;
+    if (draftOf(box).posted) edited(box);
+    const now = draftOf(box);
+    // The team may have had them after all, and then they aren't left to send. `back` shows the line, in every window. The first goal of a team that was started over is still that.
+    keep(box, { ...now, text: now.text.trim() ? `${now.text.trimEnd()}\n\n${words}` : words, tried: [...(now.tried ?? []), ...tried, ...(posted ? [{ id, text: words, about }] : [])], ...(about.startsWith('goal:0-') && aboutOf(box) ? {} : { back: true }) });
+    S.failed.delete(box);
+    if (text.dataset.p === box) {
+      const { selectionStart, selectionEnd } = text;
+      text.value = draftOf(box).text;
+      if (document.activeElement === text) text.setSelectionRange(selectionStart, selectionEnd); // the user may be typing there
+    }
+  }
 }
-/** Drafts for a conversation: a message, and words for its cards. */
-const draftsOf = (id) => Object.keys(localStorage).filter((key) => key === `draft:${id}` || key.startsWith(`draft:${id}#`)).map((key) => key.slice('draft:'.length));
+/** Drafts for a conversation, or for all of a team: messages, and words for cards. */
+const draftsOf = (id) => Object.keys(localStorage).filter((key) => key === `draft:${id}` || key.startsWith(`draft:${id}#`) || key.startsWith(`draft:${id}/`)).map((key) => key.slice('draft:'.length));
 /** What the team has isn't left to send, also if its answer got lost. */
 function settleTalk(talk) {
   for (const key of draftsOf(talk.id)) {
@@ -1045,10 +1062,10 @@ async function say(key) {
     wrote(key, draft);
   } catch ({ status, says }) {
     S.sending.delete(key);
-    if (draftOf(key).id === draft.id) failed(key, status === 410 ? 'This was dealt with elsewhere, so nothing was sent. Your words are still here.' : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
-      : says === 'stopped' ? 'The team isn’t running, so nothing was sent. Your words are still here.' : status === 409 ? 'The team didn’t take it. Your words are still here.' : NOT_SENT);
-    if (S.teams.has(pid)) endWords(S.teams.get(pid));
+    if (draftOf(key).id === draft.id) failed(key, status === 410 ? GONE : status === 413 ? 'Too long for the team. Shorten it, or send it in parts.'
+      : says === 'stopped' ? 'The team isn’t running, so nothing was sent. Your words are still here.' : says === 'old' ? 'The team has to be started again first, so nothing was sent. Your words are still here.' : status === 409 ? 'The team didn’t take it. Your words are still here.' : NOT_SENT);
   }
+  if (S.teams.has(pid)) endWords(S.teams.get(pid));
   draw();
 }
 function send() {
@@ -1316,7 +1333,7 @@ async function press(button, action, body, pid = S.pid) {
     return true;
   } catch (error) {
     refocus = null;
-    note(body.card?.startsWith('s') && error.status === 410 ? 'This has changed. Look at it again.' : error.says === 'stopped' ? 'The team isn’t running. Nothing was sent.' : error.status === 409 ? 'Already answered.' : error.status !== 410 ? 'That didn’t work. Try again.' : action === 'undo' ? 'Too late. It’s been sent.' : 'This has changed. Nothing was sent.');
+    note(body.card?.startsWith('s') && error.status === 410 ? 'This has changed. Look at it again.' : error.says === 'stopped' ? 'The team isn’t running. Nothing was sent.' : error.says === 'old' ? 'The team has to be started again first. Nothing was sent.' : error.status === 409 ? 'Already answered.' : error.status !== 410 ? 'That didn’t work. Try again.' : action === 'undo' ? 'Too late. It’s been sent.' : 'This has changed. Nothing was sent.');
   } finally {
     for (const el of all) el.disabled = false;
   }
@@ -1421,11 +1438,11 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => { e.preventDefault(); if (e.target.id === 'addform') add(); else if (e.target.id === 'box') send(); });
 document.addEventListener('input', (e) => { if (e.target.id === 'addbox') adding.set(S.pid, e.target.value); });
 text.addEventListener('input', () => {
-  const key = text.dataset.p;
+  const key = text.dataset.p, { back } = draftOf(key);
   edited(key);
   keep(key, { ...draftOf(key), text: text.value });
   if (here()) attach.draw(key, false);
-  if (S.failed.has(key)) {
+  if (S.failed.has(key) || back) {
     failed(key, null);
     draw();
   }
@@ -1482,6 +1499,7 @@ addEventListener('storage', (e) => {
     const now = draftOf(text.dataset.p).text;
     if (text.value !== now) text.value = now;
     if (here()) attach.draw(text.dataset.p, S.due.has(text.dataset.p));
+    else draw();
     size();
   }
   if (e.key?.startsWith('draft:')) attach.pump();

@@ -17,10 +17,15 @@ type Followed = {
   filling: boolean; memo: { of: unknown[]; is: Conversation } | null;
 };
 
-/** Which thread is whose, for the gate. Null for everyone who isn't an agent of a team on the list. */
-export const memberOf = (store: Pick<Store, "teams">, teams: Teams) => (teamId: string, name: string): Member | null => {
-  const entry = store.teams().find(({ id }) => id === teamId), talks = entry && teams.of(teamId).team?.talks;
-  return entry && talks && Object.hasOwn(talks, name) ? { repo: entry.repo, threadId: talks[name].session } : null;
+/**
+ * Which thread is whose, for the gate. Null for everyone who isn't an agent of a team on the list. What a team keeps says which thread that is, so it's
+ * believed only as far as it can be true: never a coordinator's thread or a linked one, and never one that two agents have.
+ */
+export const memberOf = (store: Pick<Store, "teams" | "isTaken">, teams: Teams) => (teamId: string, name: string): Member | null => {
+  const all = store.teams(), entry = all.find(({ id }) => id === teamId), talks = entry && teams.of(teamId).team?.talks;
+  if (!entry || !talks || !Object.hasOwn(talks, name)) return null;
+  const threadId = talks[name].session, holders = all.flatMap(({ id }) => Object.values(teams.of(id).team?.talks ?? {})).filter(({ session }) => session === threadId);
+  return holders.length > 1 || store.isTaken(threadId) ? null : { repo: entry.repo, threadId };
 };
 
 export class Talks extends EventEmitter<{ change: [] }> {

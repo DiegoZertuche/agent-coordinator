@@ -78,9 +78,9 @@ export class Standin {
 
   /** Deletes a thread, as the user can do in T3. */
   remove(id: string) {
-    this.threads.delete(`thread-${id}`);
-    const item = { kind: "event", sequence: ++this.#sequence, event: { type: "thread.deleted", threadId: `thread-${id}`, payload: {} } };
-    for (const follower of [...this.#followers]) if (follower.threadId === `thread-${id}`) follower.onItem(item);
+    const threadId = this.threads.has(id) ? id : `thread-${id}`, item = { kind: "event", sequence: ++this.#sequence, event: { type: "thread.deleted", threadId, payload: {} } };
+    this.threads.delete(threadId);
+    for (const follower of [...this.#followers]) if (follower.threadId === threadId) { try { follower.onItem(item); } catch (error) { follower.end(error as Error); } }
   }
 
   drop() {
