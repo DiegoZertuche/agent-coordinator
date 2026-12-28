@@ -23,3 +23,9 @@ test("the ports of the real ones are taken for a test, whether they run or not",
   const { createServer } = await import("node:net"), code = (port: number) => new Promise<string>((ok) => { const s = createServer().once("error", (e: NodeJS.ErrnoException) => ok(e.code!)); s.listen(port, "127.0.0.1", () => s.close(() => ok("free"))); });
   for (const port of [3773, 4747, 4748, 4870]) assert.equal(await code(port), "EADDRINUSE", String(port));
 });
+test("a test that stands still for seconds, as on a busy computer, still gets through to a server it asked before", async (t) => {
+  const { createServer } = await import("node:http"), server = createServer((_, res) => res.end("here")); await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => server.close());
+  const ask = async () => (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/`, { method: "POST" })).text();
+  // Node ends a connection that has had nothing to do for 5 seconds, and one more for a request on its way.
+  assert.equal(await ask(), "here"); await new Promise((ok) => setTimeout(ok, 50)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000); assert.equal(await ask(), "here");
+});
