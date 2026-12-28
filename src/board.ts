@@ -67,12 +67,14 @@ export const CHECK_TABLES = `
 /**
  * Why questions have left the chat: `words` that the user wrote, a newer `question`, or the ID of their answer to another one,
  * which counts only while that answer does. `shownAgain` has since when one is in the chat (`at`), if that's later than when it
- * was asked, and when it was last brought back from outside the chat (`back`). `lastWrote` has when the user last wrote.
+ * was asked, and when it was last brought back from outside the chat (`back`). `lastWrote` has when the user last wrote, and
+ * `lastSent` when they pressed Send for the latest message from the app, by its ID there.
  */
 export const CHAT_TABLES = `
   CREATE TABLE IF NOT EXISTS passed (questionId INTEGER NOT NULL, cause TEXT NOT NULL, PRIMARY KEY (questionId, cause)) STRICT;
   CREATE TABLE IF NOT EXISTS shownAgain (questionId INTEGER PRIMARY KEY, at INTEGER NOT NULL, back INTEGER) STRICT;
   CREATE TABLE IF NOT EXISTS lastWrote (projectId TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS lastSent (projectId TEXT PRIMARY KEY, id TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
   INSERT OR IGNORE INTO passed SELECT id, 'question' FROM questions AS one WHERE state = 'open'
     AND EXISTS (SELECT 1 FROM questions WHERE projectId = one.projectId AND id > one.id AND askedAt > coalesce((SELECT at FROM shownAgain WHERE questionId = one.id), 0));`;
 /** An answer to the question `one` is on its way. */
@@ -365,6 +367,19 @@ export class Board extends EventEmitter {
   /** Whether a message to a coordinator is one of these answers and not something the user wrote. `id` is T3's. */
   isAnswer(projectId: string, id: string): boolean {
     return this.#get("SELECT 1 FROM answers WHERE projectId = ? AND id = ?", projectId, id.split(":").at(-1)!) !== undefined;
+  }
+
+  /** The user pressed Send in the app at this time. Noted before the message goes to T3. */
+  sending(projectId: string, id: string, at: number) {
+    this.#write(() => this.#run("INSERT OR REPLACE INTO lastSent VALUES (?, ?, ?)", projectId, id, at));
+  }
+  /**
+   * When the user wrote a message that T3 shows, or 0 for one of these answers. T3 only knows when it got there, and what was
+   * asked while it was on its way would count as asked before. The latest one is enough: whatever came before it is past anyway.
+   */
+  wroteWhen(projectId: string, { id, at }: { id: string; at: number }): number {
+    if (this.isAnswer(projectId, id)) return 0;
+    return Math.min(at, this.#get("SELECT at FROM lastSent WHERE projectId = ? AND id = ?", projectId, id.split(":").at(-1)!)?.at ?? at);
   }
 
   /** T3 refused Start for good. The next try has to look like another one to T3. */

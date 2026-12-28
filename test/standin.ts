@@ -32,6 +32,8 @@ export class Standin {
   uploading = 0;
   /** Runs before each step that makes something, and can throw. */
   before: (what: string) => void = () => {};
+  /** What a command waits for on its way to T3. */
+  onTheWay: ((command: any) => Promise<unknown>) | null = null;
   /** Runs when a note has arrived, before its command ends. */
   afterNote: () => void = () => {};
   /** What happens right before T3 answers with a whole thread. */
@@ -120,6 +122,7 @@ export class Standin {
         },
         dispatch: async (command: any) => {
           live();
+          if (this.onTheWay) { await this.onTheWay(command); live(); }
           this.before(command.type);
           if (this.dropBeforeDispatch) { this.dropBeforeDispatch = false; this.drop(); throw new Error("cut"); }
           this.calls.push(["dispatch", command]);

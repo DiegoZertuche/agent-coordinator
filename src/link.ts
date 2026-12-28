@@ -203,12 +203,14 @@ export class Link extends EventEmitter {
     if (entry.handles?.of !== entry.state) entry.handles = { of: entry.state, is: handledOf(entry.state) };
     return entry.handles!.is;
   }
-  /** When the user last wrote to the coordinator, as far as T3 has sent its chat, or 0. `isTap` tells what they only tapped. */
-  wroteAt(projectId: string, isTap: (id: string) => boolean): number {
+  /** When the user last wrote to the coordinator, as far as T3 has sent its chat, or 0. `when` gives the time of a message, which is never later than T3's, and 0 for what they only tapped. */
+  wroteAt(projectId: string, when: (message: { id: string; at: number }) => number): number {
     const entry = this.#followed.get(projectId);
     if (!entry) return 0;
     if (entry.written?.of !== entry.state) entry.written = { of: entry.state, is: writtenOf(entry.state) };
-    return entry.written!.is.find(({ id }) => !isTap(id))?.at ?? 0;
+    let last = 0;
+    for (const one of entry.written!.is) { if (one.at <= last) break; last = Math.max(last, when(one)); }
+    return last;
   }
   /** When someone last had the coordinator's or a linked thread open in T3. */
   seenAt(projectId: string, linkId: number | null): number {

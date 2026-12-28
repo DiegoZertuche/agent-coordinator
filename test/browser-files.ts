@@ -276,6 +276,23 @@ describe("files", { concurrency: 4 }, () => {
     assert.equal(await page.locator("#added li").count(), 0);
   });
 
+  test("a question asked while the files of a sent message are still going stays in the chat", async (t) => {
+    const { page, box, add, send, stuck, says, store, going } = await start(t), go = stuck(), asks = page.locator("#view .ask .q");
+    store.board.addTask("mine", { title: "Logo", state: "working" });
+    await add(photo());
+    await box.fill("Look here");
+    await send.click();
+    await going.waitFor();
+    await pause(100);
+    store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
+    await asks.waitFor();
+    await pause(100);
+    go();
+    await says("Look here").waitFor();
+    await pause(300);
+    assert.deepEqual([await asks.allTextContents(), [...store.board.away("mine")]], [["Blue or green?"], []]);
+  });
+
   test("a page closed in the middle still has the words and the files, and they go on", async (t) => {
     const { page, box, add, tiles, going, stuck, uploaded, send, sent, says } = await start(t), go = stuck();
     await box.fill("Look");

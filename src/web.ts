@@ -320,14 +320,16 @@ export class Web {
       this.#store.archive(projectId);
     },
     back: async (projectId, { undone }) => this.#store.bringBack(projectId, { undone: undone === true }),
-    send: async (projectId, { id, text, about = null, files = [] }) => {
+    /** `waited` is how long ago the user pressed Send, in milliseconds. Their files go first, and that can take a while. */
+    send: async (projectId, { id, text, about = null, files = [], waited = 0 }) => {
       if (!Array.isArray(files) || !files.every(isId) || new Set(files).size < files.length) throw new Failure(400, "bad files");
       if (files.length > MOST) throw new Failure(413, "too many files");
-      if (!isId(id) || typeof text !== "string" || (text.trim() === "" && files.length === 0) || (about !== null && typeof about !== "string")) throw new Failure(400, "bad message");
-      const title = about === null ? null : this.#view.titleOf(this.#project(projectId), about);
+      if (!isId(id) || typeof text !== "string" || (text.trim() === "" && files.length === 0) || (about !== null && typeof about !== "string") || !Number.isSafeInteger(waited) || waited < 0) throw new Failure(400, "bad message");
+      const pressed = Date.now() - waited, title = about === null ? null : this.#view.titleOf(this.#project(projectId), about);
       if (title === undefined) throw new Failure(410, "not there any more");
       const said = text.trim() === "" ? "" : text, all = title === null ? said || ONLY_FILES : `About ${title}:${said && ` ${said}`}`;
       if (all.length > TEXT_LIMIT) throw new Failure(413, "too long");
+      try { this.#store.board.sending(projectId, id, pressed); } catch {} // a locked database mustn't keep the message here
       await this.#link.send(projectId, { id, text: all, files });
     },
     /** The user took a file off a message they haven't sent. */

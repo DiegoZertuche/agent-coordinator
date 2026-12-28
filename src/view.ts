@@ -60,14 +60,14 @@ export class View {
    * that: everywhere, with their marks. Once it's through, those it didn't close need the user again, though not in the chat.
    */
   aside(projectId: string): Set<number> {
-    const board = this.#board, written = this.#link.handles(projectId).filter(({ id }) => !board.isAnswer(projectId, id)), last = Math.max(0, ...written.map(({ at }) => at));
+    const board = this.#board, last = Math.max(0, ...this.#link.handles(projectId).map((message) => board.wroteWhen(projectId, message)));
     return new Set(last === 0 ? [] : board.questions(projectId).filter((question) => question.state === "open" && board.since(projectId, question) < last).map((question) => question.id));
   }
   /** The open questions that have left the chat. What the user has just written counts at once, before the board has noted it. */
   #away(projectId: string, open: Question[]): Set<number> {
     const board = this.#board, away = board.away(projectId), here = open.filter(({ id }) => !away.has(id));
     if (here.length === 0) return away;
-    const at = this.#link.wroteAt(projectId, (id) => board.isAnswer(projectId, id));
+    const at = this.#link.wroteAt(projectId, (message) => board.wroteWhen(projectId, message));
     return new Set([...away, ...here.filter((question) => board.since(projectId, question) < at).map(({ id }) => id)]);
   }
 

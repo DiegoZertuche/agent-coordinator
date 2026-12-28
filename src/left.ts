@@ -31,7 +31,7 @@ export class Left {
     try { projects = this.#store.projects(); } catch {} // a locked database can be read after the next change
     for (const { id } of projects) try {
       if (!this.#link.ready(id, null)) continue;
-      const at = this.#link.wroteAt(id, (message) => board.isAnswer(id, message));
+      const at = this.#link.wroteAt(id, (message) => board.wroteWhen(id, message));
       board.wrote(id, at);
       const away = board.away(id), since = Math.min(...board.questions(id).filter((one) => one.state === "open" && !away.has(one.id)).map((one) => board.since(id, one)));
       if (since < Infinity) this.#reach(id, since);

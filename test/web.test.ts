@@ -6,6 +6,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
+import { View } from "../src/view.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
@@ -67,6 +68,38 @@ async function setup(t: TestContext, thread = new Thread().ask("One").says("**Fi
   return { dir, user, app, standin, thread, store, link, web, base, time, ask, signin, code, token, mine, post, live };
 }
 const calm = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+test("a question asked while the user's message is on its way to T3 stays in the chat, and one from before they pressed Send leaves", async (t) => {
+  const { standin, store, post, app, dir } = await setup(t), { board } = store, [project] = store.projects();
+  const view = new View({ link: app.link, store, instructions: app.instructions }), inChat = () => view.of(project).cards.filter((card) => !card.away).map(({ id }) => id), ask = (task: number) => board.ask("mine", task, { text: `Question ${task}?`, why: "w", answers: ["Yes", "No"] });
+  for (const title of ["Emails", "Logo", "Phones"]) board.addTask("mine", { title, state: "working" });
+  ask(1);
+  await until("the first one is in the chat", () => inChat().join() === "q1");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  standin.onTheWay = async () => { await new Promise((resolve) => setTimeout(resolve, 20)); ask(2); await new Promise((resolve) => setTimeout(resolve, 20)); };
+  assert.equal((await post("/api/projects/mine/send", { id: "words-one", text: "And the logo?" })).status, 204);
+  await until("the message has arrived", () => app.link.chat("mine").items.some((item: any) => item.text === "And the logo?"));
+  await calm();
+  assert.deepEqual([inChat(), [...board.away("mine")]], [["q2"], [1]]);
+
+  // The page says how long the user's files took to get here. They pressed Send before that.
+  standin.onTheWay = null;
+  ask(3);
+  assert.equal((await post("/api/projects/mine/send", { id: "words-two", text: "With a picture.", waited: 60_000 })).status, 204);
+  await until("that one has arrived", () => app.link.chat("mine").items.some((item: any) => item.text === "With a picture."));
+  await calm();
+  assert.deepEqual([inChat(), [...board.away("mine")]], [["q3"], [1, 2]]);
+  for (const waited of [-1, "5", null, 1.5]) assert.equal((await post("/api/projects/mine/send", { id: "words-three", text: "No.", waited })).status, 400, String(waited));
+
+  // T3 still gives its own time after a restart.
+  await app.stop();
+  const again = parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "user", "Coordinators"), user: join(dir, "user"), coord: "coord", delay: async () => { await new Promise((r) => setTimeout(r, 5)); }, tendEvery: 5, hold: 60, every: 5, noteWait: 3_600_000 });
+  again.start();
+  t.after(() => again.stop());
+  await until("it's back", () => again.link.ready("mine", null));
+  await calm();
+  assert.deepEqual([...board.away("mine")], [1, 2]);
+});
 
 test("without a sign-in, nothing under /api answers", async (t) => {
   const { ask } = await setup(t);

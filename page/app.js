@@ -53,6 +53,7 @@ const S = {
   goTop: null, // where to scroll once the next screen is drawn
   sending: new Set(),
   lost: new Set(), // the messages whose files went a second time, because T3 had them no more
+  pressed: new Map(), // when the user pressed Send for the message of a project
   due: new Map(), // the message of a project that goes out as soon as its files are there
   failed: new Map(), // why the last message of a project wasn't sent, or a file not added
   strayed: null, // the thread that went away while words for it were in the box
@@ -1203,6 +1204,7 @@ function send() {
   if (draftOf(p.id).posted) edited(p.id);
   const { files, tried } = draftOf(p.id), id = crypto.randomUUID();
   keep(p.id, { text: text.value, files, about: S.open, id, tried });
+  S.pressed.set(p.id, Date.now());
   failed(p.id, null);
   if (attach.settled(p.id)) return void post(p.id);
   S.due.set(p.id, id);
@@ -1221,7 +1223,7 @@ async function post(pid) {
   draw();
   let gone = false, again = false;
   try {
-    await act(pid, 'send', { id: draft.id, text: draft.text.trim(), about: draft.about, files: files.map((file) => file.id) });
+    await act(pid, 'send', { id: draft.id, text: draft.text.trim(), about: draft.about, files: files.map((file) => file.id), waited: Math.max(0, Date.now() - S.pressed.get(pid)) });
     delivered(pid, draft);
   } catch (error) {
     gone = error.status === 409 && draftOf(pid).id === draft.id;
