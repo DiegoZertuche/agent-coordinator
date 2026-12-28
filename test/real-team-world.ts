@@ -7,15 +7,25 @@ import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { TeamView } from "../src/team-view.ts";
+import { Store as Keeps } from "../team/src/core/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
-import { until } from "./until.ts";
+import { until, untilSteps } from "./until.ts";
 
 export const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
 /** How long a tap waits for Undo. Far longer than a test takes, so that only `pass` makes it go by. */
 const HOLD = 3_600_000;
 const TEAM = join(import.meta.dirname, "../team/bin/team");
+
+/** The end for a test in which a team does all of its work. That took two minutes on GitHub, so this only ends one that would never end. */
+export const WHOLE = 600_000;
+
+/** The last thing that a team wrote in its log. As long as that changes, it's at work. `kept` is its folder. */
+export function stepsOf(kept: string): unknown {
+  const s = new Keeps(join(kept, "team.db"), true);
+  try { return s.one("select max(id) id from log")!.id; } finally { s.close(); }
+}
 
 /** A repo with a team that runs, and the app next to it with nothing on its list yet. */
 export async function world(t: TestContext, engine: string, { alerts = false, page = true, ...more }: { /** Whether a page is open all the time. Without one the app reads the team only for its alerts. */ page?: boolean; /** Whether the team's own notifications are on. They go to a file, and never to this Mac. */ alerts?: boolean } & Partial<Parameters<typeof parts>[0]> = {}) {
@@ -78,5 +88,8 @@ export async function world(t: TestContext, engine: string, { alerts = false, pa
   const pass = () => store.pages.run("UPDATE teamTaps SET due = due - ?", HOLD);
   /** What the team's own notifications said. */
   const said = () => (existsSync(join(home, "said")) ? readFileSync(join(home, "said"), "utf8").trim().split("\n").filter(Boolean) : []);
-  return { first, open, close, pass, said, store, standin, run, status, git, repo, id, kept: join(state, "projects", found.place) };
+  const kept = join(state, "projects", found.place);
+  /** The team meets its goal. That takes minutes on a slow computer. */
+  const met = () => untilSteps("the goal is met", async () => (await status()).goal_state === "finished", () => stepsOf(kept));
+  return { first, open, close, pass, said, store, standin, run, status, met, git, repo, id, kept };
 }

@@ -1,0 +1,15 @@
+// Waiting for something that many steps lead to: how long it takes says nothing, and standing still does.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { pause, untilSteps } from "./until.ts";
+
+test("what takes far longer than the limit is waited for as long as something moves, and given up soon after nothing does", async () => {
+  let steps = 0;
+  const from = performance.now(), took = () => performance.now() - from, moves = setInterval(() => steps++, 20);
+  await untilSteps("ten times the limit", () => took() > 3000, () => steps, 300);
+  clearInterval(moves);
+  const still = performance.now();
+  await assert.rejects(untilSteps("the goal", () => false, () => steps, 300), /^Error: Nothing has moved for 0\.3 s: the goal$/);
+  assert.ok(performance.now() - still < 3000);
+  await assert.rejects(untilSteps("the goal", () => pause(1), () => { throw new Error("can't be read"); }, 300), /can't be read/);
+});

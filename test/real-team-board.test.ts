@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { signInAsPerson } from "../team/test/person.ts";
-import { missing, world } from "./real-team-world.ts";
+import { missing, WHOLE, world } from "./real-team-world.ts";
 import { pause, until } from "./until.ts";
 
-test("the app's board is the real team's board, and words from there reach its agents once and approve nothing", { skip: missing, timeout: 300_000 }, async (t) => {
-  const { first: app, status, run, id, kept } = await world(t, "talking-engine.ts"), got: string[] = [];
+test("the app's board is the real team's board, and words from there reach its agents once and approve nothing", { skip: missing, timeout: WHOLE }, async (t) => {
+  const { first: app, status, met, run, id, kept } = await world(t, "talking-engine.ts"), got: string[] = [];
   const signin = await fetch(`${app.base}/api/signin`, { method: "POST", body: JSON.stringify({ code: new URL(app.web.signInLink()).hash.slice(1) }) });
   const headers = { "x-page-token": (await signin.json() as { token: string }).token };
   const call = async (path: string, body?: object): Promise<[number, any]> => {
@@ -55,7 +55,7 @@ test("the app's board is the real team's board, and words from there reach its a
   // On Openboard's own page it does, as always. Then its agents' own posts are in the app.
   await say("approve", "team/demo", plan.thread);
   await until("the work begins", async () => (await status()).tasks.length > 0);
-  await until("the team is done", async () => (await status()).goal_state === "finished", 120_000);
+  await met();
   await until("what they found is on the board", async () => (await board()).some((row) => /Researcher 1/.test(row.line)) || (await Promise.all((await board()).map((row) => says(row.id)))).flat().some((text) => text.startsWith("Researcher 1: ")));
 
   await until("and what became of it", async () => (await board()).some((row) => row.title === "Both files are there"));

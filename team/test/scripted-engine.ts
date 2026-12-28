@@ -46,19 +46,20 @@ export default function scripted(ctx: Context): Engine {
     } else if (id) { // an engineer
       const name = text.match(/^\d+  working  \S+  (\w+)$/m)![1]; await sh(s.dir, text.match(/`(git switch [^`]+)`/)![1]);
       const wait = await run(`wait 5 "the other one"`), said = await run("tasks"); if (!/woken in 5 minutes/.test(wait) || !said.includes(`${s.agent} waits until`)) throw new Error(`waiting did not work: ${wait}\n${said}`);
-      // Both engineers add a line to list.txt, so whoever is second meets a real conflict and keeps both lines.
+      // Both engineers add a line to list.txt, so whoever is second meets a real conflict and keeps both lines. The other's work can land at any time, also before this one has its own line.
+      const takeIn = () => sh(s.dir, "git merge -q -m 'take in the other one' team/result || { { git show :2:list.txt; git show :3:list.txt; } | sort -u > both && mv both list.txt && git add -A && git commit -qm 'take in the other one'; }");
       const handIn = (args: string): Promise<string> => run(`done ${id} ${args}`).catch(async (e) => {
         if (/^not yet|team: not yet/m.test(e.message) && /From your checker/.test(e.message)) return handIn(args); // it has heard its checker, and decides to go on
         if (!/`team\/result` has moved on/.test(e.message)) throw e;
-        await sh(s.dir, "git merge -q --no-edit team/result || { git show :2:list.txt; git show :3:list.txt; } | sort -u > both && mv both list.txt && git add -A && git commit -qm 'take in the other one'"); return handIn(args);
+        await takeIn(); return handIn(args);
       });
       if (/passed its check/.test(text)) return void await handIn('"took in the other one"');
       if (!/one and two/.test(text)) throw new Error("the answer that its brief needed is missing"); if (!/names are in lower case \(researcher-1/.test(text)) throw new Error("the notes are missing from its instructions");
       const put = async (f: string, body: string) => { writeFileSync(join(s.dir, f), body); await sh(s.dir, `git add -A && git commit -qm ${name}`); };
-      const refused = (why: RegExp) => run(`done ${id} "file is there"`).then(() => { throw new Error(`expected a refusal: ${why}`); }, (e) => { if (!why.test(e.message)) throw e; });
+      const refused = (why: RegExp): Promise<void> => run(`done ${id} "file is there"`).then(() => { throw new Error(`expected a refusal: ${why}`); }, async (e) => { if (/`team\/result` has moved on/.test(e.message)) { await takeIn(); return refused(why); } if (!why.test(e.message)) throw e; });
       await put(`${name}.txt`, "BROKEN\n"); await refused(/check fails[\s\S]*BROKEN/);
       await put(`${name}.txt`, `${name}\n`); await put("stray.txt", "x\n"); await refused(/does not list stray\.txt/);
-      await sh(s.dir, "git rm -q stray.txt && git commit -qm tidy"); await put("list.txt", `${name}\n`); await handIn(`"file is there"${name === "two" ? " --verify" : ""}`);
+      await sh(s.dir, "git rm -q stray.txt && git commit -qm tidy"); await put("list.txt", [...new Set([...(existsSync(join(s.dir, "list.txt")) ? readFileSync(join(s.dir, "list.txt"), "utf8").trim().split("\n") : []), name])].sort().map((l) => `${l}\n`).join("")); await handIn(`"file is there"${name === "two" ? " --verify" : ""}`);
     }
   }
   return {

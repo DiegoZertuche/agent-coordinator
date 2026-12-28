@@ -5,20 +5,24 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { signInAsPerson } from "./person.ts";
 
 const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
 const TEAM = join(import.meta.dirname, "../bin/team");
 
 /** The real command line, daemon, board, git and hooks. Only the agents are scripted. */
-test("a goal goes from the person to a merged, checked result", { skip: missing, timeout: 300_000 }, async () => {
+test("a goal goes from the person to a merged, checked result", { skip: missing, timeout: 600_000 }, async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-e2e-"))), repo = join(home, "demo"); mkdirSync(repo);
   const env: NodeJS.ProcessEnv = { ...process.env, AGENT_TEAM_HOME: join(home, "state"), AGENT_TEAM_T3_HOME: join(home, "t3"), HOME: home, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1", PATH: `${join(home, "bin")}:${process.env.PATH}` };
   // A stand-in for the `t3` command. Without it, every run would add a project to the T3 of whoever runs the tests.
   mkdirSync(join(home, "bin")); writeFileSync(join(home, "bin/t3"), `#!/bin/sh\necho "$@" >> "${home}/t3-calls"\n`, { mode: 0o755 });
   const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, encoding: "utf8" });
   const team = (...a: string[]) => new Promise<string>((ok, bad) => { const c = execFile(TEAM, a, { cwd: repo, env, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o || e.message)) : ok(o.trim()))); c.stdin!.end(); });
-  const until = async (what: string, f: () => Promise<boolean>) => { for (const end = Date.now() + 90_000; Date.now() < end;) { if (await f()) return; await new Promise((r) => setTimeout(r, 150)); } throw new Error(`gave up waiting: ${what}\n${await team("status")}\n${await team("log")}\n${readFileSync(join(await team("where"), "daemon.log"), "utf8").slice(-1500)}`); };
+  /** The last thing in the team's log. */
+  let kept = ""; const step = async () => { kept ||= join(await team("where"), "team.db"); const s = new DatabaseSync(kept, { readOnly: true }); try { return s.prepare("select max(id) id from log").get()!.id; } finally { s.close(); } };
+  /** Gives up once the team has done nothing for a minute. How long all of it takes says nothing: on a slow or busy computer that is minutes. */
+  const until = async (what: string, f: () => Promise<boolean>) => { let last: unknown; for (let end = 0; ;) { if (await f()) return; const now = await step(); if (now !== last) { last = now; end = Date.now() + 60_000; } if (Date.now() > end) break; await new Promise((r) => setTimeout(r, 150)); } throw new Error(`gave up waiting, nothing has happened for a minute: ${what}\n${await team("status")}\n${await team("log")}\n${readFileSync(join(await team("where"), "daemon.log"), "utf8").slice(-1500)}`); };
   try {
     writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n");
     git("init", "-qb", "main"); writeFileSync(join(repo, "README.md"), "demo\n"); git("add", "."); git("commit", "-qm", "start");

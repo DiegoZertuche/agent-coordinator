@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { cardOf } from "../src/team-answers.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
-import { missing, world } from "./real-team-world.ts";
+import { missing, WHOLE, world } from "./real-team-world.ts";
 import { standPush } from "./stand-push.ts";
 import { pause, until } from "./until.ts";
 
@@ -39,7 +39,7 @@ async function both(t: TestContext) {
   };
 }
 
-describe("alerts of a real team, with none lost and none said twice", { skip: missing, concurrency: 4, timeout: 300_000 }, () => {
+describe("alerts of a real team, with none lost and none said twice", { skip: missing, concurrency: 4, timeout: WHOLE }, () => {
   test("from the app while it's there, also without T3, and from agent-team while it's closed", async (t) => {
     const w = await both(t), { first, open, close, said, got, service, standin, run, asks, arrives, heard } = w;
     await run("goal", "Ask me: Nobody has alerts on?");
@@ -132,7 +132,7 @@ describe("alerts of a real team, with none lost and none said twice", { skip: mi
     await run("goal", "add two files");
     await arrives("I have a plan. Shall we start?");
     assert.equal(first.teamAnswers.tap(id, cardOf(team().asks.find((ask) => ask.kind === "plan")!), 0), "held");
-    await until("the goal is met", () => team().goal_state === "finished", 120_000);
+    await w.met();
     await arrives("The goal is met.");
     await pause(WHILE);
     assert.deepEqual([heard("The goal is met."), said(), got("phone").length, got("mac").length], [[1, 1], [], 2, 2], "and nothing about anything in between");

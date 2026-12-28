@@ -12,7 +12,8 @@ import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
-import { pause, until } from "./until.ts";
+import { stepsOf, WHOLE } from "./real-team-world.ts";
+import { pause, until, untilSteps } from "./until.ts";
 
 const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
 const LONG = 180_000;
@@ -65,7 +66,7 @@ async function world(t: TestContext) {
 const daemons = (repo: string) => { try { return execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" }).trim().split("\n"); } catch { return []; } };
 
 describe("a team made, stopped and started by the app", { skip: missing }, () => {
-  for (const kind of ["new", "existing"] as const) test(`in a folder that is ${kind}: what waits and what was done is all there after a stop`, { timeout: LONG }, async (t) => {
+  for (const kind of ["new", "existing"] as const) test(`in a folder that is ${kind}: what waits and what was done is all there after a stop`, { timeout: WHOLE }, async (t) => {
     const w = await world(t), { home, store, git } = w, folder = join(home, "Projects", "demo");
     if (kind === "existing") {
       mkdirSync(folder, { recursive: true });
@@ -124,7 +125,7 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     await pause(1000);
     assert.deepEqual([w.woken().length, w.keeps((s) => s.all("select id from log").length)], [heard, was.log], "nothing moves while it's stopped");
     await start();
-    await until("it finishes", () => app.shown().state === "Goal met", LONG);
+    await untilSteps("it finishes", () => app.shown().state === "Goal met", () => stepsOf(join(home, "state/projects", store.teams()[0].place)));
 
     const after = w.keeps((s) => ({ tasks: s.tasks(), goals: s.all("select 1 from log where kind='goal'").length, approved: s.all("select 1 from log where kind='plan.approved'").length, waits: s.all("select 1 from wakes where delivered is null").length }));
     for (const task of was.tasks) assert.equal(after.tasks.filter((one: any) => one.title === task.title).length, 1, `“${task.title}” is there once`);

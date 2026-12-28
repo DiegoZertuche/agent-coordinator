@@ -12,3 +12,12 @@ export async function until(what: string, check: () => unknown, limit = LIMIT): 
     if (performance.now() > end) throw new Error(`Still not true after ${limit / 1000} s: ${what}`);
   }
 }
+
+/** Waits for something that many steps lead to, such as a team that meets its goal. However long all of them take, it goes on while `steps` changes, and gives up once that has stood still for the limit. */
+export async function untilSteps(what: string, check: () => unknown, steps: () => unknown, limit = LIMIT): Promise<void> {
+  for (let last: unknown, since = performance.now(); !(await check()); await pause(2)) {
+    const now = await steps();
+    if (now !== last) [last, since] = [now, performance.now()];
+    if (performance.now() - since > limit) throw new Error(`Nothing has moved for ${limit / 1000} s: ${what}`);
+  }
+}

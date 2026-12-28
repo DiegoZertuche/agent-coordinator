@@ -6,12 +6,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { signInAsPerson } from "../team/test/person.ts";
-import { missing, world } from "./real-team-world.ts";
+import { missing, WHOLE, world } from "./real-team-world.ts";
 import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
 
-test("a real team goes on while the app is closed or cut off from T3", { skip: missing, timeout: 300_000 }, async (t) => {
-  const { first, open, close, standin, run, status, git, repo } = await world(t, "../team/test/scripted-engine.ts");
+test("a real team goes on while the app is closed or cut off from T3", { skip: missing, timeout: WHOLE }, async (t) => {
+  const { first, open, close, standin, run, status, met, git, repo } = await world(t, "../team/test/scripted-engine.ts");
   let app = first;
   await run("goal", "add two files");
   await until("and its plan", () => app.shown().asks[0]?.kind === "plan");
@@ -32,7 +32,7 @@ test("a real team goes on while the app is closed or cut off from T3", { skip: m
   await close();
   const say = await signInAsPerson(await run("board")), plan = (await status()).asks[0];
   await say("approve", "team/demo", plan.thread);
-  await until("the team is done", async () => (await status()).goal_state === "finished", 120_000);
+  await met();
   assert.match(git("log", "--format=%s", "team/result"), /\S/);
 
   app = await open();
@@ -51,7 +51,7 @@ test("a real team goes on while the app is closed or cut off from T3", { skip: m
   await until("it's stopped", () => app.shown().state === "Stopped");
 });
 
-test("what the user writes reaches the agent of a real team, its answer shows, and only their tap approves a plan, once", { skip: missing, timeout: 300_000 }, async (t) => {
+test("what the user writes reaches the agent of a real team, its answer shows, and only their tap approves a plan, once", { skip: missing, timeout: WHOLE }, async (t) => {
   const { first: app, pass, status, standin, run, repo, id, kept } = await world(t, "talking-engine.ts");
   const signin = await fetch(`${app.base}/api/signin`, { method: "POST", body: JSON.stringify({ code: new URL(app.web.signInLink()).hash.slice(1) }) });
   const headers = { "x-page-token": (await signin.json() as { token: string }).token }, post = async (action: string, body: object) => (await fetch(`${app.base}/api/teams/${id}/${action}`, { method: "POST", headers, body: JSON.stringify(body) })).status;
