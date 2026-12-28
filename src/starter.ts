@@ -1,4 +1,4 @@
-import { chmodSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** A text as one word for the shell. */
@@ -41,11 +41,20 @@ done
 COORDINATOR_DIR="$dir" exec "$node" --disable-warning=ExperimentalWarning "$app" ${args}
 `;
 
+const COORD = join(import.meta.dirname, "coord.ts");
+/** The folder of the app that this data belongs to, if that's another one than this: its `coord` says so. Empty if nothing says it, and null if it's this one's or there's no data. */
+export function ownerOf(dir: string): string | null {
+  if (!existsSync(join(dir, "coordinator.db"))) return null;
+  let app = "";
+  try { app = /^app=(.*)$/m.exec(readFileSync(join(dir, "coord"), "utf8"))?.[1] ?? ""; } catch {}
+  return app === quoted(COORD) ? null : app.replace(/^'|'$/g, "").replaceAll("'\\''", "'").replace(/\/src\/coord\.ts$/, "");
+}
+
 /** Writes the script coordinators call into the app's data folder, and gives its path. Written again on each start, so it stays right when the app moves. */
 export function writeStarter(dir: string): string {
   const path = join(dir, "coord");
   replaceFile(path, script({
-    note: "Starts this app's coord command. The app writes this file again each time it runs.", fail: 'echo "$1" >&2; exit 1', file: join(import.meta.dirname, "coord.ts"), node: process.execPath, args: '"$@"',
+    note: "Starts this app's coord command. The app writes this file again each time it runs.", fail: 'echo "$1" >&2; exit 1', file: COORD, node: process.execPath, args: '"$@"',
     noApp: "coord can't find its app in ${app%/src/*}. If it has moved, ask the user to run npm start there.", noNode: "coord can't find Node. Ask the user to run npm start in ${app%/src/*}, which sets it right.",
     oldNode: "Ask the user to install a newer one from https://nodejs.org, and to run npm start in ${app%/src/*}, which sets it right.",
   }), 0o700);

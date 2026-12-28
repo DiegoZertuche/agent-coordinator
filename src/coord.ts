@@ -87,13 +87,16 @@ const shown = ([title, lines]: [string, string[]]) => `${title}\n${lines.join("\
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const under = (text: string) => text.replaceAll("\n", "\n      ");
 
-/** Runs one command. Gives the exit code. */
+/** Runs one command. Gives the exit code. The data is opened only for a command that works on it. */
 export async function run(args: string[], io: Io): Promise<0 | 1> {
-  const store = new Store(io.dir);
+  let store: Store | null = null;
   try {
+    const asked = await understand(args, io);
+    if (typeof asked === "string") { io.print(asked); return 0; }
+    store = new Store(io.dir);
     // Read before the command, which may take a thread off the list, and with it what was written there.
     const own = speaks(store, io), news = own ? store.written.news(own.id) : [];
-    const said = await act(args, store, io, news);
+    const said = act(asked, store, io, news);
     // The app writes the files too, when it runs. What the command did is stored either way.
     const files = new Files({ store, coord: quoted(join(io.dir, "coord")) });
     for (const { projectId } of store.pages.homes()) try { files.writeLists(projectId); } catch {}
@@ -105,7 +108,7 @@ export async function run(args: string[], io: Io): Promise<0 | 1> {
     io.fail(error.message.replaceAll(": coord", `: ${io.name}`));
     return 1;
   } finally {
-    store.close();
+    store?.close();
   }
 }
 
@@ -119,8 +122,9 @@ function newsOf(store: Store, io: Io, own: Project | null, unread: Wrote[]): str
   return `\n\n${lines.join("\n")}\nThe thread answers them itself. This is only so that you know.${again ? " If you had checked its work before that, check it again." : ""}`;
 }
 
-/** `news` is what the user wrote that this coordinator hasn't seen yet. */
-async function act(args: string[], store: Store, io: Io, news: Wrote[]): Promise<string> {
+type Asked = { command: string; given: Awaited<ReturnType<typeof read>>; wrong(what: string): Problem };
+/** What was asked for, or the text for someone who only needs help. */
+async function understand(args: string[], io: Io): Promise<Asked | string> {
   // From another folder it's natural to say the project first, before the command.
   const [option, said] = /^--project(?:=([^]*))?$/.exec(args[0] ?? "") ?? [], rest = args.slice(said === undefined ? 2 : 1);
   if (option && rest.length > 0) args = [rest[0], `--project=${said ?? args[1]}`, ...rest.slice(1)];
@@ -138,6 +142,12 @@ async function act(args: string[], store: Store, io: Io, news: Wrote[]): Promise
   if (command !== "" && !Object.hasOwn(USES, command)) throw unknown(command);
 
   const given = await read(command === "" ? args : args.slice(1), { ...(OWN.includes(command) ? {} : { project: "one" }), ...(use ? use.options : { all: "flag" }) }, `coord${command && ` ${command}`}`, wrong, io);
+  return { command, given, wrong };
+}
+
+/** `news` is what the user wrote that this coordinator hasn't seen yet. */
+function act({ command, given, wrong }: Asked, store: Store, io: Io, news: Wrote[]): string {
+  const { name } = io;
   const { board } = store, project = SPEAKS[command] ? speaker(store, io, SPEAKS[command]) : find(store, io, given.one.project, command), id = project.id;
   // A worker sits in the project's folder too, and another coordinator could go there.
   if (command === "suggest" && io.thread !== undefined && io.thread !== project.threadId) throw new Problem("Only this project's coordinator can suggest a change. If you work for it, tell it what you'd change.");
@@ -468,8 +478,10 @@ function overview(project: Project, store: Store, name: string, all: boolean, ow
 }
 
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
-  const { dir } = config();
-  process.exitCode = await run(process.argv.slice(2), {
+  // Only the command in the data folder says which data it is. Without that, a run from a checkout would open the user's own.
+  const dir = process.env.COORDINATOR_DIR && config().dir;
+  if (!dir) console.error("This file isn't run by itself. Use the coord command in the app's data folder. The app gives each coordinator the line for it.");
+  process.exitCode = !dir ? 1 : await run(process.argv.slice(2), {
     cwd: process.cwd(), dir, thread: process.env.T3CODE_THREAD_ID, name: quoted(join(dir, "coord")),
     stdin: async () => { let text = ""; for await (const chunk of process.stdin.setEncoding("utf8")) text += chunk; return text; },
     print: (text) => console.log(text), fail: (text) => console.error(text),

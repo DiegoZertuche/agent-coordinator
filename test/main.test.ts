@@ -1,11 +1,12 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { request } from "node:http";
 import { names } from "../src/copy.ts";
 import { add, pair, phone, remove, start } from "../src/main.ts";
+import { writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { Unreachable } from "../src/t3.ts";
 import { SignedOut } from "../src/device.ts";
@@ -300,4 +301,27 @@ for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first
   app.kill("SIGINT");
   if (!later) writeFileSync(go, "");
   assert.equal(await ended, later ? 1 : 0);
+});
+
+test("an agent's session can't get at the data of the app in another folder, and everyone else goes on as before", async (t) => {
+  const home = temp(t), dir = join(home, names().data), main = join(import.meta.dirname, "../src/main.ts"), coord = writeStarter((new Store(dir).close(), dir)), own = readFileSync(coord, "utf8");
+  const all = () => JSON.stringify(readdirSync(dir).sort().map((name) => [name, statSync(join(dir, name)).mtimeMs, readFileSync(join(dir, name), "latin1")]));
+  const call = (args: string[], more: Record<string, string> = {}) => new Promise<string>((resolve) => {
+    execFile(process.execPath, ["--disable-warning=ExperimentalWarning", main, ...args], { env: { ...process.env, HOME: home, COORDINATOR_NO_BROWSER: "1", ...more }, timeout: 20_000 }, (_error, out, err) => resolve(out + err)).stdin!.end();
+  });
+  const NOBODY = ["remove", "--name", "Nobody"], theirs = /belongs to the app in \/somewhere\/else/;
+  writeFileSync(coord, own.replace(/^app=.*$/m, "app='/somewhere/else/src/coord.ts'"));
+  const before = all();
+  for (const session of [{ CLAUDECODE: "1" }, { T3CODE_THREAD_ID: "thread" }, { TEAM_KEY: "k" }]) for (const args of [[], ["start"], ["pair"], ["add", "--name", "x", "--thread", "y"], NOBODY, ["phone", "off"], ["autostart", "off"], ["instructions"]]) {
+    assert.match(await call(args, session as any), theirs, args.join(" "));
+    assert.equal(all(), before);
+  }
+  assert.deepEqual(readdirSync(home), [names().data]);
+  assert.match(await call(["help"], { CLAUDECODE: "1" }), /npm start/);
+  assert.doesNotMatch(await call(NOBODY), theirs, "the user in their own Terminal, also after the app has moved");
+  assert.doesNotMatch(await call(NOBODY, { CLAUDECODE: "1", COORDINATOR_DIR: join(home, "mine") }), theirs, "data that was named");
+  writeFileSync(coord, own);
+  assert.doesNotMatch(await call(NOBODY, { CLAUDECODE: "1" }), theirs, "the app's own folder");
+  rmSync(coord);
+  assert.match(await call(NOBODY, { CLAUDECODE: "1" }), /belongs to/, "data that doesn't say whose it is");
 });

@@ -18,10 +18,10 @@ import { Log } from "./log.ts";
 import tooOld from "./node-version.cjs";
 import { parts } from "./parts.ts";
 import { askRunning, awaitRunning } from "./running.ts";
-import { newerNode, quoted, writeStarter } from "./starter.ts";
+import { newerNode, ownerOf, quoted, writeStarter } from "./starter.ts";
 import { NO_PROJECTS, Store, privateFolder } from "./store.ts";
 import { connect, Unreachable, type Connection } from "./t3.ts";
-import { Teams } from "./teams.ts";
+import { Teams, inSession } from "./teams.ts";
 import { Tailscale } from "./tailscale.ts";
 import { readThreadId } from "./thread-id.ts";
 
@@ -305,6 +305,13 @@ function instead([command = "start", ...rest]: string[]): { text: string; code: 
   return unknown === undefined ? null : { text: `The app doesn't know "${unknown}", so it did nothing.\n${COMMANDS}`, code: 1 };
 }
 
+/** An agent that tries something in a checkout or a worktree would take the user's data along, and bring it to that version. Whoever names a folder means it, and the user may have moved the app. */
+function notHere({ dir }: Config, env = process.env): string | null {
+  const owner = env.COORDINATOR_DIR || !(inSession() || env.T3CODE_THREAD_ID) ? null : ownerOf(dir);
+  return owner === null ? null : `An agent started this in ${ROOT}, and the data in ${dir} belongs to ${owner ? `the app in ${owner}` : "an app that isn't this one"}. So it did nothing.
+To try the app with made-up projects: npm run demo. Or name an empty folder for its data: COORDINATOR_DIR=<folder>`;
+}
+
 /** With npm start one Ctrl+C arrives twice: from the terminal, and a few milliseconds later from npm, which passes it on. */
 const SAME_PRESS = 500;
 
@@ -314,7 +321,11 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
     console.log(other.text);
     process.exit(other.code);
   }
-  const config = readConfig();
+  const config = readConfig(), no = notHere(config);
+  if (no) {
+    console.log(no);
+    process.exit(1);
+  }
   const io: Io = {
     print: (text) => console.log(text),
     open: (url) => void (process.env.COORDINATOR_NO_BROWSER || execFile("open", [url], () => {})),

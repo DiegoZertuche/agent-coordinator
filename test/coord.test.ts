@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../src/coord.ts";
 import { writeStarter } from "../src/starter.ts";
@@ -341,4 +341,24 @@ test("the starter works from any folder, with no server and almost no environmen
   const moved = await exec(coord, [], bare, "/");
   assert.equal(moved.code, 1);
   assert.match(moved.err, /^coord can't find its app in .+\. If it has moved, ask the user to run npm start there\.\n$/);
+});
+
+test("what only prints doesn't open the data, so it can't change it either", async (t) => {
+  const dir = join(temp(t), "data"), says: string[] = [], io = { cwd: "/", dir, name: "coord", stdin: async () => "", print: (text: string) => { says.push(text); }, fail: (text: string) => { says.push(text); } };
+  for (const [args, code, what] of [[["help"], 0, /Commands:/], [["--help"], 0, /Commands:/], [["help", "ask"], 0, /For example/], [["ask", "--help"], 0, /For example/], [["--project", "One", "help"], 0, /Commands:/],
+    [["help", "nothing"], 1, /no command called nothing/], [["nothing"], 1, /no command called nothing/], [["--nothing"], 1, /--nothing/], [["add", "One", "--colour", "red"], 1, /--colour/]] as const) {
+    assert.equal(await run([...args], io), code, args.join(" "));
+    assert.match(says.at(-1)!, what);
+    assert.equal(existsSync(dir), false, args.join(" "));
+  }
+});
+
+test("run by its file and not by the command in the data folder, it goes to no data", async (t) => {
+  const home = temp(t), file = join(import.meta.dirname, "../src/coord.ts");
+  for (const args of [[], ["help"], ["add", "One"]]) {
+    const { code, out, err } = await exec(process.execPath, ["--disable-warning=ExperimentalWarning", file, ...args], { PATH: "/usr/bin:/bin", HOME: home }, "/");
+    assert.deepEqual([code, out], [1, ""]);
+    assert.match(err, /coord command/);
+    assert.deepEqual(readdirSync(home), []);
+  }
 });
