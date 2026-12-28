@@ -8,6 +8,8 @@ import { alive, keepOn, onFile, programOf, readIn, runs, turnOff } from "./runs.
 /** Why it cannot be done here: an agent's session has the person's files at hand, so it could take the person's place by accident. */
 export const inSession = () => !!(process.env.TEAM_KEY || (process.env.CLAUDECODE && !process.env.TEAM_AS_PERSON));
 export const SESSION = "this is one of your person's commands, and it is off inside an agent session. They can run it in their own terminal";
+/** Whether an agent runs this, also one of another kind, which T3 gives only its thread's ID. The person's own terminal in T3 has none. */
+export const byAgent = () => inSession() || !!(process.env.T3CODE_THREAD_ID && !process.env.TEAM_AS_PERSON);
 
 /** The longest a team may take. It can have to wait for the last one to end what it was in the middle of. */
 const LONGEST = 150_000;

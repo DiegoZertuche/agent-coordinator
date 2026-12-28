@@ -202,10 +202,14 @@ function write(repo: string, file: string, text: string) {
   writeFileSync(next, text, { mode: statSync(to, { throwIfNoEntry: false })?.mode ?? 0o644 }); renameSync(next, to);
 }
 
-/** Hooks are committed with the repo, so they call the command through one fixed place on each computer. */
-export function placeCommand() {
-  const bin = join(home(), "bin"), file = join(bin, "team"), q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-  const body = `#!/bin/sh\nAGENT_TEAM_HOME=${q(home())} TEAM_NODE=${q(realpathSync(process.execPath))} exec ${q(resolve(import.meta.dirname, "../bin/team"))} "$@"\n`;
-  if (existsSync(file) && readFileSync(file, "utf8") === body) return; // other teams may be calling it right now
-  mkdirSync(bin, { recursive: true }); writeFileSync(file, body); chmodSync(file, 0o755);
+/** Hooks are committed with the repo, so they call the command through one fixed place on each computer.
+ *  An agent that tries a checkout or a worktree would take the hooks of all the person's teams along, and they would do nothing once that folder is gone. So what an agent runs leaves them with another program that is still there, and says so. The person moves them. */
+export function placeCommand(agent = false): string | undefined {
+  const bin = join(home(), "bin"), file = join(bin, "team"), q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`,
+    own = resolve(import.meta.dirname, "../bin/team"), was = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const body = `#!/bin/sh\nAGENT_TEAM_HOME=${q(home())} TEAM_NODE=${q(realpathSync(process.execPath))} exec ${q(own)} "$@"\n`;
+  if (was === body) return;
+  const other = / exec '(.+)' "\$@"$/m.exec(was)?.[1].replaceAll(`'\\''`, "'");
+  if (agent && other && existsSync(other) && realpathSync(other) !== realpathSync(own)) return `The hooks of the teams on this computer still call agent-team in ${resolve(other, "../..")}. Only your person can move them here, with \`team setup\` in their own terminal.`;
+  const next = `${file}.${process.pid}`; mkdirSync(bin, { recursive: true }); writeFileSync(next, body); chmodSync(next, 0o755); renameSync(next, file); // in one step, because other teams may be calling it right now
 }

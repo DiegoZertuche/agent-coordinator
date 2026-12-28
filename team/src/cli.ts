@@ -14,7 +14,7 @@ import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
 import { keepOn, runs, turnOff } from "./runs.ts";
 import { engineOf, onlyOurs, placeCommand, ready, repoOf, setup } from "./setup.ts";
-import { hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
+import { byAgent, hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
 
 const HELP = `team: a coordinator and the agents it briefs, on one repo
 
@@ -151,8 +151,8 @@ const lines = (...l: (string | undefined)[]) => l.filter(Boolean).join("\n");
 function mayStartHere() { home(); onlyOurs(process.cwd()); if (engineOf(process.cwd()) === "t3") t3Home(); }
 async function setupOnly() {
   mayStartHere();
-  const did = await setUp(); placeCommand();
-  return lines(did || "This folder was already set up.", ...await prepare(project(process.cwd()).repo), "Next: `team up` starts the team.");
+  const did = await setUp(), hooks = placeCommand(byAgent());
+  return lines(did || "This folder was already set up.", hooks, ...await prepare(project(process.cwd()).repo), "Next: `team up` starts the team.");
 }
 async function up() {
   mayStartHere();
@@ -163,9 +163,8 @@ async function up() {
   if (here && ["up", "quiet"].includes(await runs(project(here).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); keepOn(project(here).dir); return "already running"; }
   if (process.env.TEAM_KEY) personOnly();
   if (wishes || first) console.log(await setUp());
-  placeCommand();
-  const { repo } = project(process.cwd()); await start(repo);
-  return lines("running", ...await prepare(repo), JSON.parse(await rpc("status", { json: true })).goal ? "" : 'Next: `team goal "what you want done"`. `team office` shows your teams in the browser.');
+  const hooks = placeCommand(byAgent()), { repo } = project(process.cwd()); await start(repo);
+  return lines("running", hooks, ...await prepare(repo), JSON.parse(await rpc("status", { json: true })).goal ? "" : 'Next: `team goal "what you want done"`. `team office` shows your teams in the browser.');
 }
 /** The person's stop counts from the moment they give it, also for a team that hangs or that ended by itself. */
 async function down() {

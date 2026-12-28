@@ -154,6 +154,22 @@ test("no agent starts a team that its person stopped, also not on a branch witho
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const a of [[], ["--check", "true"]]) { assert.match(team(c, env, "up", ...a), /^no: [\s\S]*person/); assert.deepEqual([await c.pids(), head(c), c.git(c.at, "status", "--porcelain")], [[], was, ""]); }
   assert.match(team(c, {}, "up"), /running/); assert.equal((await c.pids()).length, 1, "its person can");
 });
+test("an agent that tries another copy of this program leaves the hooks of the person's teams with the one they call", { timeout: 60_000 }, async (t) => {
+  const c = computer(t), hooks = join(c.home, "state/bin/team"), own = realpathSync(join(import.meta.dirname, "../bin/team")), other = join(c.home, "it's installed/bin/team"), now = () => readFileSync(hooks, "utf8");
+  const calls = (program: string, more = "") => { c.put(hooks, `#!/bin/sh\n${more}TEAM_NODE='/a/node' exec '${program.replaceAll("'", `'\\''`)}' "$@"\n`, 0o755); return now(); }, mine = () => now().endsWith(`exec '${own}' "$@"\n`) && !now().includes("/a/node");
+  c.put(other, "#!/bin/sh\n", 0o755); c.recorded();
+  for (const env of [{ CLAUDECODE: "1" }, { T3CODE_THREAD_ID: "thread" }, { TEAM_KEY: "k" }]) for (const more of ["", "AGENT_TEAM_HOME='/a/state' "]) {
+    const was = calls(other, more), said = team(c, env, "setup"); assert.equal(now(), was, JSON.stringify(env)); assert.ok(said.includes(join(c.home, "it's installed")), said);
+  }
+  const was = calls(other); assert.match(team(c, { CLAUDECODE: "1" }, "up"), /running/); assert.equal(now(), was, "also when it starts a first team"); assert.equal((await c.pids()).length, 1); await c.act({ do: "stop", repo: c.at });
+  // An agent where the program is installed sets it right as before, and so does one that finds the other program gone or no command at all.
+  calls(own); assert.doesNotMatch(team(c, { CLAUDECODE: "1" }, "setup"), /hooks/); assert.ok(mine());
+  calls(join(c.home, "gone/bin/team")); team(c, { CLAUDECODE: "1" }, "setup"); assert.ok(mine());
+  rmSync(hooks); team(c, { CLAUDECODE: "1" }, "setup"); assert.ok(mine());
+  // The person moves it: in their own terminal, or with a tap in the app.
+  calls(other); assert.doesNotMatch(team(c, {}, "setup"), /hooks/); assert.ok(mine());
+  for (const env of [{}, { T3CODE_THREAD_ID: "thread" }]) { calls(other); assert.equal((await c.act({ do: "start", repo: c.at }, env)).ok, true); assert.ok(mine()); await c.act({ do: "stop", repo: c.at }); }
+});
 test("`team up` changes nothing while the team runs, whatever branch is checked out", { timeout: 60_000 }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); c.git(c.at, "branch", "before"); await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at }); const pids = await c.pids();
   c.git(c.at, "checkout", "-q", "before"); const was = head(c); assert.equal(team(c, {}, "up"), "already running\n"); assert.match(team(c, {}, "up", "--check", "true"), /already running[\s\S]*team down/);
