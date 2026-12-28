@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { call } from "../src/client.ts";
 import { TAKES } from "../src/core/commands.ts";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
@@ -203,4 +204,18 @@ test("agents that were there before call the program that runs the team now, als
   // As a version in another folder wrote it. That folder can be gone after an update.
   writeFileSync(own, was.replace(/exec '[^']+'/, "exec '/nowhere/agent-team/bin/team'"), { mode: 0o700 }); assert.notEqual(readFileSync(own, "utf8"), was);
   await p.team("up"); assert.equal(readFileSync(own, "utf8"), was, "the same key, and the command of this program"); assert.equal(statSync(own).mode & 0o777, 0o700);
+});
+test("an agent whose command can't be read gets a new key at the next start, and the team's log says so", { timeout: 60_000 }, async (t) => {
+  const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own));
+  const keyOf = () => /^TEAM_KEY='(\w+)' /m.exec(readFileSync(own, "utf8"))![1], logged = () => { const s = p.kept(); try { return s.all("select actor, kind, data from log where kind in ('agent.key', 'error') order by id").map((r) => ({ actor: r.actor, kind: r.kind, data: JSON.parse(r.data) })); } finally { s.close(); } };
+  const who = (key: string) => call("/rpc", p.dir, { key, cmd: "whoami", args: {} }), again = async () => { await p.team("down"); await p.until("it ended", async () => (await runs(p.dir)) === "stopped"); };
+  const first = keyOf(); assert.match(await who(first), /coordinator/); let last = first;
+  for (const [break_, why] of [[() => rmSync(own), /can't be read: ENOENT/], [() => writeFileSync(own, "rubbish"), /no key that is its own/], [() => writeFileSync(own, readFileSync(own, "utf8").replace(last, "ab".repeat(24))), /no key that is its own/]] as const) {
+    await again(); break_(); await p.team("up"); const key = keyOf(); assert.notEqual(key, last);
+    assert.match(await who(key), /coordinator/); await assert.rejects(who(last), /unknown key/); assert.equal(statSync(own).mode & 0o777, 0o700);
+    const { actor, kind, data } = logged().at(-1)!; assert.deepEqual([actor, kind, data.name], ["core", "agent.key", "coordinator"]); assert.match(data.why, why); assert.ok(!JSON.stringify(logged()).includes(key)); last = key;
+  }
+  // Nothing can be written there either, so it can only be said. The team starts all the same.
+  await again(); rmSync(own); mkdirSync(own); mkdirSync(join(own, "x")); const n = logged().length; await p.team("up");
+  assert.deepEqual(logged().slice(n).filter((l) => l.kind === "error").map((l) => [l.actor, l.data.what]), [["core", "the command of coordinator"]]); assert.equal(await runs(p.dir), "up");
 });

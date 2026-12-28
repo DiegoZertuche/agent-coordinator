@@ -102,12 +102,21 @@ export class Team {
     const a = this.store.one("select name, role from agents where key_hash=?", h);
     return a ? { name: a.name, role: a.role } : refuse("unknown key");
   }
+  knows(name: string, key: string): boolean { return this.store.one("select 1 from agents where name=? and key_hash=?", name, hash(key)) !== undefined; }
   addAgent(name: string, role: Role, watches: string | null = null): string {
     if (!NAME.test(name) || RESERVED.has(name)) refuse(`"${name}" cannot be an agent name`);
     if (this.store.agent(name)) refuse(`${name} is already on the team`);
     const key = randomBytes(24).toString("hex");
     this.store.run("insert into agents(name,role,watches,key_hash) values(?,?,?,?)", name, role, watches, hash(key));
     this.store.log("core", "agent.added", { name, role });
+    return key;
+  }
+  /** For an agent whose own key can't be had any more, because only its hash is kept here. The old one counts for nothing from now on. */
+  newKey(name: string, why: string): string {
+    if (!this.store.agent(name)) refuse(`there is no agent called ${name}`);
+    const key = randomBytes(24).toString("hex");
+    this.store.run("update agents set key_hash=? where name=?", hash(key), name);
+    this.store.log("core", "agent.key", { name, why });
     return key;
   }
   /** Add one agent of a role, named after it, and the checker that follows it. A verifier has no checker. */

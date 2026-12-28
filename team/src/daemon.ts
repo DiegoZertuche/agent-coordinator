@@ -58,10 +58,13 @@ function giveCommand(agent: string, key: string) {
   const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`, file = wrapper(agent), next = `${file}.${process.pid}`;
   writeFileSync(next, `#!/bin/sh\nTEAM_KEY=${q(key)} TEAM_DIR=${q(dir)} TEAM_NODE=${q(process.execPath)} exec ${q(join(ROOT, "bin/team"))} "$@"\n`, { mode: 0o700 }); renameSync(next, file); // in one step, because the agent may be calling it right now
 }
-/** After an update, or from another folder, this program runs a team whose agents still call the one from before. They keep their keys and call this one from now on, so the old folder can go. */
+/** After an update, or from another folder, this program runs a team whose agents still call the one from before. They keep their keys and call this one from now on, so the old folder can go.
+ *  One whose command can't be read or has a wrong key could do nothing in the team, so it gets a new key, only into that same file. */
 for (const { name: agent } of store.agents()) {
-  const key = (() => { try { return /^TEAM_KEY='(\w+)' /m.exec(readFileSync(wrapper(agent), "utf8"))?.[1]; } catch { return; } })();
-  if (key) giveCommand(agent, key);
+  let key = "", why = "its command has no key that is its own";
+  try { key = /^TEAM_KEY='(\w+)' /m.exec(readFileSync(wrapper(agent), "utf8"))?.[1] ?? ""; } catch (e) { why = `its command can't be read: ${(e as Error).message}`; }
+  try { giveCommand(agent, key && team.knows(agent, key) ? key : team.newKey(agent, why)); }
+  catch (e) { store.log("core", "error", { what: `the command of ${agent}`, message: (e as Error).message }); }
 }
 team.memoryFile = () => { try { return git(repo, "show", "HEAD:.team/memory.md"); } catch { return ""; } };
 team.mayOpen = () => mayOpenPrs(repo);
