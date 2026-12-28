@@ -9,14 +9,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The tests in several parts, because all at once take a slow Mac longer than one job may. Each file runs in exactly one part, and test/run.test.ts checks that.
   fast:
-    name: Fast tests, Node ${{ matrix.node }}
+    name: Fast tests, part ${{ matrix.part }}, Node ${{ matrix.node }}
     runs-on: macos-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         node: ["22.20", "24"]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,8 +33,7 @@ jobs:
         run: |
           git config --global user.name test
           git config --global user.email test@example.com
-          npm test
-  # All of them take longer than one job may. Each file runs in exactly one part, and test/run.test.ts checks that.
+          npm test -- --test-shard=${{ matrix.part }}/4
   page:
     name: The page in Chrome, part ${{ matrix.part }}, Node ${{ matrix.node }}
     runs-on: macos-latest
