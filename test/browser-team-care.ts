@@ -226,7 +226,8 @@ test("two windows and two taps are one stop and one start, and both show it", as
   await button(app.view, "Stop the team").evaluate((el) => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
   await other.locator("#down").getByText("The team is stopped.").waitFor();
   app.stand.slow.start = 500;
-  await Promise.all([button(app.view, "Start again").click(), button(other.locator("#down"), "Start again").click()]);
+  const both = await Promise.all([button(app.view, "Start again"), button(other.locator("#down"), "Start again")].map((one) => one.elementHandle())); // the first tap takes the other window's button away
+  await Promise.all(both.map((one) => one!.evaluate((el) => (el as HTMLButtonElement).click())));
   await other.locator("#box").waitFor();
   await app.view.getByRole("heading", { name: "Running" }).waitFor();
   assert.deepEqual([app.stand.calls.filter(({ cmd }) => cmd === "down").length, app.does("start").length], [1, 1]);
@@ -316,15 +317,19 @@ for (const size of SIZES) test(`limits, models and pull requests, each told apar
 });
 
 for (const size of SIZES) test(`pull requests can only be allowed once the page says which account they come from (${size})`, async (t) => {
-  let answer = () => {};
-  const app = await lab(t, { size }), { page, view, stand, config } = app, { act } = stand, allow = view.getByRole("switch"), again = async () => { await up(app); await into(app, "set-prs"); };
+  let answer: (() => void) | null = null;
+  const app = await lab(t, { size }), { page, view, stand, config, does } = app, { act } = stand, allow = view.getByRole("switch"), again = async () => { await up(app); await into(app, "set-prs"); };
   stand.act = async (what) => { if (what.do === "github") await new Promise<void>((done) => { answer = done; }); return act.call(stand, what); };
   await app.settings();
   await into(app, "set-prs");
   await view.getByText("Looking up your GitHub account").waitFor();
-  assert.equal(await allow.isDisabled(), true, "nobody knows the account yet");
+  await until("the look at GitHub is held back", () => answer !== null);
+  await allow.click({ force: true });
+  await page.waitForTimeout(300);
+  await view.getByText("Looking up your GitHub account").waitFor();
+  assert.deepEqual([await allow.isDisabled(), does("prs"), config().pull_requests === true], [true, [], false], "nobody knows the account yet");
   stand.act = act;
-  answer();
+  answer!();
   await view.getByText("GitHub as made-up-name").waitFor();
   assert.equal(await allow.isDisabled(), false);
   stand.github = { gh: "ready", account: "the-other-name" };
