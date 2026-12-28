@@ -25,7 +25,9 @@ const cfg = config(repo);
 mkdirSync(join(dir, "agents"), { recursive: true, mode: 0o700 });
 /** There while it starts, with its process ID. So whoever looks at the team can tell that from one that is stopped. */
 const starting = join(dir, "starting"), portFile = join(dir, "port"), mine = () => { try { return readFileSync(starting, "utf8") === String(process.pid); } catch { return false; } };
-const says = () => { if (mine() || !isStarting(dir)) writeFileSync(starting, String(process.pid), { mode: 0o600 }); }; says(); process.on("exit", () => { if (mine()) rmSync(starting, { force: true }); });
+/** In one step, because whoever finds it empty takes the team for stopped. */
+const says = () => { if (!mine() && isStarting(dir)) return; const next = `${starting}.${process.pid}`; writeFileSync(next, String(process.pid), { mode: 0o600 }); renameSync(next, starting); }; says();
+process.on("exit", () => { if (mine()) rmSync(starting, { force: true }); });
 /** Only one program runs a team. It holds this as long as it lives, and the system lets go of it however that ends. */
 const lock = new DatabaseSync(join(dir, "running.db"));
 for (let end = Date.now() + 120_000, tries = 0; ; await new Promise((r) => setTimeout(r, 200))) {
