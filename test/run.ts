@@ -1,5 +1,5 @@
 // Runs tests apart from what really runs on this Mac (team/test/apart.ts) and with a temp folder of their own, and fails if they leave anything in it or a program that uses it. Whatever they start gets the same folder.
-//   node test/run.ts <what `node --test` takes>
+//   node test/run.ts <what `node --test` takes>, also with its options after the files, as npm adds them: npm run test:browser -- --test-shard=1/4
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,8 +8,8 @@ import { apart } from "../team/test/apart.ts";
 
 // Short, because macOS takes only 103 characters for the path of the app's socket.
 const folder = mkdtempSync(join(tmpdir(), "coord-")), remove = () => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-const { env, end } = apart();
-const child = spawn(process.execPath, [...process.execArgv, "--test", ...process.argv.slice(2)], { stdio: "inherit", env: { ...env, TMPDIR: folder, TEST_RUN: "1" } });
+const { env, end } = apart(), given = process.argv.slice(2), isOption = (word: string) => word.startsWith("-");
+const child = spawn(process.execPath, [...process.execArgv, "--test", ...given.filter(isOption), ...given.filter((word) => !isOption(word))], { stdio: "inherit", env: { ...env, TMPDIR: folder, TEST_RUN: "1" } });
 let stopped = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; child.kill(signal); });
 
