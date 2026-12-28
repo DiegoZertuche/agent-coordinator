@@ -330,7 +330,9 @@ function reload() {
 
 /** Everything is made, but the coordinator hasn't said hello yet. Its last step goes on until then, for a minute at most. */
 function awaitHello(before) {
-  for (const setup of before.values()) {
+  // One that was made quickly may be there before this page has heard of its setup.
+  const made = S.projects.get(S.making);
+  for (const setup of [...before.values(), ...(made && !before.has(made.id) ? [{ id: made.id, name: made.name }] : [])]) {
     const p = S.projects.get(setup.id);
     if (!p || S.setups.has(p.id) || p.items.size) continue;
     const { since = Date.now(), worked = false } = setup;
@@ -341,6 +343,7 @@ function awaitHello(before) {
 }
 /** What was being set up is there now. */
 function setupDone() {
+  if (isKnown(S.making)) S.making = null;
   if (S.view === 'setup' && (S.projects.has(S.pid) || S.teams.has(S.pid)) && !S.setups.has(S.pid)) opened();
 }
 
@@ -373,7 +376,6 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   }
   S.projects = new Map(list.filter((id) => S.projects.has(id)).map((id) => [id, S.projects.get(id)])); // one that's back has its place from before
   for (const t of S.teams.values()) endWords(t);
-  if (S.projects.has(S.making) || S.setups.has(S.making) || S.teams.has(S.making)) S.making = null;
   awaitHello(before);
   setupDone();
   if (!isKnown(S.pid) && (S.pid === null || S.pid !== S.making)) elsewhere();
@@ -1337,6 +1339,9 @@ function openSetup(pid) {
   Object.assign(S, { pid, making: pid, view: 'setup', open: null, toEnd: null, place: null, unfold: new Set() });
   if (isPhone()) history.replaceState(stateNow(), '');
   else Object.assign(S, { trail: [], main: 'projects' });
+  // This answer may come after the live data has shown all of it.
+  awaitHello(S.setups);
+  setupDone();
   draw();
   middle.focus({ preventScroll: true });
 }

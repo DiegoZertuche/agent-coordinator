@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { allowPrs } from "../team/src/pr.ts";
 import { isPhone, sideways } from "./look.ts";
 import { start as begin } from "./page-teams.ts";
-import { button, open, picture, tap, until } from "./page.ts";
+import { button, open, pause, picture, tap, until } from "./page.ts";
 
 const SIZES = ["wide", "phone"] as const;
 type App = Awaited<ReturnType<typeof begin>>;
@@ -165,6 +165,23 @@ test("a start that fails says so, Try again makes nothing twice, and a reload in
   assert.deepEqual(app.acts().filter((what) => what === "start").length, 2);
   assert.deepEqual([store.teams().length, stand.all.length, stand.calls.filter(({ cmd }) => cmd === "goal").length], [1, 1, 1]);
   assert.deepEqual(readdirSync(join(app.user, "Projects")), ["garden-plan"]);
+});
+
+for (const size of SIZES) test(`an answer to Create that comes after the team is there opens the team (${size})`, async (t) => {
+  const app = await form(t, { size }), { page, view, store } = app;
+  await app.write();
+  await app.ready();
+  let go = () => {};
+  const late = new Promise<void>((resolve) => { go = resolve; });
+  await page.route("**/api/new/team", async (route) => { const response = await route.fetch(); await late; await route.fulfill({ response }); });
+  await app.go.click();
+  await until("the team is there", () => store.teams().length === 1 && store.teamSetups().length === 0);
+  await until("it has its goal", () => app.stand.calls.some(({ cmd }) => cmd === "goal"));
+  await pause(300); // the app looks at a team every 100 ms, and here all of that is over before the answer comes
+  await app.hears();
+  go();
+  await app.goal.waitFor();
+  assert.equal(await view.locator(".steps").count(), 0);
 });
 
 for (const size of SIZES) test(`a team stops with one tap, Undo starts it, and a stopped one starts with one tap (${size})`, async (t) => {

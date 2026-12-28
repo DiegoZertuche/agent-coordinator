@@ -1,9 +1,12 @@
 // New project in the installed Chrome, from an empty page to the hello. The server is real, T3 is the stand-in.
+import type { EventEmitter } from "node:events";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
+import type { Link } from "../src/link.ts";
+import type { Store } from "../src/store.ts";
 import { Declined } from "../src/t3.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
 import { button, open, pause, picture, until } from "./page.ts";
@@ -36,10 +39,16 @@ async function start(t: TestContext, { size = "wide", threads = {}, hello = HELL
 }
 /** For a page whose time a test stops later. From the start, so that no real timer is left in it. */
 const clock = (page: Page) => page.clock.install();
-/** From here on the page's time passes only when a test says so. Gives the time it stands at. */
-async function still(page: Page): Promise<number> {
+/** From here on the page's time passes only when a test says so. Gives the time it stands at. It has just heard from the app, or on a slow computer the jump could end its patience with a silent app, and it would try again only at a time that never comes. */
+async function still({ page, hears }: { page: Page; hears: () => Promise<unknown> }): Promise<number> {
+  await hears();
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 20_000));
   return page.evaluate(() => Date.now());
+}
+/** The page hears nothing of what happens until this is called: a computer can be so busy that all of it fits between two lines of the feed. */
+function silence(t: TestContext, { board }: Store, link: Link) {
+  const quiet = [board, link].map((one) => t.mock.method(one as EventEmitter, "emit", () => true));
+  return () => { for (const { mock } of quiet) mock.restore(); board.emit("change"); };
 }
 
 test("from an empty page to the hello, and then a first message", async (t) => {
@@ -208,7 +217,7 @@ test("a longer hello is text to read, not a headline", async (t) => {
 test("until the hello is there, the last step is still going", async (t) => {
   const { page, fresh, create, fill, steps, view, standin, store, box, hears } = await start(t, { hello: null, before: clock });
   await fill();
-  await still(page); // it waits a minute for the hello, and this computer may take longer
+  await still({ page, hears }); // it waits a minute for the hello, and this computer may take longer
   await create.click();
   await until("the app is done", () => store.pages.setups().length === 0 && store.projects().length === 1);
   await hears();
@@ -238,7 +247,7 @@ test("a first turn that says nothing opens the chat all the same", async (t) => 
 test("nobody waits longer than a minute for a hello", async (t) => {
   const { page, fresh, create, fill, steps, store, link, box, hears } = await start(t, { hello: null, before: clock });
   await fill();
-  const begins = await still(page);
+  const begins = await still({ page, hears });
   await create.click();
   await until("the app is done", () => store.pages.setups().length === 0 && store.projects().length === 1);
   await until("it waits for the hello", async () => (await steps()).at(-1) === "working Coordinator");
@@ -252,6 +261,48 @@ test("nobody waits longer than a minute for a hello", async (t) => {
   await page.clock.pauseAt(begins + 60_000);
   await box.waitFor();
 });
+
+for (const size of ["wide", "phone"] as const) {
+  test(`a project that's made before the page hears of its setup waits for the hello all the same (${size})`, async (t) => {
+    const { page, fresh, create, fill, steps, view, standin, store, link, box, hears } = await start(t, { size, threads: mockup(), hello: null });
+    await fresh();
+    await fill();
+    const tell = silence(t, store, link);
+    await create.click();
+    await until("the app is done", () => store.pages.setups().length === 0 && store.projects().some(({ name }) => name === "Picnic Club"));
+    assert.deepEqual(await steps(), [], "the page knows nothing yet");
+    tell();
+    await until("it waits for the hello", async () => (await steps()).at(-1) === "working Coordinator");
+    await hears();
+    assert.deepEqual([await steps(), await box.isVisible()], [["done Folder", "done T3 project", "working Coordinator"], false]);
+    if (size === "wide") assert.equal(await page.locator("#where").textContent(), "Setting up Picnic Club");
+    const { threadId } = store.projects().find(({ name }) => name === "Picnic Club")!;
+    standin.threads.get(threadId)!.says(HELLO).end();
+    standin.push(threadId);
+    await view.locator(".hello .msg.them").waitFor();
+  });
+
+  for (const [what, told] of [["the hello", true], ["the last step, if the page never heard of the setup", false]] as const) test(`an answer to Create that comes after everything else opens ${what} (${size})`, async (t) => {
+    const { page, fresh, create, fill, steps, view, standin, store, link, box, hears } = await start(t, { size, threads: mockup(), hello: told ? HELLO : null });
+    await fresh();
+    await fill();
+    let go = () => {};
+    const late = new Promise<void>((resolve) => { go = resolve; }), quiet = told ? null : silence(t, store, link);
+    await page.route("**/api/new", async (route) => { const response = await route.fetch(); await late; await route.fulfill({ response }); });
+    await create.click();
+    const made = () => store.projects().find(({ name }) => name === "Picnic Club");
+    await until("the app is done", () => store.pages.setups().length === 0 && made() !== undefined);
+    quiet?.();
+    await until("the app has read its thread", () => link.ready(made()!.id, null));
+    if (told) await until("the hello has come", () => standin.threads.get(made()!.threadId)!.items.length > 1);
+    await hears();
+    go();
+    // Nothing else happens in the app, so nothing else can put it right.
+    if (told) await view.locator(".hello .msg.them").waitFor();
+    else await until("it waits for the hello", async () => (await steps()).at(-1) === "working Coordinator");
+    assert.equal(await box.isVisible(), told);
+  });
+}
 
 test("a hello longer than the screen shows from its beginning", async (t) => {
   const { create, fill, view, page } = await start(t, { hello: `I’m ready.\n\n${"Here is what I’d start with, and why it helps.\n\n".repeat(40)}` });
