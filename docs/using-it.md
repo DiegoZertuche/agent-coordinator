@@ -132,7 +132,33 @@ It's part of this app now, in the folder `team`. Your teams, their boards, their
 
 The command, the board and agent-team's own office work as before, next to the page. `npm run remove -- --name <name>` takes a team off the list and leaves the team and its files alone.
 
-**To go back,** stop the team, run `npm install -g .` in the old folder, and `team up` in its repo. The old version goes on with the same team. This app's folder has to stay for that, with this version in it, because the agents that are there already call their commands in it.
+#### To go back
+
+Take the teams back first and the app second. The teams' agents call their command in this app's folder, and the version before teams doesn't have it.
+
+1. **Stop each team** on its page, and wait until it says "Stopped". Only then has its program ended.
+2. **Let their agents call the old version.** Put the full paths of your own two folders into the first line:
+
+   ```sh
+   new=/path/to/this/app/team; old=/path/to/agent-team
+   cd ~/.agent-team/projects
+   for f in */agents/*/team; do sed -i '' "s#$new/bin/team#$old/bin/team#" "$f"; done
+   ```
+
+3. **Start them there:** `npm install -g .` in the old agent-team folder, and then `team up` in the repo of each team. They go on where they were. If the old folder is gone, `git clone https://github.com/DiegoZertuche/agent-team` gets it again.
+4. **Take the app back,** if you want that too. If it runs in a terminal, stop it there with Ctrl+C first. In this app's folder, without the two `autostart` lines if it doesn't start with your Mac:
+
+   ```sh
+   npm run autostart -- off
+   git switch --detach f62409e
+   npm ci
+   npm run autostart -- on
+   npm start
+   ```
+
+   `f62409e` is the last version without teams. It goes on with your projects and tasks as they are now, and leaves the teams out.
+
+**To update again later,** run `git switch main` before `git pull`. Otherwise git says that you aren't on a branch.
 
 ### When something is off with a team
 
