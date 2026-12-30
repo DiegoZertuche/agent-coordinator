@@ -45,6 +45,9 @@ async function start(t: TestContext, threads: Record<string, Thread>, { away = f
   /** What the server knows about who is looking, by page. An alert waits only a moment for it. */
   const looking = new Map<string, { view: string; project: string | null }>(), { alerts } = app.app, here = alerts.here.bind(alerts), telling = new Set<unknown>();
   alerts.here = (device, what) => { if (what.active) looking.set(what.page, what); else looking.delete(what.page); here(device, what); };
+  /** The devices whose last page the server has heard end, without a word of it. */
+  const ended = new Set<string>(), gone = alerts.gone.bind(alerts);
+  alerts.gone = (device) => { ended.add(device); gone(device); };
   page.on("request", (request) => { if (request.url().endsWith("/api/here")) telling.add(request); });
   for (const over of ["requestfinished", "requestfailed"] as const) page.on(over as "requestfinished", (request) => { telling.delete(request); });
   await context.grantPermissions(["notifications"], { origin: base });
@@ -54,7 +57,7 @@ async function start(t: TestContext, threads: Record<string, Thread>, { away = f
   await chrome.send("ServiceWorker.enable");
   const worker = () => context.serviceWorkers()[0];
   return {
-    ...app, service, has, prepare, worker, looking,
+    ...app, service, has, prepare, worker, looking, ended,
     /** Hands the browser what the push service got last. */
     async deliver(data = service.data.at(-1)!) {
       await until("the service worker is there", () => id !== "");
@@ -245,13 +248,16 @@ describe("alerts on the page", { concurrency: 4 }, () => {
   });
 
   test("a page that crashed or was closed without a word doesn't count as looked at", async (t) => {
-    const threads = chats(), { page, service, standin, looking } = await start(t, threads, { away: true });
+    const threads = chats(), { page, service, standin, looking, ended } = await start(t, threads, { away: true });
     await turnOn(page);
     await page.locator("#back").click();
     await page.locator(".project").first().click();
     await page.getByText("The first one.").waitFor();
     await until("the server knows that someone looks", () => [...looking.values()].some(({ view, project }) => view === "chat" && project === "one"));
+    ended.clear();
     await page.close({ runBeforeUnload: false });
+    // On a busy computer the server hears of it only later. What comes before that counts as seen, and rightly so.
+    await until("the server knows that the page has gone", () => ended.size === 1);
     assert.notEqual(looking.size, 0, "it had no time to say so");
     reply(standin, threads.one, "one", "Nobody sees this.");
     await until("the alert", () => service.shown.length === 2);
