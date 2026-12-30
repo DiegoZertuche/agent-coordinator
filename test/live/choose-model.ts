@@ -67,11 +67,11 @@ try {
   check("the reply ran on the model it began with", W.ended(chat).at(-1).modelSelection.model === "claude-opus-5-5" && asked("A LONG ONE")!.effort === "high");
 
   // T3 takes it, and the app never hears of that.
-  const sent = line.loseAnswerTo("thread.model-selection.set"), lost = tap("claudeAgent", other);
+  const sent = line.loseAnswerTo("thread.model-selection.set"), lost = tap("claudeAgent", other).catch(() => {}); // it fails as soon as the app is killed
   await sent;
   await until("T3 to have it", () => has().model === other, 15_000);
   await stopApp("SIGKILL");
-  await lost.catch(() => {});
+  await lost;
   page.close();
   await W.command(chat, { type: "thread.model-selection.set", modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "medium" }] } });
   page = await Page.open(await start(through));

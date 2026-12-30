@@ -88,11 +88,11 @@ try {
   check("T3 tells the coordinator about the turn it launched, and not about the user's", told().length === 1 && W.view(coordinator).runs.length === turns);
 
   // T3 takes it, and the app never hears of that. Then the page tries the same message again.
-  const id = randomUUID(), sent = line.loseAnswerTo("Only once"), lost = write("resting", "Only once", id);
+  const id = randomUUID(), sent = line.loseAnswerTo("Only once"), lost = write("resting", "Only once", id).catch(() => {}); // it fails as soon as the app is killed
   await sent;
   await until("T3 has it", () => mine("resting", "Only once").length === 1, 15_000);
   await stopApp("SIGKILL");
-  await lost.catch(() => {});
+  await lost;
   page.close();
   page = await Page.open(await start(through));
   await until("the threads again", () => (page.of(juniper)?.threads.length ?? 0) >= 4 && page.status === "connected", 30_000);

@@ -60,6 +60,7 @@ export async function throwaway(base: string, port = 3799, claude?: Claude, pati
   const url = `http://127.0.0.1:${port}`;
 
   let child: ReturnType<typeof spawn> | null = null;
+  process.once("exit", () => child?.kill()); // also when the check crashes, or the next one finds the port taken
   const up = (ms: number) => fetch(`${url}/.well-known/t3/environment`, { signal: AbortSignal.timeout(ms) }).then((response) => (response.ok ? (response.json() as Promise<any>) : null)).catch(() => null);
   /** `command` is another T3 on the same data, as after an update. */
   let command = T3;
