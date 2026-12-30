@@ -1,15 +1,20 @@
 // Runs tests apart from what really runs on this Mac (team/test/apart.ts) and with a temp folder of their own, and fails if they leave anything in it or a program that uses it. Whatever they start gets the same folder.
-//   node test/run.ts <what `node --test` takes>, also with its options after the files, as npm adds them: npm run test:browser -- --test-shard=1/4
+//   node test/run.ts <what `node --test` takes>, also with its options after the files, as npm adds them: npm run test:browser -- --test-shard=1/5
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { apart } from "../team/test/apart.ts";
+import { turn } from "./turn.ts";
+
+await turn(process.argv.slice(2));
 
 // Short, because macOS takes only 103 characters for the path of the app's socket.
 const folder = mkdtempSync(join(tmpdir(), "coord-")), remove = () => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 const { env, end } = apart(), given = process.argv.slice(2), isOption = (word: string) => word.startsWith("-");
-const child = spawn(process.execPath, [...process.execArgv, "--test", ...given.filter(isOption), ...given.filter((word) => !isOption(word))], { stdio: "inherit", env: { ...env, TMPDIR: folder, TEST_RUN: "1" } });
+/** Each file of page tests opens four pages at a time. With as many files at once as Node starts, the pages would only take turns, which takes more of the computer and no less time. */
+const atOnce = given.some((word) => /browser[^/]*\*/.test(word)) && !given.some((word) => word.startsWith("--test-concurrency")) ? [`--test-concurrency=${Math.max(2, Math.round(availableParallelism() * 0.4))}`] : [];
+const child = spawn(process.execPath, [...process.execArgv, "--test", ...atOnce, ...given.filter(isOption), ...given.filter((word) => !isOption(word))], { stdio: "inherit", env: { ...env, TMPDIR: folder, TEST_RUN: "1" } });
 let stopped = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; child.kill(signal); });
 
