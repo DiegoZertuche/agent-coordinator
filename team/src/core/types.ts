@@ -41,7 +41,7 @@ export type SessionStatus = {
 
 /** What an agent runs on. `model` is the full name that the engine has for it. */
 export type Choice = { model: string; effort?: string };
-/** A model that the engine can run agents on. `aka`: shorter names for it. `efforts`: how much it can put into thinking, and `usual` is what it does by itself. `old`: works, but is not offered. */
+/** A model that the engine can run agents on. `aka`: shorter names for it. `efforts`: the levels of effort it has, by the engine's own names, and `usual` is the one it takes by itself. `old`: works, but is not offered. */
 export type Model = { name: string; label: string; aka: string[]; efforts: string[]; usual?: string; old?: boolean };
 /** What the person set about models: for everyone, for a role, and which ones the coordinator may use. Without that last one it can use any. */
 export type Wishes = { all?: Choice; roles: Record<Role, Choice>; may?: string[] };

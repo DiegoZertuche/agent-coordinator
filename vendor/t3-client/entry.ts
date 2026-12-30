@@ -26,12 +26,13 @@ export const decodeHistoryPage: (json: unknown) => any = Schema.decodeUnknownSyn
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage) as any,
 );
 
-/** What a session can call: T3's threads, and the three calls for files in a message. */
+/** What a session can call: T3's threads, the three calls for files in a message, and what T3 is set to, which has the models of each provider. */
 const METHODS = {
   ...ORCHESTRATION_V2_WS_METHODS,
   attachmentsCreateUploadUrl: WS_METHODS.attachmentsCreateUploadUrl,
   attachmentsDelete: WS_METHODS.attachmentsDelete,
   assetsCreateUrl: WS_METHODS.assetsCreateUrl,
+  serverGetConfig: WS_METHODS.serverGetConfig,
 };
 
 const unwrap = <A>(exit: Exit.Exit<A, any>): A => {

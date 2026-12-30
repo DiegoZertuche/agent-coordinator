@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Due, Linked } from "./board.ts";
 import { isAwaited } from "./chat.ts";
 import { idOf } from "./home.ts";
+import { isOffered, type Catalog, type Selection } from "./models.ts";
 import type { Setup } from "./pages.ts";
 import { startText } from "./render.ts";
 import type { Project } from "./store.ts";
@@ -26,6 +27,8 @@ export interface T3 {
   file(attachmentId: string, limit: number): Promise<Buffer | null>;
   /** Active and archived ones. `fresh` asks T3 even if it answered a moment ago. */
   threads(fresh?: boolean): Promise<Listed[]>;
+  /** The models that T3 offers. Nothing about whose accounts they run on. */
+  catalog(): Promise<Catalog>;
   /** All runs of a thread, also the ones its list leaves out, and all its messages. */
   whole(threadId: string): Promise<{ runs: Run[]; messages: Said[] }>;
 }
@@ -35,7 +38,7 @@ export type NewProject = { commandId: string; projectId: string; title: string; 
 /** A file on its way to T3. `picture` is one that T3 shows the agent as a picture. */
 export type NewFile = { picture: boolean; name: string; type: string; size: number };
 /** A thread as T3's list has it. */
-export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] } & Partial<Standings>;
+export type Listed = { id: string; projectId: string; worktreePath: string | null; title: string; status: string; modelSelection?: Selection; pendingRuntimeRequest?: unknown; latestRunId?: string | null; pendingBackgroundTasks?: { kind: string; awaited?: boolean }[] } & Partial<Standings>;
 /** What the list says about being settled, and what settling would end. A time is a text for an active thread, and T3's own kind of date for an archived one. */
 type Time = string | { epochMilliseconds: number } | null;
 type Standings = {
@@ -292,6 +295,26 @@ export class Gate {
     return "settled";
   }
 
+  /** The models that T3 offers right now. */
+  catalog(): Promise<Catalog> {
+    return this.#t3.catalog();
+  }
+
+  /**
+   * Gives a coordinator the model that the user chose. Only between turns, and only one that T3 offers. Its permissions stay as they are.
+   * The same `id` changes it once.
+   */
+  async setModel(projectId: string, want: Selection, id: string): Promise<"set" | "busy" | "gone"> {
+    this.#confirmedThread(projectId);
+    const [threads, catalog] = await Promise.all([this.#t3.threads(true), this.#t3.catalog()]), threadId = this.#confirmedThread(projectId), thread = threads.find((entry) => entry.id === threadId), now = thread?.modelSelection ?? null;
+    if (thread === undefined || thread.projectId !== this.#find(projectId).threadProjectId) throw new NotAllowed("This thread sits in another T3 project.");
+    if (!isOffered(catalog, want, now)) return "gone";
+    // A message on hold is no turn.
+    if ((BUSY.has(thread.status) && thread.status !== "queued") || thread.pendingRuntimeRequest) return "busy";
+    await this.#t3.dispatch({ type: now?.instanceId === want.instanceId ? "thread.model-selection.set" : "provider.switch", commandId: `coordinator-ui:${projectId}:model:${id}`, threadId, modelSelection: want });
+    return "set";
+  }
+
   /** False once the thread is deleted in T3. Fails when T3 can't answer. */
   async exists(projectId: string): Promise<boolean> {
     const { threadId } = this.#find(projectId);
@@ -410,7 +433,7 @@ export class Gate {
     await this.#t3.dispatch({
       type: "thread.create", commandId: `coordinator-ui:${setup.id}:thread:${setup.attempt}`, createdBy: "user", creationSource: "web",
       threadId: setup.threadId, projectId: setup.homeT3ProjectId, title: coordinatorOf(setup),
-      modelSelection: { instanceId: "claudeAgent", model: setup.model, options: [{ id: "effort", value: setup.effort }] },
+      modelSelection: setup.selection,
       runtimeMode: "auto", interactionMode: "default", branch: null, worktreePath: null,
     });
   }

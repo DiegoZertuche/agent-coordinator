@@ -67,15 +67,8 @@ export function readProject(file: string, facts: Facts): { name: string; body: s
   return rest?.startsWith(head) ? { name: name.trim(), body: rest.slice(head.length) } : null;
 }
 
-/** What new coordinators run with. Null unless "Default model" names a Claude model and an effort. */
-export function modelIn(ways: string): { model: string; effort: string } | null {
-  const [, part = ""] = /\n#+[^\S\n]+default model[^\S\n]*\n([^]*?)(?=\n#|$)/i.exec(`\n${lines(ways)}`) ?? [];
-  const model = /`(claude-[\w.-]+)`/.exec(part), effortIn = (from: string) => /`(low|medium|high|xhigh|max)`/.exec(from)?.[1];
-  if (!model) return null;
-  // The one said after the model is its own. Another model may stand before it.
-  const effort = effortIn(part.slice(model.index)) ?? effortIn(part);
-  return effort ? { model: model[1], effort } : null;
-}
+/** What stands under "Default model". */
+export const defaultPart = (ways: string): string => /\n#+[^\S\n]+default model[^\S\n]*\n([^]*?)(?=\n#|$)/i.exec(`\n${lines(ways)}`)?.[1] ?? "";
 
 const two = (n: number) => String(n).padStart(2, "0");
 export const day = (at: number) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };

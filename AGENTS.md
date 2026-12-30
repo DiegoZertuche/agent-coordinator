@@ -42,6 +42,8 @@ Where these pages leave a question open:
 ## Rules for the code
 
 - **`src/gate.ts` is the app's only way to T3.** Every command and every thread goes through its check of the list. Nothing else in the app may call T3. `team/` has a way of its own, with a key of its own.
+- **Only a tap on a signed-in page changes a coordinator's model,** and only through `setModel` in `src/gate.ts`: for a coordinator on the list, between turns, and to something T3 offers right then. It never touches the permission mode. `coord` has no command for it, and linked threads and a team's agents have no button. `src/model-picks.ts` holds the choice until T3 has it.
+- **Nothing about models is in the code.** What there is, its names and its efforts come from T3's catalog (`src/models.ts`), and the page uses the provider's own words.
 - **An agent of a team can only be read in T3.** The gate checks with every item that it's an agent of a team on the list, and that its thread sits in the team's T3 project. What the user writes to it goes through `src/teams.ts`.
 - **`src/teams.ts` is the app's only way to teams,** and checks the same list each time. It's the only file that opens `person.key`, the key that speaks as the user to a team. It reads the key for one call and keeps it out of the page, logs and errors.
 - **Only a button approves something of a team.** `src/team-answers.ts` says so with each answer, and the user's own words always go as words. Every message, answer and goal carries an ID, so the team takes it once. What the page shows of a team is put together in `src/team-view.ts`.

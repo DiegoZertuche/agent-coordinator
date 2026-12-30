@@ -4,6 +4,7 @@ import type { Due, Linked } from "./board.ts";
 import { WORKING, answeredOf, chatOf, endedOf, exchangeOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
 import { Gate, NotAllowed, workSince, type Crew, type Member, type T3, type Verdict } from "./gate.ts";
+import type { Catalog, Selection } from "./models.ts";
 import { requestsOf } from "./requests.ts";
 import type { Setup } from "./pages.ts";
 import type { Project } from "./store.ts";
@@ -69,6 +70,8 @@ export class Link extends EventEmitter {
   /** T3's version, if the app wasn't tested with it. */
   versionNote: string | null = null;
   environmentId = "";
+  /** The models that T3 offers, as it last said. Null until it has. */
+  catalog: Catalog | null = null;
   readonly gate: Gate;
   #connect: () => Promise<Connection>;
   #projects: () => Project[];
@@ -119,6 +122,7 @@ export class Link extends EventEmitter {
       file: async (...args) => now().file(...args),
       threads: (...args) => ask((t3) => t3.threads(...args)),
       whole: (...args) => ask((t3) => t3.whole(...args)),
+      catalog: async () => now().catalog(),
     }, this.#projects, { links: this.#links, setups: options.setups, due: options.due, member: options.member, crew: options.crew, now: options.now });
   }
 
@@ -188,6 +192,25 @@ export class Link extends EventEmitter {
       working: p.runs.some((run: any) => WORKING.has(run.status)), snoozedUntil: p.thread.snoozedUntil?.epochMilliseconds ?? 0,
       waits: p.runtimeRequests.some((one: any) => one.status === "pending") || p.runs.some((run: any) => run.status === "queued"),
     };
+  }
+
+  /** What T3 runs the coordinator with from its next turn on. Null if its thread isn't loaded. */
+  selection(projectId: string): Selection | null {
+    const now = this.#entry(projectId).state.projection?.thread.modelSelection;
+    return now ? { instanceId: now.instanceId, model: now.model, options: now.options ?? [] } : null;
+  }
+  /** Whose model its latest turn ran on, as far as it's known. */
+  ranOn(projectId: string): string | null {
+    return this.#entry(projectId).state.projection?.runs.findLast((run: any) => run.startedAt != null)?.providerInstanceId ?? null;
+  }
+  /** Asks T3 what it offers now. If T3 can't say, what it said last stays. */
+  async askCatalog(): Promise<void> {
+    try {
+      const catalog = await this.gate.catalog();
+      if (JSON.stringify(catalog) === JSON.stringify(this.catalog)) return;
+      this.catalog = catalog;
+      this.emit("change");
+    } catch {}
   }
 
   /** What the coordinator's turns ended with, the oldest first. */
@@ -440,7 +463,7 @@ export class Link extends EventEmitter {
   /** Looks after the linked threads of one connection: which T3 confirms, and which are worth following. */
   #tend(connection: Connection) {
     const checked = new Map<string, { links: string; at: number }>();
-    let busy = false;
+    let busy = false, offered = -Infinity;
     const tend = async () => {
       for (const { id } of this.#projects()) {
         const links = this.#links(id), list = JSON.stringify(links.map((link) => [link.id, link.threadId, this.#options.crew?.has(link.threadId)])), last = checked.get(id);
@@ -467,6 +490,10 @@ export class Link extends EventEmitter {
       }
     };
     const run = () => {
+      if (performance.now() - offered >= (this.#options.checkEvery ?? CHECK_EVERY)) {
+        offered = performance.now();
+        void this.askCatalog();
+      }
       if (busy) return;
       busy = true;
       // Trouble here is the connection's, which the coordinators' streams notice too, or passes by itself.

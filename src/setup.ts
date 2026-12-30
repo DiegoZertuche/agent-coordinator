@@ -12,11 +12,12 @@ import { idOf } from "./home.ts";
 import { nameTaken } from "./instructions.ts";
 import type { Setup } from "./pages.ts";
 import { tell } from "./changes.ts";
-import { modelIn, projectBody } from "./render.ts";
+import { chosen, defaultOf, type Catalog, type Choice } from "./models.ts";
+import { projectBody } from "./render.ts";
 import type { Store } from "./store.ts";
 import { Declined } from "./t3.ts";
 
-export type Field = "name" | "purpose" | "folder" | "goal";
+export type Field = "name" | "purpose" | "folder" | "goal" | "model";
 /** Why a project can't be made like this, and which field says so. */
 export class Refusal extends Problem {
   readonly field: Field;
@@ -48,6 +49,8 @@ export const isIn = (inner: string, outer: string) => `${same(inner)}/`.startsWi
 
 type Options = {
   store: Store; gate: Gate; files: Files; dir: string;
+  /** What T3 offers, or null as long as it hasn't said. */
+  catalog?: () => Catalog | null;
   /** Where coordinators' folders go, and the user's home folder. */
   homes: string; user: string;
   /** Where agent-team keeps its teams, if not in its usual place. */
@@ -90,8 +93,14 @@ export class Setups {
     return folder ? dirname(folder) : join(user, "Projects");
   }
 
-  /** Checks everything first. The same `id` is the same project, so a repeated tap makes nothing twice. */
-  begin({ id, name, purpose, folder }: { id: string; name: string; purpose: string; folder: string }) {
+  /** What a new coordinator runs with if the user picks nothing else. */
+  usual() {
+    return defaultOf(this.#o.store.pages.current("ways")!.body, this.#catalog());
+  }
+  #catalog = () => this.#o.catalog?.() ?? null;
+
+  /** Checks everything first. The same `id` is the same project, so a repeated tap makes nothing twice. `model` is what the user picked in the form, for this coordinator only. */
+  begin({ id, name, purpose, folder, model = null }: { id: string; name: string; purpose: string; folder: string; model?: Choice | null }) {
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new Problem("That isn’t an ID for a project.");
     const { pages } = this.#o.store;
     pages.write(() => {
@@ -99,10 +108,11 @@ export class Setups {
       const called = check("name", () => fit(name, "name", 40).normalize()), taken = nameTaken(this.#o.store, called);
       if (taken) throw new Refusal("name", taken);
       if (purpose.trim() === "") throw new Refusal("purpose", "Say in one sentence what it’s for.");
-      const why = check("purpose", () => fit(purpose, "purpose", 500)), where = this.#where(folder), use = modelIn(pages.current("ways")!.body);
-      if (use === null) throw new Problem("A coordinator needs a Claude model and an effort, such as `claude-opus-5-6` and `high`. Add them under “Default model” in Ways of working. Other models for threads can stand next to them.");
+      const why = check("purpose", () => fit(purpose, "purpose", 500)), where = this.#where(folder), use = model ? chosen(this.#catalog(), model, null) : this.usual();
+      if (use === null) throw new Refusal("model", this.#catalog() === null ? "T3 hasn’t said yet which models there are. Open T3 Code, then try again." : model ? "T3 doesn’t offer this model any more. Choose another one." : "Choose a model for the coordinator.");
       pages.run("INSERT INTO setups VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'folder', 0, NULL, ?)",
-        id, called, why, where.folder, this.#freeHome(called), use.model, use.effort, where.isNew ? 1 : 0, randomUUID(), Date.now());
+        id, called, why, where.folder, this.#freeHome(called), use.model, String(use.options?.at(-1)?.value ?? ""), where.isNew ? 1 : 0, randomUUID(), Date.now());
+      pages.run("INSERT INTO setupModels VALUES (?, ?)", id, JSON.stringify(use));
     });
     this.#start(id);
   }

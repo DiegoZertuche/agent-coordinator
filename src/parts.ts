@@ -7,6 +7,7 @@ import { Instructions } from "./instructions.ts";
 import { Left } from "./left.ts";
 import { Link } from "./link.ts";
 import { Messages } from "./messages.ts";
+import { ModelPicks } from "./model-picks.ts";
 import { Notes } from "./notes.ts";
 import { Push } from "./push.ts";
 import { Quiet } from "./quiet.ts";
@@ -56,12 +57,12 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
   });
   const answers = new Answers({ board, link, hold, every }), instructions = new Instructions({ store, hold });
   const files = new Files({ store, coord, onProblem: onProblem("Couldn't write the files of") });
-  const setups = new Setups({ store, gate: link.gate, files, dir, homes, user, teamHome, delay }), teamSetups = new TeamSetups({ store, teams, dir, homes, user, teamHome, parent: () => setups.parent(), delay });
+  const setups = new Setups({ store, gate: link.gate, catalog: () => link.catalog, files, dir, homes, user, teamHome, delay }), teamSetups = new TeamSetups({ store, teams, dir, homes, user, teamHome, parent: () => setups.parent(), delay });
   const changes = new Changes({ store, wait: noteWait }), notes = new Notes({ store, link, sources: [changes, messages, new Stuck({ store, link, now })], every: noteEvery, again: noteAgain, onProblem: onProblem("Couldn't send the note to") });
-  const push = new Push({ store, post, now }), view = new View({ link, store, instructions }), teamView = new TeamView(() => link.environmentId);
+  const push = new Push({ store, post, now }), picks = new ModelPicks({ store, link, every }), view = new View({ link, store, instructions, picks }), teamView = new TeamView(() => link.environmentId);
   const alerts = new Alerts({ store, link, view, push, now, wait: alertWait, teams: new TeamAlerts({ store, teams, teamCare, teamView, push, now, lasts: alertLasts }) }), quiet = new Quiet({ store, link, push, now, every: quietEvery }), settle = new Settle({ store, link, every: settleEvery }), left = new Left({ store, link });
   const teamAnswers = new TeamAnswers({ store, teams, hold, every }), talks = new Talks({ store, teams, link, every: talkEvery });
-  const web = new Web({ link, store, answers, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard: new TeamBoard(() => link.environmentId), teamAnswers, talks, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => !store.isArchived(one) && notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
+  const web = new Web({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard: new TeamBoard(() => link.environmentId), teamAnswers, talks, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => !store.isArchived(one) && notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
   const signedIn = () => store.devices.list(now?.()).some(({ door }) => door === "phone");
   const tailscale = phone?.tailscale === undefined ? null : new Tailscale({
     command: phone.tailscale, store, port: phone.port, needed: () => signedIn() || web.codes.open((now ?? Date.now)()) || web.adding > 0,
@@ -80,6 +81,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
       left.start();
       link.start();
       answers.start();
+      picks.start();
       teamAnswers.start();
       talks.start();
       instructions.start();
@@ -98,6 +100,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
     },
     async stop() {
       answers.stop();
+      picks.stop();
       teamAnswers.stop();
       talks.stop();
       instructions.stop();

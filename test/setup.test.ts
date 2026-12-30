@@ -23,7 +23,7 @@ function computer(t: TestContext) {
     const store = new Store(dir);
     const link = new Link({ connect: standin.connect, projects: () => store.projects(), setups: () => store.pages.setups(), delay: () => new Promise((resolve) => setTimeout(resolve, 1)) });
     const files = new Files({ store, coord: join(dir, "coord") });
-    const setups = new Setups({ store, gate: link.gate, files, dir, homes, user, delay: () => new Promise((resolve) => setTimeout(resolve, 20)), reached });
+    const setups = new Setups({ store, gate: link.gate, catalog: () => link.catalog, files, dir, homes, user, delay: () => new Promise((resolve) => setTimeout(resolve, 20)), reached });
     link.start();
     let stopped = false;
     const stop = async () => { if (stopped) return; stopped = true; setups.stop(); await link.stop(); await setups.idle(); store.close(); };
@@ -137,11 +137,54 @@ test("what can't work is refused before anything is made", async (t) => {
   assert.deepEqual(app.store.pages.setups(), []);
 });
 
-test("without a Claude model and an effort in the ways of working, it says what to do", (t) => {
-  const { start, at } = computer(t), app = start();
-  app.store.pages.addVersion({ page: "ways", projectId: null, name: null, body: "## Default model\n`gpt-6` with `high`\n", by: "user", suggestedBy: null, label: "l" });
-  assert.throws(() => app.setups.begin(given()), /A coordinator needs a Claude model and an effort, such as `claude-opus-5-6` and `high`\. Add them under “Default model” in Ways of working\. Other models for threads can stand next to them\./);
+const usual = (store: Store, text: string) => store.pages.addVersion({ page: "ways", projectId: null, name: null, body: `## Default model\n${text}\n`, by: "user", suggestedBy: null, label: "l" });
+const refused = (work: () => void, message: RegExp) => assert.throws(work, (error) => error instanceof Refusal && error.field === "model" && message.test(error.message));
+
+test("without a model in the ways of working that T3 offers, the user has to choose one", async (t) => {
+  const { start, at, standin } = computer(t);
+  standin.problem = new Error("away");
+  const app = start();
+  usual(app.store, "`gpt-6` with `high`");
+  refused(() => app.setups.begin(given()), /^T3 hasn’t said yet which models there are\. Open T3 Code, then try again\.$/);
+  standin.problem = null;
+  await until("T3 says what it offers", () => app.link.catalog !== null);
+  refused(() => app.setups.begin(given()), /^Choose a model for the coordinator\.$/);
   assert.equal(existsSync(at("Projects")), false);
+  app.setups.begin(given({ model: { provider: "claudeAgent", model: "claude-sonnet-5-6", effort: "low" } }));
+  await done(app);
+  assert.deepEqual(standin.took("thread.create")[0].modelSelection, { instanceId: "claudeAgent", model: "claude-sonnet-5-6", options: [{ id: "effort", value: "low" }] });
+});
+
+test("a model that's chosen in the form is for this coordinator only", async (t) => {
+  const { start, standin } = computer(t), app = start(), before = app.store.pages.current("ways");
+  await until("T3 says what it offers", () => app.link.catalog !== null);
+  app.setups.begin(given({ model: { provider: "codex", model: "gpt-6.2-sol", effort: "ultra" } }));
+  await done(app);
+  const [{ modelSelection, runtimeMode }] = standin.took("thread.create");
+  assert.deepEqual([modelSelection, runtimeMode], [{ instanceId: "codex", model: "gpt-6.2-sol", options: [{ id: "reasoningEffort", value: "ultra" }] }, "auto"]);
+  assert.deepEqual(app.store.pages.current("ways"), before);
+  app.setups.begin(given({ id: OTHER, name: "Two", folder: "~/Projects/two" }));
+  await done(app);
+  assert.equal(standin.took("thread.create")[1].modelSelection.model, "claude-opus-5-6");
+});
+
+test("a model that T3 doesn't offer any more is refused at its field, and nothing is made", async (t) => {
+  const { start, at } = computer(t), app = start();
+  await until("T3 says what it offers", () => app.link.catalog !== null);
+  for (const model of [{ provider: "codex", model: "gpt-9" }, { provider: "nobody", model: "claude-opus-5-6" }, { provider: "claudeAgent", model: "claude-opus-5-6", effort: "deep" }]) refused(() => app.setups.begin(given({ model })), /^T3 doesn’t offer this model any more\. Choose another one\.$/);
+  assert.equal(existsSync(at("Projects")), false);
+});
+
+test("a project that an earlier version began goes on with its Claude model", async (t) => {
+  const { start, standin } = computer(t), app = start(() => { throw new Error("stopped here"); });
+  app.setups.begin(given());
+  await until("it stopped", () => app.store.pages.setups()[0].problem !== null);
+  app.store.pages.write(() => app.store.pages.run("DELETE FROM setupModels"));
+  await app.stop();
+  const later = start();
+  later.setups.again(ID);
+  await done(later);
+  assert.deepEqual(standin.took("thread.create")[0].modelSelection, { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] });
 });
 
 test("any name works", async (t) => {

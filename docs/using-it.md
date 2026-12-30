@@ -54,13 +54,23 @@ They upload while you type. If you tap Send before that's done, the message goes
 - **iPhone photos (HEIC)** become JPEG by themselves in Safari and in the app on an iPhone. Chrome on the Mac can't open them and says so.
 - **In the chat,** pictures show small, and large with a tap. Other files show by name, with a link to T3.
 
+## Change a coordinator's model
+
+The button below the text in the message box shows the model and effort, such as "Opus 5.6 · high". Tap it to pick another one. It's also in the project's **…** menu. The list has what your T3 offers, from the providers you're signed in to there, such as Claude and Codex.
+
+- **It starts with the next reply.** One that's being written isn't disturbed.
+- **With another provider,** the coordinator gets your chat first, shortened if it's long, and uses your plan there.
+- **If you change it in T3,** the app shows that.
+
+This is for that one coordinator. The threads it starts go by "Default model", below. **Codex reads only the main one of the coordinator's files by itself,** so it can miss what's in "Ways of working" until it's told to read it.
+
 ## Change what coordinators are told
 
 Under **… → Instructions**: "Ways of working" and "Checklists" are for all projects, and each project has a page of its own. Every save is a version you can go back to. A coordinator can suggest a change, which counts only after you tap it. After a change, each coordinator it concerns gets one short note.
 
 The app keeps these texts in files in each coordinator's folder. If such a file is changed outside the app, the app puts the approved text back and asks you which one to keep.
 
-New coordinators run with the Claude model and effort under "Default model" in "Ways of working", and start their threads with it. At first that's Claude Opus 5.6 with high effort. All of it counts toward your Claude plan.
+New coordinators run with the model and effort under "Default model" in "Ways of working", and start their threads with it. At first that's Claude Opus 5.6 with high effort, which counts toward your Claude plan. If several are named there, the first Claude model is used. Under "New project" you can pick another one for that coordinator.
 
 ## Add a coordinator you already have
 

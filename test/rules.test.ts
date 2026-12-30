@@ -47,7 +47,7 @@ async function setup(t: TestContext, { noteWait = 3_600_000, hold = 60 } = {}) {
 }
 
 const ROUTES: [string, string][] = [
-  ["GET", "/api/pages/ways"], ["GET", "/api/pages/project/one"], ["GET", "/api/pages/fixed"], ["GET", "/api/pages/ways?version=1"], ["POST", "/api/pages/blocks"], ["POST", "/api/new"], ["POST", "/api/new/again"], ["POST", "/api/new/off"],
+  ["GET", "/api/pages/ways"], ["GET", "/api/pages/project/one"], ["GET", "/api/pages/fixed"], ["GET", "/api/pages/ways?version=1"], ["POST", "/api/pages/blocks"], ["POST", "/api/new"], ["POST", "/api/new/again"], ["POST", "/api/new/off"], ["POST", "/api/models"], ["POST", "/api/projects/one/model"],
   ...["save", "restore", "keep", "back", "follow", "compare"].flatMap((name): [string, string][] => [["POST", `/api/pages/ways/${name}`], ["POST", `/api/pages/project/one/${name}`]]),
 ];
 test("every new route needs a signed-in page", async (t) => {
@@ -157,7 +157,7 @@ test("a text from outside is shown as a difference, and only a tap decides", asy
   assert.notEqual((await get("/api/pages/checklists")).json.outside, null);
 });
 
-test("New project takes only what was typed, and the feed shows its steps", async (t) => {
+test("New project takes only what was typed and picked, and the feed shows its steps", async (t) => {
   const { post, live, standin, store, user, get } = await setup(t);
   mkdirSync(join(user, "Projects"), { recursive: true });
   assert.equal((await live()).folder, "~/Projects/");
@@ -165,7 +165,7 @@ test("New project takes only what was typed, and the feed shows its steps", asyn
   assert.deepEqual([bad.status, bad.json], [400, { error: "There is already a project called one.", field: "name" }]);
   for (const body of [{}, { id: ID }, { id: "../../x", name: "x", purpose: "x", folder: "~/x" }]) assert.equal((await post("/api/new", body)).status, 400);
   standin.before = (what) => { standin.refuse = what === "project" ? "always" : null; };
-  const all = { id: ID, name: "New", purpose: "A test.", folder: "~/Projects/new", runtimeMode: "full-access", interactionMode: "plan", model: "evil", threadId: "t-mine", home: "/etc", t3ProjectId: "p", step: "done", attempt: 9 };
+  const all = { id: ID, name: "New", purpose: "A test.", folder: "~/Projects/new", runtimeMode: "full-access", interactionMode: "plan", model: { provider: "claudeAgent", model: "claude-opus-5-6", effort: "low", instanceId: "evil", options: [{ id: "fastMode", value: true }], runtimeMode: "full-access" }, threadId: "t-mine", home: "/etc", t3ProjectId: "p", step: "done", attempt: 9 };
   assert.equal((await post("/api/new", all)).status, 204);
   await until("it failed", async () => (await live()).setups[0]?.problem);
   assert.deepEqual((await live()).setups, [{ id: ID, name: "New", step: "t3", problem: "T3 didn’t make a project for this folder." }]);
@@ -173,7 +173,7 @@ test("New project takes only what was typed, and the feed shows its steps", asyn
   assert.equal((await post("/api/new/again", { id: ID })).status, 204);
   await until("done", () => store.projects().some((project) => project.id === ID) && store.pages.setups().length === 0);
   const [thread] = standin.took("thread.create");
-  assert.deepEqual([thread.runtimeMode, thread.interactionMode, thread.modelSelection.model, thread.threadId === "t-mine"], ["auto", "default", "claude-opus-5-6", false]);
+  assert.deepEqual([thread.runtimeMode, thread.interactionMode, thread.modelSelection, thread.threadId === "t-mine"], ["auto", "default", { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "low" }] }, false]);
   assert.equal(store.pages.home(ID)!.folder, join(user, "Coordinators", "new"));
   const told = [JSON.stringify(await live()).replaceAll(/t3code:\/\/[^"]*/g, ""), (await get(`/api/pages/project/${ID}`)).text, (await get(`/api/pages/fixed?project=${ID}`)).text].join("\n");
   for (const secret of [thread.threadId, `coordinator-ui-${ID}-home`, `coordinator-ui-${ID}-folder`]) assert.ok(!told.includes(secret), secret);

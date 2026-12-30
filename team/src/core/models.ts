@@ -13,7 +13,7 @@ export function chosen(all: Model[], name: unknown, effort: unknown, no: (why: s
   if (m && e && !m.efforts.includes(e)) return no(`${m.label} has no effort called "${e}". It has: ${m.efforts.join(", ")}`);
   return { model: m?.name ?? name.trim(), ...(e && { effort: e }) };
 }
-export const says = (c: Choice | undefined, all: Model[] = []) => (c ? `${(all.length && find(all, c.model)?.label) || c.model}${c.effort ? `, ${c.effort} effort` : ""}` : "the engine's own default");
+export const says = (c: Choice | undefined, all: Model[] = []) => (c ? `${(all.length && find(all, c.model)?.label) || c.model}${c.effort ? ` · ${c.effort}` : ""}` : "the engine's own default");
 export const same = (a?: Choice | null, b?: Choice | null) => a?.model === b?.model && a?.effort === b?.effort;
 
 /** What the coordinator chose for its roles, as far as that counts: what the person set for a role wins, and so does what they let it choose from. */

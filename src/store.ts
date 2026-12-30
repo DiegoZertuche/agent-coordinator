@@ -116,6 +116,8 @@ export class Store {
     this.pages.write(() => {
       this.pages.run("DELETE FROM setups WHERE id = ? AND step != 'done'", id);
       this.pages.run("DELETE FROM projects WHERE id = ?", id);
+      this.pages.run("DELETE FROM modelPicks WHERE projectId = ?", id);
+      this.pages.run("DELETE FROM setupModels WHERE id NOT IN (SELECT id FROM setups)");
       this.pages.run("DELETE FROM archived WHERE id = ?", id);
       this.pages.run("DELETE FROM answers WHERE projectId = ? AND state IN ('held', 'sending')", id);
       this.pages.run("UPDATE messages SET state = 'dropped', endedAt = ? WHERE state = 'waiting' AND (fromId = ? OR toId = ?)", Date.now(), id, id);

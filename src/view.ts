@@ -3,6 +3,8 @@ import { lineOf, type Board, type Question } from "./board.ts";
 import { FAILED, type Item } from "./chat.ts";
 import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
+import type { ModelPicks } from "./model-picks.ts";
+import { groupsOf, shownOf, type Shown as Model } from "./models.ts";
 import { render } from "./markdown.ts";
 import type { Pages, Suggestion } from "./pages.ts";
 import { titleOf } from "./render.ts";
@@ -24,6 +26,8 @@ export type Card = {
 };
 /** An answer on its way. `undo` is null for a note that one wasn't sent. `no` is a suggestion that wasn't taken. */
 export type Settled = { id: string; card: string; no?: true; text: string; task: string | null; thread: string | null; undo: boolean | null };
+/** What the coordinator runs on from its next reply on. `waits`: the one that's running still has another. `handoff` names the provider that takes over then. */
+export type ShownModel = Model & { waits: boolean; handoff: string | null; problem: string | null };
 export type ShownTask = { id: string; title: string; now: string; steps: string[]; stepsDone: number; state: "needs" | "working" | "todo" | "done"; revision: number };
 export type ShownThread = { id: string; task: string; title: string; asked: string; state: "needs" | "working" | "done"; steps: Step[] | null; says: string | null; ending: string | null; loaded: boolean; t3: string | null };
 type Shown = { of: Item; environmentId: string; json: string; pictures: string[] };
@@ -45,14 +49,16 @@ export class View {
   #board: Board;
   #pages: Pages;
   #instructions: Instructions;
+  #picks: ModelPicks | undefined;
   #shown = new Map<string, Map<string, Shown>>();
   #rendered = new Map<string, { of: string; html: string; pictures: string[] }>();
 
-  constructor({ link, store, instructions }: { link: Link; store: Store; instructions: Instructions }) {
+  constructor({ link, store, instructions, picks }: { link: Link; store: Store; instructions: Instructions; picks?: ModelPicks }) {
     this.#link = link;
     this.#board = store.board;
     this.#pages = store.pages;
     this.#instructions = instructions;
+    this.#picks = picks;
   }
 
   /**
@@ -112,10 +118,18 @@ export class View {
     for (const one of suggested) if (one.state === "held" || ((one.state === "applied" || one.state === "declined") && one.endedAt! + NOTE > Date.now())) settled.push(settledOf(one, name));
     const busy = mood === "working" || workers.some(({ worker }) => worker.state === "working");
     return {
-      id, name, t3, ...chat, mood: cards.length > 0 ? "needs" as const : busy ? "working" as const : "resting" as const,
+      ...this.#modelOf(id, mood === "working"), id, name, t3, ...chat, mood: cards.length > 0 ? "needs" as const : busy ? "working" as const : "resting" as const,
       /** The coordinator itself, which is what the dots in the chat are about. */
       replying: mood === "working", cards, settled, tasks: shownTasks, threads, items: this.#items(id, items, [...lines(false), ...suggested.map(lineFor)], lines(true), [...threads, ...shownTasks]),
     };
+  }
+
+  /** What T3 has, or what the user has chosen since and T3 gets next. */
+  #modelOf(projectId: string, replying: boolean): { model: ShownModel | null; models: ReturnType<typeof groupsOf> } {
+    const link = this.#link, now = link.selection(projectId), pick = this.#picks?.of(projectId) ?? null, next = pick && pick.state !== "refused" ? pick.want : now;
+    if (next === null) return { model: null, models: [] };
+    const ran = link.ranOn(projectId), shown = shownOf(link.catalog, next);
+    return { model: { ...shown, waits: next !== now && replying, handoff: ran !== null && ran !== next.instanceId ? shown.name || next.instanceId : null, problem: pick?.state === "refused" ? pick.why : null }, models: groupsOf(link.catalog, next) };
   }
 
   /** What the user and each opened thread said to each other. */

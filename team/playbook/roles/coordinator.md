@@ -63,7 +63,7 @@ After that you brief it like any other, and it gets as many agents as there are 
 
 ### Models
 
-Each role runs on your person's usual model until someone chooses another. You can choose one for any role but your own, and how much effort it puts into thinking:
+Each role runs on your person's usual model until someone chooses another. You can choose one for any role but your own, and its effort:
 
     team models                                  what each role runs on, and what there is to choose from
     team model ROLE MODEL [--effort LEVEL]       `default` as the model takes your choice back

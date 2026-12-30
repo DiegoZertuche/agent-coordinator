@@ -1,6 +1,6 @@
 // The app as a user runs it, next to a throwaway T3.
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connect } from "../../src/t3.ts";
 import { Window } from "./client.ts";
@@ -9,9 +9,11 @@ import { temp } from "../temp.ts";
 
 export const ROOT = join(import.meta.dirname, "../..");
 
-/** One T3 with the app as a user runs it: its own data folder, port and process. */
-export async function set(home: string, t3Port: number, appPort: number, claude?: Claude) {
+/** One T3 with the app as a user runs it: its own data folder, port and process.
+ *  `agentsTemp` is the temp folder that T3 and its agents get. Codex may write in its own, so without another one it could also write in the app's data here. */
+export async function set(home: string, t3Port: number, appPort: number, claude?: Claude, agentsTemp?: string) {
   const t3 = await throwaway(join(home, "server"), t3Port, claude), dir = join(temp(), "app");
+  if (agentsTemp) { mkdirSync(agentsTemp, { recursive: true }); t3.env.TMPDIR = agentsTemp; }
   writeFileSync(join(home, "t3"), `#!/bin/sh\nexec '${T3}' "$@" --base-dir '${t3.data}'\n`, { mode: 0o755 });
   const env = { ...t3.env, COORDINATOR_DIR: dir, COORDINATOR_PORT: String(portOf(appPort)), COORDINATOR_PHONE_PORT: String(portOf(appPort + 1000)), COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_HOME: t3.data, COORDINATOR_T3_COMMAND: join(home, "t3"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off", COORDINATOR_HOMES: join(home, "Coordinators") };
   /** Everything the app and coord printed. */

@@ -1,6 +1,7 @@
 // The settings of a team as HTML, and what a tap there does. What is set is decided by the user alone, and only the server knows when it's done.
 import { arrow, mark } from './board.js';
 import { esc } from './dom.js';
+import { short } from './model.js';
 
 const row = (to, title, now, told = '') => `<li data-k="go-${esc(to)}"><button class="row link" data-set="${esc(to)}"><span class="t">${esc(title)}<small${told && ` class="${told}"`}>${esc(now)}</small></span>${arrow()}</button></li>`;
 const DAY = 86_400_000;
@@ -13,10 +14,8 @@ export const t3Tells = (t3) => Boolean(t3) && !t3.doing && (t3.is === 'ended' ||
 export const t3Line = (t3) => (t3.is === 'ended' ? 'Your teams’ access to T3 has ended' : `Your teams’ access to T3 ends ${inDays(t3)}`);
 
 // ---------- models ----------
-const HARD = { minimal: 'Hardly', low: 'A little', medium: 'Normal', high: 'A lot', xhigh: 'Even more', max: 'As much as it can' };
-const hard = (effort) => HARD[effort] ?? effort;
 const labelOf = (set, name) => set.models.find((model) => model.name === name)?.label ?? name;
-const said = (set, on, more = true) => `${labelOf(set, on.model)}${more && on.effort ? `, thinks ${hard(on.effort).toLowerCase()}` : ''}`;
+const said = (set, on) => short(labelOf(set, on.model), on.effort);
 const pickOf = (set, { role, by, on }) => (by === 'you' ? `Your pick: ${said(set, on)}` : by === 'coordinator' ? `Coordinator’s pick: ${said(set, on)}` : by === 'usual' ? `Your usual model: ${said(set, on)}` : role === 'coordinator' ? 'Your usual model in T3' : 'Not picked yet');
 const mayOf = (set) => set.models.filter(({ old, name }) => !old || set.may?.includes(name));
 
@@ -78,11 +77,11 @@ const SCREENS = {
   'set-model'(t, { kept }, role) {
     const { set } = t, one = set.roles.find((entry) => entry.role === role);
     if (!one) return `<article class="set" data-k="gone">${head('Models', 'This kind of agent isn’t there any more.')}</article>`;
-    const mine = one.by === 'you' ? one.on : null, waits = kept.has(`${t.id} model`) || set.broken ? 'disabled' : '', of = set.models.find((model) => model.name === mine?.model), hardNow = mine?.effort ?? of?.usual;
+    const mine = one.by === 'you' ? one.on : null, waits = kept.has(`${t.id} model`) || set.broken ? 'disabled' : '', of = set.models.find((model) => model.name === mine?.model), effortNow = mine?.effort ?? of?.usual;
     const pick = (value, on, title, small) => `<button class="pickrow" role="radio" aria-checked="${on}" data-model="${esc(value)}" data-role="${esc(role)}" data-k="m-${esc(value)}" ${waits}><span class="radio"></span><span class="t">${esc(title)}${small ? `<small>${esc(small)}</small>` : ''}</span></button>`;
     return `<article class="set" data-k="model">${head(esc(one.name))}${set.broken ? broken : ''}<div role="radiogroup" aria-label="Model" data-k="which">${pick('', !mine, role === 'coordinator' ? 'My usual model' : 'Let the coordinator pick', one.else ? `Now ${said(set, one.else)}` : '')}${
       set.models.filter(({ old, name }) => !old || name === mine?.model).map(({ name, label }) => pick(name, mine?.model === name, label)).join('')}</div>${
-      mine && of?.efforts.length ? `<section data-k="hard"><h2>How much it thinks</h2><div class="chips" role="radiogroup" aria-label="How much it thinks">${of.efforts.map((effort) => `<button role="radio" aria-checked="${effort === hardNow}" data-hard="${esc(effort)}" data-role="${esc(role)}" data-of-model="${esc(mine.model)}" data-k="h-${esc(effort)}" ${waits}>${esc(hard(effort))}</button>`).join('')}</div></section>` : ''}<p class="hint" data-k="hint">Whoever is here now finishes on the model they started with.</p></article>`;
+      mine && of?.efforts.length ? `<section data-k="effort"><h2>Effort</h2><div class="chips" role="radiogroup" aria-label="Effort">${of.efforts.map((effort) => `<button role="radio" aria-checked="${effort === effortNow}" data-effort="${esc(effort)}" data-role="${esc(role)}" data-of-model="${esc(mine.model)}" data-k="e-${esc(effort)}" ${waits}>${esc(effort)}</button>`).join('')}</div></section>` : ''}<p class="hint" data-k="hint">Whoever is here now finishes on the model they started with.</p></article>`;
   },
 
   'set-prs'(t, { kept, hub }) {
@@ -176,7 +175,7 @@ export function teamSettings({ act, call, draw, note, offer, S }) {
       else if (d.num) count(t, d.num, Number(d.by), Number(d.least));
       else if (d.t3) call(`/api/t3/${d.t3}`, {}).catch(says);
       else if (d.prs) set(t, 'prs', { prs: d.prs === 'true' });
-      else if (d.hard) set(t, 'model', { role: d.role, model: d.ofModel, effort: d.hard });
+      else if (d.effort) set(t, 'model', { role: d.role, model: d.ofModel, effort: d.effort });
       else if (d.model !== undefined) set(t, 'model', { role: d.role, model: d.model || null });
       else if (d.may) {
         const all = mayOf(t.set).map(({ name }) => name), now = t.set.may ?? all, next = now.includes(d.may) ? now.filter((name) => name !== d.may) : [...now, d.may];

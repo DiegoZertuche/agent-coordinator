@@ -7,7 +7,7 @@ import { sleep } from "./throwaway.ts";
 
 type Item = { id: string; who: string; text?: string; html?: string; live?: true; earlier?: true; waiting?: string };
 type Card = { id: string; kind: string; thread: string | null; question: string; why: string | null; detail: { text: string }[] | null; picks: string[] };
-type Seen = { id: string; name: string; t3: string | null; mood: string; replying: boolean; cards: Card[]; settled: { id: string; text: string }[]; tasks: { id: string; title: string; state: string; revision: number }[]; threads: { id: string; title: string; state: string; steps: { text: string; state: string }[] | null; says: string | null }[]; runId: string | null; hasOlder: boolean; seenAt: string | null; loaded: boolean; refused: string | null };
+type Seen = { model?: { provider: string; model: string; label: string; effort: string | null; levels: string[]; name: string; waits: boolean; handoff: string | null; problem: string | null } | null; models?: { provider: string; name: string; models: { model: string; label: string; on: boolean }[] }[]; id: string; name: string; t3: string | null; mood: string; replying: boolean; cards: Card[]; settled: { id: string; text: string }[]; tasks: { id: string; title: string; state: string; revision: number }[]; threads: { id: string; title: string; state: string; steps: { text: string; state: string }[] | null; says: string | null }[]; runId: string | null; hasOlder: boolean; seenAt: string | null; loaded: boolean; refused: string | null };
 
 /** Speaks to the app's server exactly as the page does. */
 export class Page {

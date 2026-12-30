@@ -1,4 +1,6 @@
 // Builds T3 threads the way T3's own reducer leaves them, for tests and the stand-in.
+import type { Selection } from "../src/models.ts";
+
 let count = 0;
 const date = (ms: number) => ({ epochMilliseconds: ms });
 export const START = Date.parse("2026-12-01T09:00:00.000Z");
@@ -27,6 +29,8 @@ export class Thread {
   /** What runs on in the background, for each of Claude's own threads behind this one. */
   behind: any[] = [];
   projectId = "p-home";
+  /** What T3 runs it with. Each run keeps what it began with. */
+  model: Selection = { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] };
   title = "A thread";
   /** Items before this one are older pages. */
   from = 0;
@@ -34,7 +38,7 @@ export class Thread {
 
   /** A user message that starts a turn. */
   ask(text: string, options: Say & { status?: Status } = {}) {
-    const run = { id: `run-${++count}`, ordinal: this.runs.length + 1, status: options.status ?? "running", userMessageId: "", requestedAt: date(this.now), startedAt: date(this.now) };
+    const run = { id: `run-${++count}`, ordinal: this.runs.length + 1, status: options.status ?? "running", userMessageId: "", requestedAt: date(this.now), startedAt: date(this.now), modelSelection: this.model, providerInstanceId: this.model.instanceId };
     this.#run = run;
     this.runs.push(run);
     run.userMessageId = this.#user(text, { intent: "turn_start", ...options }).messageId;
@@ -66,7 +70,7 @@ export class Thread {
   /** The oldest message that waits gets its turn, right after the one before. */
   next() {
     const run = this.runs.find(({ status }) => status === "queued"), { text } = this.messages.find(({ id }) => id === run.userMessageId);
-    this.#run = Object.assign(run, { status: "running", startedAt: date(this.now) });
+    this.#run = Object.assign(run, { status: "running", startedAt: date(this.now), modelSelection: this.model, providerInstanceId: this.model.instanceId });
     this.now -= 59_000;
     return this.#item({ type: "user_message", messageId: run.userMessageId, text, attachments: [], inputIntent: "turn_start", ...who() });
   }
@@ -150,7 +154,7 @@ export class Thread {
     const old = new Set(this.items.slice(0, this.from).map(({ item }) => item.type === "user_message" && item.messageId));
     return {
       projection: {
-        thread: { id: "t-mine", title: this.title, projectId: this.projectId, lastVisitedAt: this.seen === null ? null : date(this.seen), snoozedUntil: this.snoozed && date(this.snoozed.until), snoozedAt: this.snoozed && date(this.snoozed.at) },
+        thread: { id: "t-mine", title: this.title, projectId: this.projectId, modelSelection: this.model, lastVisitedAt: this.seen === null ? null : date(this.seen), snoozedUntil: this.snoozed && date(this.snoozed.until), snoozedAt: this.snoozed && date(this.snoozed.at) },
         runs: this.runs.filter(({ id, status }) => this.from === 0 || status === "queued" || this.items.slice(this.from).some(({ item }) => item.runId === id)).map((run) => ({ ...run })), attempts: [], messages: this.messages.filter(({ id }) => !old.has(id)), runtimeRequests: this.requests.map((request) => ({ ...request })),
         plans: this.plans, visibleTurnItems: this.items.slice(this.from), turnItems: [], subagents: this.subagents, providerThreads: this.behind,
       },

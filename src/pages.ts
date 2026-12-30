@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { Selection } from "./models.ts";
 import { STARTING, type FileName, type Page } from "./render.ts";
 
 /** An approved text. The newest of a page is in force. `name` is the project's, on its own page. */
@@ -19,6 +20,8 @@ export type Outside = { id: number; projectId: string; page: Page; name: string 
 export type Kept = { id: number; projectId: string; name: FileName; file: string; at: number; doneAt: number | null };
 export type Setup = {
   id: string; name: string; purpose: string; folder: string; home: string; model: string; effort: string;
+  /** What its coordinator runs with. */
+  selection: Selection;
   /** The folder is one the app made or was about to make. */
   isNew: boolean; t3ProjectId: string | null; homeT3ProjectId: string | null; threadId: string;
   step: "folder" | "t3" | "coordinator" | "done"; attempt: number; problem: string | null; at: number;
@@ -42,6 +45,9 @@ export const PAGE_TABLES = `
   CREATE TABLE IF NOT EXISTS setups (id TEXT PRIMARY KEY, name TEXT NOT NULL, purpose TEXT NOT NULL, folder TEXT NOT NULL, home TEXT NOT NULL, model TEXT NOT NULL,
     effort TEXT NOT NULL, isNew INTEGER NOT NULL, t3ProjectId TEXT, homeT3ProjectId TEXT, threadId TEXT NOT NULL, step TEXT NOT NULL, attempt INTEGER NOT NULL,
     problem TEXT, at INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS setupModels (id TEXT PRIMARY KEY, selection TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS modelPicks (projectId TEXT PRIMARY KEY, id TEXT NOT NULL, was TEXT NOT NULL, want TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'sent', 'refused')), tried INTEGER NOT NULL DEFAULT 0, again INTEGER NOT NULL DEFAULT 0, why TEXT, at INTEGER NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS told (projectId TEXT NOT NULL, page TEXT NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (projectId, page)) STRICT;
   CREATE TABLE IF NOT EXISTS notes (projectId TEXT PRIMARY KEY, text TEXT NOT NULL, marks TEXT NOT NULL, startedAt INTEGER NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, fromId TEXT NOT NULL, fromName TEXT NOT NULL, toId TEXT NOT NULL, toName TEXT NOT NULL,
@@ -106,7 +112,9 @@ export class Pages {
     return this.all("SELECT * FROM kept WHERE projectId = ? AND doneAt IS NULL ORDER BY id", projectId);
   }
   setups(): Setup[] {
-    return this.all("SELECT * FROM setups WHERE step != 'done' ORDER BY rowid").map((row) => ({ ...row, isNew: row.isNew === 1 }));
+    // One that an earlier version began has only the words of a Claude model.
+    return this.all("SELECT setups.*, selection FROM setups LEFT JOIN setupModels USING (id) WHERE step != 'done' ORDER BY setups.rowid")
+      .map((row) => ({ ...row, isNew: row.isNew === 1, selection: row.selection ? JSON.parse(row.selection) : { instanceId: "claudeAgent", model: row.model, options: [{ id: "effort", value: row.effort }] } }));
   }
 
   /** Reads and writes in one go. Another program waits, and nothing of a failed change stays. */

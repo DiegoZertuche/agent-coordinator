@@ -19,7 +19,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 
 **What would make it a failure:** clutter, alerts for things that don't need the user, a task list that's wrong or behind, and touching projects that aren't on the list.
 
-**Not there, for now:** dark mode, and coordinators that aren't Claude. Other models can work as threads.
+**Not there, for now:** dark mode.
 
 ## Why it uses T3's live connection
 
@@ -61,6 +61,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/gate.ts`, `src/link.ts`, `src/t3.ts`, `src/device.ts`, `src/thread-id.ts` | The way to T3: the check of the list, following threads, the connection, the key, and reading a thread's ID or link |
 | `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
 | `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
+| `src/models.ts`, `src/model-picks.ts`, `page/model.js` | Which models T3 offers, a choice on its way to T3, and the button, the list and the screen for it |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts`, `src/left.ts`, `src/written.ts` | Projects, tasks and questions, `coord`, answers on their way, which questions have left the chat, and what the user wrote to threads |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
@@ -104,7 +105,7 @@ The user can put a project away and bring it back, in the "…" menu and in the 
 - **Text that's being written** shows once it has a second paragraph. If it turns out not to be the final reply, it folds into one quiet line, "Earlier in this reply". Shorter remarks stay hidden. Folding never moves what's being read.
 - It opens at the first unread message. Drafts are kept per project on that device.
 - **Stop does what T3's own Stop does:** messages behind it are held. Such a message says "Waiting", with "Send now". Stopping without the hold would throw away the reports of threads the coordinator started.
-- **Sending never changes the thread.** Model, effort, permission mode and interaction mode stay as they are.
+- **Sending never changes the thread.** Model, effort, permission mode and interaction mode stay as they are. The user changes the first two [on their own](#the-model-of-a-coordinator).
 - **Pictures and files in a message** show with it, whoever sent them: [below](#pictures-and-files).
 - **Pictures that a reply names** show only if they're in the project's folder in T3, or in a worktree that T3 itself reports for one of that project's threads. The name of a folder proves nothing, and a link that leads elsewhere is refused.
 
@@ -126,6 +127,25 @@ The user can put a project away and bring it back, in the "…" menu and in the 
 - **A draft keeps its files:** their names with the text, and the files themselves in the browser's own storage (IndexedDB), until the message is sent or they're taken off. After a reload the upload goes on, but the message waits for another tap on Send.
 - **Nothing is sent twice.** A message keeps its ID through every try, and T3 answers a repeat without doing it again, also when the files are gone by then. If T3 or a restarted app no longer has the files, the page uploads them once more and sends the same message. If words or files change after a try whose answer got lost, the draft becomes another message but remembers the one before. When that one turns up in the chat, what it held leaves the box, unless it was sent again about another task. A message that says the same about the same thing with the same files as one of those tries is that try, and goes out under its ID. A phone that's signed out lets go of the files, but keeps the words with that ID.
 - **T3's limits** for a message are the app's too: 100 files, 80 MB of pictures, 10 MB for a picture. T3 would take files of up to 2 GB, but the page has to keep them, so here it's 50 MB. Each file has 5 minutes to arrive, because T3's server and the app's end a request after that. So files go one after the other.
+
+### The model of a coordinator
+
+The button in the message box shows what T3 has for the thread, such as "Opus 5.6 · high", and changes when it's changed in T3 or on another device. A tap on another one goes this way:
+
+```text
+ page: a tap ─► server: noted in `modelPicks` ─► the reply that runs ends ─► the gate asks T3 again ─► T3
+                                                                             what it offers
+```
+
+- **What there is comes from T3's own catalog,** and nothing about models is in the code. The app shows the providers that are turned on, installed and signed in there and that can run in `auto` mode, by the rules of T3's own list. Of each kind of model it shows the newest, what the user added to T3 themselves, and always the present one, also if it's older, its provider is off or the catalog doesn't know it. Names and efforts are the provider's. Claude stands first, the others in T3's order.
+- **Another effort changes only that.** Fast mode and the rest stay. Another model keeps the effort if it has it, or else takes its own default, and keeps the other settings that it has too. The permission mode isn't part of the call.
+- **It counts from the next reply.** T3 would give a new effort to a reply that's running, and refuses another provider during one. So the choice waits in the app until the coordinator rests. The page shows it at once and says from when it counts. A message that's sent right after a choice waits for it, for 5 seconds at most.
+- **Each choice reaches T3 once.** It's stored before it's sent and keeps its ID through a lost answer or a restart. The last tap wins, also from another device. If the model was changed in T3 meanwhile, that's later and stays.
+- **If T3 says no,** or no longer offers the model, the page says so and shows what T3 has. If T3 is away, nothing is noted.
+- **An effort goes with the model it was tapped for.** If the coordinator has another one by then, the page says that it has changed.
+- **From one provider to another** T3 gives the new one the chat itself, as text in front of the next message, and not a summary. It leaves out the oldest parts of a long one. Back again, it gives only what came in between. The page says so before the next reply. The coordinator keeps its folder, its files and its thread, so its tasks and links stay.
+- **Only a tap on a signed-in page does it,** for a coordinator on the list. Threads and a team's agents have no button, and `coord` has no command for it.
+- **Codex as a coordinator** was [tried](findings.md#codex-as-a-coordinator). It reads only `AGENTS.md` by itself, not the other files.
 
 ## Tasks, questions and `coord`
 
@@ -395,7 +415,7 @@ All teams share one access to T3, apart from the app's own. With it they settle 
 
 1. **Folder.** Make it if it doesn't exist, as a local git repo, so workers can get their own copies. T3 makes no worktree from a repo without a commit, so a new one starts with one empty commit. An existing folder is used as it is, and nothing is written there.
 2. **T3 project.** Make it, or use the one T3 already has for that folder. T3 compares paths as they're written and would make a second project for a link or other capitals, so the app compares the folder itself (its device and inode).
-3. **Coordinator.** Make its own folder with its files, and register that in T3 as "<name> (coordinator)". Start it there in `auto` mode, with the Claude model and effort under "Default model" in the ways of working: the first name there that starts with `claude-`, and the effort beside it. If there's none, the page says so, and the app doesn't pick one by itself. Its first message only asks it to say hello, and its reply is the hello.
+3. **Coordinator.** Make its own folder with its files, and register that in T3 as "<name> (coordinator)". Start it there in `auto` mode, with the model that the user picked in the form. The form begins with the one under "Default model" in the ways of working: the first name there that starts with `claude-`, and the effort beside it. If there's none, or Claude can't be used in T3, it's the first one there that T3 offers from another provider. If nothing there can be used, the field is empty, the app doesn't pick one by itself, and the user does. A choice in the form is for this coordinator only. Its first message only asks it to say hello, and its reply is the hello.
 
 The page shows these three steps. Each can be repeated safely, also after a restart or a lost reply. If one fails, the page says which and offers to try again or to take it off the list. Either way, nothing that was made gets deleted.
 
@@ -630,12 +650,17 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
   - "Archive" in the "…" menu, and "Archived" at the end of the list
   - "You and this thread" and "You and the coordinator" on a thread's page
+- **The model of a coordinator,** from [its own mockup](look/model.png), with pictures in [`look/screens/`](look/screens/) too:
+  - What a choice does stands above the list, not below it, so no row moves when it appears.
+  - For another provider it says "Juniper gets your chat first, shortened if it's long", because T3 passes on the chat and no summary.
+  - The list has what T3 offers, so it can have more rows than the picture.
+  - In the narrow menu on a computer the present model stands below "Juniper's model".
 
 From [the mockup with teams](../mockup/index.html), with pictures in [`look/screens/`](look/screens/) too:
 
 - **A team's folder** can be typed under "Another folder", because the list shows only folders beside the last project's. Below it stands what a team there would mean.
 - **Connecting to T3** has no yes in T3 itself, so it works from the phone. The page says beforehand what it allows. When the access is about to end, the list has a line about it.
-- **Team settings** say why a start or stop didn't work, have three more limits behind "More limits", and say how many can be at work at once when the limits don't fit together.
+- **Team settings** say why a start or stop didn't work, have three more limits behind "More limits", and say how many can be at work at once when the limits don't fit together. For models they say "Effort" and use the provider's own words, such as "Opus 5.6 · low". The mockup has words of its own there.
 - **A team whose files are gone** can be taken off the list on its page.
 - **An answer in one's own words** goes at once, as every message does. In the mockup it has Undo.
 - **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan".

@@ -2,6 +2,28 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## Codex as a coordinator
+
+Seen on 2026-12-30 with T3 Code 0.1.18 on throwaway servers (`test/live/codex.ts`), with GPT-6.3-Astra at low effort, and Opus 5.6 for the switch. The full run was done once, so this says what can happen, not how often.
+
+- **It can use `coord`.** Codex's sandbox blocks each call at first, because `coord` writes in the app's data folder. Codex's own reviewer, which T3's `auto` mode turns on, then let every one through, and nobody was asked. If it ever says no, `coord` fails for that call as any command would.
+- **It can use T3's tools.** It started a thread in a worktree of its own, with the model that "Ways of working" named, and got the report.
+- **It ends turns as the app expects,** with the line for a question and with `Nothing for you.`
+- **From Claude to Codex and back,** both knew what had been said, also to the other one. The page showed the chat as before, and the permission mode stayed `auto`.
+- **It reads only `AGENTS.md` by itself.** `CLAUDE.md` loads the other files for Claude, but Codex has nothing like it. Asked without tools, it didn't know a word from `ways-of-working.md`, neither as a new coordinator nor after a switch. "Read these files at the start of a session" wasn't enough: it searched them for one heading. After the app's note about a changed file, which names them, it read all of them.
+- **A clearer line helps.** With one in `AGENTS.md` that names the three files and says to read them in full, also after a compaction, it did so before its hello, at its first message after a switch, and after a compaction. That was tried once each, in a copy. Claude opened none of them again. The line isn't in `texts/`, because those are the user's words.
+- **Not shown:** a long chat. The one that was compacted was short.
+
+## Changing a coordinator's model
+
+Seen on 2026-12-30 with T3 Code 0.1.18 on a throwaway server (`test/live/choose-model.ts`), with the real Claude Code and a stand-in for its model. Codex was chosen, but got no turn.
+
+- **T3 has two commands for it:** `thread.model-selection.set` for another model or effort of the same provider, and `provider.switch` for another provider. During a turn it refuses the second one ("active turn").
+- **A new effort reaches a reply that's running** (source). So the app holds a choice until the coordinator rests. Chosen during a reply, that reply kept its model, and the next one had the new one.
+- **T3 remembers each command by its ID, also one it refused.** With its answer lost and the app killed, the same choice sent again changed the model once. After a refusal, another try needs another ID.
+- **Fast mode stayed** through a change of the effort, and the permission mode through all of it.
+- **On a switch T3 passes on the chat itself,** not a summary (source): up to about 16,000 tokens in front of the next message, without the oldest parts if it's longer. Back again, it's only what came in between.
+
 ## Writing to a linked thread
 
 Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/write-thread.ts`), with the real Claude Code and a stand-in for the model.

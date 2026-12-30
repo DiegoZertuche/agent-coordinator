@@ -17,6 +17,7 @@ function fake(items: any[] = [snapshot("p-home")]) {
     async upload(file) { calls.push(["upload", file]); return `pending-${calls.length}`; },
     async discard(id) { calls.push(["discard", id]); },
     async file(id) { calls.push(["file", id]); return null; },
+    async catalog() { return []; },
     async projects() {
       return [
         { id: "p-mine", workspaceRoot: "/dev/mine" }, { id: "p-home", workspaceRoot: "/dev/home" }, { id: "p-other", workspaceRoot: "/dev/other" },
@@ -106,7 +107,7 @@ test("a file reaches T3 only for a thread it has shown, and a message takes only
   assert.deepEqual(calls[1][1].attachments, [{ type: "image", id: "pending-1", name: "a.png", mimeType: "image/png", sizeBytes: 3 }]);
 });
 
-test("send, stop, resume and seen are the only commands for a coordinator that's there, and the gate offers nothing else", async () => {
+test("send, stop, resume, seen and another model are the only commands for a coordinator that's there, and the gate offers nothing else", async () => {
   const { gate, calls } = await ready();
   await gate.stop("mine", "run-1");
   await gate.resume("mine");
@@ -117,7 +118,7 @@ test("send, stop, resume and seen are the only commands for a coordinator that's
     { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
   ]);
   const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
-  assert.deepEqual(methods, ["agentHistory", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload", "write"]);
+  assert.deepEqual(methods, ["agentHistory", "catalog", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "setModel", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload", "write"]);
 });
 
 test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {

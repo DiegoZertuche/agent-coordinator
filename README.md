@@ -73,7 +73,7 @@ npm start
 
 **4. Tap "New project",** choose just a coordinator, and type a name and what it's for. The app makes a folder, a project in T3 and a coordinator, which then says hello. If you have a coordinator already, [add it instead](docs/using-it.md#add-a-coordinator-you-already-have).
 
-A coordinator is a Claude agent. It runs commands by itself, in T3's `auto` mode, and uses your Claude plan, by default with Claude Opus 5.6 at high effort. The threads it starts use your plan too. You can change the model under **… → Instructions**.
+A coordinator runs commands by itself, in T3's `auto` mode. By default it's Claude Opus 5.6 at high effort and uses your Claude plan. The threads it starts use your plan too. You can [pick another model](docs/using-it.md#change-a-coordinators-model) in the form or later in the chat, also one from Codex.
 
 **5. For your phone,** tap **… → Add a phone**. It needs [Tailscale](https://tailscale.com/download) on both, and [these steps](docs/using-it.md#on-your-phone).
 

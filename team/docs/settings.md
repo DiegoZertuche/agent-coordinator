@@ -30,7 +30,7 @@ Each checker is a session of its own that reads most of what its agent does, and
 
 ## Models
 
-Agents run on T3's default model until someone chooses another one. The coordinator can choose a model for each role, and how much effort it puts into thinking: in its plan, where you see it before you say yes, or later. If it wants the same kind of work on two models, it makes a second role. The report lists what it chose.
+Agents run on T3's default model until someone chooses another one. The coordinator can choose a model for each role, and its effort: in its plan, where you see it before you say yes, or later. If it wants the same kind of work on two models, it makes a second role. The report lists what it chose.
 
 What you choose comes first, and the coordinator cannot change it:
 

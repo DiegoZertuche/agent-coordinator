@@ -67,7 +67,7 @@ test("a device in the tailnet that isn't signed in gets the empty page and nothi
   assert.equal(page.status, 200);
   assert.equal(page.body.includes("SECRET"), false);
   for (const [method, path] of [["GET", "/api/live"], ["GET", "/api/devices"], ["POST", "/api/devices/out"], ["POST", "/api/devices/x/out"], ["POST", "/api/phone"], ["POST", "/api/new"],
-    ["GET", "/api/pages/ways"], ["GET", "/api/projects/mine/picture?path=/a.png"], ["POST", "/api/projects/mine/send"], ["GET", "/api/nothing"]]) {
+    ["GET", "/api/pages/ways"], ["GET", "/api/projects/mine/picture?path=/a.png"], ["POST", "/api/projects/mine/send"], ["GET", "/api/models"], ["POST", "/api/models"], ["POST", "/api/projects/mine/model"], ["GET", "/api/nothing"]]) {
     for (const headers of [{}, { "x-page-token": "wrong" }, { cookie: "x-page-token=wrong" }, { authorization: "Bearer x" }, { "tailscale-user-login": "someone@example.com" }] as Record<string, string>[]) {
       const answer = await ask("phone", path, { method, headers });
       assert.equal(answer.status, 401, `${method} ${path}`);

@@ -3,6 +3,7 @@ import * as client from "../vendor/t3-client/client.js";
 import { NO_T3, t3Env } from "./config.ts";
 import { Device, PROTOCOL } from "./device.ts";
 import type { NewFile, NewProject, T3 } from "./gate.ts";
+import { catalogOf } from "./models.ts";
 import { readThreadId } from "./thread-id.ts";
 
 /** The T3 version `vendor/t3-client` was built from. */
@@ -139,6 +140,8 @@ export async function connect({ t3Url, dir, t3Command = "t3", t3Home }: { t3Url:
     dispatch: (command) => within(20_000, session.call("dispatchCommand", command)).catch((error) => { throw declined(error); }),
     // The whole thread, because T3's shorter answers leave out the run of a message that was taken back.
     whole: async (threadId) => (await get(`/api/orchestration/threads/${encodeURIComponent(threadId)}`)).projection,
+    // It also says whose accounts these are, and that goes no further than here.
+    catalog: async () => catalogOf((await within(20_000, session.call("serverGetConfig", {}))).providers),
     projects: briefly(async () => (await get("/api/projects")).projects),
     createProject: (given) => createProject(device, given),
     upload: (file, body) => handOver(session, t3Url, file, body),

@@ -11,7 +11,7 @@ import { temp } from "./temp.ts";
 
 function setup() {
   const base = realpathSync(temp()), at = (name: string) => { mkdirSync(join(base, name), { recursive: true }); return join(base, name); };
-  const one = { id: "setup-one", name: "Café 🌱", purpose: "p", folder: at("Café"), home: at("homes/cafe"), model: "claude-x", effort: "low", isNew: true, t3ProjectId: "p-1", homeT3ProjectId: "p-2", threadId: "thread-1", step: "t3", attempt: 0, problem: null, at: 1 } as Setup;
+  const one = { id: "setup-one", name: "Café 🌱", purpose: "p", folder: at("Café"), home: at("homes/cafe"), selection: { instanceId: "claudeAgent", model: "claude-x", options: [{ id: "effort", value: "low" }] }, isNew: true, t3ProjectId: "p-1", homeT3ProjectId: "p-2", threadId: "thread-1", step: "t3", attempt: 0, problem: null, at: 1 } as Setup;
   const calls: any[] = [], projects: any[] = [], threads: any[] = [{ id: "t-mine", projectId: "p-home", worktreePath: null, title: "C", status: "idle" }];
   const t3 = {
     follow: async (_id: string, _after: any, onItem: any) => onItem({ kind: "snapshot", projection: { thread: { projectId: "p-home" } } }),

@@ -80,7 +80,7 @@ test("a team that began before anyone chose keeps its agents until a choice is m
 const wish = (x: any, engine: object) => { x.t.wishes = wishesOf(engine, MODELS); };
 test("what the person set for a role stays, and the coordinator hears that", async () => {
   const x = await offered(); await x.t.model(lead, "checker", "big"); wish(x, { models: { checker: { model: "small", effort: "low" } } }); assert.deepEqual(x.t.runsOn("checker"), { model: "small-2", effort: "low" });
-  await noo(() => x.t.model(lead, "checker", "big"), /your person set[\s\S]*Small-2, low effort/); await noo(() => x.t.model(lead, "checker", "default"), /your person set/); wish(x, {}); assert.deepEqual(x.t.runsOn("checker"), { model: "big-2" });
+  await noo(() => x.t.model(lead, "checker", "big"), /your person set[\s\S]*Small-2 · low/); await noo(() => x.t.model(lead, "checker", "default"), /your person set/); wish(x, {}); assert.deepEqual(x.t.runsOn("checker"), { model: "big-2" });
 });
 test("what the person set for everyone holds until the coordinator chooses", async () => {
   const x = await offered(); wish(x, { model: "big", effort: "low" }); assert.deepEqual(x.t.runsOn("engineer"), { model: "big-2", effort: "low" }); await x.t.model(lead, "engineer", "small"); assert.deepEqual([x.t.runsOn("engineer"), x.t.runsOn("verifier")], [{ model: "small-2" }, { model: "big-2", effort: "low" }]);
@@ -92,7 +92,7 @@ test("the person can say which models the coordinator may use, also after it cho
 });
 test("the person's own choice is written into the settings, and `default` takes it out", async () => {
   const x = await offered(), wrote: any[] = []; x.t.onWish = (role, c) => { wrote.push([role, c]); wish(x, { models: c ? { [role]: c } : {} }); };
-  assert.match(await x.t.model(you, "checker", "small", "low"), /checker runs on Small-2, low effort[^]*the agent it follows/); assert.match(await x.t.model(you, "coordinator", "big-1"), /keeps its model/); await x.t.model(you, "checker", "default"); // also for the coordinator, and an older one
+  assert.match(await x.t.model(you, "checker", "small", "low"), /checker runs on Small-2 · low[^]*the agent it follows/); assert.match(await x.t.model(you, "coordinator", "big-1"), /keeps its model/); await x.t.model(you, "checker", "default"); // also for the coordinator, and an older one
   assert.deepEqual(wrote, [["checker", { model: "small-2", effort: "low" }], ["coordinator", { model: "big-1" }], ["checker", undefined]]); assert.equal(x.store.all("select * from models").length, 0);
 });
 
@@ -118,11 +118,11 @@ test("one role's model is changed in the settings file, and the rest of it stays
 
 test("the list says what each role runs on, whose choice that is, and what there is to choose from", async () => {
   const x = await offered(); await x.t.role(lead, "scout", "You look."); wish(x, { model: "big", models: { checker: "small" } }); await x.t.model(lead, "engineer", "small", "low"); const l = await x.t.whichModels();
-  assert.match(l, /^checker +Small-2 +\(your person set this, and it stays\)$/m); assert.match(l, /^engineer +Small-2, low effort +\(the coordinator chose this\)$/m); assert.match(l, /^scout +Big-2 +\(your person's usual one\)$/m); assert.match(l, /^coordinator /m);
+  assert.match(l, /^checker +Small-2 +\(your person set this, and it stays\)$/m); assert.match(l, /^engineer +Small-2 · low +\(the coordinator chose this\)$/m); assert.match(l, /^scout +Big-2 +\(your person's usual one\)$/m); assert.match(l, /^coordinator /m);
   assert.match(l, /^big-2 +\(or: big\) +effort: low, high \(normally\)$/m); assert.match(l, /^plain-1 *$/m); assert.doesNotMatch(l, /big-1/); wish(x, {}); assert.match(await x.t.whichModels(), /^researcher +the engine's own default$/m);
 });
 test("the status says who runs on a model that someone chose", async () => {
-  const x = await offered(); await x.t.model(lead, "engineer", "small", "low"); x.t.brief(lead, E("one")); await go(x); const s = await command(x.t, you, "status"); assert.match(s, /^engineer-1  engineer  .*  small-2, low effort$/m); assert.doesNotMatch(s, /^coordinator .*(small|effort)/m);
+  const x = await offered(); await x.t.model(lead, "engineer", "small", "low"); x.t.brief(lead, E("one")); await go(x); const s = await command(x.t, you, "status"); assert.match(s, /^engineer-1  engineer  .*  small-2 · low$/m); assert.doesNotMatch(s, /^coordinator .*(small|effort)/m);
 });
 test("the coordinator is told that it can choose, and how, without being told what to pick", async () => {
   const x = await offered({}, ["engineer-1"]), of = (n: string) => playbook(x.t, "/nowhere", (a) => `/bin/${a}/team`)(x.store.agent(n)!), p = of("coordinator");
@@ -134,7 +134,7 @@ test("the coordinator is told that it can choose, and how, without being told wh
 const P = (key: string, role: string) => ({ key, role, title: key, done: "d", files: [] as string[] });
 test("a plan can choose models, which the person reads before anything starts", async () => {
   const x = await offered(); await x.t.plan(lead, { roles: [{ name: "scout", text: "You look." }], models: { scout: { model: "small", effort: "low" }, researcher: "big" }, briefs: [P("a", "scout"), P("b", "researcher")] });
-  assert.match(x.t.openAsks()[0].text, /Models: \*\*scout\*\* on Small-2, low effort; \*\*researcher\*\* on Big-2\./); assert.equal(x.t.runsOn("scout"), undefined);
+  assert.match(x.t.openAsks()[0].text, /Models: \*\*scout\*\* on Small-2 · low; \*\*researcher\*\* on Big-2\./); assert.equal(x.t.runsOn("scout"), undefined);
   await x.t.approve(you); await go(x); assert.deepEqual([on(x, "scout-1"), on(x, "researcher-1")], [{ model: "small-2", effort: "low" }, { model: "big-2" }]);
 });
 test("a plan with a model or role that is not there, or one the person set, is refused as a whole", async () => {
@@ -142,5 +142,5 @@ test("a plan with a model or role that is not there, or one the person set, is r
   await bad({ engineer: "bigg" }, /"bigg"/); await bad({ scout: "big" }, /no role "scout"/); await bad({ verifier: "big" }, /your person set/); await bad(["big"], /"models"/); await bad({ engineer: { effort: "low" } }, /which model/); assert.equal(x.t.openAsks().length, 0);
 });
 test("the report says which models the coordinator chose, and leaves out what the person decided instead", async () => {
-  const x = await offered(); await x.t.model(lead, "verifier", "big"); await x.t.model(lead, "engineer", "small", "low"); wish(x, { models: { verifier: "small" } }); x.t.brief(lead, E("one")); await go(x); await x.t.done(e1, 1, "ok"); await x.t.report(lead, "all good"); assert.match(x.board.posts.at(-1)!.text, /Models that the coordinator chose: engineer on Small-2, low effort$/m);
+  const x = await offered(); await x.t.model(lead, "verifier", "big"); await x.t.model(lead, "engineer", "small", "low"); wish(x, { models: { verifier: "small" } }); x.t.brief(lead, E("one")); await go(x); await x.t.done(e1, 1, "ok"); await x.t.report(lead, "all good"); assert.match(x.board.posts.at(-1)!.text, /Models that the coordinator chose: engineer on Small-2 · low$/m);
 });

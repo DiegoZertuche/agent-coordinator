@@ -5,6 +5,7 @@ import { archive } from './archive.js';
 import { DOTS, arrow, baseOf, firstOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadEndHTML, threadHTML, titleOf, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
+import { models } from './model.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
 import { agent as small, cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
@@ -36,7 +37,7 @@ const S = {
   pid: localStorage.getItem('project'),
   main: 'projects', // or office
   inRoom: false, // the office shows the room of the open team, on a computer
-  view: 'home', // a team has chat (with its coordinator), list, room (on a phone), agent, brief, and its board with a topic for one thread there. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
+  view: 'home', // a team has chat (with its coordinator), list, room (on a phone), agent, brief, and its board with a topic for one thread there. A phone's Office tab is office. The others are home, chat, list (a phone's Tasks or Threads tab), task, thread, new or setup (a project that is being made), devices, add (a phone), model (which one the coordinator runs on), newmodel (the same for a new project), or one of the Instructions: rules, doc, versions, version. A computer shows the chat for home and list
   open: null, // the open task or thread
   trail: [], // the way back
   doc: null, // the page of instructions that is open
@@ -96,7 +97,8 @@ function viewNow() {
   if (isPhone() ? S.view === 'office' : S.main === 'office' && !(S.inRoom && team())) return 'office';
   if (S.setups.has(S.pid) && !(isPhone() && S.view === 'home')) return 'setup';
   if (here()?.refused === 'unread' && S.view === 'list') return 'chat'; // it has no tasks to list, and says why
-  if (team() ? ['task', 'thread'].includes(S.view) : ['room', 'agent', 'brief', 'set', 'board', 'topic'].includes(S.view)) return 'chat';
+  if (team() ? ['task', 'thread', 'model'].includes(S.view) : ['room', 'agent', 'brief', 'set', 'board', 'topic'].includes(S.view)) return 'chat';
+  if (S.view === 'model' && (!here() || here().refused)) return 'chat';
   if (!isPhone() && S.live && S.projects.size + S.setups.size + S.teams.size === 0 && (S.live.status === 'connected' || $('#newform'))) return 'new';
   return !isPhone() && ['home', 'office', 'list', 'room'].includes(S.view) ? 'chat' : S.view;
 }
@@ -106,7 +108,7 @@ const mainNow = () => (!isPhone() && isBare(viewNow()) ? 'projects' : S.main);
 /** In a team's room on a computer, with its page beside it. */
 const inRoom = () => !isPhone() && mainNow() === 'office' && S.inRoom && Boolean(team());
 /** Screens of their own, beside those of a project. */
-const PAGES = ['new', 'devices', 'add'], TITLES = { new: 'New project', devices: 'Devices and alerts', add: 'Add a phone' }, OUTSIDE = ['steps', 'digits', 'away'];
+const PAGES = ['new', 'newmodel', 'devices', 'add'], TITLES = { new: 'New project', newmodel: 'New project', devices: 'Devices and alerts', add: 'Add a phone' }, OUTSIDE = ['steps', 'digits', 'away'];
 const crewOf = (t, id) => (S.view === 'set' || S.view === 'board' ? { id } : S.view === 'topic' ? (wall.of(t, id).gone ? undefined : { id }) : S.view === 'agent' ? agentOf(t, id) : S.view === 'brief' ? briefOf(t, id) : undefined);
 const itemOf = (p, id) => p && [...p.tasks, ...p.threads].find((entry) => entry.id === id);
 /** The server puts its own words before the ID a message was sent with. */
@@ -141,6 +143,8 @@ function fit() {
       else history.replaceState(stateNow(), '');
       if (view === 'topic' && inside) visit({ view: 'board', open: 'board' });
       if (open && inside) visit({ view: team() ? view : kindOf(open), open });
+      if (view === 'model' && inside && here()) visit({ view });
+      if (view === 'newmodel') visit({ view: 'new' });
       if (PAGES.includes(view)) visit({ view });
       if (inRules(view)) for (const next of way.slice(0, way.indexOf(view) + 1)) visit({ view: next });
     } else if (S.main === 'office' && !['home', 'office'].includes(S.view)) {
@@ -316,7 +320,7 @@ async function front() {
   bell.turned();
   if (visible() && later !== null) retry();
   if (!visible()) led = null;
-  if (visible() && newer && S.view !== 'new' && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
+  if (visible() && newer && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
   listen();
 }
 /** Where an alert has led since the page came to the front, and whether the page is on its way out for its new files. */
@@ -394,7 +398,7 @@ const letGo = () => { if (text.dataset.p !== boxNow()) text.blur(); };
 /** The open project isn't on the list any more. A phone shows the list then, unless a page of its own is open. */
 function elsewhere() {
   const inside = !inRules(S.view) && !PAGES.includes(S.view) && (isPhone() ? !['home', 'office'].includes(S.view) : S.main === 'projects' || S.inRoom), was = S.pid;
-  Object.assign(S, { pid: [...S.projects.keys(), ...S.teams.keys()][0] ?? null, inRoom: false, open: null, view: S.open || S.view === 'room' ? 'chat' : S.view === 'setup' ? 'home' : S.view });
+  Object.assign(S, { pid: [...S.projects.keys(), ...S.teams.keys()][0] ?? null, inRoom: false, open: null, view: S.open || ['room', 'model'].includes(S.view) ? 'chat' : S.view === 'setup' ? 'home' : S.view });
   letGo();
   if (was === null || !S.live.archived.some(({ id }) => id === was)) return;
   if (S.pid === null) localStorage.removeItem('project');
@@ -465,7 +469,7 @@ function draw(changed = new Set()) {
   const seats = [...new Set([...(S.live?.order ?? []), ...[...S.setups.values()].filter((s) => !s.team).map((s) => s.id)])], seat = (p) => (p.team ? p.seat : seats.indexOf(p.id));
   const item = S.open === null ? null : t ? crewOf(t, S.open) : itemOf(p, S.open), outside = OUTSIDE.includes(view), bare = isBare(view), side = Boolean(p ?? t) && p?.refused !== 'unread' && !bare && !room && view !== 'set' && (isPhone() ? view === 'list' : form === 'mid' ? S.over : S.panel);
   const focused = document.activeElement?.closest('[data-k]')?.dataset.k, on = !bare && view !== 'office' ? talkNow() : undefined;
-  if (S.words && S.words.on !== on?.id) S.words = null;
+  if (S.words && S.words.on !== on?.id && view !== 'model') S.words = null; // from there the user comes back to the same box
   // Before anything else changes the page, or what was being read is measured wrong.
   if (S.shown !== null && (S.shown !== on?.id || (p && !['chat', 'thread'].includes(view)))) leaveChat();
   if (!inRules(view)) rules.leave();
@@ -487,7 +491,7 @@ function draw(changed = new Set()) {
     isPhone() ? `<span class="st">${setup.problem === null ? `${mark('working')}Setting up` : `${mark('needs')}Not finished`}</span>` : setup.problem === null ? '' : `<span class="says">${esc(setup.problem)}</span>`}</span>${isPhone() ? arrow() : ''}</button>`;
   // Nothing renews it but the user, so it stays until they have looked at it.
   const t3Row = teams.length && t3Tells(S.live?.t3) ? `<button class="reminds" data-t3-of="${esc((t ?? teams[0]).id)}" data-k="t3-ends">${esc(t3Line(S.live.t3))}. <span>Connect again</span></button>` : '';
-  const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && view === 'new' ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '') + away.html();
+  const more = making.map(arriving).join('') + t3Row + (S.live ? `<button class="fresh" data-new data-k="new" ${!isPhone() && ['new', 'newmodel'].includes(view) ? 'aria-current="true"' : ''}>${mark('add')}<span>New project</span></button>` : '') + away.html();
   const floors = () => {
     const desks = [...all.map((p) => ({ id: p.id, name: p.name, seat: seat(p), mood: p.mood, state: doing(p), says: firstOf(p)?.question, picture: cast('desk', seat(p), moodOf(p)) })),
       ...making.map((s) => ({ id: s.id, name: s.name, seat: seat(s), mood: s.problem === null ? 'working' : 'needs', state: 'Setting up', says: s.problem, picture: atDesk('desk', s, seat(s)) }))];
@@ -515,8 +519,8 @@ function draw(changed = new Set()) {
   $('#box').hidden = t ? !on || ((deaf(t) || (onBoard && tooOld(t))) && !draftOf(key).text) : !p || p.refused || !talk;
   $('#down').hidden = !down;
   if (down) morph($('#down'), `<span role="status">${{ up: t.old ? 'The team can’t hear you yet.' : 'To write here, start the team again. Its program is from an earlier version.', stopped: t.state === 'Stopped' ? 'The team is stopped.' : 'The team stopped by itself.', starting: 'Starting…', stopping: 'Stopping…' }[t.power.is]}</span><button class="btn" data-power="start" data-k="down-up" ${canStart(t) || tooOld(t) ? '' : 'disabled'}>Start again</button>`);
-  $('#tochat').hidden = isPhone() || !(item && !bare || view === 'devices' || view === 'add');
-  $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || (view === 'topic' ? 'All threads' : backTo());
+  $('#tochat').hidden = isPhone() || !(item && !bare || ['devices', 'add', 'model', 'newmodel'].includes(view));
+  $('#tochat span').textContent = (view === 'set' && aboveOf(S.open)) || (view === 'topic' ? 'All threads' : view === 'newmodel' ? 'Back to New project' : backTo());
   $('#toroom').hidden = $('#toset').hidden = isPhone() || !t || room || bare;
   $('#toggle').hidden = isPhone() || side || p?.refused === 'unread' || !(p ?? t) || room || bare || view === 'set';
   $('#toggle span').textContent = t ? 'Briefs' : 'Tasks';
@@ -525,11 +529,12 @@ function draw(changed = new Set()) {
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
   away.item($('#menu [data-do=archive]'), bare || setup ? undefined : p ?? t);
+  runsOn.item($('#menu [data-do=model]'), bare || setup ? undefined : p);
   for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told() && !(t && dots.id === 'headdots')); // a team's own menu has no Instructions
   const t3 = t3Now();
   if (t3) $('#open-t3').href = t3;
   hold(() => {
-    $('#line').textContent = ((p ?? t) && talk) || PAGES.includes(view) || view === 'setup' ? line : '';
+    $('#line').textContent = ((p ?? t) && talk) || PAGES.includes(view) || ['setup', 'model'].includes(view) ? line : '';
     const what = t && S.words ? wordsFor(t, about) : null, thread = p && on?.thread;
     $('#about').hidden = t ? !what : !item && !thread;
     $('#about').classList.toggle('mode', Boolean(what || thread));
@@ -539,7 +544,7 @@ function draw(changed = new Set()) {
     else $('#about').was = undefined, $('#about').textContent = item && p ? `About ${item.title}` : '';
   });
   $('#where').textContent = inRules(view) ? 'Instructions' : TITLES[view] ? TITLES[view] : view === 'setup' ? (isPhone() || !setup ? '' : `Setting up ${setup.name}`) : room ? (view === 'agent' && item ? item.name : view === 'brief' ? 'Brief' : onBoard ? 'The board' : view === 'set' ? 'Settings' : 'Coordinator') : (p ?? t)?.name ?? '';
-  fill($('#host'), !bare ? t ? onBoard && room ? BOARD : (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : view === 'new' ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
+  fill($('#host'), !bare ? t ? onBoard && room ? BOARD : (view === 'agent' && item && room ? cast('worker', item.seat, t.off ? 'stopped' : 'working') : cast(isPhone() ? 'team' : room ? 'list' : 'desk', t.seat, t.mood)) : p ? cast(isPhone() ? 'list' : 'desk', seat(p), moodOf(p)) : '' : isPhone() ? '' : inRules(view) || view === 'devices' || view === 'add' ? cast('you') : ['new', 'newmodel'].includes(view) ? cast('empty') : setup ? atDesk('desk', setup, seat(setup)) : '');
   if (p || on) {
     if (text.dataset.p !== key) {
       text.dataset.p = key;
@@ -564,6 +569,7 @@ function draw(changed = new Set()) {
     S.item = null;
     if (inRules(view)) rules.show(view);
     else if (view === 'new') maker.show(middle);
+    else if (view === 'newmodel') drawModel('new', maker.models());
     else if (view === 'away') showAway(middle);
     else if (view === 'steps') showSteps(middle);
     else if (view === 'digits') showDigits(middle, enterDigits);
@@ -571,6 +577,7 @@ function draw(changed = new Set()) {
     else if (setup) showSetup(middle, setup, seat(setup), isPhone());
     else middle.replaceChildren();
   } else if (t) drawTeam(t, view, item, changed);
+  else if (view === 'model') drawModel(p.id, runsOn.html(p));
   else if (item && view === 'thread') drawThread(p, item, changed);
   else if (item) drawItemPage(p, item);
   else if (S.open === null && view === 'chat' && p?.loaded && !p.refused) drawChat(p, changed);
@@ -598,6 +605,7 @@ function draw(changed = new Set()) {
 
   if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic'].includes(view) || (view === 'thread' && on?.order.length) ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
+  runsOn.draw();
   keepFocus(focused);
   paint();
   see();
@@ -683,6 +691,19 @@ function drawItemPage(p, item) {
     S.toEnd = null;
     article.querySelector('.log .msg.me:last-of-type, .log > :last-child')?.scrollIntoView({ block: 'nearest' });
   }
+}
+/** Which model a coordinator runs on, on a page of its own. */
+function drawModel(of, html) {
+  const key = `${of} model`, fresh = S.item !== key || !article?.isConnected;
+  if (fresh) {
+    leaveChat();
+    S.item = key;
+    article = make('<div class="enter"></div>');
+    middle.replaceChildren(article);
+    middle.scrollTop = 0;
+  }
+  const change = () => morph(article, html);
+  fresh ? change() : anchor(middle, PARTS, change);
 }
 // ---------- a team ----------
 /** The chat with its coordinator, an agent with its own, a brief, or the room on a phone. */
@@ -1274,7 +1295,7 @@ function arrive({ main = S.main, inRoom = S.inRoom, view, pid = S.pid, open = nu
     if (!inRules(view) && !PAGES.includes(view)) view = !isPhone() ? 'chat' : main === 'office' ? 'office' : 'home';
     [pid, open, inRoom] = [S.pid, null, false];
   }
-  const left = { doc: `doc-${S.doc}`, versions: 'versions', version: `v-${S.ver}`, new: 'new', devices: 'gear', add: 'gear' }[S.view] ?? (S.open ? `row-${S.open}` : `p-${S.pid}`), from = S.open;
+  const left = { doc: `doc-${S.doc}`, versions: 'versions', version: `v-${S.ver}`, new: 'new', devices: 'gear', add: 'gear', model: 'model', newmodel: 'n-model' }[S.view] ?? (S.open ? `row-${S.open}` : `p-${S.pid}`), from = S.open;
   Object.assign(S, { main, inRoom, view: view === 'setup' && !S.setups.has(pid) ? 'chat' : view, pid, open, tab, doc, ver, trail, over: false, goTop: top });
   draw();
   if (left === 'gear') return visibly('.dots')?.focus({ preventScroll: true });
@@ -1325,6 +1346,12 @@ function openNew() {
   draw();
   maker.focus();
 }
+function openNewModel() {
+  call('/api/models', {}).catch(() => {}); // what's new comes with the live data
+  visit({ view: 'newmodel', open: null });
+  draw();
+  $('#view h1')?.focus({ preventScroll: true });
+}
 function openPage(view) {
   if (S.view === view) return;
   // From one of the two to the other the way back stays the same.
@@ -1332,6 +1359,13 @@ function openPage(view) {
   else visit({ view, open: null });
   draw();
   middle.focus({ preventScroll: true });
+}
+/** The coordinator's model, from the box or the menu. What was open is where the way back leads. */
+function openModel() {
+  if (viewNow() === 'model') return;
+  visit({ view: 'model', open: null });
+  draw();
+  $('#view h1')?.focus({ preventScroll: true });
 }
 /** The server has it. From here on it goes on by itself, whatever the page shows. */
 function openSetup(pid) {
@@ -1392,8 +1426,7 @@ function menu(button) {
     const t = button.id === 'headdots' ? team() : undefined, up = t && !['stopped', 'stopping', 'unsure'].includes(t.power.is);
     for (const el of m.children) el.hidden = 'ofTeam' in el.dataset ? !t || (el.dataset.power === 'stop' && !up) || (el.dataset.power === 'start' && !canStart(t)) : Boolean(t);
     if (!t) m.querySelector('[data-go=add]').hidden = FAR;
-    const one = m.querySelector('[data-do=archive]');
-    one.hidden = !one.dataset.of || (isPhone() && button.id !== 'headdots');
+    for (const one of m.querySelectorAll('[data-do=archive], [data-do=model]')) one.hidden = !one.dataset.of || (isPhone() && button.id !== 'headdots');
     $('#open-t3').hidden = !t3Now() || (isPhone() && button.id !== 'headdots');
     [...m.children].find((el) => !el.hidden).focus({ preventScroll: true });
   }
@@ -1435,7 +1468,8 @@ const settings = teamSettings({ act, call, draw: () => draw(), note, offer, S })
 const wall = onWall({ call, draw: (changed) => draw(changed), settle: (one) => settleTalk(one), teams: () => S.teams });
 const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
 const away = archive({ S, call, draw: () => draw(), note, offer, isPhone, isBare: () => isBare(viewNow()), open: (pid) => openProject(pid), focus: (pid) => (byKey(`p-${pid}`) ?? visibly('#groups button'))?.focus({ preventScroll: true }) });
-const maker = newProject({ call, starts: () => S.folder, made: openSetup, note });
+const runsOn = models({ S, act, call, draw: () => draw(), note, here, writes: toCoordinator, isPhone, isPage: () => viewNow() === 'model', openPage: openModel });
+const maker = newProject({ call, starts: () => S.folder, offers: () => S.live?.offers ?? null, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
 /** The questions that aren't in their chat but can be read on the screen now: under their task, or where a project shows one or all. */
 const readable = (view) => [...S.projects.values()].flatMap((p) => p.cards.filter((card) => card.away && (
@@ -1546,6 +1580,7 @@ async function add() {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button, a');
   if (!$('#menu').hidden && (b?.closest('#menu') || !e.target.closest('#menu, .dots'))) menu();
+  runsOn.beside(e.target);
   if (S.over && document.contains(e.target) && !e.target.closest('#side, #toggle')) {
     S.over = false;
     draw();
@@ -1556,12 +1591,15 @@ document.addEventListener('click', (e) => {
   if (b.matches(CAREFUL) && e.detail > 0 && b !== pressed) return;
   pressed = null;
   if (b.matches('.dots')) menu(b);
-  else if (rules.click(b) || gear.click(b) || away.click(b)) return;
+  else if (rules.click(b) || gear.click(b) || away.click(b) || runsOn.click(b)) return;
   else if (d.go) openPage(d.go);
   else if (b.id === 'back') back();
   else if (b.id === 'tochat' && viewNow() === 'topic') openItem('board', S.pid, 'board');
+  else if (b.id === 'tochat' && viewNow() === 'newmodel') back();
+  else if (b.id === 'n-model') openNewModel();
   else if (b.id === 'tochat') S.view === 'set' && aboveOf(S.open) ? back() : toChat();
   else if (viewNow() === 'new' && maker.click(b, middle)) return;
+  else if (viewNow() === 'newmodel' && b.dataset.provider !== undefined) { maker.pick(b); draw(); }
   else if (d.t3Of) openItem('set-t3', d.t3Of, 'set');
   else if (d.set) S.open === d.set && S.view === 'set' ? toChat() : openItem(d.set, S.pid, 'set');
   else if (d.offTeam) offTeam(b);
@@ -1626,9 +1664,10 @@ document.addEventListener('keydown', (e) => {
       const button = $('#menu').previousElementSibling;
       menu();
       button.focus();
-    } else if (S.over) panel(false);
+    } else if (runsOn.shut()) return;
+    else if (S.over) panel(false);
     else if (S.words) closeWords();
-    else if (S.open !== null || (inRules(S.view) && !rules.editing()) || PAGES.includes(S.view)) back();
+    else if (S.open !== null || (inRules(S.view) && !rules.editing()) || PAGES.includes(S.view) || S.view === 'model') back();
     else if (inRoom()) leaveRoom();
   }
   // Holding Enter on an answer would press the Undo that takes its place.

@@ -14,6 +14,8 @@ import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
 import { traceOf } from "./log.ts";
 import { blocks } from "./markdown.ts";
+import type { ModelPicks } from "./model-picks.ts";
+import { groupsOf, shownOf, type Choice } from "./models.ts";
 import { LIMIT, kindOf, openPicture } from "./pictures.ts";
 import { squares } from "./qr.ts";
 import type { Push } from "./push.ts";
@@ -54,6 +56,7 @@ const FILES: Record<string, string> = {
   "/office.js": "text/javascript; charset=utf-8",
   "/order.js": "text/javascript; charset=utf-8",
   "/archive.js": "text/javascript; charset=utf-8",
+  "/model.js": "text/javascript; charset=utf-8",
   "/rules.js": "text/javascript; charset=utf-8",
   "/files.js": "text/javascript; charset=utf-8",
   "/editor.js": "text/javascript; charset=utf-8",
@@ -112,6 +115,7 @@ export class Web {
   #link: Link;
   #store: Store;
   #answers: Answers;
+  #picks: ModelPicks;
   #instructions: Instructions;
   #setups: Setups;
   #teamSetups: TeamSetups;
@@ -146,10 +150,11 @@ export class Web {
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
+    this.#picks = picks;
     this.#instructions = instructions;
     this.#setups = setups;
     this.#teamSetups = teamSetups;
@@ -252,6 +257,12 @@ export class Web {
     if (path.startsWith("/api/alerts/")) return this.#turnAlerts(req, res, path, asker, address.origin);
     if (path === "/api/phone" && req.method === "POST") return this.#add(req, res, asker);
 
+    // Someone looks at the models, so T3 is asked what it offers now. The live feed brings what's new.
+    if (path === "/api/models" && req.method === "POST") {
+      await readBody(req);
+      await this.#link.askCatalog();
+      return void res.writeHead(204).end();
+    }
     if (path === "/api/new" && req.method === "POST") return this.#new(res, await readBody(req));
     if (path === "/api/new/folders" && req.method === "GET") return json(res, this.#teamSetups.folders());
     if (path === "/api/new/look" && req.method === "POST") {
@@ -330,7 +341,15 @@ export class Web {
       const said = text.trim() === "" ? "" : text, all = title === null ? said || ONLY_FILES : `About ${title}:${said && ` ${said}`}`;
       if (all.length > TEXT_LIMIT) throw new Failure(413, "too long");
       try { this.#store.board.sending(projectId, id, pressed); } catch {} // a locked database mustn't keep the message here
+      await this.#picks.settled(projectId);
       await this.#link.send(projectId, { id, text: all, files });
+    },
+    /** Another model or effort for the coordinator, from its next reply on. Only a tap on the page gets here, and `coord` has no way to. */
+    model: async (projectId, body) => {
+      const result = this.#picks.tap(projectId, pickIn(body));
+      if (result === "changed") throw new Failure(409, "it has another model now");
+      if (result === "gone") throw new Failure(410, "not offered any more");
+      if (result === "away") throw new Failure(503, "T3 is away");
     },
     /** The user took a file off a message they haven't sent. */
     drop: async (projectId, { file }) => {
@@ -357,6 +376,7 @@ export class Web {
       const started = found?.startedAt != null && found.revision === revision + 1;
       if (started) return;
       if (!found || found.state !== "todo" || found.revision !== revision) throw new Failure(410, "not there any more");
+      await this.#picks.settled(projectId);
       try {
         await this.#link.send(projectId, { id: `start-${found.id}-${revision}`, text: `Start “${found.title}”.` });
       } catch (error) {
@@ -458,10 +478,15 @@ export class Web {
     older: async (teamId, { agent }) => this.#talks.older(teamId, String(agent)),
   };
 
-  /** Only what the user typed is taken from the page. How the coordinator runs is decided by the app. */
-  async #new(res: ServerResponse, { id, name, purpose, folder }: any) {
+  /** The models for a new coordinator, and the one it gets if the user picks nothing else. */
+  #offers() {
+    const { catalog } = this.#link, usual = this.#setups.usual(), shown = usual && shownOf(catalog, usual);
+    return { groups: groupsOf(catalog, null), usual: shown && { provider: shown.provider, model: shown.model, label: shown.label, effort: shown.effort } };
+  }
+  /** Only what the user typed is taken from the page, and which model they picked, if they did. All else about how the coordinator runs is decided by the app. */
+  async #new(res: ServerResponse, { id, name, purpose, folder, model = null }: any) {
     if (!isId(id) || [name, purpose, folder].some((text) => typeof text !== "string")) throw new Failure(400, "bad project");
-    this.#setups.begin({ id, name, purpose, folder });
+    this.#setups.begin({ id, name, purpose, folder, model: model && pickIn(model) });
     res.writeHead(204).end();
   }
 
@@ -656,7 +681,7 @@ export class Web {
       const newTeams = teams.filter((team) => before.teams.get(team.id) !== team);
       for (const team of newTeams) before.teams.set(team.id, team);
       const shown = this.#talksNow(away), talkIds = shown.map(({ id }) => id);
-      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), order: order.map((project) => project.id), archived, teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(),
+      const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), order: order.map((project) => project.id), archived, teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(), offers: this.#offers(),
         setups: [...this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })), ...this.#store.teamSetups().map(({ id, name, step, problem }) => ({ id, name, step, problem, team: true, seat: teams.find((team) => team.id === id)?.seat ?? this.#store.nextSeat() }))], t3: this.#teamCare.t3() });
       const projects = before.projects(all), talks = before.talks(shown);
       if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
@@ -725,7 +750,7 @@ export class Web {
 /** A team that nothing is known of. */
 const UNREAD: Known = { run: null, problem: null, team: null, old: false, since: null, shares: false };
 /** A project whose data makes no sense. The others go on, and it's tried again with each change. */
-const unread = ({ id, name }: Project) => ({ id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
+const unread = ({ id, name }: Project) => ({ model: null, models: [], id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
 /** How an archived one is, in the words of the group. Nothing there stands out, but whoever opens it sees who's held up. */
 const UNSEEN = { needs: "Waits for you", working: "Still working", resting: "Resting", unsure: "Can’t be read" };
 const restOf = ({ mood, state, off, asks }: ShownTeam) => (mood === "unsure" ? state : `${off ? state : "Running"}${asks.length > 0 ? ", waits for you" : ""}`);
@@ -762,6 +787,10 @@ function taken(reply: Reply) {
   if (reply.is === "old") throw new Failure(409, "old");
   if (reply.is === "unknown" || reply.is === "failed") throw new Failure(502, "the team didn't take it");
   if (reply.is === "refused") throw reply.gone ? new Failure(410, "dealt with elsewhere") : new Failure(409, "refused");
+}
+function pickIn({ provider, model, effort }: any): Choice {
+  if (!isShort(provider) || typeof model !== "string" || model.length > 300 || (effort != null && !isShort(effort))) throw new Failure(400, "bad model");
+  return { provider, model, ...(effort != null && { effort }) };
 }
 /** The link that the page calls `h7`. */
 const linkOf = (thread: unknown) => Number(/^h(\d+)$/.exec(String(thread))?.[1] ?? NaN);

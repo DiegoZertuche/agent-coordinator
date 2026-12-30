@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { bodyOf, decisionsText, fileOf, fixedText, LOADER, modelIn, projectBody, projectText, purposeOf, readProject, sameText, STARTING, startText, statusText } from "../src/render.ts";
+import { bodyOf, decisionsText, defaultPart, fileOf, fixedText, LOADER, projectBody, projectText, purposeOf, readProject, sameText, STARTING, startText, statusText } from "../src/render.ts";
 
 const facts = { name: "Juniper", purpose: "A booking site for a small guesthouse.", folder: "/somewhere/juniper", home: "/homes/juniper", threadId: "thread-1", t3ProjectId: "p-1", coord: "/data/coord" };
 const texts = join(import.meta.dirname, "../texts"), read = (name: string) => readFileSync(join(texts, name), "utf8");
@@ -76,11 +76,10 @@ test("only line breaks make no difference", () => {
   assert.ok(sameText("a\nb\n", "a\r\nb") && sameText("a\n\n", "a") && !sameText("a\n\nb", "a\nb") && !sameText("a ", "a"));
 });
 
-test("the model and effort come from Default model, and only a Claude model counts", () => {
-  assert.deepEqual(modelIn(STARTING.ways), { model: "claude-opus-5-6", effort: "high" });
-  assert.deepEqual(modelIn("`claude-x` `low`\n## Default model\nThreads: `gpt-5` with `max`. Coordinators: `claude-sonnet-5-6` with `medium`.\n## Next\n`claude-y`"), { model: "claude-sonnet-5-6", effort: "medium" });
-  assert.deepEqual(modelIn("## Default model\n\nWith `high` effort:\n- `claude-opus-5-6`\n"), { model: "claude-opus-5-6", effort: "high" });
-  for (const text of ["", "## Default model\n`gpt-5` with `high`", "## Default model\n`claude-opus-5-6`", "## Other\n`claude-opus-5-6` `high`"]) assert.equal(modelIn(text), null, text);
+test("the part about the default model ends with the next heading", () => {
+  assert.match(defaultPart(STARTING.ways), /^Claude Opus 5\.6 \(`claude-opus-5-6`\) with `high` effort/);
+  assert.equal(defaultPart("`claude-x` `low`\n### DEFAULT model  \r\nThis one.\n## Next\n`claude-y`"), "This one.");
+  assert.equal(defaultPart("## Other\n`claude-opus-5-6` `high`"), "");
 });
 
 test("CLAUDE.md loads the four that are always needed", () => {

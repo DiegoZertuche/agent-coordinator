@@ -113,7 +113,7 @@ Say what should happen and why, how you will know it is done, and what to leave 
 
 **The coordinator can make more roles.** When your project needs a kind of work that none of these covers, it writes down what such an agent does, and can then start as many of them as it needs. A role that comes with a plan is part of what you approve. One that it makes later is posted on the board. These agents work by the same rules as researchers and engineers, and a role gives nobody a permission they did not have. It stays with the project for later goals. `team roles` lists them, and you can make or change one yourself with `team role NAME "what it does"`.
 
-**It can choose their models too**, and how much effort they put into thinking. What you choose comes first: `team model checker sonnet --effort low`. [More about models](docs/settings.md#models).
+**It can choose their models too**, and their effort. What you choose comes first: `team model checker sonnet --effort low`. [More about models](docs/settings.md#models).
 
 ## How work moves
 

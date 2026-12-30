@@ -303,14 +303,14 @@ for (const size of SIZES) test(`limits, models and pull requests, each told apar
   await view.getByText("30 at work, 20 hours a goal").waitFor();
   await into(app, "set-models");
   const engineers = view.locator('[data-set="set-model:engineer"]');
-  assert.match((await engineers.textContent())!, /Coordinator’s pick: Sonnet 5\.6, thinks a little/);
+  assert.match((await engineers.textContent())!, /Coordinator’s pick: Sonnet 5\.6 · low/);
   await engineers.click();
   await view.getByRole("radio", { name: "Opus 5.6" }).click();
-  await view.getByRole("radio", { name: "Normal" }).click();
+  await view.getByRole("radio", { name: "medium", exact: true }).click();
   await until("the model is kept", () => config().engine?.models?.engineer?.effort === "medium");
   await picture(page, `team-model-${size}`);
   await up(app);
-  await until("it's the user's pick", async () => /Your pick: Opus 5\.6, thinks normal/.test((await engineers.textContent())!));
+  await until("it's the user's pick", async () => /Your pick: Opus 5\.6 · medium/.test((await engineers.textContent())!));
   await view.getByRole("switch", { name: "Haiku 5.5" }).click();
   await until("Haiku is off", async () => (await view.getByRole("switch", { name: "Haiku 5.5" }).getAttribute("aria-checked")) === "false");
   await picture(page, `team-models-${size}`);

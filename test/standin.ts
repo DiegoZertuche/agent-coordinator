@@ -3,6 +3,7 @@ import * as t3 from "../vendor/t3-client/client.js";
 import type { NewProject } from "../src/gate.ts";
 import { Declined, type Connection } from "../src/t3.ts";
 import type { Project } from "../src/store.ts";
+import { catalog } from "./catalog.ts";
 import { Thread } from "./threads.ts";
 
 export class Standin {
@@ -40,6 +41,10 @@ export class Standin {
   beforeRuns: () => void = () => {};
   /** Notes that aren't from the user, with their thread. */
   notes: [threadId: string, text: string][] = [];
+  /** What T3 offers, how often it was asked, and what happens before it answers. */
+  catalog = catalog();
+  asked = 0;
+  beforeCatalog: () => unknown = () => {};
   /** Threads whose stream T3 refuses, although they exist. */
   broken = new Set<string>();
   #cut = 0;
@@ -140,6 +145,9 @@ export class Standin {
               const thread = this.threads.get(command.threadId)!, why = thread.requests.some((one) => one.status === "pending" && one.kind !== "user_input") ? "has a pending approval" : thread.runs.some((run) => run.status === "queued") ? "has a queued run" : null;
               if (why) { this.#refused.add(command.commandId); throw new Declined(`Thread ${why} and cannot be snoozed.`); }
             }
+            // Another provider can't take over in the middle of a turn.
+            const { model, runs } = this.threads.get(command.threadId) ?? {}, switches = command.modelSelection && model && command.type !== "message.dispatch" && command.modelSelection.instanceId !== model.instanceId;
+            if (switches && runs!.some((run) => run.status === "running")) { this.#refused.add(command.commandId); throw new Declined(`Thread ${command.threadId} has an active turn. Wait for it to finish, then retry the provider selection change.`); }
             const no = command.type === "thread.settle" && this.#keeps(command);
             if (no) { this.#refused.add(command.commandId); throw new Declined(no); }
             this.#seen.add(command.commandId);
@@ -198,6 +206,7 @@ export class Standin {
           this.afterNote();
           return id;
         },
+        catalog: async () => { live(); this.asked++; await this.beforeCatalog(); live(); return this.catalog; },
         projects: async () => { live(); return this.folders; },
         whole: async (threadId) => {
           live();
@@ -210,7 +219,7 @@ export class Standin {
         },
         // As in T3, the latest run isn't one that waits on hold or was taken back. T3 does name one that was taken back after the turn had ended.
         threads: async (fresh) => { live(); await this.listing(fresh === true); live(); return [...[...this.threads].map(([id, thread]) => ({
-          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.findLast(({ status, queueHeld, startedAt }) => !(status === "queued" && queueHeld) && !(status === "cancelled" && startedAt === null))?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", ...listed(thread),
+          id, projectId: thread.projectId, worktreePath: null, title: thread.title, latestRunId: thread.runs.findLast(({ status, queueHeld, startedAt }) => !(status === "queued" && queueHeld) && !(status === "cancelled" && startedAt === null))?.id ?? null, status: thread.runs.some((run) => run.status === "running") ? "running" : "idle", modelSelection: thread.model, ...listed(thread),
         })), ...this.worktrees]; },
       },
     };
@@ -220,7 +229,7 @@ export class Standin {
   onCommand = (command: any) => {
     if (command.type === "thread.create") {
       const thread = new Thread();
-      Object.assign(thread, { projectId: command.projectId, title: command.title });
+      Object.assign(thread, { projectId: command.projectId, title: command.title, model: command.modelSelection });
       this.threads.set(command.threadId, thread);
       return;
     }
@@ -236,6 +245,7 @@ export class Standin {
       thread.snoozed = null; // as every message does
       this.#wake(thread);
     }
+    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") thread.model = command.modelSelection;
     if (command.type === "run.interrupt") thread.end("interrupted");
     if (command.type === "runtime-request.respond") {
       const request = thread.requests.find((entry) => entry.id === command.requestId);
