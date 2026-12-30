@@ -1,0 +1,44 @@
+# All tests with one version of Node, for test.yml and daily.yml.
+name: All tests
+on:
+  workflow_call:
+    inputs:
+      node:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  # GitHub gives this repo five Macs at once, and whatever is sixth waits for one of them. So there are five jobs, each with a part of both suites.
+  # Each test file runs in exactly one part, and test/run.test.ts checks that. The page's parts are in another order, so the slowest parts of both suites aren't in the same job.
+  part:
+    name: Part ${{ matrix.part }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: 1, page: 4 }
+          - { part: 2, page: 5 }
+          - { part: 3, page: 1 }
+          - { part: 4, page: 2 }
+          - { part: 5, page: 3 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node }}
+      - run: npm ci
+      - name: Install Openboard, for the end-to-end test of the teams
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh -s -- --version v0.6.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: The fast tests of the app and the teams, and the type check
+        run: |
+          git config --global user.name test
+          git config --global user.email test@example.com
+          npm test -- --test-shard=${{ matrix.part }}/5
+      - name: The page in Chrome
+        if: ${{ !cancelled() }} # also when a fast test has failed, so one run says all there is to say
+        run: npm run test:browser -- --test-shard=${{ matrix.page }}/5

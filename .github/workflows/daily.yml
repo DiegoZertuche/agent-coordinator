@@ -1,0 +1,15 @@
+# Once a day, all tests with the other version of Node that the app works with. When it fails, GitHub sends a mail to whoever changed the line with the time last, if they get
+# mails about Actions. After 60 days without a change in the repo, GitHub turns it off. It's in a file of its own, so the tests of each change go on then. "Run workflow" on GitHub starts it at once.
+name: Daily tests
+on:
+  schedule:
+    - cron: "23 3 * * *" # not on the hour, when GitHub is busy and leaves some out
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    name: Node 24
+    uses: ./.github/workflows/all-tests.yml
+    with:
+      node: "24"

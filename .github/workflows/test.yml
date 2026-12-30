@@ -9,44 +9,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # The tests in several parts, because all at once take a slow Mac longer than one job may. Each file runs in exactly one part, and test/run.test.ts checks that.
-  fast:
-    name: Fast tests, part ${{ matrix.part }}, Node ${{ matrix.node }}
-    runs-on: macos-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ["22.20", "24"]
-        part: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-      - run: npm ci
-      - name: Install Openboard, for the end-to-end test of the teams
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh -s -- --version v0.6.0
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: The fast tests of the app and the teams, and the type check
-        run: |
-          git config --global user.name test
-          git config --global user.email test@example.com
-          npm test -- --test-shard=${{ matrix.part }}/4
-  page:
-    name: The page in Chrome, part ${{ matrix.part }}, Node ${{ matrix.node }}
-    runs-on: macos-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ["22.20", "24"]
-        part: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-      - run: npm ci
-      - run: npm run test:browser -- --test-shard=${{ matrix.part }}/4
+  tests:
+    name: Node 22.20
+    uses: ./.github/workflows/all-tests.yml
+    with:
+      node: "22.20"
