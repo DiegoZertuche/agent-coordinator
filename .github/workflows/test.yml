@@ -14,3 +14,28 @@ jobs:
     uses: ./.github/workflows/all-tests.yml
     with:
       node: "22.20"
+  # A daily run that fails sends one mail, and one that GitHub turned off sends none. So each push to main looks at the last one too, and fails if it isn't well.
+  daily:
+    name: The last daily run
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          fail() { echo "::error::$1 See Actions, Daily tests. \"Run workflow\" there starts one at once."; exit 1; }
+          # When the file is new, GitHub may need a moment to know it.
+          for try in 1 2 3 4 5 6; do is=$(gh api "repos/$GH_REPO/actions/workflows/daily.yml" --jq '.state + " " + (if (.created_at[0:10] | strptime("%Y-%m-%d") | mktime) > now - 3 * 86400 then "new" else "old" end)') && break; is=; sleep 10; done
+          [ -n "$is" ] || fail "GitHub knows of no daily run."
+          [ "${is% *}" = active ] || fail "GitHub has turned the daily run off (${is% *}), so nobody tests the other version of Node."
+          last=$(gh run list --workflow daily.yml --branch main --status completed --limit 1 --json conclusion,createdAt,url --jq '.[] | .conclusion + " " + (if (.createdAt | fromdateiso8601) > now - 3 * 86400 then "new" else "old" end) + " " + .url')
+          case "$last" in
+            "success new "*) echo "It passed: ${last##* }" ;;
+            "") [ "${is#* }" = new ] || fail "There has been no daily run." ; echo "There was none yet." ;;
+            *" old "*) fail "The last daily run is more than 3 days old: ${last##* }." ;;
+            *) fail "The last daily run didn't pass (${last%% *}): ${last##* }." ;;
+          esac

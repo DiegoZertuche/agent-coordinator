@@ -33,6 +33,7 @@ jobs:
       - name: Install Openboard, for the end-to-end test of the teams
         run: |
           curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh -s -- --version v0.6.0
+          "$HOME/.local/bin/openboard" --version # or the tests that need it would be skipped, and nobody would see that
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: The fast tests of the app and the teams, and the type check
         run: |
