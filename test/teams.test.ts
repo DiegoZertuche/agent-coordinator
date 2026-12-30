@@ -30,10 +30,12 @@ test("a team is read while someone looks, and what changes in it is news", async
   assert.equal(news, 0, "nothing changed");
   made.keeps.set("goal", "Something else.");
   await until("the new goal", () => door.of(id).team?.goal === "Something else.");
+  // Nobody looks any more as soon as a read has ended. One that's still under way would go on to its end, and see what comes next.
+  let left = false;
+  door.on("change", () => { if (door.of(id).run === "stopped") { leave(); left = true; } });
   made.stop();
-  await until("it's stopped", () => door.of(id).run === "stopped");
+  await until("it's stopped", () => left);
   assert.equal(door.of(id).team?.goal, "Something else.");
-  leave();
   leave();
   made.up();
   made.keeps.set("goal", "Nobody sees this.");
