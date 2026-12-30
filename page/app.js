@@ -550,6 +550,7 @@ function draw(changed = new Set()) {
   $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
+  if (!$('#menu').hidden && $('#menu').dataset.on !== String(S.pid)) menu(); // it was opened on someone who isn't open any more, and a tap in it would be for the next one
   away.item($('#menu [data-do=archive]'), bare || setup ? undefined : p ?? t);
   runsOn.item($('#menu [data-do=model]'), bare || setup ? undefined : p);
   for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told() && !(t && dots.id === 'headdots')); // a team's own menu has no Instructions
@@ -1536,6 +1537,7 @@ function menu(button) {
   m.hidden = !opens;
   if (opens) {
     button.after(m);
+    m.dataset.on = String(S.pid);
     const t = button.id === 'headdots' ? team() : undefined, up = t && !['stopped', 'stopping', 'unsure'].includes(t.power.is);
     for (const el of m.children) el.hidden = 'ofTeam' in el.dataset ? !t || (el.dataset.power === 'stop' && !up) || (el.dataset.power === 'start' && !canStart(t)) : Boolean(t);
     if (!t) m.querySelector('[data-go=add]').hidden = FAR;

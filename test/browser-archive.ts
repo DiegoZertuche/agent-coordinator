@@ -291,6 +291,28 @@ test("Undo goes when another window brought it back, and a tap on a page that ha
   await note.waitFor({ state: "hidden" });
 });
 
+for (const size of SIZES) for (const [what, id, goes] of [
+  ["a project that's archived elsewhere", "lantern", ({ store }) => store.archive("lantern")],
+  ["a team that's taken off the list", "Weather Desk", ({ store }) => store.removeTeam("Weather Desk")],
+] as [string, string, (app: Awaited<ReturnType<typeof start>>) => unknown][]) test(`an open menu goes with its project, so a tap in it is never for another one: ${what} (${size})`, async (t) => {
+  const app = await start(t, { size }), { page, row, offers, item, away, hears, dots } = app, menu = page.locator("#menu");
+  await row(id).click();
+  assert.match((await offers()).join(), isPhone(size) ? /^Archive|,Archive/ : new RegExp(`Archive ${id}`, "i"));
+  const place = (await item.boundingBox())!;
+  goes(app);
+  app.app.web.onDevices();
+  const was = away();
+  await hears();
+  assert.equal(await menu.isVisible(), false);
+  await page.mouse.click(place.x + place.width / 2, place.y + place.height / 2);
+  await hears();
+  assert.deepEqual(away(), was, "nobody else is archived");
+  // The next one opens as always, for whoever is open then.
+  if (await row("juniper").isVisible()) await row("juniper").click(); // a phone is back at the list after the first
+  await dots.click();
+  assert.equal(await menu.isVisible(), true);
+});
+
 for (const size of SIZES) test(`with everything archived the list still makes sense, and faces stay the same (${size})`, async (t) => {
   const app = await open(t, { one: new Thread().ask("Hi").says("Hello.").end(), two: new Thread().ask("Hi").says("Hello.").end() }, { size }), { page, store } = app, { fold, group, them } = handles(page, size), seat = (id: string) => page.locator(`#groups [data-project="${id}"] canvas`).getAttribute("data-seat");
   assert.equal(await seat("two"), "1");
