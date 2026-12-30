@@ -8,14 +8,15 @@ export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 
 /** Waits until something has happened. By a clock that a test can't stop. */
 export async function until(what: string, check: () => unknown, limit = LIMIT): Promise<void> {
-  for (const end = performance.now() + limit; !(await check()); await pause(2)) {
+  const from = performance.now(), end = from + limit;
+  for (; !(await check()); await pause(Math.min(2 + (performance.now() - from) / 20, 25))) {
     if (performance.now() > end) throw new Error(`Still not true after ${limit / 1000} s: ${what}`);
   }
 }
 
-/** Waits for something that many steps lead to, such as a team that meets its goal. However long all of them take, it goes on while `steps` changes, and gives up once that has stood still for the limit. */
+/** Waits for something that many steps lead to, such as a team that meets its goal. However long all of them take, it goes on while `steps` changes, and gives up once that has stood still for the limit. Looking often starts a program each time, so there's a moment in between. */
 export async function untilSteps(what: string, check: () => unknown, steps: () => unknown, limit = LIMIT): Promise<void> {
-  for (let last: unknown, since = performance.now(); !(await check()); await pause(2)) {
+  for (let last: unknown, since = performance.now(); !(await check()); await pause(100)) {
     const now = await steps();
     if (now !== last) [last, since] = [now, performance.now()];
     if (performance.now() - since > limit) throw new Error(`Nothing has moved for ${limit / 1000} s: ${what}`);

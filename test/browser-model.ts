@@ -61,7 +61,7 @@ for (const size of Object.keys(SIZES) as Size[]) {
   });
 }
 
-describe("on a computer", () => {
+describe("on a computer", { concurrency: 4 }, () => {
   test("a tap on another model or effort is there at once, goes to T3 once, and the list stays where it was", async (t) => {
     const { page, chat, now, pop, row, chosen, changes, standin } = await start(t);
     await now.click();

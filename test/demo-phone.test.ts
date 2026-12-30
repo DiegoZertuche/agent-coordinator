@@ -1,5 +1,5 @@
 // The demo on a real phone, `npm run demo -- --phone`. It runs as the user would start it, only with a stand-in for Tailscale.
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { request } from "node:http";
@@ -52,6 +52,7 @@ function read(said: string): string[] {
   return rows.slice(dark[0], dark[0] + size).map((row) => row.slice(left, left + size));
 }
 
+describe("the demo on a phone", { concurrency: 4 }, () => {
 test("the code in the terminal has light space all around, so a camera finds it", () => {
   for (const text of ["a", "a".repeat(90)]) {
     const code = squares(text), shown = inTerminal(code), rows = shown.split("\n");
@@ -249,4 +250,5 @@ test("without the option it never asks Tailscale, also in an agent's session", a
   assert.match(run.said(), /http:\/\/phone\.localhost:\d+\/#/);
   assert.equal(await run.stop(), 0);
   assert.deepEqual([stand.calls(), readdirSync(base)], [[], []]);
+});
 });

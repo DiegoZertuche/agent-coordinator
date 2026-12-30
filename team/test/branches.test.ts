@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { command } from "../src/core/commands.ts";
 import { git } from "../src/project.ts";
@@ -21,6 +21,7 @@ async function real(names = ["engineer-1", "engineer-2"], before: (r: ReturnType
   return { ...x, r, go, does, show, files, look, at: r.at, last: () => x.board.posts.at(-1)!.text };
 }
 
+describe("work in several branches", { concurrency: 4 }, () => {
 test("work goes into the branch that its brief names, which starts where the goal did and holds nothing else", async () => {
   const x = await real(); const { t, r } = x; try {
     t.brief(lead, B("login", { branch: "login" })); t.brief(lead, B("search", { branch: "feature/search" })); assert.match(await x.does("engineer-1", 1, { "login.txt": "1" }), /in login\b/); assert.match(await x.does("engineer-2", 2, { "search.txt": "2" }), /in feature\/search/);
@@ -239,4 +240,5 @@ test("a branch that was made for a plan that failed stays when someone has put w
     r.code.make = (n, at) => { if (n !== "feature/c") return make(n, at); git(x.at("coordinator"), "switch", "-q", "feature/a"); r.put(x.at("coordinator"), "w.txt", "WORK"); git(x.at("coordinator"), "switch", "-q", "--detach"); x.store.set = () => { throw new Error("the disk is full"); }; throw new Error("git could not make it"); };
     await noo(() => command(x.t, you, "answer", { id, yes: true }), /could not make it/); x.store.set = set; assert.equal(x.show("feature/a", "w.txt"), "WORK"); assert.equal(r.code.exists("feature/b"), false, "the others are gone all the same");
   } finally { r.end(); }
+});
 });

@@ -23,7 +23,8 @@ export { LIMIT, pause, until };
 export const PICTURE = new URL("./picture.png", import.meta.url);
 
 let browser: Browser;
-before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
+/** Both take less of the computer, and the page is the same: no graphics card, and no process kept ready for a page that never comes. */
+before(async () => { browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu", "--renderer-process-limit=1"] }); });
 after(() => browser.close());
 
 export const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: true });
