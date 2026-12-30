@@ -1,14 +1,16 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COPY, NAME } from "../src/copy.ts";
 import t3 from "../src/connectors/engine/t3.ts";
+import { program } from "./program.ts";
 
 process.env.AGENT_TEAM_T3_HOME = "/nowhere/t3"; // the stand-in does not look at it
+const made: string[] = []; after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
 
 const BACK = "http://127.0.0.1:5555/connected";
 /** The address in what the person is told to do. */
@@ -39,8 +41,8 @@ async function fakeServer() {
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); server.unref(); const origin = `http://127.0.0.1:${(server.address() as any).port}`;
-  const dir = mkdtempSync(join(tmpdir(), "team-t3-")), bin = join(dir, "t3");
-  writeFileSync(bin, `#!/bin/sh\nprintf '%s ' "$@" >> "${dir}/calls"; echo >> "${dir}/calls"\n[ "$2" = show ] && cat "${dir}/thread.json" || echo '{"threadId":"th1"}'\n`); chmodSync(bin, 0o755);
+  const dir = mkdtempSync(join(tmpdir(), "team-t3-")), bin = join(dir, "t3"); made.push(dir);
+  program(bin, `#!/bin/sh\nprintf '%s ' "$@" >> "${dir}/calls"; echo >> "${dir}/calls"\n[ "$2" = show ] && cat "${dir}/thread.json" || echo '{"threadId":"th1"}'\n`);
   const thread = (f = {}) => writeFileSync(join(dir, "thread.json"), JSON.stringify({ thread: { threadId: "th1", status: "completed", activeRunId: null, runtimeMode: "auto", runCount: 1, pendingRequestCount: 0, archived: false, ...f } })); thread();
   const make = (options = {}) => t3({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin, url: origin, ...options } });
   /** What the person does on T3's page: say yes, which sends the browser back with a code. */

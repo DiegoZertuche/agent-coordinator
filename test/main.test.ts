@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { request } from "node:http";
@@ -10,6 +10,7 @@ import { writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { Unreachable } from "../src/t3.ts";
 import { SignedOut } from "../src/device.ts";
+import { program } from "../team/test/program.ts";
 import { FakeT3 } from "./fake-signin.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
@@ -24,8 +25,7 @@ async function setup(t: TestContext) {
   t3.url = `http://127.0.0.1:${(t3.server.address() as { port: number }).port}`;
   t.after(() => { t3.server.closeAllConnections(); t3.server.close(); });
   const t3Command = join(base, "t3");
-  writeFileSync(t3Command, `#!/bin/sh\necho "$@" >> "${base}/called"\necho '{"credential":"SECRET-CODE"}'\n`);
-  chmodSync(t3Command, 0o755);
+  program(t3Command, `#!/bin/sh\necho "$@" >> "${base}/called"\necho '{"credential":"SECRET-CODE"}'\n`);
   const printed: string[] = [], opened: string[] = [], asked: string[] = [];
   let answer = "yes";
   const io = { print: (text: string) => { printed.push(text); }, open: (url: string) => { opened.push(url); }, ask: async (question: string) => { asked.push(question); return answer; } };
@@ -279,7 +279,7 @@ for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first
   const { t3, config } = await setup(t), base = join(config.dir, ".."), asked = join(base, "asked"), go = join(base, "go");
   // Stopping waits for a command that runs, and this one runs until the test says so.
   const tailscale = join(base, "tailscale");
-  writeFileSync(tailscale, `#!/bin/sh\ntouch '${asked}'\nwhile [ -e '${asked}' ] && [ ! -e '${go}' ]; do sleep 0.05; done\nexit 1\n`, { mode: 0o755 });
+  program(tailscale, `#!/bin/sh\ntouch '${asked}'\nwhile [ -e '${asked}' ] && [ ! -e '${go}' ]; do sleep 0.05; done\nexit 1\n`);
   const store = new Store(config.dir);
   store.set("httpsPort", "8444");
   store.devices.add("one", "phone", "iPhone", Date.now());
@@ -312,10 +312,10 @@ test("an agent's session can't get at the data of the app in another folder, and
   const NOBODY = ["remove", "--name", "Nobody"], theirs = /belongs to the app in \/somewhere\/else/;
   writeFileSync(coord, own.replace(/^app=.*$/m, "app='/somewhere/else/src/coord.ts'"));
   const before = all();
-  for (const session of [{ CLAUDECODE: "1" }, { T3CODE_THREAD_ID: "thread" }, { TEAM_KEY: "k" }]) for (const args of [[], ["start"], ["pair"], ["add", "--name", "x", "--thread", "y"], NOBODY, ["phone", "off"], ["autostart", "off"], ["instructions"]]) {
+  await Promise.all([{ CLAUDECODE: "1" }, { T3CODE_THREAD_ID: "thread" }, { TEAM_KEY: "k" }].map(async (session) => { for (const args of [[], ["start"], ["pair"], ["add", "--name", "x", "--thread", "y"], NOBODY, ["phone", "off"], ["autostart", "off"], ["instructions"]]) {
     assert.match(await call(args, session as any), theirs, args.join(" "));
     assert.equal(all(), before);
-  }
+  } }));
   assert.deepEqual(readdirSync(home), [names().data]);
   assert.match(await call(["help"], { CLAUDECODE: "1" }), /npm start/);
   assert.doesNotMatch(await call(NOBODY), theirs, "the user in their own Terminal, also after the app has moved");

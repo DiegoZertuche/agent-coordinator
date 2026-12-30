@@ -8,6 +8,7 @@ import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { program } from "../team/test/program.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
@@ -34,9 +35,9 @@ export async function world(t: TestContext, engine: string, { alerts = false, pa
   const env = { ...process.env, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3"), HOME: home, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1", PATH: `${join(home, "bin")}:${process.env.PATH}` };
   mkdirSync(repo);
   mkdirSync(join(home, "bin"));
-  writeFileSync(join(home, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+  program(join(home, "bin/t3"), "#!/bin/sh\n");
   // In place of macOS's own command, so that no notification shows on this Mac.
-  writeFileSync(join(home, "bin/osascript"), `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$(printf %s "$last" | tr '\\n' ' ')" >> '${join(home, "said")}'\n`, { mode: 0o755 });
+  program(join(home, "bin/osascript"), `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$(printf %s "$last" | tr '\\n' ' ')" >> '${join(home, "said")}'\n`);
   assert.equal(execFileSync("sh", ["-c", "command -v osascript"], { env, encoding: "utf8" }).trim(), join(home, "bin/osascript"));
   writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" });

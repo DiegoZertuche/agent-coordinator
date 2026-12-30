@@ -9,6 +9,7 @@ import { LABEL } from "../src/autostart.ts";
 import { config } from "../src/config.ts";
 import { COPY, names } from "../src/copy.ts";
 import { COPY as TEAMS, FOLDER } from "../team/src/copy.ts";
+import { program } from "../team/test/program.ts";
 import { temp } from "./temp.ts";
 import { LIMIT } from "./until.ts";
 
@@ -63,8 +64,8 @@ test("a folder that isn't given in full is one place from then on, wherever the 
 /** Runs a command of the app on a Mac where nothing is set. */
 function mac(t: TestContext) {
   const home = temp(t), stub = join(home, "stub"), t3 = join(home, "t3"), called = join(home, "called");
-  writeFileSync(stub, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  writeFileSync(t3, `#!/bin/sh\necho "$T3CODE_HOME $*" >> '${called}'\nexit 1\n`, { mode: 0o755 });
+  program(stub, "#!/bin/sh\nexit 1\n");
+  program(t3, `#!/bin/sh\necho "$T3CODE_HOME $*" >> '${called}'\nexit 1\n`);
   const env = { PATH: "/usr/bin:/bin", HOME: home, T3CODE_HOME: join(home, ".t3"), COORDINATOR_T3_COMMAND: t3, COORDINATOR_TAILSCALE: stub, COORDINATOR_LAUNCHCTL: stub, COORDINATOR_NO_BROWSER: "1", COORDINATOR_PUSHES: "off" };
   const run = (args: string[], more = {}) => new Promise<{ code: number; out: string }>((resolve) => {
     execFile(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "../src/main.ts"), ...args], { env: { ...env, ...more }, timeout: LIMIT }, (error, out, err) => resolve({ code: error ? Number(error.code ?? -1) : 0, out: out + err })).stdin!.end("yes\n");

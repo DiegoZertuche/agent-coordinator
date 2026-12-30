@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { names } from "../src/copy.ts";
+import { program } from "../team/test/program.ts";
 import { SAVING, onceSaved, portOf, throwaway } from "./live/throwaway.ts";
 import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
@@ -61,7 +62,7 @@ test("a checkpoint that never ends fails the move after the limit, with T3's ans
 /** A command that stands in for T3. It takes connections on the port it's given and never answers one. */
 function silent(t: TestContext) {
   const base = temp(t), command = join(base, "silent"), started = join(base, "pid");
-  writeFileSync(command, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(started)}, String(process.pid));\nrequire("node:net").createServer(() => {}).listen(Number(process.argv[4]), "127.0.0.1");\n`, { mode: 0o755 });
+  program(command, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(started)}, String(process.pid));\nrequire("node:net").createServer(() => {}).listen(Number(process.argv[4]), "127.0.0.1");\n`);
   return { base, command, started };
 }
 const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
@@ -93,7 +94,7 @@ test("a T3 that never answers is stopped before the check gives up, and nothing 
 
 test("a T3 that crashes while it starts is noticed at once", { timeout: 2 * LIMIT }, async (t) => {
   const { base, command } = silent(t), port = await freePort();
-  writeFileSync(command, "#!/bin/sh\nkill -9 $$\n");
+  program(command, "#!/bin/sh\nkill -9 $$\n");
   const t3 = await throwaway(join(base, "server"), port, undefined, LIMIT);
   await assert.rejects(t3.start(command), /T3 ended at once/);
   await t3.stop();

@@ -10,6 +10,7 @@ import { Store } from "../src/store.ts";
 import { acts, type Acted } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { program } from "../team/test/program.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { stepsOf, WHOLE } from "./real-team-world.ts";
@@ -23,7 +24,7 @@ async function world(t: TestContext) {
   const home = realpathSync(temp(t)), state = join(home, "state"), t3 = join(home, "t3");
   mkdirSync(join(home, "bin"));
   mkdirSync(join(t3, "userdata"), { recursive: true });
-  writeFileSync(join(home, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+  program(join(home, "bin/t3"), "#!/bin/sh\n");
   writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
   const before = { ...process.env };
   Object.assign(process.env, { HOME: home, TEAM_AS_PERSON: "1", TEAM_NODE: process.execPath, PATH: `${join(home, "bin")}:${process.env.PATH}` });

@@ -1,9 +1,10 @@
 // Stands in for `launchctl`, so no test can start a real background service. It knows the few commands the app uses, refuses all
 // others, and writes down each call. With `runs` it starts the program of the file the way launchd does, with almost no PATH.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LABEL } from "../src/autostart.ts";
+import { program } from "../team/test/program.ts";
 
 type State = { loaded: string | null; disabled: boolean; runs: boolean; pid: number | null; /** Fails when something is to change. */ refuse: boolean };
 const DOMAIN = `gui/${process.getuid!()}`;
@@ -12,8 +13,7 @@ export function standLaunchctl(dir: string, first: Partial<State> = {}) {
   const file = join(dir, "launchctl.json"), log = join(dir, "launchctl.log"), command = join(dir, "launchctl");
   const read = (): State => JSON.parse(readFileSync(file, "utf8"));
   writeFileSync(file, JSON.stringify({ loaded: null, disabled: false, runs: false, pid: null, refuse: false, ...first }));
-  writeFileSync(command, `#!/bin/sh\nexec '${process.execPath}' --disable-warning=ExperimentalWarning '${import.meta.filename}' '${dir.replaceAll("'", "'\\''")}' "$@"\n`);
-  chmodSync(command, 0o755);
+  program(command, `#!/bin/sh\nexec '${process.execPath}' --disable-warning=ExperimentalWarning '${import.meta.filename}' '${dir.replaceAll("'", "'\\''")}' "$@"\n`);
   return {
     command, state: read, change: (change: (state: State) => void) => { const state = read(); change(state); writeFileSync(file, JSON.stringify(state)); },
     /** Without the ones that only read. */

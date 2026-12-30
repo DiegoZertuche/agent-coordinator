@@ -1,4 +1,4 @@
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -7,16 +7,17 @@ import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { COPY } from "../src/copy.ts";
+import { program, SHORT_PATH } from "./program.ts";
 
 const TEAM = [".claude/settings.json", ".team/config.json"];
 /** A computer of its own, with stand-ins for the programs that a team needs, and the program that acts for the person. */
 function computer(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-act-"))), bin = join(home, "bin"), at = join(home, "code/course"), state = join(home, "state"); mkdirSync(at, { recursive: true });
-  const put = (f: string, body: string | object, mode = 0o644) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof body === "string" ? body : JSON.stringify(body), { mode }); return f; };
+  const put = (f: string, body: string | object, mode = 0o644) => { mkdirSync(dirname(f), { recursive: true }); if (dirname(f) === bin) return program(f, String(body)); writeFileSync(f, typeof body === "string" ? body : JSON.stringify(body), { mode }); return f; };
   put(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
   for (const name of ["openboard", "t3"]) put(join(bin, name), `#!/bin/sh\necho "${name} $@" >> "${home}/calls"\n`, 0o755);
   const { TEAM_KEY: _k, TEAM_DIR: _d, CLAUDECODE: _c, TEAM_AS_PERSON: _p, AGENT_TEAM_HOME: _h, AGENT_TEAM_T3_HOME: _t, ...rest } = process.env;
-  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3-data"), PATH: `${bin}:/usr/bin:/bin` };
+  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3-data"), PATH: `${bin}:${SHORT_PATH}` };
   const act = (q: object, more: NodeJS.ProcessEnv = {}) => new Promise<any>((ok, bad) => { const c = execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/act.ts")], { env: { ...env, ...more } }, (e, o, r) => (e ? bad(new Error(r)) : ok(JSON.parse(o)))); c.stdin!.end(JSON.stringify(q)); });
   const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", dir, ...a], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const repo = (dir = at) => { mkdirSync(dir, { recursive: true }); git(dir, "init", "-q"); put(join(dir, "a.txt"), "1"); git(dir, "add", "."); git(dir, "commit", "-qm", "mine"); return dir; };
@@ -32,6 +33,7 @@ function computer(t: TestContext) {
   return { home, at, put, env, act, git, repo, recorded, shown, pids, bin, calls: () => (existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "") };
 }
 
+describe("what the app does for the person", { concurrency: 4 }, () => {
 test("it says what a team in a folder would mean, and changes nothing", async (t) => {
   const c = computer(t), look = (folder: string) => c.act({ do: "look", folder }), dirs = () => execFileSync("find", [join(c.home, "code"), "-not", "-path", "*/.git/*"], { encoding: "utf8" });
   assert.deepEqual(await look(join(c.home, "code/new")), { ok: true, there: false, name: true, inside: null, missing: [], t3: true });
@@ -199,4 +201,5 @@ case "$1 $2" in "auth token") case "$4" in *.ghe.com) [ -n "$GH_TOKEN" ] && exit
   for (const name of ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) assert.deepEqual(await is({ [name]: "SECRET", GH_HOST: "other.example.com" }), { remote: true, gh: "ready", account: null, key: { name, host: "ghe.example.com" } }); assert.equal(asked(), "");
   // The address is the repo's own text, and the page puts it into something to type.
   c.git(c.at, "remote", "set-url", "origin", "ssh://git@$(x)/a/b.git"); assert.equal((await is({ GH_ENTERPRISE_TOKEN: "SECRET" })).key.host, null); assert.equal(asked(), "");
+});
 });

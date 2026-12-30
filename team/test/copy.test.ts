@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { COPY, FOLDER, OFFICE } from "../src/copy.ts";
 import { withGuardrails } from "../src/guardrails/claude-code.ts";
+import { program } from "./program.ts";
 
 const ROOT = join(import.meta.dirname, ".."), REAL = "#!/bin/sh\necho the real one\n", skip = COPY === "" && "this is the real one";
 
@@ -13,7 +14,7 @@ const ROOT = join(import.meta.dirname, ".."), REAL = "#!/bin/sh\necho the real o
 function computer(t: { after(f: () => void): void }) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-copy-"))), at = join(home, "code/course"), real = join(home, ".agent-team/bin/team"); t.after(() => rmSync(home, { recursive: true, force: true }));
   const put = (f: string, body: string | object, mode = 0o644) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof body === "string" ? body : JSON.stringify(body), { mode }); };
-  mkdirSync(at, { recursive: true }); put(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n"); put(real, REAL, 0o755); put(join(home, "bin/t3"), `#!/bin/sh\necho "$T3CODE_HOME $@" >> "${home}/t3-calls"\n`, 0o755);
+  mkdirSync(at, { recursive: true }); put(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n"); put(real, REAL, 0o755); program(join(home, "bin/t3"), `#!/bin/sh\necho "$T3CODE_HOME $@" >> "${home}/t3-calls"\n`);
   const { AGENT_TEAM_HOME: _a, AGENT_TEAM_T3_HOME: _b, TEAM_DIR: _c, TEAM_KEY: _d, ...rest } = process.env, env = { ...rest, HOME: home, PATH: `${join(home, "bin")}:${process.env.PATH}`, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1" };
   const team = (more: object, ...a: string[]) => { const r = spawnSync(join(ROOT, "bin/team"), a, { cwd: at, encoding: "utf8", env: { ...env, ...more } }); return { code: r.status, said: r.stdout + r.stderr }; };
   const hook = () => JSON.parse(readFileSync(join(at, ".claude/settings.json"), "utf8")).hooks.SessionStart.map((h: any) => h.hooks[0].command) as string[];

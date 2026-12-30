@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { signInAsPerson } from "./person.ts";
+import { program } from "./program.ts";
 
 const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
 const TEAM = join(import.meta.dirname, "../bin/team");
@@ -16,7 +17,7 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-e2e-"))), repo = join(home, "demo"); mkdirSync(repo);
   const env: NodeJS.ProcessEnv = { ...process.env, AGENT_TEAM_HOME: join(home, "state"), AGENT_TEAM_T3_HOME: join(home, "t3"), HOME: home, TEAM_NODE: process.execPath, TEAM_AS_PERSON: "1", PATH: `${join(home, "bin")}:${process.env.PATH}` };
   // A stand-in for the `t3` command. Without it, every run would add a project to the T3 of whoever runs the tests.
-  mkdirSync(join(home, "bin")); writeFileSync(join(home, "bin/t3"), `#!/bin/sh\necho "$@" >> "${home}/t3-calls"\n`, { mode: 0o755 });
+  mkdirSync(join(home, "bin")); program(join(home, "bin/t3"), `#!/bin/sh\necho "$@" >> "${home}/t3-calls"\n`);
   const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, encoding: "utf8" });
   const team = (...a: string[]) => new Promise<string>((ok, bad) => { const c = execFile(TEAM, a, { cwd: repo, env, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o || e.message)) : ok(o.trim()))); c.stdin!.end(); });
   /** The last thing in the team's log. */
@@ -97,7 +98,7 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
     assert.match((await post("/do", { room: room.id, cmd: "tell", args: { agent: "coordinator", text: "thank you all" } }, key)).text, /told coordinator/); await until("what the person wrote in the office", async () => /thank you all/.test(await team("log", "20"))); assert.match((await post("/do", { room: room.id, cmd: "answer", args: { id: 1, text: "approve" } }, key)).error, /no open question 1/); // a plan that is no longer there cannot be approved by a page that still shows it
     // The person asks for one more piece in a branch of its own, and lets the team open pull requests. Nothing goes online before that, and only the branch that is meant.
     assert.match(await team("brief", "engineer", "more", "--done", "more.txt is there", "--files", "more.txt", "--branch", "extra"), /ready|waiting/); assert.match(await team("branches"), /^`team\/result`: .*one \(task 2\)[\s\S]*^`extra`: nothing yet\. On its way: more \(task 6\)$/m); assert.match(await team("branch", "6", "other"), /goes into `other`/);
-    const bare = join(home, "remote.git"); execFileSync("git", ["init", "-q", "--bare", bare]); git("remote", "add", "origin", bare); writeFileSync(join(home, "bin/gh"), `#!/bin/sh\necho "$@" >> "${home}/gh-calls"\ncase "$2" in list) echo '[]' ;; create) cat > "${home}/gh-body"; echo https://example.com/pull/1 ;; esac\n`, { mode: 0o755 });
+    const bare = join(home, "remote.git"); execFileSync("git", ["init", "-q", "--bare", bare]); git("remote", "add", "origin", bare); program(join(home, "bin/gh"), `#!/bin/sh\necho "$@" >> "${home}/gh-calls"\ncase "$2" in list) echo '[]' ;; create) cat > "${home}/gh-body"; echo https://example.com/pull/1 ;; esac\n`);
     const online = () => execFileSync("git", ["-C", bare, "for-each-ref", "--format=%(refname)"], { encoding: "utf8" }); await assert.rejects(team("pr", "team/result", "Two files"), /has not allowed/); assert.match(await team("prs"), /opens no pull requests/); assert.match(await team("prs", "on"), /never forces/); assert.equal(online(), "");
     await assert.rejects(new Promise((ok, bad) => execFile(TEAM, ["prs", "off"], { cwd: repo, env: { ...env, TEAM_AS_PERSON: "", CLAUDECODE: "1" } }, (e, o, r) => (e ? bad(new Error(r)) : ok(o)))), /inside an agent session/);
     assert.equal(await team("pr", "team/result", "Two files", "--body", "What and why", "--base", "main"), "https://example.com/pull/1"); assert.equal(online(), "refs/heads/team/result\n"); assert.match(readFileSync(join(home, "gh-calls"), "utf8"), /^pr create --head team\/result --title Two files --body-file - --base main$/m); assert.equal(readFileSync(join(home, "gh-body"), "utf8"), "What and why"); assert.match(await team("branches"), /Pull request: https:\/\/example\.com\/pull\/1/);
@@ -113,5 +114,6 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
     await new Promise<void>((r) => other.listen(Number(port), "127.0.0.1", r));
     try { await assert.rejects(team("up"), (e: Error) => new RegExp(`^team: it did not start:\\n[^]*another program uses port ${port}`).test(e.message) && !/^\s+at |Node\.js v/m.test(e.message)); }
     finally { await new Promise((r) => other.close(r)); }
+  } catch (e) { const at = readdirSync(home, { recursive: true }).map(String).find((f) => f.endsWith("daemon.log")); console.error(`What the team's program said:\n${at ? readFileSync(join(home, at), "utf8").slice(-6000) : "nothing"}`); throw e;
   } finally { await team("down").catch(() => {}); await team("office", "stop").catch(() => {}); rmSync(home, { recursive: true, force: true }); }
 });

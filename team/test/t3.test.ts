@@ -1,24 +1,25 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import t3 from "../src/connectors/engine/t3.ts";
+import { program } from "./program.ts";
 
 process.env.AGENT_TEAM_T3_HOME = "/nowhere/t3"; // the stand-in does not look at it
+const made: string[] = []; after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
 
 /** A stand-in for the `t3` command that answers with what T3 Code 0.1.16 printed for a real thread. */
 function fakeT3(options: object = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "team-t3-")), bin = join(dir, "t3");
+  const dir = mkdtempSync(join(tmpdir(), "team-t3-")), bin = join(dir, "t3"); made.push(dir);
   const thread = { threadId: "th1", link: "https://app.t3.codes/threads/e/th1", projectId: "p1", status: "completed", activeRunId: null, runtimeMode: "auto", worktreePath: "/w/engineer-1", runCount: 1, pendingRequestCount: 0 };
   writeFileSync(join(dir, "thread.json"), JSON.stringify({ thread, messages: [], error: null }));
   writeFileSync(join(dir, "list.json"), "[]");
-  writeFileSync(bin, `#!/bin/sh\necho "$T3CODE_HOME" >> "${dir}/homes"\nfor a in "$@"; do printf '%s\\n' "$a" >> "${dir}/calls"; done\nif [ "$2" = list ]; then cat "${dir}/list.json"; elif [ "$2" = start ]; then echo '{"threadId":"th1","thread":{"threadId":"th1"}}'; else cat "${dir}/thread.json"; fi\n`);
-  chmodSync(bin, 0o755);
+  program(bin, `#!/bin/sh\necho "$T3CODE_HOME" >> "${dir}/homes"\nfor a in "$@"; do printf '%s\\n' "$a" >> "${dir}/calls"; done\nif [ "$2" = list ]; then cat "${dir}/list.json"; elif [ "$2" = start ]; then echo '{"threadId":"th1","thread":{"threadId":"th1"}}'; else cat "${dir}/thread.json"; fi\n`);
   return { engine: t3({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin, ...options } }), calls: () => readFileSync(join(dir, "calls"), "utf8"),
     homes: () => [...new Set(readFileSync(join(dir, "homes"), "utf8").trim().split("\n"))],
     /** From now on the command fails, and says this. */
-    fails: (text: string) => writeFileSync(bin, `#!/bin/sh\necho "${text}" >&2; exit 1\n`),
+    fails: (text: string) => program(bin, `#!/bin/sh\necho "${text}" >&2; exit 1\n`),
     /** What T3 says about this thread in its list. */
     lists: (...rows: object[]) => writeFileSync(join(dir, "list.json"), JSON.stringify(rows.map((r) => ({ threadId: "th1", projectId: "p1", status: "completed", runtimeMode: "auto", waitingForInput: false, updatedAt: "1", ...r })))),
     asked: (what: string) => (readFileSync(join(dir, "calls"), "utf8").match(new RegExp(`^${what}$`, "gm")) ?? []).length,
@@ -86,7 +87,7 @@ const MANIFEST = { fetchedAtMs: 1, manifest: { version: 1, providers: { codex: {
   models: [{ slug: "claude-opus-5-6", name: "Claude Opus 5.6", aliases: ["opus", "opus-5.6"], status: "current", profile: "opus-5-6" }, { slug: "claude-opus-4-5", name: "Claude Opus 4.5", status: "legacy", profile: "opus-4-5" }, { slug: "claude-tiny", name: "Tiny", status: "current", profile: "tiny" }],
   profiles: { "opus-5-6": { capabilities: { optionDescriptors: [{ id: "effort", type: "select", options: [{ id: "low" }, { id: "medium", isDefault: true }, { id: "max" }, { id: "ultracode" }, { id: "ultrathink" }], promptInjectedValues: ["ultrathink"] }] } }, tiny: { capabilities: { optionDescriptors: [{ id: "thinking", type: "boolean" }] } } } } } } };
 test("the models come from the list that T3 keeps, without the settings that are not an effort", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "team-t3home-")), was = process.env.AGENT_TEAM_T3_HOME, x = fakeT3(); process.env.AGENT_TEAM_T3_HOME = home; t.after(() => { process.env.AGENT_TEAM_T3_HOME = was; });
+  const home = mkdtempSync(join(tmpdir(), "team-t3home-")), was = process.env.AGENT_TEAM_T3_HOME, x = fakeT3(); process.env.AGENT_TEAM_T3_HOME = home; t.after(() => { process.env.AGENT_TEAM_T3_HOME = was; rmSync(home, { recursive: true, force: true }); });
   assert.deepEqual(await x.engine.models!(), []); mkdirSync(join(home, "userdata")); const put = (o: unknown) => writeFileSync(join(home, "userdata/model-manifest.json"), typeof o === "string" ? o : JSON.stringify(o)); put(MANIFEST);
   assert.deepEqual(await x.engine.models!(), [{ name: "claude-opus-5-6", label: "Claude Opus 5.6", aka: ["opus", "opus-5.6"], efforts: ["low", "medium", "max"], usual: "medium", old: false }, { name: "claude-opus-4-5", label: "Claude Opus 4.5", aka: [], efforts: [], usual: undefined, old: true }, { name: "claude-tiny", label: "Tiny", aka: [], efforts: [], usual: undefined, old: false }]);
   for (const odd of ["{", "null", { manifest: { providers: {} } }, { manifest: { providers: { claudeAgent: { models: "soon" } } } }]) { put(odd); assert.deepEqual(await x.engine.models!(), []); } // another version of T3 may keep it differently

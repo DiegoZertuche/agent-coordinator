@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { appStarter, writeStarter } from "../src/starter.ts";
 import tooOld from "../src/node-version.cjs";
 import { Store } from "../src/store.ts";
+import { program } from "../team/test/program.ts";
 import { temp } from "./temp.ts";
 import { LIMIT } from "./until.ts";
 
@@ -21,7 +22,7 @@ const run = (file: string, args: string[], env: Record<string, string> = {}, cwd
 function nodeOf(t: TestContext, version: string): string {
   const folder = realpathSync(temp(t)), node = join(folder, "node");
   writeFileSync(join(folder, "version.cjs"), `Object.defineProperty(process.versions, "node", { value: ${JSON.stringify(version)} });\n`);
-  writeFileSync(node, `#!/bin/sh\ncase $1 in\n  *node-version.cjs) exec '${process.execPath}' -r '${folder}/version.cjs' "$@" ;;\n  *) echo "started: $*"; exit 9 ;;\nesac\n`, { mode: 0o755 });
+  program(node, `#!/bin/sh\ncase $1 in\n  *node-version.cjs) exec '${process.execPath}' -r '${folder}/version.cjs' "$@" ;;\n  *) echo "started: $*"; exit 9 ;;\nesac\n`);
   return node;
 }
 
@@ -88,7 +89,7 @@ test("a start script goes on with an older version of the app, which has no chec
   const base = realpathSync(temp(t)), script = join(base, "app"), main = join(base, "older", "src", "main.ts"), old = join(base, "node");
   mkdirSync(dirname(main), { recursive: true });
   writeFileSync(main, `console.log("runs");\n`);
-  writeFileSync(old, `#!/bin/sh\ncase $1 in -e) exit 1 ;; esac\necho "a stack trace"; exit 1\n`, { mode: 0o755 });
+  program(old, `#!/bin/sh\ncase $1 in -e) exit 1 ;; esac\necho "a stack trace"; exit 1\n`);
   for (const node of [process.execPath, old]) {
     writeFileSync(script, appStarter({ main, node, env: {} }).replaceAll("/opt/homebrew/bin/node /usr/local/bin/node", process.execPath), { mode: 0o700 });
     assert.deepEqual(await run(script, []), { code: 0, out: "runs\n", err: "" });

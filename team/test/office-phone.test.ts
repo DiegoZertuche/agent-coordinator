@@ -1,12 +1,13 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { letGo, ownPort } from "./port.ts";
 import { OFFICE } from "../src/copy.ts";
+import { program } from "./program.ts";
 
 const NAME = "my-mac.example.ts.net", OTHERS = { TCP: { 443: { HTTPS: true }, [OFFICE]: { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:4300" } } }, [`${NAME}:${OFFICE}`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } } } };
 /** A stand-in for `tailscale` that keeps what is shared in a file, and answers like Tailscale 1.102 does. */
@@ -26,7 +27,7 @@ if (mode === "wait") { const t = setInterval(() => { if (fs.existsSync(dir + "/e
 `;
 function setUp(t: { after(f: () => Promise<void>): void }) {
   const home = mkdtempSync(join(tmpdir(), "team-phone-")), bin = join(home, "tailscale.cjs"), file = join(home, "office.json"), put = (f: string, x: unknown) => writeFileSync(join(home, f), typeof x === "string" ? x : JSON.stringify(x));
-  put("tailscale.cjs", `#!${process.execPath}\n${FAKE}`); chmodSync(bin, 0o755); put("serve.json", OTHERS); const status = { BackendState: "Running", Self: { DNSName: `${NAME}.` }, Peer: { k1: { OS: "iOS" }, k2: { OS: "linux" } } }; put("status.json", status);
+  program(bin, `#!${process.execPath}\n${FAKE}`); put("serve.json", OTHERS); const status = { BackendState: "Running", Self: { DNSName: `${NAME}.` }, Peer: { k1: { OS: "iOS" }, k2: { OS: "linux" } } }; put("status.json", status);
   const team = (a: string[], env: object = {}, heard?: (s: string) => void) => new Promise<{ code: number; out: string; err: string }>((ok) => { const p = execFile(join(import.meta.dirname, "../bin/team"), a, { encoding: "utf8", cwd: home, env: { ...process.env, AGENT_TEAM_HOME: home, TEAM_NODE: process.execPath, TEAM_KEY: "", CLAUDECODE: "", TEAM_TAILSCALE: bin, ...env } }, (e, out, err) => ok({ code: e ? 1 : 0, out, err })); if (heard) p.stderr!.on("data", heard); });
   t.after(async () => { put("mode", ""); await team(["office", "stop"]); rmSync(home, { recursive: true, force: true }); });
   const shared = () => JSON.parse(readFileSync(join(home, "serve.json"), "utf8")), kept = () => JSON.parse(readFileSync(file, "utf8"));

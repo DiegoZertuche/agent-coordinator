@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import openboard, { split } from "../src/connectors/messages/openboard.ts";
 import { signInAsPerson } from "./person.ts";
+import { program } from "./program.ts";
 
 const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
 
@@ -75,7 +76,7 @@ test("it says of each post whether it came from here or was written on the board
 });
 test("it finds its sign-ins again on the board when its note of them is damaged or gone, and reads nothing when it can't", { skip: missing }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "team-ob-")), note = join(dir, "logins-here.json"), broken = join(dir, "broken"), bin = join(dir, "openboard");
-  writeFileSync(bin, `#!/bin/sh\n[ "$1 $2" = "admin credentials" ] && [ -e "${broken}" ] && { echo "no such list" >&2; exit 1; }\nexec openboard "$@"\n`, { mode: 0o755 });
+  program(bin, `#!/bin/sh\n[ "$1 $2" = "admin credentials" ] && [ -e "${broken}" ] && { echo "no such list" >&2; exit 1; }\nexec openboard "$@"\n`);
   const make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }), here = (posts: { here?: boolean; text: string }[]) => posts.map((x) => [x.here, x.text]);
   let b = make(); const again = async () => { await b.close!(); b = make(); await b.setup(["runner"]); };
   try {
@@ -115,7 +116,7 @@ for (const host of ["127.0.0.1", "0.0.0.0"])
   test(`a new board never takes a program that got its port first for itself (${host})`, { skip: missing }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "team-ob-")), asked = join(dir, "asked"), go = join(dir, "go"), bin = join(dir, "openboard");
     // The real board, except that its first start waits until the other program is there.
-    writeFileSync(bin, `#!/bin/sh\nif [ "$1" = serve ] && [ ! -e '${asked}' ]; then\n  echo "$*" > '${asked}.new'; mv '${asked}.new' '${asked}'\n  while [ ! -e '${go}' ]; do sleep 0.05; done\n  sleep 0.5\nfi\nexec openboard "$@"\n`, { mode: 0o755 });
+    program(bin, `#!/bin/sh\nif [ "$1" = serve ] && [ ! -e '${asked}' ]; then\n  echo "$*" > '${asked}.new'; mv '${asked}.new' '${asked}'\n  while [ ! -e '${go}' ]; do sleep 0.05; done\n  sleep 0.5\nfi\nexec openboard "$@"\n`);
     const b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }); let other: Awaited<ReturnType<typeof hold>> | undefined;
     try {
       const ready = b.setup(["runner", "ada"]); ready.catch(() => {});

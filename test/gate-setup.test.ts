@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,6 +6,7 @@ import { Device } from "../src/device.ts";
 import { Gate, NotAllowed, type T3 } from "../src/gate.ts";
 import type { Setup } from "../src/pages.ts";
 import { createProject, Declined, sendNote } from "../src/t3.ts";
+import { program } from "../team/test/program.ts";
 import { FakeT3 } from "./fake-signin.ts";
 import { temp } from "./temp.ts";
 
@@ -119,7 +120,7 @@ test("what another coordinator says goes only from one on the list, also if it's
 });
 
 test("the note's text goes through standard input, and what goes wrong is said without it", async () => {
-  const { base } = setup(), command = join(base, "t3"), seen = join(base, "seen"), script = (end: string) => { writeFileSync(command, `#!/bin/sh\necho "$@" > '${seen}'\ncat >> '${seen}'\n${end}\n`); chmodSync(command, 0o755); };
+  const { base } = setup(), command = join(base, "t3"), seen = join(base, "seen"), script = (end: string) => { program(command, `#!/bin/sh\necho "$@" > '${seen}'\ncat >> '${seen}'\n${end}\n`); };
   script("echo '{\"threadId\":\"thread-1\",\"messageId\":\"message:1\"}'");
   assert.equal(await sendNote(command, "thread-1", "SECRET $(x) `y`\nline", join(base, "t3-home")), "message:1");
   assert.equal(readFileSync(seen, "utf8"), "thread send thread-1 - --json\nSECRET $(x) `y`\nline");

@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { run } from "../src/coord.ts";
 import { writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { readThreadId } from "../src/thread-id.ts";
+import { program } from "../team/test/program.ts";
 import { temp } from "./temp.ts";
 import { pause } from "./until.ts";
 
@@ -334,10 +335,8 @@ test("the starter works from any folder, with no server and almost no environmen
   mkdirSync(join(base, "bin"));
   symlinkSync(process.execPath, join(base, "bin", "node"));
   assert.equal((await exec(coord, ["--project", "One"], { PATH: `/usr/bin:/bin:${join(base, "bin")}` }, "/")).code, 0);
-  writeFileSync(join(base, "bin", "old"), "#!/bin/sh\nexit 9\n");
-  chmodSync(join(base, "bin", "old"), 0o755);
   mkdirSync(join(base, "bin2"));
-  symlinkSync(join(base, "bin", "old"), join(base, "bin2", "node"));
+  program(join(base, "bin2", "node"), "#!/bin/sh\nexit 9\n");
   assert.match((await exec(coord, ["--project", "One"], { PATH: `/usr/bin:/bin:${join(base, "bin2")}` }, "/")).err, /can't find Node/);
   writeFileSync(coord, text.replace("/src/coord.ts", "/moved/coord.ts"));
   const moved = await exec(coord, [], bare, "/");

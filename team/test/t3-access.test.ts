@@ -1,12 +1,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COPY, NAME } from "../src/copy.ts";
 import { connectT3, disconnectT3, t3Access } from "../src/connectors/engine/t3-access.ts";
+import { program } from "./program.ts";
 
 const DAY = 86_400_000;
 /** A stand-in for T3: its server, and the `t3` command that makes and ends codes and accesses. Addresses, fields and answers are those of T3 Code 0.1.18, as test/live/connect.ts checks. */
@@ -15,7 +16,7 @@ async function t3(t: TestContext) {
   for (const d of [bin, join(data, "userdata")]) mkdirSync(d, { recursive: true });
   type Book = { stuck?: boolean; prints?: string; codes: { id: string; label: string; credential: string; ttl: string }[]; sessions: { sessionId: string; client: { label: string }; issuedAt: string; token: string }[] };
   const get = (): Book => JSON.parse(readFileSync(book, "utf8")), put = (b: Book) => writeFileSync(book, JSON.stringify(b)); put({ codes: [], sessions: [] });
-  writeFileSync(join(bin, "t3"), `#!${process.execPath}
+  program(join(bin, "t3"), `#!${process.execPath}
 const fs = require("fs"), a = process.argv.slice(2), f = ${JSON.stringify(book)}, b = JSON.parse(fs.readFileSync(f)), at = (n) => a[a.indexOf(n) + 1], show = (x) => console.log(JSON.stringify(x));
 fs.appendFileSync(${JSON.stringify(said)}, process.env.T3CODE_HOME + " " + a.join(" ") + "\\n");
 const what = a.slice(1, 3).join(" ");
@@ -26,7 +27,7 @@ if (what === "pairing revoke") b.codes = b.codes.filter((c) => c.id !== a[3]);
 if (what === "session list") show(b.sessions.map(({ token, ...s }) => s));
 if (what === "session revoke" && !b.stuck) b.sessions = b.sessions.filter((s) => s.sessionId !== a[3]);
 fs.writeFileSync(f, JSON.stringify(b));
-`); chmodSync(join(bin, "t3"), 0o755);
+`);
   const x = { fail: "", quotes: false, asked: [] as any[], days: 30 }, grants = new Set<string>();
   let server: Server, origin = "";
   /** The same T3, with the same data, started again. It gets another port. */

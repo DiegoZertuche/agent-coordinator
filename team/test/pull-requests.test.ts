@@ -1,18 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { command } from "../src/core/commands.ts";
 import { git } from "../src/project.ts";
 import { openPr } from "../src/pr.ts";
 import { as, e1, lead, team, v1, you } from "./helpers.ts";
 import { repo } from "./repo.ts";
+import { program } from "./program.ts";
 
 /** A repo with a remote, a branch of the team, and a stand-in for `gh` that keeps what it is told. */
 function online() {
   const r = repo(), root = join(r.main, ".."), bare = join(root, "remote.git"), bin = join(root, "gh"), log = join(root, "gh-calls"); git(root, "init", "-q", "--bare", "remote.git"); git(r.main, "remote", "add", "origin", bare); git(r.main, "push", "-q", "origin", "main");
   git(r.main, "switch", "-q", "-c", "login"); r.put(r.main, "login.txt", "1"); git(r.main, "switch", "-q", "main");
-  writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$1 $2" in\n"pr list") cat '${root}/open' 2>/dev/null || echo '[]' ;;\n"pr create") if [ -f '${root}/broken' ]; then echo "no permission" >&2; exit 1; fi; cat > '${root}/body'; echo "Warning: 1 uncommitted change" >&2; echo https://example.com/pull/7 ;;\n"pr edit") cat > '${root}/body' ;;\nesac\n`); chmodSync(bin, 0o755);
+  program(bin, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$1 $2" in\n"pr list") cat '${root}/open' 2>/dev/null || echo '[]' ;;\n"pr create") if [ -f '${root}/broken' ]; then echo "no permission" >&2; exit 1; fi; cat > '${root}/body'; echo "Warning: 1 uncommitted change" >&2; echo https://example.com/pull/7 ;;\n"pr edit") cat > '${root}/body' ;;\nesac\n`);
   return { ...r, root, bin, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : ""), body: () => readFileSync(join(root, "body"), "utf8"), there: () => git(bare, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").trim().split("\n") };
 }
 

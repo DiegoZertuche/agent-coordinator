@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { Store } from "../src/store.ts";
 import { Changed, TeamSetups } from "../src/team-setup.ts";
 import { Teams } from "../src/teams.ts";
+import { program } from "../team/test/program.ts";
 import { StandTeams } from "./stand-teams.ts";
 import { temp } from "./temp.ts";
 import { until } from "./until.ts";
@@ -214,7 +215,7 @@ function gitFails(t: TestContext, dir: string, cmd: string, does = "exit 1") {
   const bin = join(dir, "bin"), once = join(dir, "once"), was = process.env.PATH, real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   mkdirSync(bin, { recursive: true });
   writeFileSync(once, "");
-  writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = ${cmd} ] && [ -f "${once}" ] && { rm "${once}"; ${does}; }; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  program(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = ${cmd} ] && [ -f "${once}" ] && { rm "${once}"; ${does}; }; done\nexec "${real}" "$@"\n`);
   process.env.PATH = `${bin}:${was}`;
   t.after(() => { process.env.PATH = was; });
 }

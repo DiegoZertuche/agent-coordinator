@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { COPY } from "../src/copy.ts";
 import { Declined, NotPaired, Refused, Unreachable, connect, declined } from "../src/t3.ts";
+import { program } from "../team/test/program.ts";
 import { temp } from "./temp.ts";
 
 const dir = temp();
@@ -46,7 +47,7 @@ test("a connection that fails means another version only if this one wasn't test
 /** A connection whose T3 command writes down which T3 it was called for. This runs inside another T3, as an agent does. */
 async function noting(t: TestContext, t3Home?: string) {
   const at = temp(t), t3Command = join(at, "t3"), called = join(at, "called"), was = process.env.T3CODE_HOME;
-  writeFileSync(t3Command, `#!/bin/sh\necho "$T3CODE_HOME" >> '${called}'\necho '{"messageId":"m1"}'\n`, { mode: 0o755 });
+  program(t3Command, `#!/bin/sh\necho "$T3CODE_HOME" >> '${called}'\necho '{"messageId":"m1"}'\n`);
   writeFileSync(join(at, "t3-device.json"), JSON.stringify({ key, token: "x", expires: Date.now() + 3600_000 }));
   process.env.T3CODE_HOME = "/the/real/one";
   t.after(() => { if (was === undefined) delete process.env.T3CODE_HOME; else process.env.T3CODE_HOME = was; });

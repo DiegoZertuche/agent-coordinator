@@ -8,6 +8,7 @@ import { NotAllowed } from "../src/gate.ts";
 import { Store } from "../src/store.ts";
 import { TeamCare } from "../src/team-care.ts";
 import { Teams } from "../src/teams.ts";
+import { GIT, program, SHORT_PATH } from "../team/test/program.ts";
 import { StandTeams } from "./stand-teams.ts";
 import { temp } from "./temp.ts";
 import { pause, until } from "./until.ts";
@@ -93,9 +94,14 @@ test("a team that doesn't answer a stop isn't said to be stopped, and a lost ans
 });
 
 test("a team that stops after all, once the app gave up on it, has no problem any more", async (t) => {
-  const { stand, care, teams, id, still, self } = await setup(t);
+  // It waits a second for each answer here, and the time that it keeps trying for passes only when the test says so.
+  const { stand, care, teams, id, still, self } = await setup(t, { patience: 1_000 }), { now } = Date, tries = t.mock.method(teams, "call");
+  let shift = 0;
+  t.mock.method(Date, "now", () => now() + shift);
   stand.silent = true;
   care.turn(id, "down", self);
+  await until("it tried more than once", () => tries.mock.callCount() > 1);
+  shift = 60_000;
   await still();
   assert.match(care.of(id).problem!, /may still be running/);
   stand.silent = false;
@@ -319,11 +325,11 @@ test("Ctrl+C on the app doesn't break off what it's doing to a team's folder", a
   const home = realpathSync(temp(t)), bin = join(home, "bin"), folder = join(home, "code"), at = (name: string) => join(home, name);
   for (const dir of [bin, folder]) mkdirSync(dir);
   writeFileSync(at(".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
-  for (const name of ["openboard", "t3"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+  for (const name of ["openboard", "t3"]) program(join(bin, name), "#!/bin/sh\n");
   // Its commit waits until the app is gone.
-  writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && { touch "${at("commits")}"; while [ ! -f "${at("go")}" ]; do sleep 0.05; done; }; done\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
+  program(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && { touch "${at("commits")}"; while [ ! -f "${at("go")}" ]; do sleep 0.05; done; }; done\nexec '${GIT}' "$@"\n`);
   const { CLAUDECODE: _, TEAM_KEY: _k, ...env } = process.env, app = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", `import { acts } from ${JSON.stringify(join(import.meta.dirname, "../src/teams.ts"))}; await acts(${JSON.stringify({ do: "setup", folder, repo: folder, branch: null })}, { home: ${JSON.stringify(at("teams"))}, t3Home: ${JSON.stringify(at("t3"))} });`],
-    { env: { ...env, HOME: home, PATH: `${bin}:/usr/bin:/bin` }, stdio: "ignore", detached: true });
+    { env: { ...env, HOME: home, PATH: `${bin}:${SHORT_PATH}` }, stdio: "ignore", detached: true });
   t.after(() => writeFileSync(at("go"), ""));
   await until("it's about to commit", () => existsSync(at("commits")));
   const ended = new Promise((resolve) => app.once("exit", resolve));

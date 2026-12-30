@@ -1,7 +1,8 @@
 // Stands in for the `tailscale` command, so no test can touch the real one. It keeps its entries in a file, does what
 // cmd/tailscale/cli/serve_v2.go of 1.102.3 does for the few commands the app uses, refuses all others, and writes down each call.
-import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { program } from "../team/test/program.ts";
 
 type State = { name: string; backend: string; certs: boolean; config: any; /** Doesn't answer. */ hang?: boolean; /** Prints this instead of JSON. */ says?: string; /** Fails when something is to change. */ refuse?: boolean; /** Does it, but fails to say so. */ late?: boolean;
   /** Another program's change, made at the same moment as the app's. */ meanwhile?: any };
@@ -17,8 +18,7 @@ export function standTailscale(dir: string, first: Partial<State> = {}) {
   const file = join(dir, "tailscale.json"), log = join(dir, "tailscale.log"), command = join(dir, "tailscale");
   const read = (): State => JSON.parse(readFileSync(file, "utf8")), write = (state: State) => writeFileSync(file, JSON.stringify(state));
   write({ name: NAME, backend: "Running", certs: true, config: structuredClone(OTHERS), ...first });
-  writeFileSync(command, `#!/bin/sh\nexec '${process.execPath}' --disable-warning=ExperimentalWarning '${import.meta.filename}' '${dir}' "$@"\n`);
-  chmodSync(command, 0o755);
+  program(command, `#!/bin/sh\nexec '${process.execPath}' --disable-warning=ExperimentalWarning '${import.meta.filename}' '${dir}' "$@"\n`);
   return {
     command, name: NAME,
     /** The same without a process of its own, which is many times faster. */

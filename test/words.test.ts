@@ -2,11 +2,12 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { temp } from "./temp.ts";
 import { LIMIT } from "./until.ts";
+import { program } from "../team/test/program.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const COMMANDS = ["start", "add", "remove", "instructions", "phone", "autostart", "pair"];
@@ -15,7 +16,7 @@ const COMMANDS = ["start", "add", "remove", "instructions", "phone", "autostart"
 async function setup(t: TestContext) {
   const base = temp(t), dir = join(base, "data"), stub = join(base, "stub"), called = join(base, "called");
   mkdirSync(dir);
-  writeFileSync(stub, `#!/bin/sh\necho "$@" >> '${called}'\nexit 1\n`, { mode: 0o755 });
+  program(stub, `#!/bin/sh\necho "$@" >> '${called}'\nexit 1\n`);
   let asked = 0;
   const app = createServer((client) => { asked++; client.on("error", () => {}).end("http://127.0.0.1:9/#made-up\n{}\n"); });
   await new Promise<void>((resolve) => app.listen(join(dir, "app.sock"), resolve));
@@ -26,7 +27,7 @@ async function setup(t: TestContext) {
     execFile(process.execPath, ["--disable-warning=ExperimentalWarning", join(ROOT, "src", "main.ts"), ...args], { env, timeout: LIMIT }, (error, out, err) => resolve({ code: error ? Number(error.code ?? -1) : 0, out, err })).stdin!.end();
   });
   const touched = () => ({ asked, called: existsSync(called) ? readFileSync(called, "utf8") : "", files: [readdirSync(base).sort(), readdirSync(dir)] });
-  return { run, touched, untouched: { asked: 0, called: "", files: [["data", "stub"], ["app.sock"]] } };
+  return { run, touched, untouched: { asked: 0, called: "", files: [["data", "stub", "stub.sh"], ["app.sock"]] } };
 }
 
 test("help lists the npm commands, ends with 0 and does nothing", async (t) => {

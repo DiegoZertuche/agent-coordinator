@@ -4,21 +4,22 @@ import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { GIT, program, SHORT_PATH } from "./program.ts";
 
 /** What setting up a team does to someone's folder, when that folder is odd or something breaks off. */
 const SETTINGS = ".claude/settings.json", CONFIG = ".team/config.json", TEAM = [SETTINGS, CONFIG];
 function computer(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-careful-"))), bin = join(home, "bin"), at = join(home, "code/course"); mkdirSync(at, { recursive: true });
-  const put = (f: string, body: string | object, mode = 0o644) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof body === "string" ? body : JSON.stringify(body), { mode }); return f; };
+  const put = (f: string, body: string | object, mode = 0o644) => { mkdirSync(dirname(f), { recursive: true }); if (dirname(f) === bin) return program(f, String(body)); writeFileSync(f, typeof body === "string" ? body : JSON.stringify(body), { mode }); return f; };
   put(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n[protocol \"file\"]\nallow=always\n");
   for (const name of ["openboard", "t3"]) put(join(bin, name), "#!/bin/sh\n", 0o755);
   const { TEAM_KEY: _k, TEAM_DIR: _d, CLAUDECODE: _c, TEAM_AS_PERSON: _p, ...rest } = process.env;
-  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: join(home, "state"), AGENT_TEAM_T3_HOME: join(home, "t3-data"), PATH: `${bin}:/usr/bin:/bin` };
+  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: join(home, "state"), AGENT_TEAM_T3_HOME: join(home, "t3-data"), PATH: `${bin}:${SHORT_PATH}` };
   const act = (q: object, more: NodeJS.ProcessEnv = {}) => new Promise<any>((ok) => { const c = execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/act.ts")], { env: { ...env, ...more } }, (e, o) => ok(o ? JSON.parse(o) : { died: e?.signal })); c.stdin!.end(JSON.stringify(q)); });
   const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", dir, ...a], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const repo = (dir = at, files: Record<string, string | object> = {}) => { mkdirSync(dir, { recursive: true }); git(dir, "init", "-q"); put(join(dir, "a.txt"), "1"); for (const [f, b] of Object.entries(files)) put(join(dir, f), b); git(dir, "add", "."); git(dir, "commit", "-qm", "mine"); return dir; };
   /** A git that does something else around one of its commands, once. */
-  const trick = (cmd: string, before: string, after = "") => put(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "${cmd}" ] && [ -f "${home}/trick" ] && { rm "${home}/trick"; ${before || ":"}; /usr/bin/git "$@" || exit 1; ${after || ":"}; exit 0; }; done\nexec /usr/bin/git "$@"\n`, 0o755) && put(join(home, "trick"), "");
+  const trick = (cmd: string, before: string, after = "") => put(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "${cmd}" ] && [ -f "${home}/trick" ] && { rm "${home}/trick"; ${before || ":"}; '${GIT}' "$@" || exit 1; ${after || ":"}; exit 0; }; done\nexec '${GIT}' "$@"\n`, 0o755) && put(join(home, "trick"), "");
   const look = (folder = at) => act({ do: "look", folder }), setup = (folder = at, more: object = {}) => act({ do: "setup", folder, ...more });
   /** Everything that git and the folder hold, to see that nothing changed. */
   const all = (dir = at) => execFileSync("sh", ["-c", 'cd "$0"; find . -type f -not -name index | sort | xargs shasum; find . -type l; git ls-files -s 2>/dev/null || true', dir], { env, encoding: "utf8" });
@@ -121,7 +122,7 @@ test("the commit goes where it was said to go, or nowhere", async (t) => {
   const c = computer(t); c.repo(); c.git(c.at, "branch", "other"); const set = (more: object, folder = c.at) => c.setup(folder, more), why = async (r: Promise<any>) => { const { no, why } = await r; return [no, why?.why, why?.what]; };
   assert.deepEqual(await why(set({ repo: c.at, branch: "other" })), ["in-the-way", "branch", ["other", "main"]]); assert.deepEqual(await why(set({ repo: join(c.home, "code"), branch: "main" })), ["in-the-way", "moved", undefined]); assert.deepEqual(await why(set({ repo: c.at, branch: null })), ["in-the-way", "moved", undefined], "there was no git here"); assert.equal(c.git(c.at, "status", "--porcelain"), "", "nothing was written either");
   // The person switches in the very moment.
-  c.trick("add", "", `/usr/bin/git -C "${c.at}" symbolic-ref HEAD refs/heads/other`); assert.deepEqual(await why(set({ repo: c.at, branch: "main" })), ["in-the-way", "branch", ["main", "other", ...TEAM]], "and that they are there"); for (const b of ["main", "other"]) assert.equal(c.git(c.at, "rev-list", "--count", b).trim(), "1");
+  c.trick("add", "", `'${GIT}' -C "${c.at}" symbolic-ref HEAD refs/heads/other`); assert.deepEqual(await why(set({ repo: c.at, branch: "main" })), ["in-the-way", "branch", ["main", "other", ...TEAM]], "and that they are there"); for (const b of ["main", "other"]) assert.equal(c.git(c.at, "rev-list", "--count", b).trim(), "1");
   c.git(c.at, "symbolic-ref", "HEAD", "refs/heads/main"); assert.equal((await set({ repo: c.at, branch: "main" })).ok, true); assert.deepEqual(["main", "other"].map((b) => c.git(c.at, "rev-list", "--count", b).trim()), ["2", "1"]);
   assert.equal((await set({ repo: c.at, branch: "other" })).ok, true, "there is nothing left to commit"); const d = join(c.home, "code/new"); mkdirSync(d); assert.equal((await set({ repo: d, branch: null }, d)).ok, true);
 });

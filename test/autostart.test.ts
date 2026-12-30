@@ -2,7 +2,7 @@
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:net";
 import { dirname, join, relative } from "node:path";
@@ -12,6 +12,7 @@ import { config as readConfig } from "../src/config.ts";
 import { Log } from "../src/log.ts";
 import { start } from "../src/main.ts";
 import { askRunning } from "../src/running.ts";
+import { program } from "../team/test/program.ts";
 import { standLaunchctl } from "./stand-launchctl.ts";
 import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
@@ -26,8 +27,7 @@ async function setup(t: TestContext, { paired = true, runs = false, name = "coor
   mkdirSync(dir);
   const bin = join(base, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "t3"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(bin, "t3"), 0o755);
+  program(join(bin, "t3"), "#!/bin/sh\nexit 1\n");
   // Nothing answers there, so the app waits for T3, as it does before T3 is up.
   const env = { PATH: `${bin}:/usr/bin:/bin`, COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: String(await freePort()), COORDINATOR_PHONE_PORT: String(await freePort()), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_HOME: join(base, "t3-home"),
     COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off", COORDINATOR_LAUNCHCTL: stand.command, COORDINATOR_LAUNCH_AGENTS: join(base, "LaunchAgents") };
