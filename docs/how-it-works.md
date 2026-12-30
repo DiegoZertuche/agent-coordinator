@@ -145,7 +145,7 @@ The button in the message box shows what T3 has for the thread, such as "Opus 5.
 - **An effort goes with the model it was tapped for.** If the coordinator has another one by then, the page says that it has changed.
 - **From one provider to another** T3 gives the new one the chat itself, as text in front of the next message, and not a summary. It leaves out the oldest parts of a long one. Back again, it gives only what came in between. The page says so before the next reply. The coordinator keeps its folder, its files and its thread, so its tasks and links stay.
 - **Only a tap on a signed-in page does it,** for a coordinator on the list. Threads and a team's agents have no button, and `coord` has no command for it.
-- **Codex as a coordinator** was [tried](findings.md#codex-as-a-coordinator). It reads only `AGENTS.md` by itself, not the other files.
+- **Codex as a coordinator** was [tried](findings.md#codex-as-a-coordinator). It loads only `AGENTS.md` by itself, which tells it to read the other files in full at the start and after a compaction.
 
 ## Tasks, questions and `coord`
 

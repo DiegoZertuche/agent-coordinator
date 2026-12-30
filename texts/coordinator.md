@@ -17,7 +17,7 @@ Those threads don't get your notes. Anything they need goes in your message to t
 - `decisions.md`: my decisions and preferences, with dates.
 - `checklists.md`: briefing a thread, checking its work, and running routines.
 
-Read these files at the start of a session. Update them whenever something changes. Never store secrets in them.
+Read `ways-of-working.md`, `project.md` and `status.md` in full at the start of a session and after a chat is compacted, unless they're already loaded. Update them whenever something changes. Never store secrets in them.
 
 - **Keep the lists true.** I see your tasks and threads in the app all the time, so a list that's behind is wrong.
 - Update `status.md` and `decisions.md` with the `coord` command, not by hand. It changes the file and the app together.

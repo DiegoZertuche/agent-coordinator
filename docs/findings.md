@@ -11,7 +11,7 @@ Seen on 2026-12-30 with T3 Code 0.1.18 on throwaway servers (`test/live/codex.ts
 - **It ends turns as the app expects,** with the line for a question and with `Nothing for you.`
 - **From Claude to Codex and back,** both knew what had been said, also to the other one. The page showed the chat as before, and the permission mode stayed `auto`.
 - **It reads only `AGENTS.md` by itself.** `CLAUDE.md` loads the other files for Claude, but Codex has nothing like it. Asked without tools, it didn't know a word from `ways-of-working.md`, neither as a new coordinator nor after a switch. "Read these files at the start of a session" wasn't enough: it searched them for one heading. After the app's note about a changed file, which names them, it read all of them.
-- **A clearer line helps.** With one in `AGENTS.md` that names the three files and says to read them in full, also after a compaction, it did so before its hello, at its first message after a switch, and after a compaction. That was tried once each, in a copy. Claude opened none of them again. The line isn't in `texts/`, because those are the user's words.
+- **A clearer line helps.** With one in `AGENTS.md` that names the three files and says to read them in full, also after a compaction, it did so before its hello, at its first message after a switch, and after a compaction. That was tried once each, in a copy. Claude opened none of them again. The line is in `texts/coordinator.md` since that day.
 - **Not shown:** a long chat. The one that was compacted was short.
 
 ## Changing a coordinator's model

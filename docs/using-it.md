@@ -62,7 +62,7 @@ The button below the text in the message box shows the model and effort, such as
 - **With another provider,** the coordinator gets your chat first, shortened if it's long, and uses your plan there.
 - **If you change it in T3,** the app shows that.
 
-This is for that one coordinator. The threads it starts go by "Default model", below. **Codex reads only the main one of the coordinator's files by itself,** so it can miss what's in "Ways of working" until it's told to read it.
+This is for that one coordinator. The threads it starts go by "Default model", below. **Codex loads only the main one of the coordinator's files by itself,** and that one tells it to read the others at the start.
 
 ## Change what coordinators are told
 

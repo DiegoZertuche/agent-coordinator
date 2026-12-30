@@ -18,7 +18,7 @@ test("the fixed part has nothing left to fill in, and no notes", () => {
 /** The words that were agreed on. A change to one of these texts needs the owner's OK first, and then its new sum here. */
 const AGREED = {
   "checklists.md": "f815c84412d7c655dd1f7de14b37ad3d63d3f51179eabdd885c4ac79ab864bc9",
-  "coordinator.md": "8124c9ed12d3605f869e918dd768539c69b95563a913dfdc494702468aeaca02",
+  "coordinator.md": "7c2b334ddde58cd8b0366aff874dd43a4b2385fce3618f15bad30155c435eae2",
   "message.md": "fa9928d1b201a8110368355ba46a50446f6bc4bfab726809b597670556a65dea",
   "start.md": "148bb31840e6e3f74f39185407a36a375abfed2af014d5bc8b71f9cda3f3bfa9",
   "ways-of-working.md": "0cc8706652b0c6f1cd0520758d61ff41b0e89edfd269779a6e58f90b7cd8dba2",
