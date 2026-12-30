@@ -2,7 +2,6 @@
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
-import { catalogOf } from "../src/models.ts";
 import { Declined } from "../src/t3.ts";
 import { OPUS, providers, providersWith } from "./catalog.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
@@ -232,7 +231,7 @@ describe("on a computer", () => {
     const { now, pop, row, standin, changes } = await start(t);
     await now.click();
     await row("GPT-6 Luna").waitFor();
-    standin.catalog = catalogOf(providersWith("codex", { enabled: false }));
+    standin.providers = providersWith("codex", { enabled: false });
     await row("GPT-6 Luna").click();
     await pop.locator(".wrong").waitFor();
     assert.equal(await pop.locator(".wrong").textContent(), "T3 doesn’t offer this model any more.");
@@ -243,7 +242,7 @@ describe("on a computer", () => {
   test("only one provider, and a very long name", async (t) => {
     const long = "A model with a name that goes on for much longer than any button in this box could ever be wide enough for, really";
     const only = providersWith("codex", { enabled: false }).map((one: any) => (one.instanceId === "claudeAgent" ? { ...one, models: [{ ...one.models[0], name: long }, one.models[1]] } : one));
-    const { page, now, names } = await start(t, { size: "small", before: async () => {}, board: (_board, standin) => { standin.catalog = catalogOf(only); } });
+    const { page, now, names } = await start(t, { size: "small", before: async () => {}, board: (_board, standin) => { standin.providers = only; } });
     await now.click();
     assert.deepEqual((await names()).map(([name]) => name), ["Claude", "Effort"]);
     const [frame, at] = [await box(page, "#box"), await box(page, "#model")];
@@ -330,7 +329,7 @@ for (const size of ["wide", "phone"] as Size[]) {
 }
 
 test("nothing usable under Default model: the field asks, and what T3 refuses is said there", async (t) => {
-  const { page, standin } = await open(t, {}, { board: (_board, standin) => { standin.catalog = catalogOf(providersWith("claudeAgent", { enabled: false })); } });
+  const { page, standin } = await open(t, {}, { board: (_board, standin) => { standin.providers = providersWith("claudeAgent", { enabled: false }); } });
   await page.locator("[data-kind=solo]").click();
   const field = page.locator("#n-model"), wrong = page.locator("#newform .wrong");
   await until("it asks", async () => (await field.textContent()) === "Choose a model");
@@ -344,7 +343,7 @@ test("nothing usable under Default model: the field asks, and what T3 refuses is
   await page.getByRole("radio", { name: "GPT-6 Luna", exact: true }).click();
   await page.keyboard.press("Escape");
   assert.equal(await field.textContent(), "GPT-6 Luna · medium");
-  standin.catalog = catalogOf(providersWith("codex", { models: providers()[0].models.slice(0, 1) }));
+  standin.providers = providersWith("codex", { models: providers()[0].models.slice(0, 1) });
   await field.click();
   await until("Luna is gone", async () => (await page.getByRole("radio", { name: "GPT-6 Luna" }).count()) === 0);
   await page.keyboard.press("Escape");

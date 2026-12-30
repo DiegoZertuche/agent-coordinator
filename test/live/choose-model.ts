@@ -1,4 +1,4 @@
-// The user changes the model, the effort and the provider of a coordinator, as T3 really takes it. A stand-in for Claude's model, and Codex gets no turn, so it costs nothing: about half a minute.
+// The user changes the model, the effort and the provider of a coordinator, as T3 really takes it. A stand-in for Claude's model, and Codex gets no turn, so it costs nothing: about 15 seconds.
 //   node test/live/choose-model.ts [folder]
 import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";

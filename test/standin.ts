@@ -3,7 +3,8 @@ import * as t3 from "../vendor/t3-client/client.js";
 import type { NewProject } from "../src/gate.ts";
 import { Declined, type Connection } from "../src/t3.ts";
 import type { Project } from "../src/store.ts";
-import { catalog } from "./catalog.ts";
+import { catalogOf } from "../src/models.ts";
+import { providers } from "./catalog.ts";
 import { Thread } from "./threads.ts";
 
 export class Standin {
@@ -21,6 +22,8 @@ export class Standin {
   dropBeforeDispatch = false;
   /** T3's no: `always` refuses for good, `after` takes the command and still says no once. */
   refuse: "always" | "after" | null = null;
+  /** In these words. */
+  why = "T3 says no.";
   connections = 0;
   /** What the user added and no message has taken yet, by T3's ID, and the files of messages. T3 copies the first into the second. */
   files = new Map<string, Buffer>();
@@ -42,7 +45,7 @@ export class Standin {
   /** Notes that aren't from the user, with their thread. */
   notes: [threadId: string, text: string][] = [];
   /** What T3 offers, how often it was asked, and what happens before it answers. */
-  catalog = catalog();
+  providers = providers();
   asked = 0;
   beforeCatalog: () => unknown = () => {};
   /** Threads whose stream T3 refuses, although they exist. */
@@ -132,7 +135,7 @@ export class Standin {
           if (this.dropBeforeDispatch) { this.dropBeforeDispatch = false; this.drop(); throw new Error("cut"); }
           this.calls.push(["dispatch", command]);
           // As T3 does: a receipt for each ID, also for a no.
-          if (this.#refused.has(command.commandId) || this.refuse === "always") { this.#refused.add(command.commandId); throw new Declined("T3 says no."); }
+          if (this.#refused.has(command.commandId) || this.refuse === "always") { this.#refused.add(command.commandId); throw new Declined(this.why); }
           if (!this.#seen.has(command.commandId)) {
             // Without a receipt, so the same ID can be tried again with the files.
             const lost = command.attachments?.find((one: any) => !this.files.has(one.id));
@@ -206,7 +209,7 @@ export class Standin {
           this.afterNote();
           return id;
         },
-        catalog: async () => { live(); this.asked++; await this.beforeCatalog(); live(); return this.catalog; },
+        catalog: async () => { live(); this.asked++; await this.beforeCatalog(); live(); return catalogOf(this.providers); },
         projects: async () => { live(); return this.folders; },
         whole: async (threadId) => {
           live();

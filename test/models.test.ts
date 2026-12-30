@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { catalogOf, chosen, defaultOf, groupsOf, isSame, shownOf, type Selection } from "../src/models.ts";
+import { catalogOf, chosen, defaultOf, groupsOf, isOffered, isSame, shownOf, type Selection } from "../src/models.ts";
 import { STARTING } from "../src/render.ts";
 import { catalog, OPUS, providers, providersWith } from "./catalog.ts";
 
@@ -51,6 +51,29 @@ test("the newest is told by its version, not by its place", () => {
   assert.deepEqual(rows(from)[0], ["Claude", "Haiku 5.5", "Fable 5.2", "Sonnet 5.6", "Opus 5.6"]);
   from[1].models.push({ slug: "claude-opus-5-10", name: "Claude Opus 5.10", isCustom: false, capabilities: null });
   assert.deepEqual(rows(from)[0], ["Claude", "Haiku 5.5", "Fable 5.2", "Sonnet 5.6", "Opus 5.10"]);
+});
+
+test("only the first number is the version, so models that differ by another one both show", () => {
+  const model = (slug: string, name: string, more = {}) => ({ slug, name, isCustom: false, capabilities: null, ...more }), of = (...models: object[]) => rows(providersWith("codex", { models }))[1];
+  assert.deepEqual(of(model("a", "Llama 3 70B"), model("b", "Llama 4 70B"), model("c", "Llama 4 8B")), ["Codex", "Llama 4 70B", "Llama 4 8B"]);
+  assert.deepEqual(of(model("a", "Llama 4", { subProvider: "One" }), model("b", "Llama 4", { subProvider: "Two" })), ["Codex", "Llama 4 (One)", "Llama 4 (Two)"], "told apart by where they run");
+});
+
+test("a provider with backends of its own offers what those have that can be used", () => {
+  const model = (slug: string, name: string, subProvider: string) => ({ slug, name, subProvider, isCustom: false, capabilities: null });
+  const more = { subProviders: [{ name: "One" }, { name: "Two", unavailableReason: "Signed out" }], models: [model("a", "Llama 4", "One"), model("b", "Mistral 3", "Two")] };
+  for (const status of ["ready", "warning"]) {
+    const from = providersWith("codex", { ...more, status });
+    assert.deepEqual(rows(from), [CLAUDE, ["Codex", "Llama 4"]], status);
+    assert.equal(chosen(catalogOf(from), { provider: "codex", model: "b" }, OPUS), null);
+    assert.equal(isOffered(catalogOf(from), { instanceId: "codex", model: "b" }, OPUS), false);
+    assert.deepEqual(rows(from, { instanceId: "codex", model: "b" })[1], ["Codex", "Llama 4", "Mistral 3"], "the present one stays");
+  }
+});
+
+test("a name is only shortened if one is left", () => {
+  const of = (displayName: string, name: string) => rows(providersWith("codex", { displayName, models: [{ slug: "a", name, isCustom: false, capabilities: null }] }))[1][1];
+  assert.deepEqual([of("Gemini", "Gemini 3 Pro"), of("Codex", "GPT-5.3-Codex-Spark"), of("Codex", "GPT-6.3-Astra"), of("Codex", "GPT-6")], ["Gemini 3 Pro", "GPT-5.3 Codex Spark", "GPT-6.3 Astra", "GPT-6"]);
 });
 
 test("what runs now, in the provider's own words", () => {

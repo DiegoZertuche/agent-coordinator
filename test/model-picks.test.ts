@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Link } from "../src/link.ts";
 import { ModelPicks } from "../src/model-picks.ts";
-import { catalogOf, shownOf, type Selection } from "../src/models.ts";
+import { shownOf, type Selection } from "../src/models.ts";
 import { Store } from "../src/store.ts";
 import { catalog, OPUS, providersWith } from "./catalog.ts";
 import { Standin } from "./standin.ts";
@@ -83,6 +83,62 @@ test("choosing the present model again takes back what still waited", async (t) 
   standin.push("a");
   await looked();
   assert.deepEqual(sent(), []);
+});
+
+test("taking a choice back leaves the thread's other settings as T3 has them, also with another effort", async (t) => {
+  const { run, sent, chat, standin } = await setup(t, new Thread().ask("One").tool()), { picks, looked } = await run(), back = { provider: "claudeAgent", model: "claude-opus-5-5" };
+  chat.model = { instanceId: "claudeAgent", model: back.model, options: [{ id: "fastMode", value: true }, { id: "effort", value: "high" }] };
+  standin.push("a");
+  await looked();
+  picks.tap("a", SONNET);
+  assert.equal(picks.tap("a", back), "held");
+  assert.equal(picks.of("a"), null);
+  // One without this effort takes its own default, which nobody chose for the present model.
+  chat.model.options![1].value = "xhigh";
+  standin.push("a");
+  await looked();
+  picks.tap("a", { provider: "claudeAgent", model: "claude-opus-4-5" });
+  assert.equal(picks.of("a")!.want.options!.find(({ id }) => id === "effort")!.value, "high");
+  picks.tap("a", back);
+  assert.equal(picks.of("a"), null);
+  picks.tap("a", { provider: "claudeAgent", model: "claude-opus-4-5" });
+  picks.tap("a", SONNET);
+  assert.equal(picks.of("a")!.want.options!.find(({ id }) => id === "effort")!.value, "high");
+  picks.tap("a", back);
+  assert.equal(picks.of("a"), null, "also with another one in between");
+  picks.tap("a", SONNET);
+  picks.tap("a", { ...SONNET, effort: "max" });
+  picks.tap("a", back);
+  assert.deepEqual(picks.of("a")!.want, { ...chat.model, options: [{ id: "fastMode", value: true }, { id: "effort", value: "max" }] });
+  chat.end();
+  standin.push("a");
+  await until("T3 has it", () => sent().length === 1);
+  assert.deepEqual(chat.model.options, [{ id: "fastMode", value: true }, { id: "effort", value: "max" }]);
+});
+
+test("fast mode is there again when a choice is taken back that T3 already had on its way", async (t) => {
+  const { run, sent, chat, standin } = await setup(t), { picks, looked } = await run(), has = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "fastMode", value: true }, { id: "effort", value: "high" }] };
+  chat.model = structuredClone(has);
+  standin.push("a");
+  await looked();
+  let go = () => {};
+  const held = new Promise<void>((resolve) => { go = resolve; });
+  standin.onTheWay = async (command) => { if (command.modelSelection?.model === SONNET.model) await held; };
+  picks.tap("a", SONNET);
+  await until("it's on its way", () => picks.of("a")!.state === "sending");
+  picks.tap("a", { provider: "claudeAgent", model: has.model });
+  go();
+  await until("both arrived", () => sent().length === 2 && picks.of("a") === null);
+  assert.deepEqual(chat.model, has);
+});
+
+test("if the change would end work in the background, that's what the page says", async (t) => {
+  const { run, standin } = await setup(t), { picks } = await run();
+  standin.refuse = "always";
+  standin.why = "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.";
+  picks.tap("a", SONNET);
+  await until("T3 said no", () => picks.of("a")!.state === "refused");
+  assert.equal(picks.of("a")!.why, "Work is still running in the background, and this would end it. Try again once it’s done.");
 });
 
 test("a choice that's taken back while it's on its way ends where the user left it", async (t) => {
@@ -199,7 +255,7 @@ test("a turn that began just before keeps its provider, and the choice waits for
 
 test("a model or provider that's gone since isn't sent, and that's said", async (t) => {
   const { run, standin, sent } = await setup(t), { picks, link, shown } = await run();
-  standin.catalog = catalogOf(providersWith("codex", { enabled: false }));
+  standin.providers = providersWith("codex", { enabled: false });
   assert.equal(picks.tap("a", LUNA), "held", "the page was from before");
   await until("it's said", () => picks.of("a")!.state === "refused");
   assert.deepEqual([picks.of("a")!.why, sent(), shown()], ["T3 doesn’t offer this model any more.", [], "Opus 5.6 · high"]);
@@ -284,7 +340,7 @@ test("the catalog is read again now and then, and trouble with it leaves the con
   await link.askCatalog();
   assert.deepEqual([link.catalog, link.status, standin.connections], [catalog(), "connected", before]);
   standin.beforeCatalog = () => {};
-  standin.catalog = [];
+  standin.providers = [];
   let told = 0;
   link.on("change", () => told++);
   await link.askCatalog();

@@ -3,12 +3,12 @@ import { randomUUID } from "node:crypto";
 import { NOTE } from "./answers.ts";
 import { NotAllowed } from "./gate.ts";
 import type { Link } from "./link.ts";
-import { chosen, isSame, shownOf, type Choice, type Selection } from "./models.ts";
+import { chosen, isSame, shownOf, type Catalog, type Choice, type Selection } from "./models.ts";
 import type { Store } from "./store.ts";
 import { Declined } from "./t3.ts";
 
-/** `was` is what T3 may show until it has this one, `tried` whether T3 may have got it, and `again` that T3 gets it even if it shows it, because an earlier choice may still arrive there. */
-export type ModelPick = { projectId: string; id: string; was: Selection[]; want: Selection; state: "waiting" | "sending" | "sent" | "refused"; tried: boolean; again: boolean; why: string | null; at: number };
+/** `was` is what T3 may show until it has this one, `tried` whether T3 may have got it, and `again` that T3 gets it even if it shows it, because an earlier choice may still arrive there. `said` is the effort that the user tapped, as long as it has that one. */
+export type ModelPick = { projectId: string; id: string; was: Selection[]; want: Selection; state: "waiting" | "sending" | "sent" | "refused"; tried: boolean; again: boolean; said: string | null; why: string | null; at: number };
 
 /** How long T3 can take to show what it took. After that the page shows what T3 has, whatever that is. */
 const SHOWS = 10_000;
@@ -17,6 +17,16 @@ const PATIENCE = 5_000;
 
 /** How T3 0.1.18 says that another provider can't take over in the middle of a turn. */
 const isBusy = ({ message }: Declined) => /active turn/.test(message);
+
+/** And that the session would have to start afresh, while something still runs in the background there. */
+const wouldEnd = ({ message }: Declined) => /still running background/.test(message);
+
+/** The model that T3 has anyway, after another one that hasn't started. What that one lacked, such as fast mode, is still set in T3. Only an effort that the user chose for the other one goes along. */
+function back(catalog: Catalog | null, { provider, model, effort }: Choice, now: Selection, said: string | null): Selection | null {
+  const has = shownOf(catalog, now);
+  if (effort !== undefined || has.provider !== provider || has.model !== model) return null;
+  return said !== null && said !== has.effort && has.levels.includes(said) ? chosen(catalog, { provider, model, effort: said }, now) : now;
+}
 
 /** Every step is stored first, and what T3 may already have goes out again under the same ID, so closing the page or the app loses nothing and T3 takes each choice once. */
 export class ModelPicks {
@@ -57,13 +67,14 @@ export class ModelPicks {
     const result = pages.write(() => {
       const last = this.of(projectId), before = last && last.state !== "refused" ? last : null, base = before?.want ?? now, shown = shownOf(link.catalog, base);
       if (pick.effort !== undefined && (shown.provider !== pick.provider || shown.model !== pick.model)) return "changed";
-      const want = chosen(link.catalog, pick, base);
+      const want = back(link.catalog, pick, now, before?.said ?? null) ?? chosen(link.catalog, pick, base);
       if (want === null) return "gone";
       if (isSame(want, base)) return "same";
       pages.run("DELETE FROM modelPicks WHERE projectId = ?", projectId);
+      const said = pick.effort ?? (before?.said === shownOf(link.catalog, want).effort ? before!.said : null);
       // T3 may have got the one before, or get it yet.
       const late = before !== null && (before.tried || this.#busy.has(projectId));
-      if (late || !isSame(want, now)) pages.run("INSERT INTO modelPicks (projectId, id, was, want, state, again, at) VALUES (?, ?, ?, ?, 'waiting', ?, ?)", projectId, randomUUID(), JSON.stringify([now, ...(late ? [...before!.was, before!.want] : [])]), JSON.stringify(want), late ? 1 : 0, Date.now());
+      if (late || !isSame(want, now)) pages.run("INSERT INTO modelPicks (projectId, id, was, want, state, again, said, at) VALUES (?, ?, ?, ?, 'waiting', ?, ?, ?)", projectId, randomUUID(), JSON.stringify([now, ...(late ? [...before!.was, before!.want] : [])]), JSON.stringify(want), late ? 1 : 0, said, Date.now());
       return "held";
     });
     this.#next.delete(projectId);
@@ -120,7 +131,7 @@ export class ModelPicks {
       if (error instanceof NotAllowed) this.#end(pick);
       // A turn began just before. T3 remembers its no by the ID, so the next try needs another one.
       else if (error instanceof Declined && (isBusy(error) || this.#link.rest(projectId, null).working)) this.#set(pick, "state = 'waiting', id = ?", randomUUID());
-      else if (error instanceof Declined) this.#refuse(pick, "T3 didn’t change the model.");
+      else if (error instanceof Declined) this.#refuse(pick, wouldEnd(error) ? "Work is still running in the background, and this would end it. Try again once it’s done." : "T3 didn’t change the model.");
       // Anything else is the connection. It stays on its way and is sent again with the same ID.
     }
   }

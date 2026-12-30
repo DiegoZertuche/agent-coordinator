@@ -2,7 +2,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { catalogOf } from "../src/models.ts";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { OPUS, providersWith } from "./catalog.ts";
@@ -109,7 +108,7 @@ test("a message sent right after a choice comes after it in T3", async (t) => {
 
 test("opening the list asks T3 what it offers now", async (t) => {
   const { page, standin } = await setup(t), before = standin.asked;
-  standin.catalog = catalogOf(providersWith("codex", { enabled: false }));
+  standin.providers = providersWith("codex", { enabled: false });
   assert.equal((await page.post("models")).status, 204);
   assert.ok(standin.asked > before);
   await until("the page has it", () => page.of("mine")!.models!.length === 1 && page.feed.offers.groups.length === 1);
