@@ -136,15 +136,17 @@ test("the app itself ends while the team stops: once it's back and has looked, t
   await item.click();
   await says("Weather Desk is archived as soon as it has stopped.");
   await page.locator("#down", { hasText: "Stopping…" }).waitFor();
-  // One that has ended archives nothing any more. Here it goes on, and would as soon as it sees the team stop.
-  store.archive = () => {};
+  // One that has ended archives nothing any more. Here it goes on, and does as soon as it sees the team stop. Only that one time doesn't count.
+  const { archive } = store;
+  let ended = false;
+  store.archive = (one) => { if (ended) archive.call(store, one); ended = true; };
   // What the next app knows: nothing of the tap, and nothing of any team until it has read it.
   app.teamCare.of = () => ({ doing: null, problem: null });
   app.teams.of = (one) => ({ ...of.call(app.teams, one), run: null, problem: null, team: null });
   await hears();
   assert.equal(await note.innerText(), "Weather Desk is archived as soon as it has stopped.", "it doesn't know yet");
   made["Weather Desk"].stop();
-  await until("the app has read that it stopped", () => of.call(app.teams, id).run === "stopped");
+  await until("the app has read that it stopped, and the one that ended would archive it", () => of.call(app.teams, id).run === "stopped" && ended);
   app.teams.of = of;
   await hears();
   await says("Weather Desk has stopped, but it isn’t archived.");
@@ -326,6 +328,7 @@ for (const size of SIZES) for (const [what, id, goes] of [
   const was = away();
   await hears();
   assert.equal(await menu.isVisible(), false);
+  if (!isPhone(size)) assert.equal(await page.evaluate(() => document.activeElement?.id), "view", "the keyboard goes on from there");
   await page.mouse.click(place.x + place.width / 2, place.y + place.height / 2);
   await hears();
   assert.deepEqual(away(), was, "nobody else is archived");

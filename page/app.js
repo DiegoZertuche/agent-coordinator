@@ -550,7 +550,11 @@ function draw(changed = new Set()) {
   $('#side').setAttribute('aria-label', t ? 'Briefs and agents' : 'Tasks and threads');
   $('#listdots').hidden = !S.live;
   $('#headdots').hidden = !isPhone() || !(p ?? t) || bare;
-  if (!$('#menu').hidden && $('#menu').dataset.on !== String(S.pid)) menu(); // it was opened on someone who isn't open any more, and a tap in it would be for the next one
+  if (!$('#menu').hidden && $('#menu').dataset.on !== String(S.pid)) { // it was opened on someone who isn't open any more, and a tap in it would be for the next one
+    const held = $('#menu').contains(document.activeElement);
+    menu();
+    if (held) middle.focus({ preventScroll: true }); // or the keyboard would be nowhere
+  }
   away.item($('#menu [data-do=archive]'), bare || setup ? undefined : p ?? t);
   runsOn.item($('#menu [data-do=model]'), bare || setup ? undefined : p);
   for (const dots of document.querySelectorAll('.dots, #menu [data-do=rules]')) dots.classList.toggle('told', rules.told() && !(t && dots.id === 'headdots')); // a team's own menu has no Instructions
