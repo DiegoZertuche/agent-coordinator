@@ -1,4 +1,4 @@
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { call } from "../src/client.ts";
 import { TAKES } from "../src/core/commands.ts";
 import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
-import { isStarting, isOn, runs, stateOf } from "../src/runs.ts";
+import { alive, isStarting, isOn, runs, stateOf } from "../src/runs.ts";
 import { end } from "../src/start.ts";
 import { e1, lead, running, team, wakes, you } from "./helpers.ts";
 
@@ -95,6 +95,7 @@ function place(t: TestContext) {
   return { home, repo, dir, env, command, team: (...a: string[]) => command({}, ...a), pids, until, kept: () => new Store(join(dir, "team.db"), true) };
 }
 
+describe("stopping and starting the program itself", { concurrency: 4 }, () => {
 test("two that start a team at the same time start one", { timeout: 60_000 }, async (t) => {
   const p = place(t); await p.team("setup");
   for (const said of await Promise.all([p.team("up"), p.team("up"), p.team("up")])) assert.match(said, /running/);
@@ -169,7 +170,7 @@ test("a start that comes to nothing is no end by itself, unless whoever started 
   writeFileSync(board, hangs); const up = p.team("up").catch(() => {}); await p.until("it is in the middle of its start", () => existsSync(slow)); assert.equal(await runs(p.dir), "starting");
   const starter = await new Promise<string[]>((ok) => execFile("pgrep", ["-f", `${join(import.meta.dirname, "../src/cli.ts")} up`], (_e, o) => ok(o.trim().split("\n").filter(Boolean)))), daemon = Number((await p.pids())[0]);
   const mine = await new Promise<number>((ok) => execFile("ps", ["-o", "ppid=", "-p", String(daemon)], (_e, o) => ok(Number(o)))); assert.ok(starter.includes(String(mine)), `${mine} of ${starter}`);
-  process.kill(mine, "SIGKILL"); process.kill(daemon, "SIGTERM"); await up; await p.until("both are gone", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "crashed");
+  process.kill(mine, "SIGKILL"); process.kill(daemon, "SIGTERM"); await up; await p.until("both are gone, and the system has cleared them away", () => !alive(mine) && !alive(daemon)); assert.equal(await runs(p.dir), "crashed");
   writeFileSync(board, works); assert.match(await p.team("up"), /running/); assert.equal(await runs(p.dir), "up");
 });
 // ---- a stop that the program itself does not take ----
@@ -221,4 +222,5 @@ test("an agent whose command can't be read gets a new key at the next start, and
   // Nothing can be written there either, so it can only be said. The team starts all the same.
   await again(); rmSync(own); mkdirSync(own); mkdirSync(join(own, "x")); const n = logged().length; await p.team("up");
   assert.deepEqual(logged().slice(n).filter((l) => l.kind === "error").map((l) => [l.actor, l.data.what]), [["core", "the command of coordinator"]]); assert.equal(await runs(p.dir), "up");
+});
 });

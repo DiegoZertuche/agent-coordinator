@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { allowPrs } from "../team/src/pr.ts";
 import { isPhone, sideways } from "./look.ts";
@@ -40,6 +40,7 @@ async function form(t: TestContext, options: Parameters<typeof open>[2] = {}, mo
     ready: () => until("the folder was looked at", () => go.isEnabled()), goal: view.locator(".msg.me", { hasText: "Plan the beds for spring." }), acts: () => app.stand.acts.map((act) => act.do).filter((what) => what !== "look") };
 }
 
+describe("making a team and taking care of it", { concurrency: 4 }, () => {
 for (const size of SIZES) test(`a team in a new folder: what goes in is said first, and then it has a goal (${size})`, async (t) => {
   const app = await form(t, { size }), { page, view, go, means, user, store } = app, home = join(user, "Projects", "garden-plan");
   assert.equal(await go.isDisabled(), true);
@@ -293,7 +294,7 @@ for (const size of SIZES) test(`limits, models and pull requests, each told apar
   await app.settings();
   await into(app, "set-limits");
   const more = view.getByLabel("At work at once: more"), less = view.getByLabel("Hours for one goal: less");
-  await more.click(); await more.click(); await less.click();
+  await more.dblclick(); await less.click(); // two by themselves can be further apart on a busy computer
   await until("the limits are kept", () => config().limits?.max_working === 30 && config().limits?.hours_per_goal === 20);
   assert.equal(app.does("limit").length, 2, "taps in a row are one change");
   await until("everyone together follows, as long as it isn't set", async () => (await view.locator("output").allTextContents()).join() === "30,90,20");
@@ -450,4 +451,5 @@ test("a coordinator alone is made as before, from the same page", async (t) => {
   await button(page, "Change").click();
   await page.locator("[data-kind=team]").click();
   assert.equal(await page.locator("#n-name").inputValue(), "Both", "what was typed stays");
+});
 });

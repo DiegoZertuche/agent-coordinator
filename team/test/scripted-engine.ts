@@ -12,7 +12,7 @@ export default function scripted(ctx: Context): Engine {
   const all: Record<string, { agent: string; dir: string; status: SessionStatus }> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const save = () => writeFileSync(file, JSON.stringify(all));
   const sh = (dir: string, cmd: string, input = "") => new Promise<string>((ok, bad) => {
-    const c = execFile("sh", ["-c", cmd], { cwd: dir, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o)) : ok(o))); c.stdin!.end(input);
+    const c = execFile("sh", ["-c", cmd], { cwd: dir, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o)) : ok(o))); c.stdin!.on("error", () => {}).end(input); // it may end before it has read that, and the whole team would end with it
   });
   const session = (dir: string) => `${dir}.jsonl`;
   /** What Claude Code would write to its session file, which is what a checker gets to read. */

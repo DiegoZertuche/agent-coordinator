@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { isPhone, sideways, type Size } from "./look.ts";
@@ -13,6 +13,7 @@ import { button, pause, picture, until } from "./page.ts";
 const back = (page: Page) => page.locator("#back").click();
 const NOT_YET = /coming soon/i;
 
+describe("teams on the page", { concurrency: 4 }, () => {
 test("the list has teams with the coordinators, and whoever needs you first", async (t) => {
   const { page, row, order } = await start(t);
   const names = await order();
@@ -196,11 +197,16 @@ test("what changes in a team shows by itself, and nobody walks without a reason"
   const all = () => Promise.all(["coordinator", "engineer-1", "engineer-2", "engineer-3", "verifier-1", "researcher-1"].map(place)), were = await all();
   await pause(1500);
   assert.deepEqual(await all(), were, "nothing changed, so nobody moved");
+  // The page notes every place on the way itself. Whoever only looks now and then can miss the walk on a busy computer.
+  await who("engineer-3").evaluate((el) => {
+    const passing = new Set<string>(), note = () => passing.add((el as HTMLElement).style.transform);
+    new MutationObserver(note).observe(el, { attributes: true, attributeFilter: ["style"] });
+    (window as any).passing = passing;
+  });
   made["Weather Desk"].move(4, "done");
   made["Weather Desk"].keeps.set("activity:verifier-1", "idle");
   await until("both rest", async () => (await who("engineer-3").locator("small").textContent()) === "resting" && (await who("verifier-1").locator("small").textContent()) === "resting");
-  const passing = new Set<string>();
-  await until("they walked there", async () => { const now = await place("engineer-3"); passing.add(now); await pause(120); return passing.size > 2 && now === (await place("engineer-3")); });
+  await until("they walked there", async () => { const now = await place("engineer-3"); await pause(120); return (await page.evaluate(() => (window as any).passing.size)) > 2 && now === (await place("engineer-3")); });
   const now = await all();
   assert.deepEqual(now.map((one, i) => one === were[i]), [true, true, true, false, false, true]);
   await see("3 at work. 2 of 6 briefs are done.");
@@ -398,4 +404,5 @@ test("a plan that can't be shown says so, can't be approved, and takes what to c
   await view.getByText("This plan can’t be shown, so it can’t start.").waitFor();
   assert.deepEqual(await view.locator(".ask .answers .btn").allTextContents(), ["Ask for changes"]);
   await picture(page, "team-plan-unread");
+});
 });

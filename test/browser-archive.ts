@@ -1,5 +1,5 @@
 // Archiving a project on the page and bringing it back: with a coordinator and with a team, at both sizes, with the keyboard, and in another window.
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { isPhone, sideways, type Size } from "./look.ts";
@@ -21,6 +21,7 @@ function handles(page: Page, size: Size = "wide") {
     offers: async () => { await dots.click(); await page.locator("#menu").waitFor(); return (await item.isVisible()) ? (await item.innerText()).split("\n").map((line) => line.trim()).filter(Boolean) : []; } };
 }
 
+describe("archiving a project", { concurrency: 4 }, () => {
 for (const size of SIZES) test(`a project with a coordinator is archived with one tap, and Undo takes it back (${size})`, async (t) => {
   const { page, row, offers, item, group, fold, undo, says, away, them, order } = await start(t, { size }), phone = isPhone(size), was = await order();
   assert.equal(await group.count(), 0, "the group is there only when something is in it");
@@ -128,34 +129,46 @@ for (const size of SIZES) test(`another window's tap comes in between: the one t
 });
 
 test("the app itself ends while the team stops: once it's back and has looked, the page says that it isn't archived", async (t) => {
-  const { page, app, made, ids, row, offers, item, note, says, away, stand, hears } = await start(t), id = ids["Weather Desk"], { of } = app.teams;
+  const { page, app, store, made, ids, row, offers, item, note, says, away, stand, hears } = await start(t), id = ids["Weather Desk"], { of } = app.teams;
   stand.silent = true;
   await row("Weather Desk").click();
   await offers();
   await item.click();
   await says("Weather Desk is archived as soon as it has stopped.");
   await page.locator("#down", { hasText: "Stopping…" }).waitFor();
+  // One that has ended archives nothing any more. Here it goes on, and would as soon as it sees the team stop.
+  store.archive = () => {};
   // What the next app knows: nothing of the tap, and nothing of any team until it has read it.
   app.teamCare.of = () => ({ doing: null, problem: null });
   app.teams.of = (one) => ({ ...of.call(app.teams, one), run: null, problem: null, team: null });
   await hears();
   assert.equal(await note.innerText(), "Weather Desk is archived as soon as it has stopped.", "it doesn't know yet");
   made["Weather Desk"].stop();
+  await until("the app has read that it stopped", () => of.call(app.teams, id).run === "stopped");
   app.teams.of = of;
+  await hears();
   await says("Weather Desk has stopped, but it isn’t archived.");
   assert.deepEqual(away(), []);
 });
 
 for (const [want, words] of [["up", "is running, so it isn’t archived."], ["down", "has stopped, but it isn’t archived."]] as const) test(`another tap comes so soon that the page never hears of the stop: it says so all the same (${want})`, async (t) => {
-  const { app, made, ids, row, offers, item, says, away } = await start(t), id = ids["Weather Desk"], self = made["Weather Desk"].self, { teamCare, web } = app, putAway = teamCare.putAway.bind(teamCare), of = teamCare.of.bind(teamCare);
-  teamCare.putAway = async (...args) => { await putAway(...args); teamCare.turn(id, want, self); };
+  // What the page does 4 seconds after its tap was taken waits here for a word. On a busy computer the stop can take longer than that.
+  const { app, page, made, ids, row, offers, item, says, away, hears } = await start(t, { before: (page) => page.addInitScript(() => {
+    const later = window.setTimeout, late: (() => void)[] = (window as any).late = [];
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 4000 ? late.push(run) : later(run, ms, ...rest))) as typeof setTimeout;
+  }) }), id = ids["Weather Desk"], self = made["Weather Desk"].self, { teamCare, web } = app, putAway = teamCare.putAway.bind(teamCare), of = teamCare.of.bind(teamCare);
+  let came = false;
+  teamCare.putAway = async (...args) => { await putAway(...args); teamCare.turn(id, want, self); came = true; };
   // Of a stop that's this quick the page only gets the end.
   if (want === "down") teamCare.of = (one) => ({ ...of(one), doing: null });
   await row("Weather Desk").click();
   await offers();
   await item.click();
-  await until("it's through", () => of(id).doing === null);
+  await until("the page's own tap was taken", () => page.evaluate(() => (window as any).late.length === 1));
+  await until("the other one is through", () => came && of(id).doing === null);
   web.onDevices();
+  await hears();
+  await page.evaluate(() => (window as any).late[0]());
   await says(`Weather Desk ${words}`);
   assert.deepEqual(away(), []);
 });
@@ -282,8 +295,17 @@ test("Undo goes when another window brought it back, and a tap on a page that ha
   await row("lantern").click();
   await offers();
   await there.offers();
-  await Promise.all([item.click(), there.item.click()]);
+  // The other window's tap is made before it can have heard, and reaches the server after this one's.
+  let tapped = false, go = () => {};
+  const first = new Promise<void>((resolve) => { go = resolve; });
+  await other.route("**/archive", async (route) => { tapped = true; await first; await route.continue(); });
+  await there.item.click();
+  await until("the other window's tap is on its way", () => tapped);
+  await item.click();
   await says("Lantern is archived.");
+  const answer = other.waitForResponse("**/archive");
+  go();
+  assert.equal((await answer).status(), 204, "it is archived, as they wanted");
   assert.deepEqual(away(), ["lantern"]);
   await there.fold.click();
   await button(there.group, "Bring back Lantern").click();
@@ -387,4 +409,5 @@ for (const size of SIZES) test(`a question that left the chat, with its red dot 
   await page.locator(phone ? "#tabs [data-tab=tasks]" : "#toggle").click();
   await page.locator("#lists").getByText("Checkout on phones").click();
   await until("the newer one is under its task", async () => (await asks.allTextContents()).join() === NEW);
+});
 });

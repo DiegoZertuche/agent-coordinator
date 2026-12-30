@@ -1,5 +1,5 @@
 // A team's board on the page: from the wall of its room to its threads, one of them, and the user's own words there. The teams are made up, with agent-team's own rules.
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { isPhone, sideways } from "./look.ts";
 import { PLAN } from "./made-teams.ts";
@@ -33,6 +33,7 @@ async function toBoard(app: App, name: string) {
   await app.view.getByText("You can join in.").waitFor();
 }
 
+describe("a team's board on the page", { concurrency: 4 }, () => {
 for (const size of SIZES) test(`the board on the wall opens, a thread on it too, and the way back leads the same way (${size})`, async (t) => {
   const app = { ...(await start(t, { size })), size }, { page } = app;
   await toBoard(app, "Weather Desk");
@@ -388,4 +389,5 @@ test("a thread that wasn't there for a moment can be opened again", async (t) =>
   await spot(app).click();
   await thread(app, "New numbers come").click();
   await app.view.getByText("Fine for the hours too.").waitFor();
+});
 });

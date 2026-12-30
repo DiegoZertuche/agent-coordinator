@@ -1,5 +1,5 @@
 // Talking to a team and answering it on the page: its chat, its agents, the plan, questions and goals. The teams are made up, with agent-team's own rules.
-import { test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { isPhone, sideways } from "./look.ts";
@@ -21,6 +21,7 @@ const small = (t: TestContext, options: Parameters<typeof start>[1] = {}) => sta
 const tasks = (app: App, name = "Lab") => app.made[name].keeps.all("select 1 from tasks").length;
 const row = async (app: App, name: string) => { await app.row(name).click(); await app.box.waitFor(); };
 
+describe("talking to a team", { concurrency: 4 }, () => {
 for (const size of SIZES) test(`a message goes to the coordinator, waits to be read, and its answer comes from T3 (${size})`, async (t) => {
   const app = await start(t, { size }), { page, made, life, standin, stand, says } = app, desk = made["Weather Desk"];
   await row(app, "Weather Desk");
@@ -197,8 +198,15 @@ test("two windows and two taps are one answer", async (t) => {
   await button(other.locator("#view"), "Approve the plan").waitFor();
   const both = [page, other].map((one) => button(one.locator("#view"), "Approve the plan"));
   for (const one of both) await rest(one);
-  // In one moment for each page: on a busy computer the second tap could come so late that it rightly counts for Undo.
-  await Promise.all([atOnce(page, () => both[0].dblclick()), atOnce(other, () => both[1].click({ timeout: 2000 }).catch(() => {}))]); // it may be gone already in the other one
+  // The other window's tap waits on its way until this one's are made. Or the first answer could take the button away before the others.
+  let tapped = false, go = () => {};
+  const first = new Promise<void>((resolve) => { go = resolve; });
+  await other.route("**/answer", async (route) => { tapped = true; await first; await route.continue(); });
+  await both[1].click();
+  await until("the other window's tap is on its way", () => tapped);
+  // In one moment: on a busy computer the second tap could come so late that it rightly counts for Undo.
+  await atOnce(page, () => both[0].dblclick());
+  go();
   await other.locator("#view .settled").waitFor();
   await pass();
   await until("it’s approved", () => tasks(app) === 3);
@@ -468,4 +476,5 @@ for (const size of SIZES) test(`a team whose program is from an earlier version 
   await button(bar, "Start again").click();
   await button(view, "Set the next goal").waitFor();
   assert.deepEqual([stand.acts.map(({ do: what }) => what), stand.calls, await bar.isVisible()], [["stop", "start"], [], false]);
+});
 });
