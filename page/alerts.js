@@ -1,5 +1,6 @@
 // Alerts for this browser: turning them on and off, telling the server what's being looked at, and taking away the ones that are dealt with.
-const ID = crypto.randomUUID();
+/** Which page this is. It says so with what it has open too. */
+export const ID = crypto.randomUUID();
 /** On the Mac someone is here only with the window in front and a key or the mouse in this time. A phone in someone's hand is enough. */
 const IDLE = 60_000;
 /** How often the server hears that someone is still here, and how often old alerts are looked for. */

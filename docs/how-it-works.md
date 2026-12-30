@@ -59,7 +59,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 |---|---|
 | `src/main.ts`, `src/parts.ts`, `src/config.ts`, `src/node-version.cjs` | The commands, how the parts are put together, the folders and ports, and saying in plain words if Node is too old (the versions are in `engines` in `package.json`) |
 | `src/gate.ts`, `src/link.ts`, `src/t3.ts`, `src/device.ts`, `src/thread-id.ts` | The way to T3: the check of the list, following threads, the connection, the key, and reading a thread's ID or link |
-| `src/chat.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
+| `src/chat.ts`, `src/whole.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
 | `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/models.ts`, `src/model-picks.ts`, `page/model.js` | Which models T3 offers, a choice on its way to T3, and the button, the list and the screen for it |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
@@ -211,20 +211,33 @@ If the user writes instead of tapping, here or in T3, the coordinator closes the
 
 ## A thread
 
-What it was asked, its latest progress, its task, and "Open in T3".
+All of it can be read here: what the thread, its coordinator and the user wrote there, from the newest message back to the first. It opens at its end, like the chat. At its start stand the title, what it was asked, its task and "Open in T3".
 
-- **Asked to:** one plain sentence the coordinator writes when it links the thread. T3's own first message is a long brief.
-- **Latest:** the thread's to-do steps if it keeps them in T3, otherwise its latest reply. Never raw commands and file edits. After an error it says "This turn ended with an error."
+- **Asked to:** one plain sentence the coordinator writes when it links the thread. T3's own first message is a long brief. It stands below that, shortened to five lines, with "Read all of it".
 - **State:** live from T3, except that a thread shows "needs you" while its task has an open question on the page.
 - **What the app can do there:** read, answer a request, pass on what the user writes, snooze it while it works, and settle it once its work is checked or its tasks are done. No message of its own, no stop, no other change.
+
+### Reading a thread
+
+`src/whole.ts` turns what T3 has of a thread into what the page shows, `src/link.ts` follows the thread and loads its older parts, and `src/view.ts` makes the text safe.
+
+- **Who wrote what** comes only from what T3 notes with each message, never from its words. The user's words are in their bubble, and the thread's are plain text. What its coordinator wrote stands as "From Juniper", as messages between coordinators do. Another thread of the project goes by its title, and everyone else is "another agent", "a scheduled task" or "a guest". T3's own notices are left out.
+- **Work is one line,** such as "Worked for 14 minutes", above the reply. While a turn runs, its remarks show as they come. Once it's through, they stand behind that line, as in T3, and a tap opens them. Remarks that are on the screen at that moment stay until they've left it. The latest turn stays open if it was stopped. A message that joins a running turn splits it, and the rest is "Continued for …".
+- **Commands, their output, file edits and thoughts never reach the page,** also not hidden. Neither does what the thread's own sub-agents say. While it works, the present step of its to-do list stands at the end if T3 has one, otherwise the dots.
+- **Long ones come in parts.** T3 sends the recent turns first, and older ones load on the way up. The gate asks T3 for each part, and before it hands one on it checks again that the thread is linked, sits in the project and isn't a team's. If it isn't so any more, nothing of that part gets out, and the thread leaves the page. A turn whose beginning isn't loaded yet shows only its reply, so nothing above it changes later.
+- **A page gets only the thread it has open.** It says which one, with an ID of its own that it makes when it's loaded. When the user leaves the thread, the page says that too, if need be once the Mac can be reached again. The app remembers it for 10 minutes after the page has lost its connection. Then a thread that no page has open is let go: nobody gets it, and after the next break in the connection to T3 the app has only its recent part again, and follows it only as long as its work isn't done.
+- **After a new start of the app** the page says again what it has open. The app then has only the recent part, so the page keeps the older ones it had. If so much came meanwhile that something would be missing in between, it opens the thread anew at the same place.
+- **While older parts load,** the first message in view stays where it is, not what stands above the thread's beginning. So whoever scrolls up reads on. If T3 can't be reached, what's there stays, and the rest loads once it's back.
+- **It opens again where the user left it,** and if that was its end, at the first message that has come since. The browser keeps the place (`places`), only as the IDs of two messages for each of the last 60 threads, and forgets it with the sign-in. An alert leads to what's new instead. If the place is far up, the page looks for it for 4 seconds at most, and else opens at the end.
+- **Finished, settled and archived threads** can be read as far as T3 gives them. The pages of a team's agents are apart from this.
 
 ### Writing to a thread
 
 The message box on a thread's page writes to that thread. It arrives in T3 as the user's own message.
 
 - **Who it goes to is always written above the box:** To “Fit checkout on a phone”, with the button "Write to the coordinator". The title is in quotes, because many read like an instruction. The button turns it into "To the coordinator, about “…”", which works as "About …" does on a task's page. Without room for all of it, only the title is cut, and on a phone "about …" is left out, because a letter or two of it would say nothing. Only the user turns it. Each of the two has a draft of its own, so words for one never go to the other.
-- **If the thread leaves the project while something is typed for it,** the page stays, says so, and keeps the words. Nothing goes to the coordinator in its place. If nothing was typed yet, the chat opens, and the box lets go of the keyboard, so that what the user is about to type doesn't go to the coordinator. The same goes for a project that's archived or taken off the list in another window.
-- **What was said** stands below the page's other parts, under "You and this thread": every message of the user's to that thread, here or in T3, and what it said from then on in that turn. What its coordinator and other agents wrote there isn't shown. Once there is such a talk, the thread's cards stand at its end, and "Latest" leaves out what the talk already shows. A thread nobody wrote to looks as before. Only what T3 sends of the thread at first is shown, without older turns.
+- **If the thread leaves the project while something is typed for it,** the page stays, says so, and keeps the words, but not what was written there. Nothing goes to the coordinator in its place. If nothing was typed yet, the chat opens, and the box lets go of the keyboard, so that what the user is about to type doesn't go to the coordinator. The same goes for a project that's archived or taken off the list in another window.
+- **What was said to the thread** is part of its conversation. What the user wrote to the coordinator about it stands above that, under "You and the coordinator". The thread's cards stand at the end.
 - **`src/gate.ts` checks again right before it sends:** the thread is linked, T3 says it sits in the project, and it isn't a coordinator's own. A thread that asks something gets nothing, because T3 could take the message as the answer. Neither does an archived one. The page says why, and the words stay in the box.
 - **An agent of a team is never taken for a linked thread,** also if a coordinator linked it. Only the team gives it work, tidies its thread and keeps T3 quiet about it. So the gate doesn't let it be shown, written to, answered, snoozed or settled, and `coord` says why and how to take it off. The page says where to write to it instead. Before it writes to a thread or settles one, the app reads the teams on its list, also if no page is open. If a team can't be read then, it goes by what it last saw. As long as the coordinator keeps such a link, the team's page doesn't show that agent's conversation either.
 - **Once:** each message has an ID that T3 takes only once. If T3's answer gets lost, the message counts as sent as soon as it shows in the thread, also after a restart of the app.
@@ -649,7 +662,10 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - "From Juniper" in the chat
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
   - "Archive" in the "…" menu, and "Archived" at the end of the list
-  - "You and this thread" and "You and the coordinator" on a thread's page
+  - "You and the coordinator" on a thread's page
+- **A thread as a whole,** from [its own mockup](look/thread.png), with pictures in [`look/screens/`](look/screens/) too:
+  - The present step stands there only if the thread keeps a to-do list in T3. Without one there are the dots.
+  - The line of a turn has an arrow if remarks stand behind it.
 - **The model of a coordinator,** from [its own mockup](look/model.png), with pictures in [`look/screens/`](look/screens/) too:
   - What a choice does stands above the list, not below it, so no row moves when it appears.
   - For another provider it says "Juniper gets your chat first, shortened if it's long", because T3 passes on the chat and no summary.

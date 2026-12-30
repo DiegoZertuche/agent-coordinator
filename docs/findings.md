@@ -35,6 +35,14 @@ Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/write-t
 - **A thread that waits for a permission** got nothing from the app and went on waiting. An archived one, and one that had moved to another T3 project, got nothing either.
 - **The coordinator got no turn.** T3 tells it when a thread it launched ends, but only for the turn it launched, not for the one the user started there.
 
+## Reading a linked thread
+
+Seen on 2026-12-30 with a throwaway T3 Code 0.1.18, with the app and with T3 closed in between, and a stand-in for the model (`test/live/whole-thread.ts`, 13 checks, under a minute, no model).
+
+- **T3 sends the recent part of a long thread first.** A thread of 45 turns opened in about 100 ms with 35 of its entries. The rest came in one more part, each turn once and in order.
+- **What the coordinator wrote carries its thread's ID,** also when it wrote with T3's own tool. So does the first message of a thread that it launched.
+- **With T3 away** an older part doesn't come, and what's there stays. A thread that moved to another project gives no more parts and leaves the page. No command and no output reached a page.
+
 ## What T3 still says about a team
 
 Seen on 2026-12-27 with T3 Code 0.1.18 on a throwaway server (`test/live/team-alerts.ts`): agent-team's real program with its agents in T3, and a stand-in for the model. "Rings" means that T3 doesn't count the turn's end as silent, by its own rule. No phone was there to hear it.
@@ -269,7 +277,7 @@ Seen on 2026-12-24 with T3 Code 0.1.16, on throwaway servers with their own data
 
 ### Steps are rare
 
-Opus 5.6 in Claude Code has no to-do list tool in these threads, so a thread shows its latest reply. The steps from T3's to-do list are tested only against made-up data.
+Opus 5.6 in Claude Code has no to-do list tool in these threads, so a thread that works shows the dots. The steps from T3's to-do list are tested only against made-up data.
 
 ### Other things worth knowing
 

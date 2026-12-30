@@ -110,11 +110,13 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   mkdirSync(user);
   fill?.(store, user);
   const between = away || reach ? await proxy(() => app.web.phonePort) : null;
-  const app = parts({
+  const make = (port: number) => parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
-    store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, act: (what) => stand.act(what), t3Home: stand.t3Home, teamEvery: 100, talkEvery: 50, agentSession,
+    store, connect: standin.connect, port, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, act: (what) => stand.act(what), t3Home: stand.t3Home, teamEvery: 100, talkEvery: 50, agentSession,
     delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
-  }), { link, web } = app;
+  });
+  let app = make(0);
+  const { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;
   if (between) await web.openPhone();
   app.start();
@@ -176,9 +178,18 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     async hears() {
       const before = await heard();
       for (const more of [1, 2, 3]) {
-        web.onDevices();
+        app.web.onDevices();
         await until("the page hears from the app", async () => (await heard()) >= before + more);
       }
+    },
+    /** The app ends and starts again at the same address, with the data it had. `meanwhile` runs in between. What this gave before is the old one's. */
+    async restart(meanwhile = () => {}) {
+      await app.stop();
+      meanwhile();
+      app = make(Number(new URL(base).port));
+      await app.web.listen();
+      app.start();
+      await until("the page is back", () => page.evaluate(() => document.querySelector("#line")!.textContent === ""));
     },
     end: () => view.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
     scroll: (by: number) => view.evaluate((el, by) => { el.scrollTop += by; }, by),

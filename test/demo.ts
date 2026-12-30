@@ -30,6 +30,7 @@ for (const [id, thread] of Object.entries({ ...threads, "long history": months(j
 store.addProject({ ...standin.add("harbor", new Thread().ask("The market is over. Thank you!").says("Glad it went well. The page says so now, and nothing else is planned.").end()), name: "Harbor Market" });
 store.archive("harbor");
 board(store.board, standin);
+for (const name of ["layout", "old"]) standin.threads.get(`thread-${name}`)!.recent();
 homes(store, places);
 tell(store, "long history", { stuck: "1" });
 suggest(store, "lantern", "ways", { new: "When something is ready, start with how I can try it.", under: "Talking to me", question: "Add a rule about trying things?", why: "Twice this week you had to ask me how to open what was ready." });

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
-import { WORKING, answeredOf, chatOf, endedOf, exchangeOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
+import { WORKING, answeredOf, chatOf, endedOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
 import { SignedOut } from "./device.ts";
 import { Gate, NotAllowed, workSince, type Crew, type Member, type T3, type Verdict } from "./gate.ts";
 import type { Catalog, Selection } from "./models.ts";
@@ -9,6 +9,7 @@ import { requestsOf } from "./requests.ts";
 import type { Setup } from "./pages.ts";
 import type { Project } from "./store.ts";
 import { Declined, NotPaired, Refused, TESTED, Unreachable, type Connection } from "./t3.ts";
+import { wholeOf, type Sender, type Whole } from "./whole.ts";
 import { heardOf, latestOf, workerOf, type Latest, type Worker } from "./worker.ts";
 
 /** `connecting` also means a dropped connection that is being restored, `offline` that T3 isn't running. */
@@ -32,8 +33,9 @@ type Followed = { state: any; refused: Lost; chat: { of: any; with: Delivered; i
 type Watched = {
   threadId: string; state: any; verdict: Verdict["verdict"] | null; title: string; busy: boolean; opened: boolean;
   /** `fresh` once this connection has shown its present state. */
-  following: boolean; fresh: boolean; tries: number; again: number; memo: { of: any; is: Worker } | null; latest: { of: any; is: Latest | null } | null;
-  exchange?: { of: any; is: ReturnType<typeof exchangeOf> }; answered?: { of: any; is: (Ended & { text: string })[] };
+  following: boolean; fresh: boolean; /** The latest whole picture from T3. */ sent: any; tries: number; again: number; memo: { of: any; is: Worker } | null; latest: { of: any; is: Latest | null } | null;
+  /** All of it, for a page that shows it. `filling`: parts that were loaded before a break are on their way again, and until then it stays as it was. */
+  whole?: { of: any; by: string; is: Whole }; filling: boolean; older: Promise<void> | null; answered?: { of: any; is: (Ended & { text: string })[] };
 };
 type Options = {
   connect: () => Promise<Connection>;
@@ -241,12 +243,22 @@ export class Link extends EventEmitter {
     return state?.projection?.thread.lastVisitedAt?.epochMilliseconds ?? 0;
   }
 
-  /** What the user and a linked thread said to each other. Null for one that nobody has opened, or that T3 doesn't confirm. */
-  exchange(projectId: string, linkId: number): (ReturnType<typeof exchangeOf> & { loaded: boolean; t3: string | null }) | null {
+  /** What a linked thread, its coordinator and the user wrote in it, as far as it's loaded. Null for one that nobody has opened, or that T3 doesn't confirm. */
+  whole(projectId: string, linkId: number): (Whole & { loaded: boolean; t3: string | null; /** The present step of its to-do list. */ step: string | null }) | null {
     const entry = this.#linked(projectId, linkId), worker = this.worker(projectId, linkId);
     if (!entry?.opened || !worker) return null;
-    if (entry.exchange?.of !== entry.state) entry.exchange = { of: entry.state, is: exchangeOf(entry.state) };
-    return { ...entry.exchange!.is, loaded: worker.loaded, t3: worker.t3 };
+    const is = this.#whole(projectId, entry), now = worker.steps?.find(({ state }) => state === "now")?.text;
+    return { ...is, loaded: worker.loaded, t3: worker.t3, step: (is.replying && now) || null };
+  }
+  #whole(projectId: string, entry: Watched): Whole {
+    const senders = this.#senders(projectId), by = JSON.stringify([...senders]);
+    if (!(entry.filling && entry.whole) && (entry.whole?.of !== entry.state || entry.whole.by !== by)) entry.whole = { of: entry.state, by, is: wholeOf(entry.state, (id) => senders.get(id)) };
+    return entry.whole!.is;
+  }
+  /** Who the app can name in a project's threads: the coordinators on the list, and the threads that T3 confirms for this project. */
+  #senders(projectId: string): Map<string, Sender> {
+    const threads = this.#links(projectId).flatMap(({ id, threadId }): [string, Sender][] => { const worker = this.worker(projectId, id); return worker?.title ? [[threadId, { name: worker.title }]] : []; });
+    return new Map([...threads, ...this.#projects().map(({ id, name, threadId }): [string, Sender] => [threadId, { name, project: id }])]);
   }
   /** What a linked thread answered to what the user wrote to it in the app, the oldest first. */
   answered(projectId: string, linkId: number): (Ended & { text: string })[] {
@@ -311,6 +323,12 @@ export class Link extends EventEmitter {
     entry.opened = true;
   }
 
+  /** Nobody looks at it any more. After the next break it has only its recent part again, and it's followed only if its work isn't done. */
+  shut(projectId: string, linkId: number) {
+    const entry = this.#linked(projectId, linkId);
+    if (entry) Object.assign(entry, { opened: false, whole: undefined, filling: false });
+  }
+
   /** Opens a thread in T3 on this Mac. */
   threadLink(threadId: string): string | null {
     return this.environmentId === "" ? null : `t3code://threads/${this.environmentId}/${encodeURIComponent(threadId)}`;
@@ -340,8 +358,9 @@ export class Link extends EventEmitter {
     return this.gate.seen(projectId, at);
   }
 
-  /** Loads earlier messages. Hidden turns can fill whole pages, so it goes on until something shows. */
-  older(projectId: string): Promise<void> {
+  /** Loads earlier messages, of the coordinator's chat or of a linked thread that's open. Hidden turns can fill whole pages, so it goes on until something shows. */
+  older(projectId: string, linkId: number | null = null): Promise<void> {
+    if (linkId !== null) return this.#olderOf(projectId, linkId);
     const entry = this.#entry(projectId);
     const before = this.chat(projectId).items.length;
     entry.older ??= this.#load(projectId, entry, (items) => items.length >= before + OLDER).finally(() => {
@@ -366,6 +385,47 @@ export class Link extends EventEmitter {
       const cursor = entry.state.historyCursor;
       const page = await this.gate.history(projectId, cursor);
       entry.state = client.applyThreadHistoryPage(entry.state, cursor, page);
+    }
+    this.emit("change");
+  }
+
+  async #olderOf(projectId: string, linkId: number): Promise<void> {
+    const entry = this.#linked(projectId, linkId);
+    if (!entry || !this.#links(projectId).some(({ id }) => id === linkId)) throw new NotAllowed("This thread isn't linked to this project.");
+    if (entry.verdict !== "ok" && entry.verdict !== null) throw new NotAllowed("This thread isn't one of this project's.");
+    if (!entry.opened) throw new Error("No page has this thread open.");
+    if (entry.filling) return;
+    if (entry.verdict === null || !entry.fresh) throw new Error("T3 has to confirm this thread first.");
+    if (entry.state.historyCursor === null) return;
+    const count = ({ items }: Whole) => items.filter((item) => !item.behind).length, before = count(this.#whole(projectId, entry));
+    entry.older ??= this.#loadLinked(projectId, linkId, entry, (whole) => count(whole) >= before + OLDER).finally(() => { entry.older = null; });
+    return entry.older;
+  }
+  /** T3 has sent a linked thread anew, and only its recent part. What was loaded before comes again, and it stays as it was until then. */
+  async #refillLinked(connection: Connection, projectId: string, linkId: number, entry: Watched, first: string) {
+    const has = ({ items }: Whole) => items.some((item) => item.id === first), sent = entry.state;
+    const isDone = () => entry.state.historyCursor === null || has(wholeOf(entry.state, () => undefined));
+    if (isDone()) { entry.filling = false; return; }
+    entry.filling = true;
+    for (let tries = 0; !isDone() && tries < 3; tries++) {
+      try { await this.#loadLinked(projectId, linkId, entry, has); } catch { await this.#delay(WAITS[tries]); }
+      // Without the connection the next one begins with this again.
+      if (this.#connection !== connection || !entry.fresh || entry.sent !== sent) return;
+    }
+    entry.filling = false;
+    this.emit("change");
+  }
+  async #loadLinked(projectId: string, linkId: number, entry: Watched, enough: (whole: Whole) => boolean) {
+    try {
+      while (entry.state.historyCursor !== null && !enough(wholeOf(entry.state, () => undefined))) {
+        // T3 may send the thread anew before it answers, so what it has by then counts.
+        const cursor = entry.state.historyCursor, page = await this.gate.linkedHistory(projectId, linkId, cursor);
+        entry.state = client.applyThreadHistoryPage(entry.state, cursor, page);
+      }
+    } catch (error) {
+      // T3 may have it in another project now, so where it sits is asked at once.
+      if (error instanceof NotAllowed && entry.verdict === "ok") Object.assign(entry, { verdict: null, again: 0 });
+      throw error;
     }
     this.emit("change");
   }
@@ -506,7 +566,7 @@ export class Link extends EventEmitter {
 
   #judge(link: Linked, entry: Watched, { verdict, title, busy }: Verdict) {
     Object.assign(entry, { verdict, title, busy });
-    if (verdict !== "ok") Object.assign(entry, { state: client.initialThreadStreamState, fresh: false });
+    if (verdict !== "ok") Object.assign(entry, { state: client.initialThreadStreamState, fresh: false, filling: false });
     const problem = verdict === "ok" ? null : verdict;
     if (link.problem !== problem) this.#options.onProblem?.(link.id, problem);
   }
@@ -517,12 +577,14 @@ export class Link extends EventEmitter {
     try {
       await this.gate.followLinked(projectId, linkId, undefined, (item) => {
         if (item.event?.type === "thread.deleted") throw new NotAllowed("This thread was deleted.");
+        const first = item.kind === "snapshot" && entry.opened ? this.#whole(projectId, entry).items[0]?.id : undefined;
         entry.state = client.applyThreadStreamItem(entry.state, item);
-        if (item.kind === "snapshot") Object.assign(entry, { fresh: true, tries: 0 });
+        if (item.kind === "snapshot") Object.assign(entry, { fresh: true, tries: 0, sent: entry.state });
+        if (first !== undefined) void this.#refillLinked(connection, projectId, linkId, entry, first);
         this.emit("change");
       });
     } catch (error) {
-      if (error instanceof NotAllowed) entry.state = client.initialThreadStreamState;
+      if (error instanceof NotAllowed) Object.assign(entry, { state: client.initialThreadStreamState, filling: false });
     }
     entry.following = entry.fresh = false;
     if (this.#connection === connection) Object.assign(entry, { verdict: null, again: Date.now() + (entry.tries === 0 ? 0 : WAITS[Math.min(entry.tries - 1, WAITS.length - 1)]), tries: entry.tries + 1 });
@@ -564,5 +626,5 @@ export class Link extends EventEmitter {
 const NONE: Delivered = new Map();
 const blank = (threadId: string): Watched => ({
   threadId, state: client.initialThreadStreamState, verdict: null, title: "", busy: false, opened: false,
-  following: false, fresh: false, tries: 0, again: 0, memo: null, latest: null,
+  following: false, fresh: false, sent: null, filling: false, older: null, tries: 0, again: 0, memo: null, latest: null,
 });

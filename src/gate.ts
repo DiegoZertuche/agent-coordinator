@@ -369,6 +369,21 @@ export class Gate {
     }
   }
 
+  /**
+   * An older part of a linked thread, only while it's followed. T3's list is asked again once the part is there, so nothing is handed on
+   * of a thread that has moved, was taken off or turned out to be a team's in between.
+   */
+  async linkedHistory(projectId: string, linkId: number, cursor: string): Promise<any> {
+    const threadId = this.#confirmedFor(projectId, linkId), key = keyOf(projectId, this.#link(projectId, linkId)), page = await this.#t3.history(threadId, cursor);
+    const [threads] = await Promise.all([this.#t3.threads(true), this.#crew.look()]);
+    if (threads.find((thread) => thread.id === threadId)?.projectId !== this.#find(projectId).t3ProjectId) {
+      this.#shown.delete(key);
+      throw new NotAllowed("This thread sits in another T3 project.");
+    }
+    if (this.#confirmedFor(projectId, linkId) !== threadId) throw new NotAllowed("This link is another one now.");
+    return page;
+  }
+
   /** The conversation of an agent, to read. Whose thread it is and where it sits is checked again with every item. */
   async followAgent(teamId: string, name: string, onItem: (item: any) => void): Promise<void> {
     const { threadId, repo } = this.#agent(teamId, name), key = JSON.stringify([teamId, name, threadId]), homes = await this.#t3Projects(repo);

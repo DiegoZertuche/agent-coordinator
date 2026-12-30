@@ -1,6 +1,6 @@
 // The page. The server sends what changed, and each message is updated in place, so nothing being read or selected moves.
 import { $, anchor, esc, fill, make, morph } from './dom.js';
-import { alerts } from './alerts.js';
+import { ID, alerts } from './alerts.js';
 import { archive } from './archive.js';
 import { DOTS, arrow, baseOf, firstOf, homeHTML, inChat, inT3, mark, options, panelHTML, tabsHTML, taskHTML, threadEndHTML, threadHTML, titleOf, waitingHTML } from './board.js';
 import { devices, showDigits, showSteps } from './devices.js';
@@ -50,7 +50,7 @@ const S = {
   unfold: new Set(), // the finished lists that are open
   shown: null, // the project whose chat is on the page
   item: null, // the task or thread that is on the page
-  place: null, // what was being read in the chat before a task or thread was opened
+  place: null, // what was being read in the chat before a task or thread was opened. Each thread has its own in `places`
   goTop: null, // where to scroll once the next screen is drawn
   sending: new Set(),
   lost: new Set(), // the messages whose files went a second time, because T3 had them no more
@@ -160,7 +160,7 @@ function fit() {
 
 // ---------- signing in and the live data ----------
 async function call(path, body, signal = AbortSignal.timeout(20_000)) {
-  const response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': S.token }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
+  const response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': S.token, 'x-page': ID }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
   if (response.status === 401 && path !== '/api/signin' && !BROWSER) signedOut();
   if (!response.ok) throw Object.assign(new Error(path), { status: response.status, ...await response.json().then(({ error, field }) => ({ says: error, field }), () => ({})) });
   return response;
@@ -225,6 +225,7 @@ function signedOut() {
   stream.abort();
   if (FAR) {
     localStorage.removeItem('token');
+    places.forget();
     // Nothing of what it showed stays on a phone that was signed out, and no file that waited to be sent.
     const cleared = attach.clear();
     if (S.live) return void cleared.then(() => location.reload());
@@ -238,6 +239,7 @@ function signedOut() {
 function left() {
   stream.abort();
   localStorage.removeItem('token');
+  places.forget();
   attach.clear().then(() => location.reload());
 }
 /** What was typed on a phone. Gives back what went wrong. */
@@ -273,6 +275,9 @@ async function listen() {
       if (codes.length && !(FAR && S.token)) await enter(one.signal);
       if (!S.token) return signedOut();
       const response = await call('/api/live', undefined, one.signal);
+      // It may have started again since, or have forgotten this page.
+      feeds++;
+      if (told !== null) told = undefined;
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       for (let rest = '', part; !(part = await reader.read()).done;) {
         heard(SILENCE);
@@ -357,7 +362,10 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   Object.assign(S, { live, cut: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
   const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
   S.teams = new Map(teamList.filter((id) => known.has(id)).map((id) => [id, known.get(id)]));
-  for (const id of S.talks.keys()) if (!talkList.includes(id)) S.talks.delete(id);
+  for (const id of S.talks.keys()) if (!talkList.includes(id)) {
+    // After a new start the app doesn't know yet what this page has open. What's being read stays, and the page says it again.
+    if (id !== S.shown || !ofThread(id)) S.talks.delete(id);
+  }
   wall.forget();
   const changed = new Set();
   for (const [all, { items, order, ...about }] of [...projects.map((one) => [S.projects, one]), ...talks.map((one) => [S.talks, one])]) {
@@ -369,9 +377,11 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
       p.items.set(item.id, item);
       if (about.id === S.pid || about.id === S.shown) changed.add(item.id);
     }
-    if (order) {
-      p.order = order;
-      for (const id of p.items.keys()) if (!order.includes(id)) p.items.delete(id);
+    // While a thread isn't loaded, nothing says that what was in it is gone.
+    if (order && !(p.thread && !p.loaded && order.length === 0)) {
+      p.order = [...earlier(p, order), ...order];
+      const has = new Set(p.order);
+      for (const id of p.items.keys()) if (!has.has(id)) p.items.delete(id);
     }
     if (all === S.talks) { settleTalk(p); continue; }
     const draft = draftOf(p.id);
@@ -391,6 +401,17 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   lead();
   bell.arrived();
   attach.pump();
+}
+/** After a new start the app has only the recent part of a thread again. What the page has from before that stays, so that nobody loses what they read. */
+function earlier(p, order) {
+  if (!p.thread || !p.hasOlder || !p.order.length || !order.length) return [];
+  const at = p.order.indexOf(order[0]);
+  if (at >= 0) return p.order.slice(0, at);
+  const has = new Set(order);
+  if (p.order.some((id) => has.has(id))) return []; // an older part has come
+  // So much came meanwhile that something is missing in between. It's opened anew then, and looks for the place where the user was.
+  if (S.shown === p.id) leaveChat();
+  return [];
 }
 const isKnown = (pid) => [S.projects, S.setups, S.teams].some((all) => all.has(pid));
 /** The box is about to write for someone else, and not because the user went there. So whoever is typing has to pick it again. */
@@ -420,6 +441,7 @@ function lead() {
   }
   if (card === 't3' && S.teams.has(project)) return openItem('set-t3', project, 'set');
   if (S.pid === project && S.open === card && viewNow() === 'thread') return;
+  places.toNew(`${project}:${card}`);
   if (S.pid !== project || !['chat', 'setup'].includes(viewNow())) openProject(project);
   if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
   if (itemOf(S.projects.get(project), card)) return openItem(card, project);
@@ -603,12 +625,13 @@ function draw(changed = new Set()) {
     if (p && $('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
   }
 
-  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic'].includes(view) || (view === 'thread' && on?.order.length) ? {} : middle).scrollTop = S.goTop;
+  if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic', 'thread'].includes(view) ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
   runsOn.draw();
   keepFocus(focused);
   paint();
   see();
+  tell();
   bell.report();
 }
 const ICONS = {
@@ -643,7 +666,7 @@ function lost() {
     if ((S.live?.status !== 'connected' && !team()) || S.cut) return lost();
     // Words for it stay here until the user leaves by themselves. In the next box they would be for someone else.
     if (!team() && viewNow() === 'thread' && !toCoordinator() && draftOf(boxNow()).text.trim()) {
-      if (S.strayed !== boxNow()) failed(S.strayed = boxNow(), S.failed.get(boxNow()) === REFUSED.team ? REFUSED.team : NO_THREAD), draw();
+      if (S.strayed !== boxNow()) failed(S.strayed = boxNow(), S.failed.get(boxNow()) === REFUSED.team ? REFUSED.team : NO_THREAD), strayed(), draw();
       return;
     }
     Object.assign(S, { view: 'chat', open: null });
@@ -653,10 +676,21 @@ function lost() {
   }, 3000);
 }
 
+/** What was written in a thread that left the project isn't shown any more, only its title and what's in the box. */
+function strayed() {
+  S.talks.delete(S.shown);
+  for (const el of rows.values()) el.remove();
+  rows.clear();
+  tail.replaceChildren();
+  Object.assign(tail, { was: null, hidden: true });
+  landing = S.shown;
+  middle.scrollTop = 0;
+}
+
 // ---------- a task or a thread ----------
-/** What a thread is about, and under it what the user and the thread said to each other. */
+/** What a thread is about, and under it all that was written there. */
 function drawThread(p, item, changed) {
-  const talk = talkNow(), key = `${p.id} ${item.id}`, mine = arrived(p, S.toEnd);
+  const talk = talkNow(), mine = arrived(p, S.toEnd);
   if (S.strayed === talk.id) failed(talk.id, S.strayed = null), $('#line').textContent = lineNow(); // it was only gone for a while
   drawChat(talk, changed, { top: () => threadHTML(p, item, sentOf, talk), end: () => threadEndHTML(p, item, talk) });
   // What was just written to the coordinator from here stands above that.
@@ -664,11 +698,31 @@ function drawThread(p, item, changed) {
     S.toEnd = null;
     [...article.querySelectorAll('.log .msg.me')].at(-1)?.scrollIntoView({ block: 'nearest' });
   }
-  if (watched !== key && S.live?.status === 'connected') {
-    watched = key;
-    act(p.id, 'open', { thread: item.id }).catch(() => { watched = null; });
-  }
 }
+/** Which linked thread the app has as the one on this page: its ID, null for none, and undefined while that isn't sure. */
+let told = null, telling = false, feeds = 0;
+/** Tells the app which linked thread is on the screen, so that it sends that one and no other. One call after the other, so it never takes an earlier one for the one that's open now. */
+async function tell() {
+  const on = () => (ofThread(S.shown ?? '') ? S.shown : null), open = on(), at = feeds;
+  if (telling || told === open || S.cut || !S.live || (open !== null && (S.live.status !== 'connected' || !itemOf(here(), S.open)))) return;
+  telling = true;
+  let done = true;
+  try { await (open === null ? call('/api/leave', {}) : act(here().id, 'open', { thread: S.open })); } catch { done = false; }
+  telling = false;
+  told = done && at === feeds ? open : undefined;
+  // What failed for the same thread over the same connection waits a little.
+  if (done || at !== feeds || on() !== open) tell();
+  else setTimeout(tell, 3000);
+}
+/** Where the user left each thread: the row at the top of the screen, if it wasn't the end, and the last one there was. The latest ones stand last. */
+const places = {
+  all: () => { try { return Object.entries(JSON.parse(localStorage.getItem('places')) ?? {}); } catch { return []; } },
+  of: (id) => places.all().find(([one]) => one === id)?.[1],
+  keep: (id, place) => localStorage.setItem('places', JSON.stringify(Object.fromEntries([...places.all().filter(([one]) => one !== id), [id, place]].slice(-60)))),
+  /** An alert leads to what's new, wherever the user was. */
+  toNew: (id) => { const place = places.of(id); if (place) places.keep(id, { last: place.last }); },
+  forget: () => localStorage.removeItem('places'),
+};
 const PARTS = 'h1, .now, h2, .end, .plan li, .newrole, .planfoot, .metcard, .ask, .settled, .steps li, .answers, section > p, .links li, .msg.me, .rich > *, .btn';
 let article = null, watched = null;
 function drawItemPage(p, item) {
@@ -755,15 +809,24 @@ function showPictures(pid, el) {
   }
 }
 const ofThread = (id) => /:h\d+$/.test(id);
-/** The page of a thread that nobody has written to is something to read, and stays where it is. */
+/** A thread's page without anything written there is something to read, and stays where it is. */
 const onlyReads = () => rows.size === 0 && ofThread(S.shown);
-/** Remembers what was being read in the chat, for the way back. */
+/** Remembers what was being read in the chat or a thread, for the way back. */
 function leaveChat() {
   if (S.shown === null) return;
-  if (ofThread(S.shown)) return void (S.shown = null); // the coordinator's chat is what the user goes back to
-  const first = atEnd() ? null : [...log.children].find((el) => el.item && topOf(el) + el.getBoundingClientRect().height > 0);
-  S.place = first ? { pid: S.shown, id: first.item.id, top: topOf(first) } : null;
+  const place = placeNow();
+  if (ofThread(S.shown)) keepPlace(place);
+  else S.place = place && { pid: S.shown, ...place }; // the coordinator's chat is what the user goes back to
   S.shown = null;
+}
+function placeNow() {
+  const first = atEnd() ? null : [...log.children].find((el) => el.item && topOf(el) + el.getBoundingClientRect().height > 0);
+  return first ? { id: first.item.id, top: topOf(first) } : null;
+}
+/** Nothing to keep while its messages are still coming. */
+function keepPlace(place = placeNow()) {
+  const last = [...log.children].findLast((el) => el.item)?.item.id;
+  if (ofThread(S.shown) && last && landing !== S.shown) places.keep(S.shown, { ...place, last });
 }
 
 // ---------- the chat ----------
@@ -776,6 +839,10 @@ const unfolded = new Map();
 
 /** A conversation whose beginning nobody has seen yet, because it was still coming when its page opened. */
 let landing = null;
+/** Until when an opened thread's older parts are looked through for the place where the user left it. */
+let seeking = 0;
+/** The thread on the screen has a beginning that isn't loaded, so what stands above it isn't what comes before its first row. */
+let climbing = false;
 /** `crew` is for one with an agent of a team, on its board or with a linked thread: the team, what stands above the conversation, and what stands at its end. */
 function drawChat(p, changed, crew) {
   const fresh = S.shown !== p.id;
@@ -792,15 +859,23 @@ function drawChat(p, changed, crew) {
     middle.replaceChildren(...(article ? [article] : []), log);
     middle.scrollTop = 0;
     landing = p.order.length ? null : p.id;
+    seeking = 0;
+    climbing = false;
     room = middle.clientHeight;
   }
   const lands = !fresh && landing === p.id && p.order.length > 0 && middle.scrollTop === 0, following = !fresh && ((atEnd() && !onlyReads()) || lands);
   // A thread on the board opens with what it's about, however much was said since. One that isn't all there opens at its end.
   const opens = p.wall && (fresh || lands) && !p.hasOlder;
-  if (p.order.length || (p.thread && p.loaded)) landing = null;
+  const left = p.thread && (fresh || lands) ? places.of(p.id) : undefined, goal = left?.id ?? left?.last;
+  if (goal && p.order.length && !p.items.has(goal) && p.hasOlder) {
+    if (!seeking) { seeking = Date.now() + SEEK; setTimeout(draw, SEEK + 50); }
+  } else seeking = 0;
+  const seeks = seeking > Date.now();
+  if (seeks) landing = p.id;
+  else if (p.order.length || (p.thread && p.loaded)) landing = null;
   // A reply can take the page to its beginning if it's new at the end, or if its beginning is on the screen.
   const last = p.order.findLastIndex((id) => rows.has(id)), begins = last >= 0 && topOf(rows.get(p.order[last])) >= 0;
-  const leads = (id, i) => last >= 0 && (i > last || (i === last && begins)) && changed.has(id) && p.items.get(id).who === 'them' && !p.items.get(id).earlier;
+  const leads = (id, i) => last >= 0 && (i > last || (i === last && begins)) && changed.has(id) && p.items.get(id).who === 'them' && !p.items.get(id).earlier && !p.items.get(id).behind;
   /** The first thing a new coordinator says, before anything else was said. */
   const isHello = (id) => !crew && p.order.length === 1 && p.items.get(id).who === 'them';
   let tall;
@@ -811,6 +886,10 @@ function drawChat(p, changed, crew) {
       morph(article, crew.top());
       if (p.thread) showPictures(p.project, article), attach.show(article);
     }
+    log.classList.toggle('coming', Boolean(p.thread) && (seeks || !p.order.length));
+    article?.classList.toggle('coming', Boolean(p.thread) && (seeks || (!p.order.length && !p.loaded)));
+    // The remarks of a turn that has just ended stay as long as they're on the screen.
+    if (!fresh && !document.hidden) for (const [id, el] of rows) { const work = p.items.get(id)?.behind; if (work && !el.item.behind && onScreen(el)) unfolded.set(work, true); }
     for (const [id, el] of rows) if (!p.items.has(id)) { el.remove(); rows.delete(id); }
     let next = log.firstElementChild;
     for (const id of p.order) {
@@ -826,6 +905,9 @@ function drawChat(p, changed, crew) {
       if (el === next) next = next.nextElementSibling;
       else log.insertBefore(el, next);
     }
+    // Only once it's on the page it's known whether anything of it is cut off.
+    const brief = rows.get(p.order[0]), given = brief?.item.brief && brief.querySelector('.said');
+    if (brief?.item.brief) brief.querySelector('.fold').hidden = !given || (given.matches('.brief') && given.scrollHeight <= given.clientHeight + 1);
     const asks = !crew && p.cards.some((card) => card.thread === null && card.kind !== 'ask' && card.kind !== 'change');
     const had = new Set([...tail.children].map((el) => el.dataset.slot));
     morph(tail, crew ? crew.end() : waitingHTML(p, inChat(p), true, { seat: seatOf(p.id), crowd: rules.everyone() }) + (p.replying && !asks ? `<div class="typing">${DOTS}${p.runId ? `<button data-stop="${esc(p.runId)}">Stop</button>` : ''}</div>` : ''));
@@ -841,7 +923,11 @@ function drawChat(p, changed, crew) {
     const ends = log.getBoundingClientRect().bottom;
     tall = [...tail.children].find((el) => el.matches('.ask') && !had.has(el.dataset.slot) && ends - el.getBoundingClientRect().top > middle.clientHeight);
   };
-  if (fresh) {
+  if (p.thread && (fresh || lands) && p.order.length && !arrived(p, S.toEnd)) {
+    update();
+    if (seeks) middle.scrollTop = 0; // which loads the next part
+    else landAt(p, left);
+  } else if (fresh) {
     update();
     const place = S.place?.pid === p.id && rows.get(S.place.id);
     const unread = p.order.length === 1 ? p.order.find(isHello) : p.seenAt && p.order.find((id) => p.items.get(id).who === 'them' && p.items.get(id).at > p.seenAt);
@@ -856,15 +942,28 @@ function drawChat(p, changed, crew) {
     middle.scrollTop = reply ? Math.min(middle.scrollHeight, startOf(rows.get(reply))) : theEnd();
     if (arrived(p, S.toEnd)) S.toEnd = null;
   } else hold(update);
+  climbing = Boolean(p.thread && p.hasOlder);
   if (middle.scrollTop < 400) older();
+}
+const SEEK = 4000;
+/** Opens a thread where the user left it, else at the first message that has come since, else at its end. */
+function landAt(p, left) {
+  const shows = (id) => { const { behind } = p.items.get(id); return behind && !unfolded.has(behind) ? behind : id; }, place = left?.id && p.items.has(left.id) ? rows.get(shows(left.id)) : null;
+  const since = p.items.has(left?.last) ? p.order.slice(p.order.indexOf(left.last) + 1).find((id) => p.items.get(id).who !== 'me' && !p.items.get(id).behind) : undefined;
+  if (place) middle.scrollTop += topOf(place) - left.top;
+  else middle.scrollTop = since && !left.id ? startOf(rows.get(since)) : middle.scrollHeight;
 }
 
 function drawItem(p, el, item, fresh) {
   const was = el.item;
   el.item = item;
-  el.className = item.who === 'note' ? 'end' : `msg ${item.who}`;
+  el.className = item.who === 'note' ? 'end' : item.who === 'work' ? 'end work' : `msg ${item.who}`;
   if (item.who === 'note') return void (el.textContent = item.text);
-  if (item.who === 'from') return drawFrom(el, item);
+  if (item.who === 'work') return morph(el, item.folds ? `<button class="fold" data-k="work" aria-expanded="${unfolded.has(item.id)}">${esc(item.text)}</button>` : esc(item.text));
+  // What was said on the way isn't even made until someone opens it.
+  el.hidden = Boolean(item.behind) && !unfolded.has(item.behind);
+  if (el.hidden) return;
+  if (item.who === 'from') return drawFrom(p, el, item);
   const under = [
     item.waiting && `<span>${item.waiting === 'unread' ? 'Waiting to be read' : 'Waiting'}</span>`,
     item.waiting === 'held' && !p.thread && '<button data-resume>Send now</button>',
@@ -875,7 +974,8 @@ function drawItem(p, el, item, fresh) {
   }
 
   el.rich ??= el.appendChild(make('<div class="rich"></div>'));
-  if (was?.html !== item.html) blocks(p, el, item);
+  if (el.html !== item.html) blocks(p, el, item);
+  el.html = item.html;
   // Several agents talk on the board, so each message says whose it is.
   if (item.name) {
     if (!el.by) el.prepend(el.by = make('<div class="by"></div>'));
@@ -902,12 +1002,15 @@ function drawItem(p, el, item, fresh) {
   el.under.hidden = !under;
 }
 
-/** What another project's coordinator said. A long one opens with a tap on who it's from. */
-function drawFrom(el, { id, from, project, text: said }) {
-  const seat = seatOf(project), long = said.length > 400 || said.split('\n').length > 4, open = unfolded.has(id);
-  const by = `From ${seat < 0 ? '' : solo(seat)}<b>${esc(from)}</b>`;
+/** What another project's coordinator said, or who else wrote in a thread. A long one opens with a tap on who it's from, and what a thread was given to do with a button below. */
+function drawFrom(p, el, item) {
+  const { id, from, project, text: said, brief, waiting } = item, seat = seatOf(project), long = !brief && (said.length > 400 || said.split('\n').length > 4), open = unfolded.has(id);
+  const by = `From ${seat < 0 ? '' : solo(seat)}<b>${esc(from)}</b>`, under = `${item.files ? sentOf(p, item) : ''}${waiting ? '<div class="under"><span>Waiting</span></div>' : ''}`;
+  const words = (short) => (said === '' ? '' : `<p class="said${open ? '' : short}">${esc(said)}</p>`);
   // Not `fill`: the button that was tapped stays the same one.
-  morph(el, `${long ? `<button class="fold by" data-k="by" aria-expanded="${open}">${by}</button>` : `<p class="by">${by}</p>`}<p class="said${long && !open ? ' short' : ''}">${esc(said)}</p>`);
+  if (brief) morph(el, `<p class="by">${by}</p>${words(' brief')}<button class="fold" data-k="all" aria-expanded="${open}">Read all of it</button>${under}`);
+  else morph(el, `${long ? `<button class="fold by" data-k="by" aria-expanded="${open}">${by}</button>` : `<p class="by">${by}</p>`}${words(long ? ' short' : '')}${under}`);
+  attach.show(el);
 }
 
 /** Replaces only the paragraphs that differ, so a growing reply keeps the ones being read. */
@@ -955,6 +1058,13 @@ const load = async (pid, path) => URL.createObjectURL(await (await call(`/api/pr
 const atEnd = () => middle.scrollHeight - middle.scrollTop - middle.clientHeight < 40;
 const topOf = (el) => el.getBoundingClientRect().top - middle.getBoundingClientRect().top;
 const startOf = (el) => middle.scrollTop + topOf(el) - 24;
+/** The remarks that stand behind a line of work. */
+const behind = (id) => [...rows.values()].filter((el) => el.item.behind === id);
+/** Opens or closes what's folded, and what stands behind it. */
+function turn(id, open) {
+  open ? unfolded.set(id, false) : unfolded.delete(id);
+  for (const el of [rows.get(id), ...behind(id)]) drawItem(talkNow(), el, el.item);
+}
 const onScreen = (el) => { const r = el.getBoundingClientRect(), v = middle.getBoundingClientRect(); return r.height > 0 && r.bottom > v.top && r.top < v.bottom; };
 
 /** Makes a change without moving what is on the screen: the end if the page is there, else the first paragraph in view. */
@@ -980,27 +1090,30 @@ function inPlace(change) {
     return;
   }
   const inView = (el) => el.getBoundingClientRect().height > 0 && topOf(el) + el.getBoundingClientRect().height > 0;
-  const row = [...(article?.isConnected ? article.querySelectorAll(PARTS) : []), ...log.children].find(inView);
+  const above = article?.isConnected ? [...article.querySelectorAll(PARTS)] : [], below = (el) => inView(el) && topOf(el) < middle.clientHeight;
+  // Older parts come in between, and whoever scrolls up reads on from the first row that's there.
+  const row = (climbing && !above.some((el) => el.closest('[data-k=with-coordinator]') && below(el)) && [...log.children].find(below)) || [...above, ...log.children].find(inView);
   const first = (row?.rich && [...row.rich.children].find(inView)) || (row === tail && [...tail.querySelectorAll('li, .planfoot, .answers, .settled, .rich > *, p')].find(inView)) || row, was = first && topOf(first);
   change();
   const still = first?.isConnected ? first : row;
   if (still?.isConnected && still.getBoundingClientRect().height > 0) middle.scrollTop += topOf(still) - was;
 }
 
-let loading = false;
+/** The conversations whose older parts are on their way. */
+const loading = new Set();
 async function older() {
-  const p = talkNow();
-  if (loading || S.shown !== p?.id || !p.hasOlder || (S.live?.status !== 'connected' && !p.wall)) return;
-  loading = true;
+  const p = talkNow(), id = p?.id;
+  if (S.shown !== id || loading.has(id) || !p.hasOlder || (S.live?.status !== 'connected' && !p.wall)) return;
+  loading.add(id);
   try {
     if (p.wall) await wall.more(p);
-    else await (p.team ? act(p.team, 'older', { agent: p.agent }) : act(p.id, 'older'));
+    else await (p.team ? act(p.team, 'older', { agent: p.agent }) : act(p.project ?? p.id, 'older', p.thread ? { thread: p.thread } : {}));
     await wait(100); // the messages come over the live stream
   } catch {
     await wait(3000);
   }
-  loading = false;
-  if (S.shown === p.id && middle.scrollTop < 400) older();
+  loading.delete(id);
+  if (S.shown === id && middle.scrollTop < 400) older();
 }
 
 /** Tells T3 that this has been seen, once for each change, and only while the page is in view. */
@@ -1639,9 +1752,8 @@ document.addEventListener('click', (e) => {
   else if (b.dataset.copy) navigator.clipboard.writeText(b.dataset.copy).then(() => note('Path copied'), () => note('Couldn’t copy the path'));
   else if (b.matches('.fold')) {
     const { item } = b.parentElement;
-    unfolded.has(item.id) ? unfolded.delete(item.id) : unfolded.set(item.id, false);
     const was = topOf(b);
-    drawItem(talkNow(), b.parentElement, item);
+    turn(item.id, !unfolded.has(item.id));
     middle.scrollTop += topOf(b) - was;
   }
 });
@@ -1684,11 +1796,13 @@ document.addEventListener('keydown', (e) => {
 });
 middle.addEventListener('scroll', () => {
   if (S.shown === null) return;
+  if (calmly()) paint(); // nothing else paints a robot that comes into view then
   if (middle.scrollTop < 400) older();
-  const gone = [...unfolded].filter(([id, auto]) => auto && rows.has(id) && !onScreen(rows.get(id)));
-  if (gone.length) hold(() => { for (const [id] of gone) { unfolded.delete(id); drawItem(talkNow(), rows.get(id), rows.get(id).item); } });
+  const gone = [...unfolded].filter(([id, auto]) => auto && rows.has(id) && ![rows.get(id), ...behind(id)].some(onScreen));
+  if (gone.length) hold(() => { for (const [id] of gone) turn(id, false); });
 }, { passive: true });
-document.addEventListener('visibilitychange', front);
+document.addEventListener('visibilitychange', () => { if (!visible()) keepPlace(); front(); });
+addEventListener('pagehide', () => keepPlace());
 addEventListener('hashchange', () => { arrival(); listen(); });
 // An alert was tapped while this page was open. A new connection first, because what it's about may not be here yet.
 navigator.serviceWorker?.addEventListener('message', ({ data }) => {

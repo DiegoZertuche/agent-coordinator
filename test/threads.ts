@@ -9,7 +9,8 @@ type Status = "preparing" | "queued" | "starting" | "running" | "waiting" | "com
 type From = "me" | "agent" | "note" | "schedule" | "t3" | "itself" | "guest";
 /** What T3 says about something that woke the thread. It leaves it out of some. */
 export type Notification = { source: { kind: string; [more: string]: unknown }; outcome: string };
-type Say = { from?: From; notification?: Notification; attachments?: { type: string; mimeType: string; name?: string; id?: string }[]; intent?: string };
+/** `sender` is the thread that an agent wrote from. */
+type Say = { from?: From; sender?: string; notification?: Notification; attachments?: { type: string; mimeType: string; name?: string; id?: string }[]; intent?: string };
 
 export class Thread {
   now = START;
@@ -63,7 +64,7 @@ export class Thread {
   /** A user message that waits for the running turn. T3 keeps it out of the timeline until it runs. */
   queue(text: string, options: Say & { held?: boolean; startedAt?: null } = {}) {
     const id = `message-${++count}`;
-    this.messages.push({ id, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.#tick()), ...who(options.from) });
+    this.messages.push({ id, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.#tick()), ...who(options.from, options.sender) });
     this.runs.push({ id: `run-${++count}`, ordinal: this.runs.length + 1, status: "queued", queueHeld: options.held, userMessageId: id, requestedAt: date(this.now), startedAt: null });
     return this;
   }
@@ -162,13 +163,27 @@ export class Thread {
     };
   }
 
+  /** All of it happened just now, so that a turn that goes on in real time doesn't last for weeks. */
+  recent() {
+    const by = Date.now() - this.now, seen = new Set<any>();
+    const move = (of: any) => {
+      if (of === null || typeof of !== "object" || seen.has(of)) return;
+      seen.add(of);
+      if (typeof of.epochMilliseconds === "number") of.epochMilliseconds += by;
+      else Object.values(of).forEach(move);
+    };
+    [this.runs, this.items, this.messages].forEach(move);
+    this.now += by;
+    return this;
+  }
+
   #tick() {
     return (this.now += 60_000);
   }
   #user(text: string, options: Say) {
     const messageId = `message-${++count}`;
-    this.messages.push({ id: messageId, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.now), ...who(options.from), ...(options.notification && { notification: options.notification }) });
-    this.#item({ type: "user_message", messageId, text, attachments: options.attachments ?? [], inputIntent: options.intent, ...who(options.from) });
+    this.messages.push({ id: messageId, role: "user", text, attachments: options.attachments ?? [], createdAt: date(this.now), ...who(options.from, options.sender), ...(options.notification && { notification: options.notification }) });
+    this.#item({ type: "user_message", messageId, text, attachments: options.attachments ?? [], inputIntent: options.intent, ...who(options.from, options.sender) });
     return this.items.at(-1).item;
   }
   #item(fields: any) {
@@ -182,8 +197,8 @@ export class Thread {
   }
 }
 
-function who(from: From = "me") {
-  if (from === "agent") return { createdBy: "agent", creationSource: "mcp", senderThreadId: "t-worker" };
+function who(from: From = "me", sender = "t-worker") {
+  if (from === "agent") return { createdBy: "agent", creationSource: "mcp", senderThreadId: sender };
   if (from === "note") return { createdBy: "agent", creationSource: "mcp" };
   if (from === "t3") return { createdBy: "agent", creationSource: "server" };
   if (from === "itself") return { createdBy: "agent", creationSource: "provider" }; // what Claude hears when a command of its own has ended

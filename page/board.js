@@ -100,22 +100,18 @@ export function taskHTML(p, t, sent) {
 
 /** The cards on a thread's page: its own, and those of its task. */
 const cardsOf = (p, h) => waiting(p).filter(({ card, settled }) => { const of = card ?? settled; return of.thread ? of.thread === h.id : of.task === h.task; });
-/** `talk` is what the user and the thread said to each other. It stands below this, and once there is any, the cards stand at its end. */
+/** `talk` is all that was written there. It stands below this, and once there is any, the cards stand at its end. */
 export function threadHTML(p, h, sent, talk) {
   const task = p.tasks.find((entry) => entry.id === h.task), talked = talk.order.length > 0, words = saidHTML(p, h.id, sent);
-  // What stands in the conversation isn't said twice.
-  const said = talk.order.map((id) => talk.items.get(id)), says = said.some(({ html }) => html && html === h.says) ? null : h.says, ending = said.at(-1)?.text === h.ending ? null : h.ending;
-  const latest = h.steps ? stepsHTML(h.steps.map(({ text, state }) => ({ text, state: state === 'now' ? (h.state === 'needs' ? 'needs' : 'working') : state }))) : says ? `<div class="rich">${says}</div>` : '';
   return `<header>${worker(h)}<h1 tabindex="-1">${esc(h.title)}</h1></header>${
-    h.asked ? `<section data-k="asked"><h2>Asked to</h2><p>${esc(h.asked)}</p></section>` : ''}${
-    latest || ending ? `<section data-k="latest"><h2>Latest</h2>${latest}${ending ? `<p class="end" data-k="end">${esc(ending)}</p>` : ''}</section>` : ''}${talked ? '' : waitingHTML(p, cardsOf(p, h), false)}${words && `<section data-k="with-coordinator"><h2>You and the coordinator</h2>${words}</section>`}${
+    h.asked ? `<section data-k="asked"><h2>Asked to</h2><p>${esc(h.asked)}</p></section>` : ''}${talked ? '' : waitingHTML(p, cardsOf(p, h), false)}${words && `<section data-k="with-coordinator"><h2>You and the coordinator</h2>${words}</section>`}${
     task ? `<section data-k="task"><h2>Task</h2><ul class="links">${link(task)}</ul></section>` : ''}${
-    h.t3 ? `<div data-k="t3"><a class="btn second" href="${esc(h.t3)}">Open in T3${arrow('out')}</a></div>` : ''}${talked ? '<section data-k="with-thread"><h2>You and this thread</h2></section>' : ''}`;
+    h.t3 ? `<div data-k="t3"><a class="btn second" href="${esc(h.t3)}">Open in T3${arrow('out')}</a></div>` : ''}`;
 }
-/** What stands at the end of that conversation. */
+/** What stands at the end of that conversation: what needs the user, and what it does right now. */
 export function threadEndHTML(p, h, talk) {
   const mine = talk.order.length > 0 ? cardsOf(p, h) : [];
-  return `${waitingHTML(p, mine, false)}${talk.replying && !mine.some(({ card }) => card?.thread === h.id) ? `<div class="typing" data-k="dots">${DOTS}</div>` : ''}`;
+  return `${waitingHTML(p, mine, false)}${talk.replying && !mine.some(({ card }) => card?.thread === h.id) ? talk.step ? stepsHTML([{ text: talk.step, state: 'working' }]) : `<div class="typing" data-k="dots">${DOTS}</div>` : ''}`;
 }
 
 // ---------- the panel ----------

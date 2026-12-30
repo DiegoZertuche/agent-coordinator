@@ -573,8 +573,9 @@ describe("tasks and threads", { concurrency: 4 }, () => {
       await shot("task");
       await view.getByText("Fit checkout on a phone").click();
       await view.getByRole("heading", { name: "Fit checkout on a phone" }).waitFor();
-      assert.deepEqual(await view.locator("h2").allTextContents(), ["Asked to", "Latest", "Task"]);
-      assert.deepEqual(await view.locator(".steps li").allTextContents(), ["Moved the pay button up", "Took five fields out of the form", "Running the tests"]);
+      assert.deepEqual(await view.locator("h2").allTextContents(), ["Asked to", "Task"]);
+      await view.getByText("Running the tests").waitFor();
+      assert.equal(await view.locator(".steps li").count(), 1, "only its present step");
       assert.equal(await view.getByRole("link", { name: "Open in T3" }).getAttribute("href"), "t3code://threads/env-1/thread-layout");
       await pause(250);
       await shot("thread");
@@ -689,6 +690,7 @@ describe("tasks and threads", { concurrency: 4 }, () => {
     await view.locator(".ask").waitFor();
     assert.equal(await view.locator(".steps li.needs").textContent(), "Pick a send time");
     await view.getByText("Write the reminder email").click();
+    await view.locator(":scope > .log > .msg").first().waitFor(); // the card stands at its end then
     assert.equal(await view.locator("article canvas").getAttribute("data-mood"), "needs");
     await tap(button(view, "The day before"));
     await view.locator(".settled").waitFor();
@@ -720,15 +722,15 @@ describe("tasks and threads", { concurrency: 4 }, () => {
     await page.locator("#sidetabs").getByText("Threads").click();
     await page.locator("#lists .fold").click();
     await page.locator("#lists .row").click();
-    const latest = view.locator('[data-k="latest"]');
-    await latest.getByText("This turn ended with an error.").waitFor();
-    assert.match((await latest.textContent())!, /^LatestThe email is written\.\s*This turn ended with an error\.$/);
+    const log = view.locator(":scope > .log"), rows = () => log.locator(":scope > :is(.msg, .end)").allTextContents().then((all) => all.map((text) => text.trim()));
+    await log.getByText("This turn ended with an error.").waitFor();
+    assert.deepEqual((await rows()).slice(-2), ["The email is written.", "This turn ended with an error."]);
     await view.locator("article").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
     await picture(page, "thread-error");
     worker.ask("Again", { from: "agent" });
     standin.push("worker");
-    await latest.getByText("This turn ended with an error.").waitFor({ state: "detached" });
-    assert.equal(await latest.getByText("The email is written.").isVisible(), true);
+    await log.locator(".tail .dots3").waitFor();
+    assert.deepEqual((await rows()).slice(-3), ["The email is written.", "This turn ended with an error.", "From another agentAgain"]);
   });
 
   test("a project without tasks or threads says so, and a task taken off by the coordinator closes", async (t) => {

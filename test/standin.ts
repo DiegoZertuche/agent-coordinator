@@ -48,6 +48,8 @@ export class Standin {
   providers = providers();
   asked = 0;
   beforeCatalog: () => unknown = () => {};
+  /** What happens after T3 was asked for older parts of a thread and before it answers. */
+  beforeHistory: (threadId: string) => unknown = () => {};
   /** Threads whose stream T3 refuses, although they exist. */
   broken = new Set<string>();
   #cut = 0;
@@ -122,6 +124,8 @@ export class Standin {
         history: async (threadId, cursor) => {
           live();
           this.calls.push(["history", threadId, cursor]);
+          await this.beforeHistory(threadId);
+          live();
           const end = Number(cursor), start = Math.max(0, end - 30);
           return {
             snapshotSequence: this.#sequence, items: this.threads.get(threadId)!.items.slice(start, end),

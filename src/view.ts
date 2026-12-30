@@ -1,6 +1,6 @@
 import { NOTE } from "./answers.ts";
 import { lineOf, type Board, type Question } from "./board.ts";
-import { FAILED, type Item } from "./chat.ts";
+import { type Item } from "./chat.ts";
 import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
 import type { ModelPicks } from "./model-picks.ts";
@@ -29,7 +29,7 @@ export type Settled = { id: string; card: string; no?: true; text: string; task:
 /** What the coordinator runs on from its next reply on. `waits`: the one that's running still has another. `handoff` names the provider that takes over then. */
 export type ShownModel = Model & { waits: boolean; handoff: string | null; problem: string | null };
 export type ShownTask = { id: string; title: string; now: string; steps: string[]; stepsDone: number; state: "needs" | "working" | "todo" | "done"; revision: number };
-export type ShownThread = { id: string; task: string; title: string; asked: string; state: "needs" | "working" | "done"; steps: Step[] | null; says: string | null; ending: string | null; loaded: boolean; t3: string | null };
+export type ShownThread = { id: string; task: string; title: string; asked: string; state: "needs" | "working" | "done"; steps: Step[] | null; loaded: boolean; t3: string | null };
 type Shown = { of: Item; environmentId: string; json: string; pictures: string[] };
 
 /** The words of a line without what a model may put around it: bold, a quote mark, quotation marks or spaces. */
@@ -51,7 +51,8 @@ export class View {
   #instructions: Instructions;
   #picks: ModelPicks | undefined;
   #shown = new Map<string, Map<string, Shown>>();
-  #rendered = new Map<string, { of: string; html: string; pictures: string[] }>();
+  /** What `#kept` gave last for each conversation, and for which list of items. A long thread isn't gone through again when nothing in it is new. */
+  #same = new Map<string, { items: Item[]; environmentId: string; is: Shown[] }>();
 
   constructor({ link, store, instructions, picks }: { link: Link; store: Store; instructions: Instructions; picks?: ModelPicks }) {
     this.#link = link;
@@ -104,7 +105,7 @@ export class View {
     const asks = (taskId: number) => waiting.some((question) => question.taskId === taskId);
     const threads = workers.map(({ entry, worker }): ShownThread => ({
       id: `h${entry.id}`, task: `t${entry.taskId}`, title: worker.title, asked: entry.asked, state: asks(entry.taskId) ? "needs" : worker.state,
-      steps: worker.steps, says: worker.says === null ? null : this.#render(`${id} ${entry.id}`, worker.says).html, ending: worker.failed ? FAILED : null, loaded: worker.loaded, t3: worker.t3,
+      steps: worker.steps, loaded: worker.loaded, t3: worker.t3,
     }));
     const shownTasks = tasks.map((task): ShownTask => ({
       id: `t${task.id}`, title: task.title, now: task.now, steps: task.steps, stepsDone: task.stepsDone, state: asks(task.id) ? "needs" : task.state, revision: task.revision,
@@ -132,20 +133,22 @@ export class View {
     return { model: { ...shown, waits: next !== now && replying, handoff: ran !== null && ran !== next.instanceId ? shown.name || next.instanceId : null, problem: pick?.state === "refused" ? pick.why : null }, models: groupsOf(link.catalog, next) };
   }
 
-  /** What the user and each opened thread said to each other. */
+  /** What was written in a linked thread that someone has opened, as far as it's loaded. Null for one that nobody has, or that T3 doesn't confirm. */
+  talk(projectId: string, linkId: number) {
+    const whole = this.#board.links(projectId).some(({ id }) => id === linkId) ? this.#link.whole(projectId, linkId) : null;
+    if (!whole) return null;
+    const { items, ...about } = whole, id = `${projectId}:h${linkId}`;
+    return { id, project: projectId, thread: `h${linkId}`, ...about, items: this.#kept(id, items) };
+  }
+  /** The same for every opened one of a project. */
   talks(projectId: string) {
-    return this.#board.links(projectId).flatMap(({ id }) => {
-      const said = this.#link.exchange(projectId, id);
-      if (!said) return [];
-      const { items, replying, loaded, t3 } = said;
-      return [{ id: `${projectId}:h${id}`, project: projectId, thread: `h${id}`, loaded, replying, hasOlder: false, t3, items: this.#kept(`${projectId}:h${id}`, items) }];
-    });
+    return this.#board.links(projectId).flatMap(({ id }) => this.talk(projectId, id) ?? []);
   }
 
   /** Local pictures that are on the page right now. */
   pictures(project: Project): Set<string> {
-    const { items, cards, threads } = this.of(project);
-    return new Set([...[...items, ...this.talks(project.id).flatMap((talk) => talk.items)].flatMap((item) => item.pictures), ...cards.flatMap((card) => card.picture ?? []), ...threads.flatMap((thread) => this.#rendered.get(`${project.id} ${thread.id.slice(1)}`)?.pictures ?? [])]);
+    const { items, cards } = this.of(project);
+    return new Set([...[...items, ...this.talks(project.id).flatMap((talk) => talk.items)].flatMap((item) => item.pictures), ...cards.flatMap((card) => card.picture ?? [])]);
   }
 
   /** The title a message is about, or undefined if there's no such task or thread in the project. */
@@ -178,22 +181,23 @@ export class View {
       return [item];
     }));
   }
+  /** No page shows this thread any more. */
+  forget(projectId: string, linkId: number) {
+    for (const kept of [this.#shown, this.#same]) kept.delete(`${projectId}:h${linkId}`);
+  }
   /** Each as the page gets it, and the same object as before if nothing about it is new. */
   #kept(key: string, items: Item[]): Shown[] {
-    const { environmentId } = this.#link, old = this.#shown.get(key), shown = new Map<string, Shown>();
+    const { environmentId } = this.#link, same = this.#same.get(key);
+    if (same?.items === items && same.environmentId === environmentId) return same.is;
+    const old = this.#shown.get(key), shown = new Map<string, Shown>();
     for (const item of items) {
-      const last = old?.get(item.id), same = last && last.environmentId === environmentId && JSON.stringify(last.of) === JSON.stringify(item);
+      const last = old?.get(item.id), same = last && last.environmentId === environmentId && isSame(last.of, item);
       shown.set(item.id, same ? last : show(item, environmentId));
     }
     this.#shown.set(key, shown);
-    return [...shown.values()];
-  }
-
-  #render(key: string, text: string) {
-    const of = `${this.#link.environmentId} ${text}`;
-    let last = this.#rendered.get(key);
-    if (last?.of !== of) this.#rendered.set(key, (last = { of, ...render(text, { environmentId: this.#link.environmentId }) }));
-    return last;
+    const is = [...shown.values()];
+    this.#same.set(key, { items, environmentId, is });
+    return is;
   }
 }
 
@@ -206,6 +210,11 @@ function settledOf(one: Suggestion, name: string): Settled {
   return { id: `s${one.id}`, card: `s${one.id}`, text, task: null, thread: null, undo: one.state === "held", ...(yes ? {} : { no: true as const }) };
 }
 
+/** Compared part by part, because a thread can have a thousand of them, and this runs with every change. */
+function isSame(a: Item, b: Item): boolean {
+  const parts = Object.keys(b) as (keyof Item)[];
+  return parts.length === Object.keys(a).length && parts.every((part) => a[part] === b[part] || (typeof b[part] === "object" && JSON.stringify(a[part]) === JSON.stringify(b[part])));
+}
 /** The user's own messages stay plain text. Replies become safe HTML. */
 function show(item: Item, environmentId: string): Shown {
   if (item.who !== "them") return { of: item, environmentId, json: JSON.stringify(item), pictures: [] };

@@ -101,7 +101,7 @@ Your projects, tasks and instructions stay: they're in `~/.coordinator`, not in 
 </p>
 
 - **Questions and permission requests are cards.** You see the question, why it's asked and what the coordinator would do. One tap answers it, and you can undo that for 5 seconds.
-- **Tasks and threads stand beside the chat.** The coordinator keeps them up to date with a small command. You can add a task and start it with a tap, and write to a thread yourself.
+- **Tasks and threads stand beside the chat.** The coordinator keeps them up to date with a small command. You can add a task and start it with a tap, read a whole thread, and write to it yourself.
 - **New projects start here,** with a folder, a project in T3 and a coordinator that knows its job.
 - **You decide what coordinators are told.** One page of rules for all projects, one for each project, and every earlier version. A coordinator can suggest a change, but only your tap makes it.
 - **Coordinators can ask each other.** "Ask Postcard which day the January issue goes out", and the answer comes back in the same chat.

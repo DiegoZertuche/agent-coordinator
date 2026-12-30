@@ -4,7 +4,8 @@ import * as t3 from "../vendor/t3-client/client.js";
 export type From = { name: string; project: string; text: string };
 export type Item = {
   id: string;
-  who: "me" | "them" | "note" | "from";
+  /** `work` is the line about what a linked thread did in between. */
+  who: "me" | "them" | "note" | "from" | "work";
   text: string;
   at: string;
   /** Still growing. */
@@ -20,6 +21,10 @@ export type Item = {
   /** The other project whose coordinator said this: its name then, and its ID. */
   from?: string;
   project?: string;
+  /** In a linked thread: the line of work that this is folded behind, whether a line has something behind it, and the message that the thread began with. */
+  behind?: string;
+  folds?: true;
+  brief?: true;
 };
 export type Chat = {
   items: Item[];
@@ -44,10 +49,10 @@ export const isAwaited = (tasks: { kind: string; awaited?: boolean }[] = []) => 
 /** The app's first message to a new coordinator. */
 const HELLO = /^coordinator-ui:[^:]+:hello$/;
 /** How T3 marks a message that joined a running turn. */
-const JOINED = new Set(["steer", "promoted_queued_to_steer"]);
+export const JOINED = new Set(["steer", "promoted_queued_to_steer"]);
 const STOPPABLE = new Set(["preparing", "starting", "running"]);
 
-const iso = (date: { epochMilliseconds: number }) => new Date(date.epochMilliseconds).toISOString();
+export const iso = (date: { epochMilliseconds: number }) => new Date(date.epochMilliseconds).toISOString();
 const isLong = (text: string) => /\S\s*\n[^\S\n]*\n\s*\S/.test(text);
 
 /** Everything the page shows of a thread, from T3's own copy of it. `delivered` is what the app itself brought from other coordinators, by T3's ID. */
@@ -81,19 +86,6 @@ const NONE: ReadonlyMap<string, From> = new Map();
 
 /** The messages that the user wrote to a linked thread in the app, by their ID in T3. */
 export const FROM_APP = /^coordinator-ui:[^:]+:message:h\d+:/;
-/**
- * What the user and a linked thread said to each other, here or in T3: every turn with something of the user's in it, from there on. The rest is
- * between the thread and its coordinator. `replying`: it's at work on what the user wrote.
- */
-export function exchangeOf(state: any): Chat & { replying: boolean } {
-  const chat = chatBy(state, (turn, run, byUser) => {
-    const first = turn.findIndex(isOwn);
-    return byUser ? readTurn(turn, run, true, NONE).filter(([row]) => turn.indexOf(row) >= first) : [];
-  }), p = state.projection, live = new Set<string>((p?.runs ?? []).filter((run: any) => WORKING.has(run.status)).map((run: any) => run.id));
-  // Pictures in there are shown by T3.
-  const items = chat.items.map((item) => (item.files ? { ...item, files: item.files.map((file) => ({ ...file, picture: false })) } : item));
-  return { ...chat, items, replying: live.size > 0 && [...p.visibleTurnItems.map((row: any) => row.item), ...p.messages].some((one: any) => isOwn(one) && live.has(one.runId ?? p.runs.find((run: any) => run.userMessageId === one.id)?.id)) };
-}
 /** The answers to what the user wrote to a thread in the app: for each message the first that came once it was read, or that its turn failed. */
 export function answeredOf(state: any): Ended[] {
   const known = new Set<string>();
@@ -130,13 +122,7 @@ function chatBy(state: any, of: (turn: any[], run: any, byUser: boolean) => [any
     for (const { id } of shown.get(row) ?? []) began.set(id, (row.startedAt ?? row.updatedAt).epochMilliseconds);
   }
 
-  // T3 keeps a waiting message out of the timeline until its turn starts.
-  const waiting = p.runs.filter((run: any) => run.status === "queued");
-  waiting.sort((a: any, b: any) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
-  for (const run of waiting) {
-    const message = messages.get(run.userMessageId);
-    if (isOwn(message)) items.push({ ...ownItem(message, message.id, message.createdAt), waiting: run.queueHeld ? "held" : "queued" });
-  }
+  for (const { message, waiting } of waitingOf(p)) if (isOwn(message)) items.push({ ...ownItem(message, message.id, message.createdAt), waiting });
 
   const active = p.runs.filter((run: any) => WORKING.has(run.status)).at(-1);
   return {
@@ -146,6 +132,12 @@ function chatBy(state: any, of: (turn: any[], run: any, byUser: boolean) => [any
     hasOlder: state.historyCursor !== null,
     seenAt: p.thread.lastVisitedAt ? iso(p.thread.lastVisitedAt) : null,
   };
+}
+
+/** The messages that wait for their turn, in order. T3 keeps them out of the timeline until then. */
+export function waitingOf(p: any): { message: any; waiting: "held" | "queued" }[] {
+  const waiting = p.runs.filter((run: any) => run.status === "queued").toSorted((a: any, b: any) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
+  return waiting.flatMap((run: any) => { const message = p.messages.find((one: any) => one.id === run.userMessageId); return message ? [{ message, waiting: run.queueHeld ? "held" : "queued" }] : []; });
 }
 
 /** The visible items of one turn, each with the row it belongs to. */
@@ -189,14 +181,14 @@ function readTurn(turn: any[], run: any, byUser: boolean, delivered: ReadonlyMap
  * What a turn says, and which message it ends with for the user. T3 can add something to a running turn, such as that a
  * thread has ended (since 0.1.18). If the agent has answered by then, T3 marks that answer, and what follows is about the addition.
  */
-function lastOf(turn: any[], reads: number[] = []) {
+export function lastOf(turn: any[], reads: number[] = [], joins = (row: any): boolean => isOwn(row) && JOINED.has(row.inputIntent)) {
   const says = turn.filter((row) => row.type === "assistant_message" && row.text.trim() !== "");
   const open = reads.toSorted((a, b) => a - b), began = (row: any) => (row.startedAt ?? row.updatedAt).epochMilliseconds + SLACK;
   /** What the user wrote reached the agent before this row, in a way that T3 doesn't know as theirs. */
   const joined = (row: any) => { const n = open.filter((read) => read <= began(row)).length; return open.splice(0, n).map(() => ({ kind: "steer" })); };
   const entries = turn.flatMap((row) => [...joined(row), ...entryOf(row)]);
   function entryOf(row: any): any[] {
-    if (row.type === "user_message") return isOwn(row) && JOINED.has(row.inputIntent) ? [{ kind: "steer" }] : [];
+    if (row.type === "user_message") return joins(row) ? [{ kind: "steer" }] : [];
     if (row.type !== "assistant_message") return [t3.turnItemFoldReplyEntry(row)];
     return row.text.trim() === "" ? [] : [{ kind: "assistant", id: row.id, text: row.text, phase: row.phase, delivery: row.delivery }];
   }
@@ -303,7 +295,7 @@ export function writtenOf(state: any): { id: string; at: number }[] {
  * The first real reply after each message the user sends during a turn. T3's own rule drops such an answer when
  * work follows it, which is exactly when the user would miss it.
  */
-function answersToUser(entries: any[], says: any[]): Set<string> {
+export function answersToUser(entries: any[], says: any[]): Set<string> {
   const answers = new Set<string>();
   let open = false;
   for (const entry of entries) {
@@ -318,7 +310,7 @@ function answersToUser(entries: any[], says: any[]): Set<string> {
 
 export const FAILED = "This turn ended with an error.";
 /** Old turns are no longer in T3's list of runs, so their items have to say how they ended. */
-function endingOf(turn: any[], run: any): string | null {
+export function endingOf(turn: any[], run: any): string | null {
   const has = (type: string) => turn.some((row) => row.type === type && row.status !== "cancelled" && row.parentItemId == null);
   if (run ? run.status === "failed" : has("error")) return FAILED;
   if (run ? run.status === "interrupted" || run.status === "cancelled" : has("run_interrupt_result")) return "Stopped.";
@@ -326,7 +318,7 @@ function endingOf(turn: any[], run: any): string | null {
 }
 
 /** Written by the user, here or in T3, and not by a worker, a schedule, a guest or T3 itself. */
-function isOwn(message: any): boolean {
+export function isOwn(message: any): boolean {
   return (
     message !== undefined &&
     (message.type === "user_message" || message.role === "user") &&
@@ -336,7 +328,7 @@ function isOwn(message: any): boolean {
   );
 }
 
-function ownItem(message: any, messageId: string, at: any): Item {
+export function ownItem(message: any, messageId: string, at: any): Item {
   const { text } = t3.resolveUserMessagePresentation({ ...message, role: "user" });
   const plain = t3.replaceComposerContextReferences(text, (reference: any) => reference.label);
   return { id: messageId, who: "me", text: plain, at: iso(at), ...filesOf(message) };
@@ -346,7 +338,7 @@ type Attached = { type: string; mimeType: string; name: string; id: string };
 /** By T3's own word for it. What the bytes are is looked at once more when it's read. */
 const isPicture = ({ type, mimeType }: Attached) => type === "image" && /^image\/(png|jpeg|gif|webp)$/i.test(mimeType);
 /** T3's ID isn't there, because the page gets this. */
-function filesOf({ attachments = [] }: { attachments?: Attached[] }): Pick<Item, "files"> {
+export function filesOf({ attachments = [] }: { attachments?: Attached[] }): Pick<Item, "files"> {
   return attachments.length === 0 ? {} : { files: attachments.map((file) => ({ name: file.name, picture: isPicture(file) })) };
 }
 /** T3's ID for a picture: the one at place `n` of an item of the chat. Null if there's none. */

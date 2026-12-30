@@ -36,24 +36,29 @@ async function start(t: TestContext, { size = "wide" as Size, asking = false, ..
     },
     async write(text: string) { await box.fill(text); await box.press("Enter"); await until("the box is empty", async () => (await box.inputValue()) === ""); },
     say(name: string, text: string) { worker(name).says(text).end(); standin.push(name); },
-    log: () => view.locator(":scope > .log > .msg, :scope > .log > .end").allTextContents(),
+    /** What was written since the test began, without the lines about the work in between. */
+    log: async () => { const all = await view.locator(":scope > .log > .msg, :scope > .log > .end:not(.work)").filter({ visible: true }).allTextContents(); return all.slice(all.findLastIndex((text) => text === "Try it on an old phone too, please.") + 1); },
+    /** The thread's page is gone, and the coordinator's chat is there. */
+    chat: async () => { await view.locator("h1").waitFor({ state: "detached" }); await view.locator(".log .msg").first().waitFor(); },
     to: () => all.sent().map(({ threadId, text }) => [threadId, text]) };
 }
 
 describe("writing to a thread", { concurrency: 4 }, () => {
   for (const size of SIZE) test(`${size}: to a resting, a working and a settled one, its answers, and then to the coordinator about it`, async (t) => {
     const { page, view, box, about, go, write, say, log, to, worker, standin, threads, end, line, who } = await start(t, { size });
+    worker("layout").recent();
+    standin.push("layout");
     await go("Fit checkout on a phone");
     assert.deepEqual([await box.getAttribute("placeholder"), await about.locator("button").textContent()], ["Message this thread", "Write to the coordinator"]);
     await picture(page, `${size}-thread-before`);
     await write(ASK);
     await view.locator(":scope > .log").getByText(ASK).waitFor();
-    assert.equal(await view.locator(":scope > .log .dots3").count(), 1);
+    assert.equal(await view.locator(":scope > .log .tail").getByText("Running the tests").count(), 1);
     say("layout", "Yes. It stays at the bottom now, above the pay button.");
     await view.getByText("It stays at the bottom now").waitFor();
-    await until("the dots are gone", async () => (await view.locator(".dots3").count()) === 0);
+    await until("nothing says it's working", async () => (await view.locator(".tail .steps, .dots3").count()) === 0);
     assert.deepEqual(await log(), [ASK, "Yes. It stays at the bottom now, above the pay button."]);
-    assert.equal(await view.getByText("It stays at the bottom now").count(), 1, "not under Latest too");
+    assert.equal(await view.getByText("It stays at the bottom now").count(), 1);
     assert.ok((await end()) < 40, "the end is on the screen");
 
     await write("And on the oldest phone?");
@@ -97,7 +102,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     const fits = () => about.locator("button").evaluate((el) => { const r = el.getBoundingClientRect(), b = document.querySelector("#box")!.getBoundingClientRect(); return r.left >= b.left && r.right <= b.right && r.height > 0; });
     assert.equal(await fits(), true);
     await write(long);
-    await view.locator(":scope > .log .msg.me").waitFor();
+    await view.locator(":scope > .log .msg.me", { hasText: "averylongword" }).waitFor();
     await about.locator("button").click();
     await about.getByText("To the coordinator").waitFor();
     assert.equal(await fits(), true);
@@ -106,7 +111,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
   });
 
   test("each has a draft of its own, and the box never changes who it writes to by itself", async (t) => {
-    const { page, box, about, go, to, list, store, view, who } = await start(t);
+    const { page, box, about, go, to, list, store, who, chat } = await start(t);
     await box.fill("For the coordinator");
     await go("Fit checkout on a phone");
     assert.equal(await box.inputValue(), "");
@@ -136,7 +141,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     assert.equal(await box.inputValue(), "For the thread");
     assert.deepEqual(to(), [], "nothing went anywhere");
     await box.fill("");
-    await view.locator(".log .msg").first().waitFor();
+    await chat();
     assert.equal(await box.inputValue(), "For the coordinator");
   });
 
@@ -185,7 +190,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     worker("layout").wants({ input: "npm test" });
     standin.push("layout");
     await view.locator(":scope > .log .ask").waitFor();
-    assert.equal(await view.locator("article .ask").count(), 0, "once there's a talk, the card stands at its end");
+    assert.equal(await view.locator("article .ask").count(), 0, "the card stands at the end of the talk");
     worker("layout").resolve().end();
     worker("layout").listed = { archivedAt: "2026-12-01T09:00:00.000Z" };
     await box.fill("Are you there?");
@@ -193,7 +198,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     await line.getByText("This thread is archived in T3. Bring it back there, then send this.").waitFor();
   });
 
-  test("a page nobody has written on stays where it is, and the chat is where it was", async (t) => {
+  test("whoever reads what a thread is about stays there while it writes, and the chat is where it was", async (t) => {
     const { threads, page, view, go, scroll, top, worker, standin, hears } = await start(t);
     threads.juniper.ask("Go on.").says(words(40)).end();
     standin.push("juniper");
@@ -202,12 +207,11 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     await scroll(-300);
     const text = await view.evaluate((el) => [...el.querySelectorAll(".msg p")].find((p) => p.getBoundingClientRect().top > el.getBoundingClientRect().top + 40)!.textContent!), was = await top(text);
     await go("Try it on old phones");
-    assert.equal(await view.evaluate((el) => el.scrollTop), 0);
+    await view.evaluate((el) => { el.scrollTop = 0; });
     worker("old").says(words(60, "Report"));
     standin.push("old");
     await view.getByText("Report 60.").waitFor();
     assert.equal(await view.evaluate((el) => el.scrollTop), 0, "a growing report doesn't take the page along");
-    assert.equal(await view.locator("article [data-k=with-thread]").count(), 0);
     await page.getByRole("button", { name: "Back to chat" }).click();
     await until("the chat is where it was", async () => Math.abs(((await top(text)) ?? 9999) - was!) <= 1);
   });
@@ -252,11 +256,11 @@ describe("writing to a thread", { concurrency: 4 }, () => {
   });
 
   for (const size of ["wide", "phone"] as const) test(`${size}: the thread is taken off just before the user types: nothing they type goes to the coordinator`, async (t) => {
-    const { page, box, about, go, to, store, view } = await start(t, { size });
+    const { page, box, about, go, to, store, chat } = await start(t, { size });
     await go(LAYOUT);
     await box.focus();
     store.board.remove("juniper", { thread: "thread-layout" } as never);
-    await view.locator(".log .msg").first().waitFor();
+    await chat();
     await about.waitFor({ state: "hidden" });
     assert.equal(await box.evaluate((el) => el === document.activeElement), false);
     await page.keyboard.type("Never touch the prices");

@@ -91,6 +91,8 @@ const PAUSE = 50;
 const BACKLOG_LIMIT = 16 * 1024 * 1024;
 /** How often an open page hears that this Mac is still there. */
 const BEAT = 15_000;
+/** For how many pages the app remembers which thread they have open, and for how long after their connection has ended. */
+const PAGES = 200, KEEP = 10 * 60_000;
 
 /** An answer other than success. The text is for the page's log and says nothing private. */
 class Failure extends Error {
@@ -143,14 +145,19 @@ export class Web {
   /** The open live feeds, with the device each belongs to. */
   /** What can't be shown right now and was said to be so. */
   #oddOnes = new Set<string>();
-  #feeds = new Map<ServerResponse, { id: string; changed: () => void }>();
+  #feeds = new Map<ServerResponse, { id: string; page: string | null; changed: () => void }>();
+  /** The linked thread each page has open, by its device and its own ID, the latest last. */
+  #threads = new Map<string, { projectId: string; linkId: number }>();
+  /** The pages that have lost their connection. Each keeps its thread for a while. */
+  #lost = new Map<string, NodeJS.Timeout>();
+  #keep: number;
   /** Goes up when the list of devices changes, so a page that shows it asks again. */
   #devicesAt = 0;
   #beat: number;
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT }: { link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT, keep = KEEP }: { keep?: number; link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
@@ -171,6 +178,7 @@ export class Web {
     this.#port = port;
     this.#now = now;
     this.#beat = beat;
+    this.#keep = keep;
     this.#link.setMaxListeners(100);
     this.#phone = phone;
     this.#server = this.#serve("mac");
@@ -243,8 +251,8 @@ export class Web {
     const token = req.headers["x-page-token"], agent = req.headers["user-agent"] ?? "";
     const device = typeof token === "string" ? this.#store.devices.use(hash(token), door, agent, this.#now()) : null;
     if (device === null) throw new Failure(401, "not signed in");
-    const asker: Asker = { door, token: token as string, id: device.id };
-    if (path === "/api/live" && req.method === "GET") return this.#live(res, asker, agent);
+    const asker: Asker = { door, token: token as string, id: device.id }, page = isId(req.headers["x-page"]) ? `${device.id} ${req.headers["x-page"]}` : null;
+    if (path === "/api/live" && req.method === "GET") return this.#live(res, asker, agent, page);
     if (path === "/api/devices" || path.startsWith("/api/devices/")) return this.#devices(req, res, path, asker);
     if (path === "/api/alerts" && req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ open: this.#alerts.open(device.id) }));
     if (path === "/api/here" && req.method === "POST") {
@@ -252,6 +260,13 @@ export class Web {
       if (!Array.isArray(asks) || asks.length > 500 || !asks.every((one) => typeof one === "string" && one.length <= 200)) throw new Failure(400, "bad request");
       if (!isId(page) || typeof view !== "string" || view.length > 20 || (project !== null && !isShort(project)) || (open !== null && !isShort(open)) || typeof active !== "boolean") throw new Failure(400, "bad request");
       this.#alerts.here(device.id, { page, view, project, active, asks, open });
+      return void res.writeHead(204).end();
+    }
+    // The page shows no linked thread any more. That's for no project, so it can also leave one that was archived or taken off the list.
+    if (path === "/api/leave" && req.method === "POST") {
+      await readBody(req);
+      if (page !== null) this.#leave(page);
+      for (const { changed } of this.#feeds.values()) changed();
       return void res.writeHead(204).end();
     }
     if (path.startsWith("/api/alerts/")) return this.#turnAlerts(req, res, path, asker, address.origin);
@@ -311,7 +326,7 @@ export class Web {
     if (req.method === "POST" && action === "upload") return this.#upload(req, res, id, new URLSearchParams(query));
     const act = this.#actions[action];
     if (req.method !== "POST" || act === undefined || !Object.hasOwn(this.#actions, action)) throw new Failure(404, "not found");
-    await act(id, await readBody(req));
+    await act(id, await readBody(req), page);
     res.writeHead(204).end();
   }
 
@@ -324,7 +339,7 @@ export class Web {
     if ([...this.#store.pages.setups(), ...this.#store.teamSetups()].some((setup) => setup.id === id)) throw new Failure(409, "still being made");
   }
 
-  #actions: Record<string, (projectId: string, body: any) => Promise<void>> = {
+  #actions: Record<string, (projectId: string, body: any, page: string | null) => Promise<void>> = {
     /** Its threads go on by themselves. The app has no way to stop them, and starts nothing there until it's back. */
     archive: async (projectId) => {
       this.#isMade(projectId);
@@ -385,7 +400,16 @@ export class Web {
       }
       board.startTask(projectId, found.id, revision, this.#now());
     },
-    open: async (projectId, { thread }) => this.#link.open(projectId, linkOf(thread)),
+    /** The page gets this thread's conversation from now on, and no longer that of the one it had open before. */
+    open: async (projectId, { thread }, page) => {
+      const linkId = linkOf(thread);
+      this.#link.open(projectId, linkId);
+      if (page === null) return;
+      this.#leave(page, { projectId, linkId });
+      this.#idle(page); // it may have gone before this came
+      while (this.#threads.size > PAGES) this.#leave(this.#threads.keys().next().value!);
+      for (const { changed } of this.#feeds.values()) changed();
+    },
     /** What the user wrote on a thread's page. It goes there as theirs, and an answer to what the thread asks goes only through its card. */
     write: async (projectId, { id, thread, text }) => {
       if (!isId(id) || typeof text !== "string" || text.trim() === "") throw new Failure(400, "bad message");
@@ -406,7 +430,8 @@ export class Web {
       if (current !== null && current === runId) await this.#link.stopTurn(projectId, current);
     },
     resume: (projectId) => this.#link.resume(projectId),
-    older: (projectId) => this.#link.older(projectId),
+    /** Earlier messages, of the coordinator's chat or of one of its threads. */
+    older: (projectId, { thread = null }) => this.#link.older(projectId, thread === null ? null : linkOf(thread)),
     seen: async (projectId, { at }) => {
       if (typeof at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(at) || Number.isNaN(Date.parse(at))) throw new Failure(400, "bad time");
       this.#alerts.visited(projectId, at);
@@ -631,10 +656,32 @@ export class Web {
     console.error(`Couldn't show ${what}: ${traceOf(error)}`);
   }
 
-  /** The conversations that the page gets: with each team's coordinator, with whoever was opened, and with the linked threads that were. */
-  #talksNow(away: Set<string>) {
-    const threads = this.#store.projects().filter(({ id }) => !away.has(id)).flatMap(({ id }) => { try { return this.#view.talks(id); } catch { return []; } }); // its project says what's wrong
-    return [...threads, ...this.#store.teams().filter(({ id }) => !away.has(id)).flatMap(({ id }) => {
+  /** A page has another thread open now, or none. The one it had is let go if no other page has it. */
+  #leave(page: string, next?: { projectId: string; linkId: number }) {
+    const had = this.#threads.get(page), isHad = (one: typeof next) => one?.projectId === had?.projectId && one?.linkId === had?.linkId;
+    if (had && !isHad(next) && ![...this.#threads].some(([other, one]) => other !== page && isHad(one))) {
+      this.#link.shut(had.projectId, had.linkId);
+      this.#view.forget(had.projectId, had.linkId);
+    }
+    this.#threads.delete(page);
+    if (next) this.#threads.set(page, next);
+  }
+  /** A page without a connection keeps its thread for a while. If it can't be let go then, such as with a locked database, that's tried again. */
+  #idle(page: string) {
+    clearTimeout(this.#lost.get(page));
+    this.#lost.delete(page);
+    if (!this.#threads.has(page) || [...this.#feeds.values()].some((feed) => feed.page === page)) return;
+    this.#lost.set(page, setTimeout(() => { try { this.#leave(page); } catch {} this.#idle(page); }, this.#keep).unref());
+  }
+  /** The linked thread that a page has open, or nothing. */
+  #threadOf(page: string | null, away: Set<string>) {
+    const open = page === null ? undefined : this.#threads.get(page);
+    if (!open || away.has(open.projectId)) return [];
+    try { return [this.#view.talk(open.projectId, open.linkId)].filter((talk) => talk !== null); } catch { return []; } // its project says what's wrong
+  }
+  /** The conversations that a page gets: with each team's coordinator, with whoever was opened, and with the linked thread that this page has open. */
+  #talksNow(away: Set<string>, page: string | null) {
+    return [...this.#threadOf(page, away), ...this.#store.teams().filter(({ id }) => !away.has(id)).flatMap(({ id }) => {
       let agents: string[] = [];
       try { agents = this.#talks.shown(id); } catch {} // off the list, or its team can't be read, which its page says
       return agents.flatMap((agent) => {
@@ -649,7 +696,7 @@ export class Web {
   }
 
   /** One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there. */
-  #live(res: ServerResponse, { door, token, id }: Asker, agent: string) {
+  #live(res: ServerResponse, { door, token, id }: Asker, agent: string, page: string | null) {
     res.writeHead(200, { "content-type": "application/x-ndjson" });
     const before = { top: "", teams: new Map<string, unknown>(), projects: news(), talks: news() };
     let timer: NodeJS.Timeout | null = null;
@@ -680,7 +727,7 @@ export class Web {
       for (const id of before.teams.keys()) if (!teams.some((team) => team.id === id)) before.teams.delete(id);
       const newTeams = teams.filter((team) => before.teams.get(team.id) !== team);
       for (const team of newTeams) before.teams.set(team.id, team);
-      const shown = this.#talksNow(away), talkIds = shown.map(({ id }) => id);
+      const shown = this.#talksNow(away, page), talkIds = shown.map(({ id }) => id);
       const top = JSON.stringify({ build: this.build, status, versionNote, builtFor: BUILT_FOR, devices: this.#devicesAt, list: all.map((project) => project.id), order: order.map((project) => project.id), archived, teamList: teams.map((team) => team.id), talkList: talkIds, pages: this.#screen.feed(), folder: this.#setups.startsWith(), offers: this.#offers(),
         setups: [...this.#store.pages.setups().map(({ id, name, step, problem }) => ({ id, name, step, problem })), ...this.#store.teamSetups().map(({ id, name, step, problem }) => ({ id, name, step, problem, team: true, seat: teams.find((team) => team.id === id)?.seat ?? this.#store.nextSeat() }))], t3: this.#teamCare.t3() });
       const projects = before.projects(all), talks = before.talks(shown);
@@ -699,7 +746,8 @@ export class Web {
     this.#talks.on("change", changed);
     this.#teamCare.on("change", changed);
     const leave = this.#teams.watch();
-    this.#feeds.set(res, { id, changed });
+    this.#feeds.set(res, { id, page, changed });
+    if (page !== null) this.#idle(page);
     // An open page counts as used, and ends with its sign-in.
     const beat = setInterval(() => {
       let known = true;
@@ -710,6 +758,7 @@ export class Web {
     res.on("close", () => {
       clearInterval(beat);
       this.#feeds.delete(res);
+      if (page !== null) this.#idle(page);
       if (![...this.#feeds.values()].some((feed) => feed.id === id)) this.#alerts.gone(id); // one that only lost its connection says so again once it's back
       this.#link.off("change", changed);
       this.#store.board.off("change", changed);

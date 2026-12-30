@@ -40,14 +40,14 @@ type Given = {
   t3Home?: string | null; act?: (what: Act) => Promise<Acted | Looked>; agentSession?: boolean;
   onProblem?: (what: string) => (projectId: string, error: Error | null) => void;
   /** Shorter times, for tests. */
-  delay?: (ms: number) => Promise<void>; hold?: number; every?: number; tendEvery?: number; noteWait?: number; noteAgain?: number; noteEvery?: number; beat?: number; alertWait?: number; alertLasts?: number; quietEvery?: number; settleEvery?: number; now?: () => number;
+  delay?: (ms: number) => Promise<void>; hold?: number; every?: number; tendEvery?: number; noteWait?: number; noteAgain?: number; noteEvery?: number; beat?: number; keep?: number; alertWait?: number; alertLasts?: number; quietEvery?: number; settleEvery?: number; now?: () => number;
   /** How alerts leave this Mac. Without it, none do. */
   post?: typeof fetch;
 };
 
 const nowhere = async () => { throw new Error("no alerts from here"); };
 
-export function parts({ store, connect, port, phone, dir, homes, user, coord, teamHome, teamEvery, talkEvery, t3Home, act, agentSession, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, alertWait, alertLasts, quietEvery, settleEvery, now, post = nowhere }: Given) {
+export function parts({ store, connect, port, phone, dir, homes, user, coord, teamHome, teamEvery, talkEvery, t3Home, act, agentSession, onProblem = () => () => {}, delay, hold, every, tendEvery, noteWait, noteAgain, noteEvery, beat, keep, alertWait, alertLasts, quietEvery, settleEvery, now, post = nowhere }: Given) {
   const { board, pages } = store;
   const messages = new Messages(store);
   const teams = new Teams({ store, home: teamHome, every: teamEvery, t3Home, act, session: agentSession }), teamCare = new TeamCare({ teams, home: teamHome });
@@ -62,7 +62,7 @@ export function parts({ store, connect, port, phone, dir, homes, user, coord, te
   const push = new Push({ store, post, now }), picks = new ModelPicks({ store, link, every }), view = new View({ link, store, instructions, picks }), teamView = new TeamView(() => link.environmentId);
   const alerts = new Alerts({ store, link, view, push, now, wait: alertWait, teams: new TeamAlerts({ store, teams, teamCare, teamView, push, now, lasts: alertLasts }) }), quiet = new Quiet({ store, link, push, now, every: quietEvery }), settle = new Settle({ store, link, every: settleEvery }), left = new Left({ store, link });
   const teamAnswers = new TeamAnswers({ store, teams, hold, every }), talks = new Talks({ store, teams, link, every: talkEvery });
-  const web = new Web({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard: new TeamBoard(() => link.environmentId), teamAnswers, talks, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => !store.isArchived(one) && notes.isFailing(one, "changes")), coord, port, now, beat, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
+  const web = new Web({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard: new TeamBoard(() => link.environmentId), teamAnswers, talks, push, alerts, view, unheard: (page, id) => changes.unheard(page, id).filter((one) => !store.isArchived(one) && notes.isFailing(one, "changes")), coord, port, now, beat, keep, phone: phone && { port: phone.port, address: phone.address ?? (() => tailscale!.address()), reach: phone.reach ?? (() => tailscale?.reach() ?? { state: "on" }), publish: phone.publish ?? (async () => tailscale?.publish() ?? { state: "on" }) } });
   const signedIn = () => store.devices.list(now?.()).some(({ door }) => door === "phone");
   const tailscale = phone?.tailscale === undefined ? null : new Tailscale({
     command: phone.tailscale, store, port: phone.port, needed: () => signedIn() || web.codes.open((now ?? Date.now)()) || web.adding > 0,

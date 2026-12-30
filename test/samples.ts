@@ -52,6 +52,15 @@ export const NAMES: Record<string, string> = { juniper: "Juniper", postcard: "Po
 /** The question Juniper's coordinator ended its reply with, so its card and its line can be compared. */
 export const REMIND = { text: "When should reminders go out?", why: "Most people book a week ahead, so I’d go with the day before.", answers: ["The day before", "That morning"] };
 
+/** What a coordinator gives a thread to do. It's longer than what the thread's page shows of it at first. */
+export const BRIEF = `Checkout is hard to finish on a small phone. Make it easy to get through with one thumb. Keep the total in view, and don’t change what we charge or which cards we take.
+
+What I know so far:
+- People stop at the form, mostly at the address.
+- The pay button is below the fold on every phone we have.
+
+Try it on a real small phone before you change anything. Then do the smallest thing that helps, and add a test for it. Tell me when it’s in, with a picture of before and after.`;
+
 /** The mockup's four projects with its tasks, threads and questions: the threads to open the app with, and what fills its board. */
 export function team({ asking = true, two = false } = {}) {
   const threads = mockup();
@@ -60,7 +69,11 @@ export function team({ asking = true, two = false } = {}) {
   const board = (board: Board, standin: Standin) => {
     const task = (p: string, title: string, state: "working" | "todo" | "done", now: string, steps: string[] = [], stepsDone = 0) => board.addTask(p, { title, state, now, steps, stepsDone }).id;
     const link = (p: string, id: number, name: string, title: string, asked: string, thread: Thread) => board.link(p, id, standin.work(p, name, Object.assign(thread, { title })), asked).id;
-    const builder = () => new Thread().ask("SECRET BRIEF", { from: "agent" }).tool();
+    /** A thread that a coordinator gave its work to. `minutes` go by before it says something. */
+    const builder = (p: string, brief: string, minutes = 1) => later(new Thread().ask(brief, { from: "agent", sender: `thread-${p}` }).tool(), minutes), later = (thread: Thread, minutes: number) => { thread.now += minutes * 60_000; return thread; };
+    const layout = builder("juniper", BRIEF).says("I went through checkout on a small phone first. Two things get in the way: the pay button is below the fold, and the form asks for nine things.").tool();
+    later(layout, 8).says("The pay button is up, and the form has four fields instead of nine. The total stays at the bottom while you scroll.").end();
+    later(layout.ask("Good. Does it also hold up in landscape?", { from: "agent", sender: "thread-juniper" }).tool(), 3).says("Not at first: the total covered the last field. That’s fixed, and there’s a test for it now.").end().ask("Try it on an old phone too, please.").tool();
 
     const remind = task("juniper", "Reminder emails", "working", "The email is written and ready to go. It only needs a send time.", ["Write the email", "Pick a send time", "Try it on a real booking"], 1);
     const checkout = task("juniper", "Checkout on phones", "working", "The new layout is in. It’s being tested on new and old phones.", ["Move the pay button up", "Shorten the form", "Test it on phones"], 2);
@@ -72,12 +85,12 @@ export function team({ asking = true, two = false } = {}) {
     task("coordinator-ui", "New mockups", "working", "Simpler designs are being drawn. You’ll get to pick one.", ["Cut the clutter", "Draw three directions", "Check them on a phone"], 1);
     task("lantern", "Simple page", "done", "The page is up, with a short line on what’s coming.");
 
-    link("juniper", remind, "remind", "Write the reminder email", "Write a short reminder for people with a booking, and send it at a good time.", builder().says("The email is written, with a link to cancel. It waits for a send time.").end());
+    link("juniper", remind, "remind", "Write the reminder email", "Write a short reminder for people with a booking, and send it at a good time.", builder("juniper", "Write the email that reminds people of their booking. Keep it to a few lines, and put a link to cancel at the end.").says("The email is written, with a link to cancel. It waits for a send time.").end());
     link("juniper", checkout, "layout", "Fit checkout on a phone", "Make checkout easy to finish on a small phone. Keep the total in view.",
-      builder().plan(["Moved the pay button up", "completed"], ["Took five fields out of the form", "completed"], ["Running the tests", "running"]));
-    link("juniper", checkout, "old", "Try it on old phones", "Go through checkout on three older phones and write down what breaks.", builder().says("Two of three are fine. The oldest one is slow to load, looking into it."));
-    link("juniper", signin, "signin", "Fix the sign-in link", "People have to tap the sign-in link twice. Find out why and fix it.", builder().says("The first tap was used up by the mail app’s preview. One tap is enough now.").end());
-    link("postcard", search, "search", "Speed up photo search", "Search is slow with a lot of photos. Find out why and make it feel instant.", builder().says("It stays quick so far. The biggest library is still loading."));
+      layout.plan(["Moved the pay button up", "completed"], ["Took five fields out of the form", "completed"], ["Running the tests", "running"]));
+    link("juniper", checkout, "old", "Try it on old phones", "Go through checkout on three older phones and write down what breaks.", builder("juniper", "Go through checkout on the three older phones we have. Write down what breaks, and don’t fix anything yet.").says("Two of three are fine. The oldest one is slow to load, looking into it."));
+    link("juniper", signin, "signin", "Fix the sign-in link", "People have to tap the sign-in link twice. Find out why and fix it.", builder("juniper", "People have to tap the sign-in link twice. Find out why before you change anything.").says("The first tap was used up by the mail app’s preview. One tap is enough now.").end());
+    link("postcard", search, "search", "Speed up photo search", "Search is slow with a lot of photos. Find out why and make it feel instant.", builder("postcard", "Search is slow with a lot of photos. Measure it first, then make it feel instant.").says("It stays quick so far. The biggest library is still loading."));
     if (asking) board.ask("juniper", remind, REMIND);
     if (two) {
       const photos = task("postcard", "Photo backup", "working", "Backups run every night. The first full copy starts once you choose a size.", ["Connect the drive", "Choose a photo size", "Make the first full copy"], 1);

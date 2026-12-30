@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
-import { answeredOf, exchangeOf } from "../src/chat.ts";
+import { answeredOf } from "../src/chat.ts";
 import { run } from "../src/coord.ts";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
@@ -24,35 +24,6 @@ const fromApp = (thread: Thread, id = "first-one") => {
   if (run) run.userMessageId = message.id;
   return thread;
 };
-const texts = (thread: Thread) => exchangeOf(thread.state()).items.map(({ who, text }) => `${who}: ${text}`);
-
-// ---------- what's shown ----------
-test("a thread's page shows what the user wrote and the answers to it, and nothing of the turns before", () => {
-  const thread = new Thread().ask("The whole brief", { from: "agent" }).says("I’ve started.").end();
-  assert.deepEqual(texts(thread), []);
-  thread.ask("Can it be smaller?").tool().says("Yes. It is now.").end();
-  thread.ask("Go on with the next part.", { from: "agent" }).says("Done with that.").end();
-  assert.deepEqual(texts(thread), ["me: Can it be smaller?", "them: Yes. It is now."]);
-});
-
-test("what the user writes while it works shows from there on, and says when it's being answered", () => {
-  const thread = new Thread().ask("The whole brief", { from: "agent" }).says("Looking at the page first.\n\nThis takes a while.").tool();
-  assert.equal(exchangeOf(thread.state()).replying, false, "at work, but not for the user");
-  thread.steer("Skip the footer.");
-  assert.deepEqual(texts(thread), ["me: Skip the footer."]);
-  assert.equal(exchangeOf(thread.state()).replying, true);
-  thread.says("I’ve left it out.").tool().says("All done.").end();
-  assert.deepEqual(texts(thread), ["me: Skip the footer.", "them: I’ve left it out.", "them: All done."]);
-  assert.equal(exchangeOf(thread.state()).replying, false);
-});
-
-test("one that waits for its turn shows as waiting, and a turn that failed says so", () => {
-  const thread = new Thread().ask("Brief", { from: "agent" }).queue("And the header?");
-  assert.deepEqual(exchangeOf(thread.state()).items.map(({ text, waiting }) => [text, waiting]), [["And the header?", "queued"]]);
-  thread.end();
-  assert.deepEqual(texts(new Thread().ask("Try it.").tool().end("failed")), ["me: Try it.", "note: This turn ended with an error."]);
-});
-
 // ---------- what counts as an answer ----------
 test("each message from the app is answered once, however much is said after it, and one from T3 isn't the app's to tell about", () => {
   const thread = new Thread().ask("Brief", { from: "agent" }).says("Ready.").end().ask("In T3").says("Answered there.").end();
@@ -78,14 +49,14 @@ test("a turn the user started from the app isn't what a coordinator has to hear 
 });
 
 // ---------- the whole app ----------
-async function setup(t: TestContext, { alerts = false, team = false } = {}) {
+async function setup(t: TestContext, { alerts = false, team = false, keep }: { alerts?: boolean; team?: boolean; keep?: number } = {}) {
   const dir = temp(t), stand = team ? await new StandTeams(dir).listen() : null, standin = new Standin(), service = standPush(), store = new Store(join(dir, "data")), { board } = store;
   store.addProject({ ...standin.add("mine", new Thread().ask("One").says("First.").end()), name: "Juniper" });
   store.addProject(standin.add("other", new Thread().ask("Two").says("Second.").end()));
   board.addTask("mine", { title: "Checkout", state: "working" });
   const worker = Object.assign(new Thread().ask("Brief", { from: "agent" }).says("Ready.").end(), { title: "Layout" });
   board.link("mine", 1, standin.work("mine", "worker", worker), "Make it fit.");
-  const make = () => parts({ store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", delay: () => pause(5), tendEvery: 5, every: 5, noteEvery: 10, noteWait: 3_600_000, alertWait: 0, settleEvery: 20, teamEvery: 20, teamHome: stand?.home ?? join(dir, "teams"), act: stand?.act ?? (async () => ({ ok: true as const })), post: service.post });
+  const make = () => parts({ keep, store, connect: standin.connect, port: 0, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord", delay: () => pause(5), tendEvery: 5, every: 5, noteEvery: 10, noteWait: 3_600_000, alertWait: 0, settleEvery: 20, teamEvery: 20, teamHome: stand?.home ?? join(dir, "teams"), act: stand?.act ?? (async () => ({ ok: true as const })), post: service.post });
   let app = make(), base = "", headers: Record<string, string> = {};
   const start = async () => {
     base = await app.web.listen();
@@ -103,7 +74,9 @@ async function setup(t: TestContext, { alerts = false, team = false } = {}) {
   }
   const post = async (action: string, body: object, project = "mine", how = headers) => { const response = await fetch(`${base}/api/projects/${project}/${action}`, { method: "POST", headers: how, body: JSON.stringify(body) }); return [response.status, response.status === 204 ? "" : (await response.json() as { error: string }).error]; };
   const command = async (args: string[], thread = "thread-mine") => { const out: string[] = []; await run(args[0] === "checked" ? args : [...args, "--project=Juniper"], { cwd: dir, dir: join(dir, "data"), thread, name: "coord", stdin: async () => "", print: (text) => out.push(text), fail: (text) => out.push(text) }); return out.join("\n"); };
-  return { dir, stand, standin, service, store, board, worker, post, command, get app() { return app; }, get headers() { return headers; }, get base() { return base; },
+  /** A page opens a thread. Which page it is stands in a header, as with everything it asks for. */
+  const opens = (thread: string, page: string, project = "mine") => post("open", { thread }, project, { ...headers, "x-page": page });
+  return { dir, stand, standin, service, store, board, worker, post, opens, command, get app() { return app; }, get headers() { return headers; }, get base() { return base; },
     async restart() { await app.stop(); app = make(); await start(); } };
 }
 const write = (text: string, more: object = {}) => ({ id: "a-message-of-mine", thread: "h1", text, ...more });
@@ -163,24 +136,125 @@ test("a lost answer, T3 away and a restart: the same message again is one messag
   assert.deepEqual([there(), store.written.of("mine").map(({ text }) => text)], [["First", "Second"], ["First", "Second"]]);
 });
 
-test("the open thread's conversation is in the live feed, with safe HTML and without T3's IDs", async (t) => {
-  const { post, worker, standin, base, headers } = await setup(t), stop = new AbortController();
+/** What a page has been sent about threads, put together as the page does it. */
+async function watch(t: TestContext, { base, headers }: { base: string; headers: Record<string, string> }, page: string) {
+  const stop = new AbortController(), live = await fetch(`${base}/api/live`, { headers: { ...headers, "x-page": page }, signal: stop.signal }), talks = new Map<string, any>();
   t.after(() => stop.abort());
-  const talks: any[] = [], live = await fetch(`${base}/api/live`, { headers, signal: stop.signal });
-  let all = "";
+  let all = "", read = 0;
   (async () => { for await (const chunk of live.body!) all += Buffer.from(chunk).toString(); })().catch(() => {});
-  const news = () => all.split("\n").filter((line) => line.startsWith("{")).flatMap((line) => JSON.parse(line).talks);
+  const now = () => {
+    const lines = all.split("\n").slice(0, -1);
+    for (; read < lines.length; read++) if (lines[read].startsWith("{")) {
+      const { talks: news, talkList } = JSON.parse(lines[read]);
+      for (const { items, order, ...about } of news) { const one = Object.assign(talks.get(about.id) ?? { items: new Map(), order: [] }, about); for (const item of items) one.items.set(item.id, item); if (order) one.order = order; talks.set(about.id, one); }
+      for (const id of talks.keys()) if (!talkList.includes(id)) talks.delete(id);
+    }
+    return talks;
+  };
   await until("the first line", () => all.includes("\n"));
-  assert.deepEqual(news(), [], "nobody has opened it");
-  await post("open", { thread: "h1" });
+  return { now, raw: () => all, stop: () => stop.abort(), items: (id: string): any[] => { const talk = now().get(id); return talk ? talk.order.map((one: string) => talk.items.get(one)) : []; } };
+}
+
+test("the open thread's conversation is in the live feed, with safe HTML, who wrote what, and without T3's IDs or anything it did", async (t) => {
+  const all = await setup(t), { post, opens, worker, standin } = all, page = await watch(t, all, "page-one");
+  assert.equal(page.now().size, 0, "nobody has opened it");
+  assert.equal((await opens("h1", "page-one"))[0], 204);
   await post("write", write("<b>Smaller?</b>"));
-  worker.says("**Yes.** <img src=x onerror=alert(1)>").end();
+  worker.thinks().tool({ input: "SECRET COMMAND" }).says("Looking at **it**.").tool().says("**Yes.** <img src=x onerror=alert(1)>").end().ask("<i>Good.</i>", { from: "agent", sender: "thread-mine" });
   standin.push("thread-worker");
-  await until("the answer", () => JSON.stringify(news()).includes("<strong>Yes.</strong>"));
-  talks.push(...news());
-  assert.deepEqual([talks[0].id, talks[0].project, talks[0].thread], ["mine:h1", "mine", "h1"]);
-  assert.doesNotMatch(JSON.stringify(talks), /<img|SECRET|Brief/);
-  assert.equal(talks.flatMap(({ items }) => items).find(({ who }: any) => who === "me").text, "<b>Smaller?</b>");
+  await until("the answer", () => page.raw().includes("<strong>Yes.</strong>"));
+  assert.deepEqual(page.items("mine:h1").map(({ who, text, html, from, project, brief, folds, behind }) => [who, text ?? html, from ?? null, project ?? null, Boolean(brief), Boolean(folds), Boolean(behind)]), [
+    ["from", "Brief", "another agent", null, true, false, false], ["them", "<p>Ready.</p>\n", null, null, false, false, false], ["me", "<b>Smaller?</b>", null, null, false, false, false],
+    ["work", "Worked for 6 minutes", null, null, false, true, false], ["them", "<p>Looking at <strong>it</strong>.</p>\n", null, null, false, false, true],
+    ["them", "<p><strong>Yes.</strong> &lt;img src=x onerror=alert(1)&gt;</p>\n", null, null, false, false, false], ["from", "<i>Good.</i>", "Juniper", "mine", false, false, false],
+  ]);
+  const { project, thread, loaded, replying, hasOlder } = page.now().get("mine:h1");
+  assert.deepEqual([project, thread, loaded, replying, hasOlder], ["mine", "h1", true, true, false]);
+  const sent = page.raw().replaceAll(/t3code:\/\/[^"]*/g, "");
+  assert.doesNotMatch(sent, /<img|SECRET|thread-worker|thread-mine|t-worker/);
+});
+
+test("a page gets only the thread it has open, and another page its own", async (t) => {
+  const all = await setup(t), { opens, board, standin } = all, other = Object.assign(new Thread().ask("The other brief", { from: "agent" }).says("Other.").end(), { title: "Other" });
+  board.link("mine", 1, standin.work("mine", "second", other), "Do the other.");
+  await until("the second thread", () => all.app.link.ready("mine", 2));
+  const one = await watch(t, all, "page-one"), two = await watch(t, all, "page-two"), old = await watch(t, all, "");
+  await opens("h1", "page-one");
+  await opens("h2", "page-two");
+  await until("both", () => one.now().size === 1 && two.now().size === 1);
+  assert.deepEqual([[...one.now().keys()], [...two.now().keys()]], [["mine:h1"], ["mine:h2"]]);
+  await opens("h2", "page-one");
+  await until("it went on", () => one.now().has("mine:h2") && !one.now().has("mine:h1"));
+  one.stop();
+  const again = await watch(t, all, "page-one");
+  assert.deepEqual([...again.now().keys()], ["mine:h2"], "a page that lost its connection has it from the first line on");
+  assert.equal(old.now().size, 0);
+  assert.equal((await opens("h9", "page-one"))[0], 404);
+  for (const page of ["", "x".repeat(200), "page one"]) assert.equal((await opens("h1", page))[0], 204, "a page that doesn't say which it is changes nothing for the others");
+  assert.equal((await opens("h1", "page-one", "other"))[0], 404);
+  assert.deepEqual([...again.now().keys()], ["mine:h2"]);
+});
+
+test("a thread that no page has open is let go: at once when the last one leaves it, and a while after its connection has ended", async (t) => {
+  const all = await setup(t, { keep: 60 }), { opens, app } = all, isOpen = () => app.link.whole("mine", 1) !== null;
+  const leaves = async (page: string) => [(await fetch(`${all.base}/api/leave`, { method: "POST", headers: { ...all.headers, "x-page": page }, body: "{}" })).status];
+  const one = await watch(t, all, "page-one"), two = await watch(t, all, "page-two");
+  await opens("h1", "page-one");
+  await opens("h1", "page-two");
+  await until("both have it", () => one.now().size === 1 && two.now().size === 1);
+  assert.equal((await leaves("page-one"))[0], 204);
+  await until("the first one has it no more", () => one.now().size === 0);
+  assert.deepEqual([two.now().size, isOpen()], [1, true]);
+  await leaves("page-two");
+  assert.equal(isOpen(), false);
+
+  await opens("h1", "page-one");
+  one.stop();
+  const back = await watch(t, all, "page-one");
+  await pause(150);
+  assert.deepEqual([isOpen(), back.now().size], [true, 1], "it only lost its connection");
+  back.stop();
+  await until("it's let go", () => !isOpen());
+  assert.equal((await watch(t, all, "page-one")).now().size, 0);
+
+  // What it opened can arrive after it has gone.
+  const { shut } = app.link;
+  let locked = 0;
+  app.link.shut = function (...of) { if (locked++ === 0) throw new Error("the database is locked"); return shut.apply(this, of); };
+  await opens("h1", "page-gone");
+  assert.equal(isOpen(), true);
+  await until("that's let go too, although it didn't work the first time", () => !isOpen());
+  assert.equal(locked, 2);
+});
+
+test("a page can leave its thread also after the project was archived, and gets nothing of it once that's back", async (t) => {
+  const all = await setup(t), { opens, store } = all, page = await watch(t, all, "page-one");
+  await opens("h1", "page-one");
+  await until("it has it", () => page.now().size === 1);
+  store.archive("mine");
+  assert.equal((await fetch(`${all.base}/api/leave`, { method: "POST", headers: { ...all.headers, "x-page": "page-one" }, body: "{}" })).status, 204);
+  assert.equal((await fetch(`${all.base}/api/leave`, { method: "POST", headers: { "x-page": "page-one" }, body: "{}" })).status, 401);
+  store.bringBack("mine");
+  assert.equal(all.app.link.whole("mine", 1), null);
+});
+
+test("older parts of a thread come over the live feed, and only for the project it's linked to", async (t) => {
+  const all = await setup(t), { post, opens, worker, standin } = all, page = await watch(t, all, "page-one");
+  for (let i = 1; i <= 40; i++) worker.ask(`Question ${i}`).tool().says(`Answer ${i}`).end();
+  worker.from = worker.items.length - 30;
+  assert.equal((await post("older", { thread: "h1" }))[0], 502, "nobody has opened it, so nothing is loaded");
+  standin.push("thread-worker");
+  await opens("h1", "page-one");
+  await until("the end of it", () => page.items("mine:h1").length === 30 && page.now().get("mine:h1").hasOlder);
+  assert.equal((await post("older", { thread: "h1" }))[0], 204);
+  await until("more", () => page.items("mine:h1").length >= 50);
+  assert.equal(page.items("mine:h1").at(-1).html, "<p>Answer 40</p>\n");
+  for (const [body, project] of [[{ thread: "h1" }, "other"], [{ thread: "h7" }, "mine"], [{ thread: "thread-worker" }, "mine"], [{ thread: "" }, "mine"], [{ thread: 1 }, "mine"]] as const) assert.equal((await post("older", body, project))[0], 404, JSON.stringify([body, project]));
+  assert.equal((await post("older", { thread: "h1" }, "mine", {}))[0], 401);
+  standin.beforeHistory = () => { worker.projectId = "t3-other"; };
+  assert.equal((await post("older", { thread: "h1" }))[0], 404);
+  await until("it's gone from the page", () => page.now().size === 0);
+  assert.equal(page.items("mine:h1").length, 0);
 });
 
 // ---------- the coordinator ----------

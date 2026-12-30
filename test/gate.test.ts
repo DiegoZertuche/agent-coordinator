@@ -118,7 +118,7 @@ test("send, stop, resume, seen and another model are the only commands for a coo
     { type: "thread.visit", threadId: "t-mine", visitedAt: "2026-01-01T00:00:00.000Z" },
   ]);
   const methods = Object.getOwnPropertyNames(Gate.prototype).sort();
-  assert.deepEqual(methods, ["agentHistory", "catalog", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "setModel", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload", "write"]);
+  assert.deepEqual(methods, ["agentHistory", "catalog", "check", "constructor", "drop", "exists", "folders", "follow", "followAgent", "followLinked", "hello", "history", "linkedHistory", "makeThread", "note", "picture", "respond", "resume", "roots", "seen", "send", "setModel", "settle", "snooze", "standing", "stop", "t3Project", "takeOff", "upload", "write"]);
 });
 
 test("folders are the two projects' folders and the worktrees T3 reports for the allowed one", async () => {
@@ -137,6 +137,8 @@ function linked() {
     { id: "t-mine", projectId: "p-home" }, { id: "t-in", projectId: "p-mine" }, { id: "t-foreign", projectId: "p-other" }, { id: "t-home", projectId: "p-home" },
   ].map((entry) => ({ ...entry, worktreePath: null, title: `Title of ${entry.id}`, status: "idle", pendingRuntimeRequest: false }));
   let push: (item: any) => void = () => {}, end: () => void = () => {};
+  /** What happens between a question for older parts and T3's answer. */
+  const older = { meanwhile: async () => {} };
   const t3: T3 = {
     follow: (threadId, after, onItem) => new Promise((resolve, reject) => {
       calls.push(["follow", threadId, after]);
@@ -144,7 +146,7 @@ function linked() {
       push = (item) => { try { onItem(item); } catch (error) { reject(error); } };
       push(snapshot(list.find((entry) => entry.id === threadId)!.projectId));
     }),
-    async history() { throw new Error("not used"); },
+    async history(threadId, cursor) { calls.push(["history", threadId, cursor]); await older.meanwhile(); return { items: ["SECRET"], nextCursor: null }; },
     async dispatch(command) { calls.push(["dispatch", command]); },
     async upload() { throw new Error("not used"); },
     async discard() {},
@@ -153,7 +155,7 @@ function linked() {
     async threads() { return list as any; },
     async whole(threadId) { asked.push(threadId); return { runs, messages }; },
   };
-  return { asked, runs, crew, looks, gate: new Gate(t3, () => [project, other], { crew: { has: (threadId) => crew.has(threadId), look: async () => { looks.push("now"); } }, links: (id) => links[id] ?? [], due: (threadId) => (due.has(threadId) ? { threadId, id: "7", at: due.get(threadId)!, done: 7, checked: null, checkedAt: null } : undefined) }), calls, links, list, due, push: (item: any) => push(item), end: () => end() };
+  return { older, asked, runs, crew, looks, gate: new Gate(t3, () => [project, other], { crew: { has: (threadId) => crew.has(threadId), look: async () => { looks.push("now"); } }, links: (id) => links[id] ?? [], due: (threadId) => (due.has(threadId) ? { threadId, id: "7", at: due.get(threadId)!, done: 7, checked: null, checkedAt: null } : undefined) }), calls, links, list, due, push: (item: any) => push(item), end: () => end() };
 }
 const accept = { decision: "accept" as const };
 
@@ -225,6 +227,42 @@ test("once the link is removed, or its project is off the list, the next item is
   await following;
   assert.equal(passed.length, 1);
   await assert.rejects(() => gate.respond("mine", 1, "r", accept, "12345678"), NotAllowed);
+});
+
+test("older parts of a linked thread come only while it's followed, and never by a link that isn't the project's", async () => {
+  const { gate, calls, end } = linked(), read = () => gate.linkedHistory("mine", 1, "c-1");
+  await assert.rejects(read, NotAllowed, "nobody has checked it");
+  await gate.check("mine");
+  await assert.rejects(read, NotAllowed, "T3's stream hasn't shown where it sits");
+  const following = gate.followLinked("mine", 1, undefined, () => {});
+  calls.length = 0;
+  assert.deepEqual(await read(), { items: ["SECRET"], nextCursor: null });
+  for (const [project, id] of [["mine", 2], ["mine", 3], ["mine", 4], ["mine", 5], ["mine", 99], ["other", 1], ["nope", 1], ["__proto__", 1]] as const) await assert.rejects(() => gate.linkedHistory(project, id, "c-1"), NotAllowed, `${project} ${id}`);
+  assert.deepEqual(calls, [["history", "t-in", "c-1"]]);
+  end();
+  await following;
+  await assert.rejects(read, NotAllowed, "the connection it was shown on is gone");
+  assert.equal(calls.length, 1);
+});
+
+for (const [what, change] of [
+  ["it has moved to another T3 project", ({ list }) => { list[1].projectId = "p-other"; }],
+  ["it was deleted", ({ list }) => { list.splice(1, 1); }],
+  ["its link is gone", ({ links }) => { links.mine = []; }],
+  ["its link stands for another thread", ({ links }) => { links.mine[0] = { ...links.mine[0], threadId: "t-foreign" }; }],
+  ["it turns out to be a team's agent", ({ crew }) => { crew.add("t-in"); }],
+] as [string, (all: ReturnType<typeof linked>) => void][]) test(`an older part that T3 was asked for is dropped if by its answer ${what}`, async () => {
+  const all = linked(), { gate, older, looks } = all;
+  await gate.check("mine");
+  void gate.followLinked("mine", 1, undefined, () => {}).catch(() => {});
+  older.meanwhile = async () => change(all);
+  await assert.rejects(() => gate.linkedHistory("mine", 1, "c-1"), NotAllowed);
+  assert.ok(looks.length > 0, "the teams are read anew");
+  older.meanwhile = async () => {};
+  all.calls.length = 0;
+  await assert.rejects(() => gate.linkedHistory("mine", 1, "c-1"), NotAllowed);
+  if (what.includes("moved") || what.includes("deleted")) await assert.rejects(() => gate.respond("mine", 1, "r", accept, "12345678"), NotAllowed, "nothing else goes there either");
+  assert.deepEqual(all.calls, []);
 });
 
 test("an answer is only yes once, no, or the chosen words, with the same ID each time", async () => {
@@ -364,6 +402,7 @@ test("the thread of a team's agent is never taken for a linked one, whoever link
     assert.deepEqual([...await gate.standing("mine")], []);
     assert.equal((await gate.check("mine")).get(1)!.verdict, "team");
     await assert.rejects(() => gate.followLinked("mine", 1, undefined, () => {}), NotAllowed);
+    await assert.rejects(() => gate.linkedHistory("mine", 1, "c-1"), NotAllowed);
     assert.deepEqual([calls, asked], [[], []]);
   };
   fresh.crew.add("t-in");

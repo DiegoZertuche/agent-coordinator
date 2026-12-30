@@ -3,7 +3,7 @@
 [Installing and updating](../README.md#start) is on the front page. This page is everything after that.
 
 - [Start a project](#start-a-project)
-- [Write to a thread](#write-to-a-thread)
+- [Read a thread, and write to it](#read-a-thread-and-write-to-it)
 - [Pictures and files](#pictures-and-files)
 - [Change what coordinators are told](#change-what-coordinators-are-told)
 - [Add a coordinator you already have](#add-a-coordinator-you-already-have)
@@ -32,9 +32,11 @@ T3 lists two entries for it: the project, where the work happens, and "<name> (c
 
 Coordinators run in T3's `auto` mode: they can run commands by themselves, and Claude's own check asks you about the ones it isn't sure of.
 
-## Write to a thread
+## Read a thread, and write to it
 
-Open a thread under **Threads**, and write in the box. It goes straight to that thread, as if you had typed it in T3. What you wrote and what the thread answers stand on the same page.
+Open a thread under **Threads**. It opens at its newest message, and you can scroll up through everything the thread, its coordinator and you wrote there, back to the first message. Commands and file edits stay out. A line such as "Worked for 14 minutes" stands for the work in between, and a tap on one with an arrow shows what the thread said meanwhile. Next time it opens where you left it, or at the first message you haven't seen.
+
+Write in the box, and it goes straight to that thread, as if you had typed it in T3.
 
 The line above the box always says who it's for: To and the thread's name, in quotes. **Write to the coordinator** turns it, for a word to the coordinator about this thread.
 

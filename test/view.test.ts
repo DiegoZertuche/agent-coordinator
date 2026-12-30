@@ -44,8 +44,8 @@ test("tasks and threads come with their states, under IDs of the app's own", asy
   assert.deepEqual(tasks.map((task) => [task.id, task.title, task.state]), [["t1", "Reminder emails", "working"], ["t2", "Checkout", "working"], ["t3", "Gift cards", "todo"], ["t4", "Old", "done"]]);
   assert.deepEqual([tasks[0].now, tasks[0].steps, tasks[0].stepsDone, tasks[0].revision], ["Written.", ["Write", "Try"], 1, 1]);
   assert.deepEqual(threads, [
-    { id: "h1", task: "t1", title: "Write the email", asked: "Write a short reminder.", state: "working", steps: null, says: "<p><strong>Half</strong> done.</p>\n", ending: null, loaded: true, t3: "t3code://threads/env-1/thread-worker" },
-    { id: "h2", task: "t2", title: "Fit checkout", asked: "Fit it.", state: "done", steps: null, says: null, ending: null, loaded: true, t3: "t3code://threads/env-1/thread-other" },
+    { id: "h1", task: "t1", title: "Write the email", asked: "Write a short reminder.", state: "working", steps: null, loaded: true, t3: "t3code://threads/env-1/thread-worker" },
+    { id: "h2", task: "t2", title: "Fit checkout", asked: "Fit it.", state: "done", steps: null, loaded: true, t3: "t3code://threads/env-1/thread-other" },
   ]);
   assert.deepEqual([cards, mood], [[], "working"]);
   const all = JSON.stringify(view());
