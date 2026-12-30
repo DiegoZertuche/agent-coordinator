@@ -177,7 +177,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     worker("layout").wants({ input: "npm install" });
     standin.push("layout");
     await go("Fit checkout on a phone");
-    await view.locator(".ask").waitFor();
+    await view.locator(":scope > .log .ask").waitFor(); // before its talk is there, the card stands above it
     await box.fill("Yes, do it");
     await box.press("Enter");
     await line.getByText("This thread waits for an answer. Answer it above first, then send this.").waitFor();
@@ -207,6 +207,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     await scroll(-300);
     const text = await view.evaluate((el) => [...el.querySelectorAll(".msg p")].find((p) => p.getBoundingClientRect().top > el.getBoundingClientRect().top + 40)!.textContent!), was = await top(text);
     await go("Try it on old phones");
+    await view.locator(":scope > .log .msg").first().waitFor(); // the page goes to its end once it's there
     await view.evaluate((el) => { el.scrollTop = 0; });
     worker("old").says(words(60, "Report"));
     standin.push("old");
