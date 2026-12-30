@@ -407,3 +407,19 @@ test("what coord has stored is never called undone, whatever is busy after that"
   assert.deepEqual([code, out, err], [0, "Changed t1: now.", ""]);
   assert.match((await call(["change", "t1", "--now", "Then."], { cwd })).out, /Make it blue/, "it comes with the next one instead");
 });
+
+test("if the data can't be read any more after a change, coord says that the change is stored", async (t) => {
+  const { call, board } = setup(t);
+  board.addTask("juniper", { title: "One" });
+  let stored = false;
+  const { exec: real, prepare } = DatabaseSync.prototype;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) { real.call(this, sql); if (sql === "COMMIT") stored = true; });
+  const reads = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (stored) throw Object.assign(new Error("database is locked"), { errcode: 5 });
+    return prepare.call(this, sql);
+  });
+  const { code, out, err } = await call(["ask", "t1", "Which blue?", "--why", "Both fit", "--answer", "Dark", "--answer", "Light"]);
+  reads.mock.restore();
+  assert.deepEqual([code, out, err], [0, "", "That's stored, but the app's data was too busy to say more. Don't run it again. See it with coord"]);
+  assert.deepEqual(board.questions("juniper").map(({ text }) => text), ["Which blue?"]);
+});

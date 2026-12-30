@@ -294,7 +294,9 @@ for (const size of SIZES) test(`limits, models and pull requests, each told apar
   await app.settings();
   await into(app, "set-limits");
   const more = view.getByLabel("At work at once: more"), less = view.getByLabel("Hours for one goal: less");
-  await more.dblclick(); await less.click(); // two by themselves can be further apart on a busy computer
+  // The second tap comes a moment after the first one, by the page's own clock. Two from here could be too far apart on a busy computer, and a double click comes too quickly to be two changes.
+  await more.evaluate((el) => el.addEventListener("click", () => setTimeout(() => document.querySelector<HTMLElement>(`[aria-label="${el.getAttribute("aria-label")}"]`)!.click(), 200), { once: true }));
+  await more.click(); await less.click();
   await until("the limits are kept", () => config().limits?.max_working === 30 && config().limits?.hours_per_goal === 20);
   assert.equal(app.does("limit").length, 2, "taps in a row are one change");
   await until("everyone together follows, as long as it isn't set", async () => (await view.locator("output").allTextContents()).join() === "30,90,20");
@@ -430,7 +432,7 @@ test("an app that an agent started does nothing for the user in a team, and says
 test("a team whose files are gone can be taken off the list", async (t) => {
   const app = await lab(t);
   app.made.Lab.close();
-  rmSync(app.made.Lab.dir, { recursive: true });
+  rmSync(app.made.Lab.dir, { recursive: true, maxRetries: 10, retryDelay: 100 }); // the app may still be looking into it
   await app.row("Lab").click();
   await button(app.view, "Take it off the list").click();
   await until("it's off", () => app.store.teams().length === 0);

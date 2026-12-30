@@ -12,7 +12,8 @@ function runs(t: TestContext) {
   const base = temp(t), dir = join(base, "turns"), at = join(base, "test");
   mkdirSync(at);
   writeFileSync(join(at, "run.ts"), `import { turn } from ${JSON.stringify(join(import.meta.dirname, "turn.ts"))};
-    const [root, dir, ...given] = process.argv.slice(2); await turn(given, { root, dir }); console.log("begins"); process.stdin.once("data", () => process.exit(0));`);
+    import { writeFileSync } from "node:fs"; const [root, dir, ...given] = process.argv.slice(2);
+    if (process.env.HAD) writeFileSync(\`\${dir}/\${process.env.HAD}-\${process.pid}\`, "/before"); await turn(given, { root, dir }); console.log("begins"); process.stdin.once("data", () => process.exit(0));`);
   const { TEST_TURN: _, CI: _c, ...env } = process.env;
   const run = (root: string, given = ["test/*.test.ts"], more: NodeJS.ProcessEnv = {}) => {
     const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(at, "run.ts"), root, dir, ...given], { env: { ...env, ...more }, stdio: "pipe" }), ended = new Promise((resolve) => child.once("exit", resolve));
@@ -60,6 +61,18 @@ test("nobody waits for a run that isn't there any more, for another program with
   const [ticket] = readdirSync(dir).filter((name) => name.endsWith(`-${hangs.child.pid}`)), long = Date.now() / 1000 - 3600;
   utimesSync(join(dir, ticket), long, long);
   await run("/one").begins();
+  await run("/two", undefined, { HAD: "0000000000003" }).waits(); // for the first one, and not for itself
+  await until("what was left with its own ID is gone", () => !readdirSync(dir).some((name) => name.startsWith("0000000000003")));
+});
+
+test("where nobody can say what another program is, as in a sandbox, a run still waits for one that's there", async (t) => {
+  const { dir, run } = runs(t), one = run("/one");
+  await one.begins();
+  const two = run("/two", undefined, { PATH: "/nowhere" });
+  await two.waits();
+  assert.equal(readdirSync(dir).length, 2);
+  await one.end();
+  await two.begins();
 });
 
 test("a run of single files, one inside another run and one on GitHub take no turn", async (t) => {

@@ -46,6 +46,9 @@ test("a program whose types were taken out before does and says just what Node m
     writeFileSync(file, text); const node = run(""), before = kept(); assert.equal(node[1], says); assert.deepEqual(run(), node); assert.equal(kept(), before + 1, "it was kept"); assert.deepEqual(run(), node); assert.equal(kept(), before + 1, "and used");
   }
   writeFileSync(file, "enum A { one }"); const before = kept(); for (const one of [run(""), run()]) { assert.equal(one[0], 1); assert.match(one[2] as string, /ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX/); } assert.equal(kept(), before);
+  // Node takes no types out of what is in a package.
+  mkdirSync(join(dir, "node_modules/p"), { recursive: true }); writeFileSync(join(dir, "node_modules/p/package.json"), '{ "type": "module", "exports": "./p.ts" }'); writeFileSync(join(dir, "node_modules/p/p.ts"), "const a: string = ''; console.log(a);"); writeFileSync(file, 'import "p";');
+  for (const one of [run(""), run()]) { assert.equal(one[0], 1); assert.match(one[2] as string, /ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING/); }
 });
 test("git is the one that /usr/bin/git starts, only quicker", () => {
   const say = (bin: string, ...a: string[]) => { const r = spawnSync(bin, a, { encoding: "utf8" }); assert.equal(r.status, 0); return r.stdout; }; for (const a of ["--version", "--exec-path"]) assert.equal(say(GIT, a), say("/usr/bin/git", a));

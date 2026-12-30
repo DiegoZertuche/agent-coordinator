@@ -29,7 +29,7 @@ syncBuiltinESMExports();
 // Node takes the types out of a file each time a program starts, and that's most of what a start costs. The tests start thousands, so here Node does it once for each text and keeps what came out.
 const { TEST_JS } = process.env;
 if (TEST_JS) registerHooks({ load(url, context, next) {
-  if (context.format !== "module-typescript") return next(url, context);
+  if (context.format !== "module-typescript" || url.includes("/node_modules/")) return next(url, context); // Node refuses such a file in a package, and says so
   const text = fs.readFileSync(fileURLToPath(url), "utf8"), kept = join(TEST_JS, createHash("sha1").update(text).digest("hex"));
   let source; try { source = fs.readFileSync(kept, "utf8"); } catch {
     source = stripTypeScriptTypes(text);

@@ -145,13 +145,10 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   });
   await unhurried(context);
   t.after(async () => {
-    await context.close();
-    unwatch();
-    await between?.close();
-    life.stop();
-    await app.stop();
-    await stand.close();
-    store.close();
+    // All of it ends, also when one of them can't. Whatever went on would keep the tests from ever ending.
+    const wrong: unknown[] = [];
+    for (const end of [() => context.close(), unwatch, () => between?.close(), () => life.stop(), () => app.stop(), () => stand.close(), () => store.close()]) try { await end(); } catch (error) { wrong.push(error); }
+    if (wrong.length > 0) throw wrong[0];
     assert.deepEqual(problems, []);
   });
   await page.goto(away ? web.phoneCode()!.link : web.signInLink());

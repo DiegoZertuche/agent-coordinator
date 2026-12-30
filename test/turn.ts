@@ -8,8 +8,13 @@ import { join } from "node:path";
 /** Nobody waits longer than this for one run, because it must be hanging. */
 const LONGEST = 15 * 60_000;
 
-/** Whether this is still a run of the tests. After it ended, another program can get its process ID. */
-const runs = (pid: string) => { try { return /test\/(run|all)\.ts\b/.test(execFileSync("ps", ["-o", "command=", "-p", pid], { encoding: "utf8" })); } catch { return false; } };
+/** Whether this is still a run of the tests. After it ended, another program can get its process ID, and so can this run. */
+const runs = (pid: string) => {
+  if (pid === String(process.pid)) return false;
+  try { process.kill(Number(pid), 0); } catch { return false; }
+  // Where `ps` isn't allowed, whatever has that ID counts as the run.
+  try { return /test\/(run|all)\.ts\b/.test(execFileSync("ps", ["-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return true; }
+};
 
 /** Waits for this run's turn, if it takes one. Each run has a file here, `<when it came>-<process ID>`, with its folder in it. */
 export async function turn(given: string[], { root = join(import.meta.dirname, ".."), dir = join(tmpdir(), "coordinator-test-turns") } = {}) {
