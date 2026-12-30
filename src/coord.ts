@@ -13,7 +13,7 @@ import { lineFor, picksOf, settled, suggest, withdraw } from "./suggest.ts";
 import { readThreadId } from "./thread-id.ts";
 
 /** `thread` is the T3 thread it was called from, as T3 says it. */
-type Io = { cwd: string; dir: string; thread?: string; name: string; stdin(): Promise<string>; print(text: string): void; fail(text: string): void };
+type Io = { cwd: string; dir: string; thread?: string; name: string; stdin(): Promise<string>; print(text: string): void; fail(text: string): void; /** How long it waits while another program has the data. */ patience?: number };
 type Use = { form: string; what: string; example: string; options: Record<string, "one" | "many" | "flag"> };
 
 export const USES: Record<string, Use> = {
@@ -87,13 +87,18 @@ const shown = ([title, lines]: [string, string[]]) => `${title}\n${lines.join("\
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const under = (text: string) => text.replaceAll("\n", "\n      ");
 
+/** Whether another program had the data for longer than this one waits. */
+const isLocked = (error: unknown) => ((error as { errcode?: number }).errcode ?? 0) % 256 === 5; // SQLITE_BUSY, with what SQLite may add to it
+
 /** Runs one command. Gives the exit code. The data is opened only for a command that works on it. */
 export async function run(args: string[], io: Io): Promise<0 | 1> {
-  let store: Store | null = null;
+  let store: Store | null = null, stored = false;
   try {
     const asked = await understand(args, io);
     if (typeof asked === "string") { io.print(asked); return 0; }
-    store = new Store(io.dir);
+    // Nothing else stands still while this waits. SQLite has no queue, so on a busy Mac the turn of a program can be long in coming.
+    store = new Store(io.dir, { patience: io.patience ?? 30_000 });
+    store.board.once("change", () => { stored = true; });
     // Read before the command, which may take a thread off the list, and with it what was written there.
     const own = speaks(store, io), news = own ? store.written.news(own.id) : [];
     const said = act(asked, store, io, news);
@@ -103,6 +108,10 @@ export async function run(args: string[], io: Io): Promise<0 | 1> {
     io.print(said + newsOf(store, io, own, news));
     return 0;
   } catch (error) {
+    if (isLocked(error)) {
+      io.fail(stored ? `That's stored, but the app's data was too busy to say more. Don't run it again. See it with ${io.name}` : "The app's data was busy, so nothing was changed. Run the same command again.");
+      return stored ? 0 : 1;
+    }
     if (!(error instanceof Problem)) throw error;
     // The path it was called by, so the reader can copy the line.
     io.fail(error.message.replaceAll(": coord", `: ${io.name}`));
@@ -114,7 +123,9 @@ export async function run(args: string[], io: Io): Promise<0 | 1> {
 
 /** What the user wrote to the coordinator's threads since it last ran a command. It comes along here, so that nothing has to wake it for that. */
 function newsOf(store: Store, io: Io, own: Project | null, unread: Wrote[]): string {
-  const news = store.written.tell(unread);
+  let news: Wrote[] = [];
+  // The command is done by now. What can't be noted as told comes along with the next one.
+  try { news = store.written.tell(unread); } catch (error) { if (!isLocked(error)) throw error; }
   if (own === null || news.length === 0) return "";
   const links = new Set(store.board.links(own.id).map(({ id }) => id)), checks = store.board.checks(own.id);
   const lines = news.map(({ linkId, threadId, at, text }) => `The user wrote to your thread ${threadId} on ${minute(at)}: ${under(part(text, links.has(linkId) ? `All of it: ${io.name} --all` : "All of it is in that thread in T3.", PART))}`);

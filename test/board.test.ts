@@ -19,7 +19,7 @@ function setup(t: TestContext) {
 function elsewhere(dir: string, code: string, stdio: "ignore" | "pipe" = "ignore") {
   const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e",
     `import { Store } from ${JSON.stringify(new URL("../src/store.ts", import.meta.url).href)};
-     const store = new Store(${JSON.stringify(dir)}), board = store.board; ${code}; store.close();`], { stdio: [stdio, stdio === "pipe" ? "pipe" : "inherit", "inherit"] });
+     const store = new Store(${JSON.stringify(dir)}, { patience: 30_000 }), board = store.board; ${code}; store.close();`], { stdio: [stdio, stdio === "pipe" ? "pipe" : "inherit", "inherit"] });
   const ended = once(child, "exit").then((how) => { assert.deepEqual(how, [0, null]); });
   return Object.assign(ended, { child });
 }

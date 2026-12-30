@@ -3,11 +3,13 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { run } from "../src/coord.ts";
 import { writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { readThreadId } from "../src/thread-id.ts";
 import { temp } from "./temp.ts";
+import { pause } from "./until.ts";
 
 const NOW = new Date(2026, 11, 24, 10, 32).getTime(), HOUR = 3_600_000;
 /** Two projects with their folders: Juniper's coordinator has a folder of its own, Postcard's sits in the project's. */
@@ -19,9 +21,9 @@ function setup(t: TestContext) {
   for (const id of ["juniper", "postcard"]) store.addProject({ id, name: id[0].toUpperCase() + id.slice(1), t3ProjectId: `p-${id}`, threadId: `thread-${id}`, threadProjectId: "p-home" });
   store.setFolders("juniper", { folder: at("juniper"), home: at("juniper-coordinator") });
   store.setFolders("postcard", { folder: at("postcard"), home: at("postcard") });
-  const call = async (args: string[], { cwd = join(base, "juniper"), stdin = "" } = {}) => {
+  const call = async (args: string[], { cwd = join(base, "juniper"), stdin = "", patience = undefined as number | undefined } = {}) => {
     const out: string[] = [], err: string[] = [];
-    const code = await run(args, { cwd, dir, name: "coord", stdin: async () => stdin, print: (text) => out.push(text), fail: (text) => err.push(text) });
+    const code = await run(args, { cwd, dir, patience, name: "coord", stdin: async () => stdin, print: (text) => out.push(text), fail: (text) => err.push(text) });
     return { code, out: out.join("\n"), err: err.join("\n") };
   };
   const ok = async (args: string[], more = {}) => { const { code, out, err } = await call(args, more); assert.equal(err, ""); assert.equal(code, 0); return out; };
@@ -361,4 +363,48 @@ test("run by its file and not by the command in the data folder, it goes to no d
     assert.match(err, /coord command/);
     assert.deepEqual(readdirSync(home), []);
   }
+});
+
+/** Holds the data as another program does that writes. */
+function held(dir: string) {
+  const db = new DatabaseSync(join(dir, "coordinator.db"));
+  db.exec("BEGIN IMMEDIATE");
+  return { free() { db.exec("ROLLBACK"); db.close(); } };
+}
+const BUSY = "The app's data was busy, so nothing was changed. Run the same command again.";
+
+test("while another program holds the data, coord waits for it, also longer than the app does", async (t) => {
+  const { base, dir, board } = setup(t), coord = writeStarter(dir), other = held(dir);
+  const added = exec(coord, ["add", "In the end"], { PATH: "/usr/bin:/bin" }, join(base, "juniper"));
+  await pause(7_000);
+  other.free();
+  assert.deepEqual(await added, { code: 0, out: "Added t1 In the end [to do].\n", err: "" });
+  assert.deepEqual(board.tasks("juniper").map((task) => task.title), ["In the end"]);
+});
+
+test("if the data stays busy, coord says so in one line, and the same command works once it's free", async (t) => {
+  const { dir, no, ok, board } = setup(t), other = held(dir);
+  assert.equal(await no(["add", "Later"], { patience: 50 }), BUSY);
+  assert.deepEqual(board.tasks("juniper"), []);
+  other.free();
+  await ok(["add", "Later"]);
+  assert.deepEqual(board.tasks("juniper").map((task) => task.title), ["Later"]);
+});
+
+test("what coord has stored is never called undone, whatever is busy after that", async (t) => {
+  const { dir, at, call, board, store } = setup(t), cwd = at("juniper-coordinator");
+  board.addTask("juniper", { title: "One" });
+  const link = board.link("juniper", 1, "worker-1", "Look at it");
+  store.pages.run("INSERT INTO written (id, projectId, linkId, text, at, there) VALUES ('w1', 'juniper', ?, 'Make it blue', ?, 1)", link.id, NOW);
+  // Another program gets in right after the change.
+  let other: ReturnType<typeof held> | undefined;
+  const { exec: real } = DatabaseSync.prototype;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    real.call(this, sql);
+    if (sql === "COMMIT") other ??= held(dir);
+  });
+  const { code, out, err } = await call(["change", "t1", "--now", "Now."], { cwd, patience: 50 });
+  other!.free();
+  assert.deepEqual([code, out, err], [0, "Changed t1: now.", ""]);
+  assert.match((await call(["change", "t1", "--now", "Then."], { cwd })).out, /Make it blue/, "it comes with the next one instead");
 });

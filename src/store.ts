@@ -53,11 +53,12 @@ export class Store {
   readonly written: Written;
   #db: DatabaseSync;
 
-  constructor(dir: string) {
+  /** `patience`: how long it waits, in milliseconds, while another program has the data. The app can't do anything else meanwhile, so it doesn't wait long and tries again later. */
+  constructor(dir: string, { patience = 5_000 } = {}) {
     privateFolder(dir);
     const file = join(dir, "coordinator.db");
     // `npm run add` writes while the app reads. Waiting a moment is enough.
-    this.#db = new DatabaseSync(file, { timeout: 5_000 });
+    this.#db = new DatabaseSync(file, { timeout: patience });
     chmodSync(file, 0o600);
     this.#upgrade();
     this.board = new Board(this.#db);
