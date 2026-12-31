@@ -9,9 +9,9 @@ import { join } from "node:path";
 const LONGEST = 15 * 60_000;
 
 /** Whether this is still a run of the tests. After it ended, another program can get its process ID, and so can this run. */
-const runs = (pid: string) => {
+export const runs = (pid: string) => {
   if (pid === String(process.pid)) return false;
-  try { process.kill(Number(pid), 0); } catch { return false; }
+  try { process.kill(Number(pid), 0); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EPERM") return false; } // that one is there, and somebody else's
   // Where `ps` isn't allowed, whatever has that ID counts as the run.
   try { return /test\/(run|all|slow)\.ts\b/.test(execFileSync("ps", ["-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return true; }
 };

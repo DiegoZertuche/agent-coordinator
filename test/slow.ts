@@ -10,7 +10,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARK } from "../team/test/on-a-mac.ts";
-import { turn } from "./turn.ts";
+import { places } from "./places.ts";
+import { runs as isRun, turn } from "./turn.ts";
 
 const ROOT = join(import.meta.dirname, ".."), IMAGE = "coordinator-slow-tests", CORES = 2, MEMORY = 2300, PARTS = 8;
 /** No part takes this long, unless it hangs. */
@@ -22,7 +23,7 @@ if (wrong) {
   console.error(`${wrong} is ${wrong.startsWith("-") ? "nothing this knows. The first lines of test/slow.ts say what it takes" : "no file here"}.`);
   process.exit(1);
 }
-const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 const still = files.length === 0 ? await turn(["*"]) : () => {};
 const said = mkdtempSync(join(tmpdir(), "coordinator-slow-")), made: string[] = [];
@@ -47,13 +48,14 @@ const code = execFileSync("tar", [...(process.platform === "darwin" ? ["--no-xat
 const jobs = files.length > 0
   ? [["test", files.filter((file) => !file.startsWith("team/"))], ["team/test", files.filter((file) => file.startsWith("team/"))]].filter(([, some]) => some.length > 0).map(([side, some]) => ({ what: `the files in ${side}`, command: `node ${side}/run.ts --test-reporter=spec ${(some as string[]).map((file) => `'${file}'`).join(" ")}` }))
   : Array.from({ length: PARTS }, (_, i) => [`npm test -- --test-shard=${i + 1}/${PARTS} --test-reporter=spec`, `npm run test:browser -- --test-shard=${i + 1}/${PARTS} --test-reporter=spec`]).flat().map((command) => ({ what: command, command }));
-// Each container has cores of its own, and half of this computer's stay free.
+// Each container has cores of its own, and half of this computer's stay free. The slow runs of other folders share all this, so each gets what the others have left.
 const [cores, memory] = docker("info", "--format", "{{.NCPU}} {{.MemTotal}}").split(" ").map(Number);
-const places = Math.max(1, Math.min(jobs.length, Math.floor(Math.min(cores, availableParallelism() / 2) / CORES), Math.floor(memory / 2 ** 20 / MEMORY)));
-await Promise.all(Array.from({ length: places }, async (_, i) => {
-  const name = `${IMAGE}-${process.pid}-${i}`;
-  made.push(name);
-  docker("run", "-d", "--rm", "--init", "--name", name, `--cpuset-cpus=${i * CORES}-${(i + 1) * CORES - 1}`, `--memory=${MEMORY}m`, "--shm-size=512m", "--security-opt=seccomp=unconfined", IMAGE); // Chrome's own sandbox needs the last one
+await places({
+  docker, name: IMAGE, wanted: jobs.length, runs: isRun, got: (name) => made.push(name),
+  all: Math.max(1, Math.min(Math.floor(Math.min(cores, availableParallelism() / 2) / CORES), Math.floor(memory / 2 ** 20 / MEMORY))),
+  more: (place) => [`--cpuset-cpus=${place * CORES}-${(place + 1) * CORES - 1}`, `--memory=${MEMORY}m`, "--shm-size=512m", "--security-opt=seccomp=unconfined", IMAGE], // Chrome's own sandbox needs the last one
+});
+await Promise.all(made.map(async (name) => {
   const { code: failed, text } = await inside(name, "mkdir w && tar -xf - -C w && cd w && git init -q && git add -A && git commit -qm x && npm ci --silent", code);
   if (failed) throw new Error(`Not ready: ${text}`);
   if (!calm) docker("exec", "-d", name, "bash", "-c", "for i in $(seq $(nproc)); do while :; do :; done & done; wait");
