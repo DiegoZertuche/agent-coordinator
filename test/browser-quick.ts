@@ -319,6 +319,25 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     assert.equal(await where(page), "Juniper");
   });
 
+  test("new files wait while a task is half typed, and nothing of it is lost", async (t) => {
+    const { page, app, link } = await start(t), build = () => page.evaluate(() => document.documentElement.dataset.build).catch(() => null), box = page.locator("#addbox");
+    await until("the phone keeps the page", () => page.evaluate(async () => navigator.serviceWorker.controller !== null && (await caches.keys()).length === 1));
+    await project(page, "juniper");
+    await page.getByRole("tab", { name: /^Tasks/ }).click();
+    await box.fill("Half a task");
+    app.web.build = "another";
+    link.emit("change");
+    await until("the phone has the new files", () => page.evaluate(async () => (await caches.keys()).join() === "page-another"));
+    let read = 0;
+    await page.route("**/api/live", async (route) => { if ((await build()) === "another") return route.fallback(); read++; await route.fulfill({ contentType: "application/x-ndjson", body: `${JSON.stringify({ build: "another", something: "else" })}\n` }); });
+    await away(page);
+    await away(page, false);
+    await until("it has had news that it can't read, twice", () => read >= 2);
+    assert.deepEqual([await box.inputValue(), await build() === "another"], ["Half a task", false]);
+    await box.fill("");
+    await until("the new page is there", async () => (await build()) === "another");
+  });
+
   test("each tap has an ID of its own", async (t) => {
     const { page, store } = await start(t), said: string[] = [];
     page.on("request", (request) => { if (/\/(answer|undo)$/.test(request.url())) said.push(JSON.parse(request.postData()!).once); });
@@ -329,6 +348,28 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     await tap(card(page).getByRole("button", { name: "The old one" }));
     await until("all three went out", () => said.length === 3);
     assert.deepEqual([new Set(said).size, said.every((one) => /^[\w-]{8,64}$/.test(one))], [3, true]);
+  });
+
+  test("a tap that was lost and comes after the Undo of the next one does nothing", async (t) => {
+    const { page, store } = await start(t);
+    let lost: { url: string; headers: Record<string, string>; body: string } | null = null;
+    await project(page, "juniper");
+    asks(store);
+    await page.route("**/answer", async (route) => {
+      if (lost) return route.fallback();
+      lost = { url: route.request().url(), headers: await route.request().allHeaders(), body: route.request().postData()! };
+      await route.abort();
+    });
+    const held = () => store.board.answers("juniper").filter(({ state }) => state === "held").length;
+    await tap(card(page).getByRole("button", { name: "The old one" }));
+    await page.getByText("That didn’t work. Try again.").waitFor();
+    await tap(card(page).getByRole("button", { name: "The old one" }));
+    await until("the second tap got there", () => held() === 1);
+    await tap(page.getByRole("button", { name: "Undo" }));
+    await until("it's taken back", () => held() === 0);
+    const { url, headers, body } = lost!;
+    const status = await page.evaluate(async ({ url, headers, body }) => (await fetch(url, { method: "POST", headers, body })).status, { url, headers: { "x-page-token": headers["x-page-token"], "x-page": headers["x-page"] }, body });
+    assert.deepEqual([status, held()], [410, 0]);
   });
 
   test("a tap makes one connection, not two", async (t) => {

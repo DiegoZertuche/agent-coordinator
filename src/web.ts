@@ -151,6 +151,8 @@ export class Web {
   #oddOnes = new Set<string>();
   /** How the last taps went, by their own IDs. */
   #taps = new Map<string, Promise<void>>();
+  /** The number of the latest tap on each card, by page. */
+  #latest = new Map<string, number>();
   #feeds = new Map<ServerResponse, { id: string; page: string | null; changed: () => void }>();
   /** The linked thread each page has open, by its device and its own ID, the latest last. */
   #threads = new Map<string, { projectId: string; linkId: number }>();
@@ -332,7 +334,7 @@ export class Web {
       if (board && this.#store.teams().some((team) => team.id === teamId)) return json(res, does === "board" ? await this.#boardOf(teamId, new URLSearchParams(query)) : await this.#write(teamId, await readBody(req)));
       if (req.method !== "POST" || !Object.hasOwn(this.#teamActions, does) || !this.#store.teams().some((team) => team.id === teamId)) throw new Failure(404, "not found");
       const body = await readBody(req);
-      await this.#once(teamId, body.once, () => this.#teamActions[does](teamId, body));
+      await this.#once(teamId, body, page, () => this.#teamActions[does](teamId, body));
       return void res.writeHead(204).end();
     }
     const [, id, action] = /^\/api\/projects\/([^/]+)\/(\w+)$/.exec(path) ?? [];
@@ -344,15 +346,25 @@ export class Web {
     const act = this.#actions[action];
     if (req.method !== "POST" || act === undefined || !Object.hasOwn(this.#actions, action)) throw new Failure(404, "not found");
     const body = await readBody(req);
-    await this.#once(id, body.once, () => act(id, body, page));
+    await this.#once(id, body, page, () => act(id, body, page));
     res.writeHead(204).end();
   }
 
-  /** Does what a tap says one time, however often it comes. Each has an ID of its own, and the same one again gets the same answer. */
-  #once(to: string, tap: unknown, act: () => Promise<void>): Promise<void> {
-    if (!isId(tap)) return act();
-    const key = `${to} ${tap}`, before = this.#taps.get(key);
+  /**
+   * Does what a tap says one time, however often it comes. Each has an ID of its own, and the same one again gets the same answer. One that was lost on
+   * the way can come after a later tap on the same card, such as Undo. The page counts its taps (`nth`), so that one does nothing any more.
+   */
+  #once(to: string, { once, about, nth }: { once?: unknown; about?: unknown; nth?: unknown }, page: string | null, act: () => Promise<void>): Promise<void> {
+    if (!isId(once)) return act();
+    const key = `${to} ${once}`, before = this.#taps.get(key);
     if (before) return before;
+    if (page !== null && isShort(about) && Number.isSafeInteger(nth)) {
+      const card = `${page} ${to} ${about}`;
+      if ((this.#latest.get(card) ?? 0) > (nth as number)) throw new Failure(410, "a later tap was here first");
+      this.#latest.delete(card); // so that the latest stands last
+      this.#latest.set(card, nth as number);
+      if (this.#latest.size > TAPS) this.#latest.delete(this.#latest.keys().next().value!);
+    }
     const done = act();
     this.#taps.set(key, done);
     if (this.#taps.size > TAPS) this.#taps.delete(this.#taps.keys().next().value!);

@@ -308,7 +308,7 @@ async function listen(quietly = false) {
       }
     } catch {
       // This version can't show what came, and the new files are there. A tap may have led past them.
-      if (reads && newer && !leaving && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
+      if (reads && newer && !leaving && !unsaved() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
     }
     clearTimeout(silence);
     clearTimeout(slow);
@@ -344,14 +344,15 @@ function retry() {
   newer = later = null;
   if (S.live) renew(S.live.build);
 }
+/** What's typed for a new project or a new task is kept nowhere else. */
+const unsaved = () => ['new', 'newmodel'].includes(S.view) || attach.busy() || [...adding.values()].some((title) => title.trim());
 async function front() {
-  // What's typed for a new project is kept nowhere else.
   bell.turned();
   if (visible() && later !== null) retry();
   if (!visible()) led = null;
   timed();
   // Whoever tapped an alert gets there first. The new files can wait for the next time.
-  if (visible() && newer && !led && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false) && !led) return reload();
+  if (visible() && newer && !led && !unsaved() && await caches.has(`page-${newer}`).catch(() => false) && !led) return reload();
   if (!visible() || !hasBegun()) listen();
 }
 /** Where an alert has led since the page came to the front, and whether the page is on its way out for its new files. */
@@ -1708,12 +1709,14 @@ const rules = instructions({
   home: () => { const open = S.trail.at(-1)?.open, t = team(); return (open && (t ? (agentOf(t, open)?.name ?? briefOf(t, open)?.title) : here() && titleOf(here(), open))) || backTo(); },
 });
 
+/** How many taps this page has sent. */
+let taps = 0;
 /** A button that waits for its answer, so a second click can't do it again. */
 async function press(button, action, body, pid = S.pid) {
   const all = button.closest('.answers')?.querySelectorAll('button') ?? [button];
   for (const el of all) el.disabled = true;
   try {
-    await act(pid, action, { ...body, once: crypto.randomUUID() }); // it can get there twice
+    await act(pid, action, { ...body, once: crypto.randomUUID(), nth: ++taps }); // it can get there twice, and after a later one
     return true;
   } catch (error) {
     refocus = null;
@@ -1724,8 +1727,9 @@ async function press(button, action, body, pid = S.pid) {
 }
 /** Two buttons that take the place of each other: a card's answers and Undo. */
 function swap(button, action, body) {
-  refocus = { slot: button.closest('[data-slot]').dataset.slot, settled: action === 'answer' };
-  press(button, action, { ...body, saw: S.live?.at }, button.dataset.of);
+  const { slot } = button.closest('[data-slot]').dataset;
+  refocus = { slot, settled: action === 'answer' };
+  press(button, action, { ...body, about: slot, saw: S.live?.at }, button.dataset.of);
 }
 
 // A tap counts only for the button that was under the finger. A reply that grows above a card pushes its buttons along.

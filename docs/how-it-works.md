@@ -189,7 +189,7 @@ Coordinators keep their list through a small command instead of editing a file, 
 ```
 
 - **Undo lasts 5 seconds** and is on every card, also on a permission. The answer then goes to the coordinator as the user's message, such as "Reminder emails: The day before".
-- **A tap counts once, however often it gets there.** Each has an ID of its own, and the app gives the same one the same answer again without doing it again (`#once` in `src/web.ts`). A connection that seemed dead can still bring what was sent on it long after, and without the ID an answer that came late would take back an Undo. Messages always had one.
+- **A tap counts once, however often it gets there.** Each has an ID of its own, and the app gives the same one the same answer again without doing it again (`#once` in `src/web.ts`). A connection that seemed dead can still bring what was sent on it long after, and without the ID an answer that came late would take back an Undo. Messages always had one. The user may also have tapped again after a try that came to nothing, and then pressed Undo. So the page counts its taps, and one that comes after a later tap on the same card does nothing.
 - **A tap counts only for a button that stood still.** A reply growing above a card pushes its buttons down, so a tap on one that moved within the last moment does nothing.
 - **Each step names the state it starts from,** so a second window or a double tap can't take the same step twice. A different answer gets "Already answered."
 - **T3 remembers each ID,** also of something it refused. So a repeat after a lost connection keeps its ID, and a new tap gets a new one. T3 uses the same error for a refusal and for trouble of its own, so after one the app asks once more with the same ID and believes the second reply.
@@ -594,7 +594,7 @@ The server sees every linked thread live, so it tells the coordinator about thes
 
 - **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone or too old, it looks for another that can run the app.
 - **After a crash** macOS starts it again after 30 seconds. After 5 crashes in 10 minutes it stays off until the next login or `npm start`. If the app isn't paired or already runs, it ends without a failure, so nothing starts it again.
-- **After an update** `npm start` compares the running app with the files, and restarts it if they differ. An open page loads the new files the next time it comes to the front, never while someone types.
+- **After an update** `npm start` compares the running app with the files, and restarts it if they differ. An open page loads the new files the next time it comes to the front, never while someone types or a new task is half typed.
 - **The log** is `~/.coordinator/app.log`. At 1 MB it becomes `app.log.1`, and the one before is deleted. It holds no chat text, key or sign-in link. How long the news took when a phone came back is in there too, without what they were about. A crash is logged with the kind of error and the place in the code, without its message.
 - **Not in Desktop, Documents or Downloads,** because macOS may block the app there in the background. `on` says so.
 
