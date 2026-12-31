@@ -137,7 +137,8 @@ test("a board that already has its logins keeps its port, and says so when anoth
     await assert.rejects(b.setup(["runner", "ada"]), (e: Error) => e.message.includes(`another program uses port ${port}`));
     await assert.rejects(b.setup(["runner", "ada"]), /another program uses port/, "also when it is asked again");
     await other.drop(); other = undefined; assert.equal(Number(readFileSync(join(dir, "board-port"), "utf8")), port);
-    await b.setup(["runner", "ada"]); assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["before"]);
+    await b.setup(["runner", "ada"]).catch((e: Error) => { throw new Error(`${e.message}\nThe board itself said: ${readFileSync(join(dir, "board.log"), "utf8").slice(-600)}`); });
+    assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["before"]);
   } finally { await b.close!(); await other?.drop(); rmSync(dir, { recursive: true, force: true }); }
 });
 

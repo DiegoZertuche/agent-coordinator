@@ -10,8 +10,8 @@ import { missing, WHOLE, world } from "./real-team-world.ts";
 import { standPush } from "./stand-push.ts";
 import { pause, until } from "./until.ts";
 
-/** How long the team leaves it to the app each time, in seconds. Three minutes in the real app. */
-const LASTS = 8, WHILE = LASTS * 1000 + 2500;
+/** How long the team leaves it to the app each time, in seconds. Three minutes in the real app. With much less, a busy computer that stands still for a few of them makes the team say something itself, which is right. */
+const LASTS = 20, WHILE = LASTS * 1000 + 2500;
 
 const pids = (repo: string) => { try { return execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" }).trim().split("\n").map(Number); } catch { return []; } };
 const end = (repo: string, signal: NodeJS.Signals) => { for (const pid of pids(repo)) try { process.kill(pid, signal); } catch {} };
@@ -33,8 +33,9 @@ async function both(t: TestContext) {
         assert.equal(first.push.subscribe(id, service.add(door), `https://${door}.example`), true);
         await first.push.send(id, { topic: "on", title: "x", body: "Alerts are on.", open: "" });
       }
-      await until("the team leaves it to the app", () => teller()?.phone === true);
+      await this.leaves();
     },
+    leaves: () => until("the team leaves it to the app", () => { const now = teller(); return now?.phone === true && now.until > Date.now() + LASTS * 500; }),
     team: () => first.teams.of(id).team!,
   };
 }
@@ -68,6 +69,7 @@ describe("alerts of a real team, with none lost and none said twice", { skip: mi
     // It's back. The phone hasn't heard those two, and the Mac has.
     await open();
     await until("the phone gets both", () => got("phone").length === 4);
+    await w.leaves();
     await asks("Back again?");
     await arrives("Back again?");
     await pause(WHILE);
@@ -99,8 +101,8 @@ describe("alerts of a real team, with none lost and none said twice", { skip: mi
 
   test("the Mac restarts, which ends the app and the team: once the app is back it says that the team is off, and not after the user's own stop", async (t) => {
     const w = await both(t), { open, close, said, run, asks, repo, arrives, heard, got, id } = w, OFF = "The team stopped by itself. Nothing is lost.";
-    await run("goal", "Ask me: Before it?");
     await w.turnOn();
+    await run("goal", "Ask me: Before it?");
     await arrives("Before it?");
     await close();
     end(repo, "SIGTERM"); // as the system does it
