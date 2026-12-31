@@ -1,7 +1,7 @@
-import { describe, test, type TestContext } from "node:test";
+import { after, describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
@@ -13,6 +13,10 @@ import { until } from "./until.ts";
 import { silent } from "./silent.ts";
 
 const TEAM = [".claude/settings.json", ".team/config.json"];
+/** Everything this computer brings, but none of the programs that a team works with, so each of them is missing until a test puts it there. GitHub's computers have a `gh`, for one. */
+const PLAIN = mkdtempSync(join(tmpdir(), "team-plain-")), OURS = ["openboard", "t3", "gh", "claude", "codex", "tailscale", "jq"];
+for (const [name, dir] of new Map(SHORT_PATH.split(":").reverse().flatMap((dir) => readdirSync(dir).map((name) => [name, dir] as const)))) if (!OURS.includes(name)) symlinkSync(join(dir, name), join(PLAIN, name));
+after(() => rmSync(PLAIN, { recursive: true, force: true }));
 /** A computer of its own, with stand-ins for the programs that a team needs, and the program that acts for the person. */
 function computer(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-act-"))), bin = join(home, "bin"), at = join(home, "code/course"), state = join(home, "state"); mkdirSync(at, { recursive: true });
@@ -20,7 +24,7 @@ function computer(t: TestContext) {
   put(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
   for (const name of ["openboard", "t3"]) put(join(bin, name), `#!/bin/sh\necho "${name} $@" >> "${home}/calls"\n`, 0o755);
   const { TEAM_KEY: _k, TEAM_DIR: _d, CLAUDECODE: _c, TEAM_AS_PERSON: _p, AGENT_TEAM_HOME: _h, AGENT_TEAM_T3_HOME: _t, ...rest } = process.env;
-  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3-data"), PATH: `${bin}:${SHORT_PATH}` };
+  const env: NodeJS.ProcessEnv = { ...rest, HOME: home, AGENT_TEAM_HOME: state, AGENT_TEAM_T3_HOME: join(home, "t3-data"), PATH: `${bin}:${PLAIN}` };
   const act = (q: object, more: NodeJS.ProcessEnv = {}) => new Promise<any>((ok, bad) => { const c = execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/act.ts")], { env: { ...env, ...more } }, (e, o, r) => (e ? bad(new Error(r)) : ok(JSON.parse(o)))); c.stdin!.end(JSON.stringify(q)); });
   const git = (dir: string, ...a: string[]) => execFileSync("git", ["-C", dir, ...a], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const repo = (dir = at) => { mkdirSync(dir, { recursive: true }); git(dir, "init", "-q"); put(join(dir, "a.txt"), "1"); git(dir, "add", "."); git(dir, "commit", "-qm", "mine"); return dir; };
