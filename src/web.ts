@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { constants, createGzip } from "node:zlib";
 import type { Alerts } from "./alerts.ts";
 import type { Answers } from "./answers.ts";
 import { Problem } from "./board.ts";
@@ -253,7 +254,7 @@ export class Web {
     const device = typeof token === "string" ? this.#store.devices.use(hash(token), door, agent, this.#now()) : null;
     if (device === null) throw new Failure(401, "not signed in");
     const asker: Asker = { door, token: token as string, id: device.id }, page = isId(req.headers["x-page"]) ? `${device.id} ${req.headers["x-page"]}` : null;
-    if (path === "/api/live" && req.method === "GET") return this.#live(res, asker, agent, page);
+    if (path === "/api/live" && req.method === "GET") return this.#live(res, asker, agent, page, door === "phone" && /\bgzip\b/.test(String(req.headers["accept-encoding"])));
     if (path === "/api/devices" || path.startsWith("/api/devices/")) return this.#devices(req, res, path, asker);
     if (path === "/api/alerts" && req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ open: this.#alerts.open(device.id) }));
     if (path === "/api/here" && req.method === "POST") {
@@ -703,9 +704,15 @@ export class Web {
     })];
   }
 
-  /** One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there. */
-  #live(res: ServerResponse, { door, token, id }: Asker, agent: string, page: string | null) {
-    res.writeHead(200, { "content-type": "application/x-ndjson" });
+  /**
+   * One JSON object per line. The first has everything, later ones only what changed since. An empty line only says that this Mac is there.
+   * `packs`: a phone can be far away, and packed the first line takes a fraction of the time. Each line is packed by itself and sent at once. So how
+   * small one gets never tells whoever only sees sizes on the way how much it's like what was there before.
+   */
+  #live(res: ServerResponse, { door, token, id }: Asker, agent: string, page: string | null, packs: boolean) {
+    res.writeHead(200, { "content-type": "application/x-ndjson", ...(packs && { "content-encoding": "gzip" }) });
+    const pack = packs ? createGzip().on("data", (part) => { if (!res.destroyed) res.write(part); }).on("error", () => res.destroy()) : null;
+    const say = (line: string) => { if (pack) { pack.write(line); pack.flush(constants.Z_FULL_FLUSH); } else res.write(line); };
     const before = { top: "", teams: new Map<string, unknown>(), projects: news(), talks: news() };
     let timer: NodeJS.Timeout | null = null;
 
@@ -744,8 +751,8 @@ export class Web {
       if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
       before.top = top;
       this.#oddOnes.delete("");
-      res.write(`${top.slice(0, -1)},"at":${at},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}],"talks":[${talks.join()}]}\n`);
-      if (res.writableLength > BACKLOG_LIMIT) res.destroy();
+      say(`${top.slice(0, -1)},"at":${at},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}],"talks":[${talks.join()}]}\n`);
+      if (res.writableLength + (pack?.writableLength ?? 0) > BACKLOG_LIMIT) res.destroy();
     };
     const changed = () => {
       timer ??= setTimeout(send, PAUSE);
@@ -762,11 +769,12 @@ export class Web {
     const beat = setInterval(() => {
       let known = true;
       try { known = this.#store.devices.use(hash(token), door, agent, this.#now()) !== null; } catch {} // a locked database can say so at the next one
-      if (known) res.write("\n");
+      if (known) say("\n");
       else res.destroy();
     }, this.#beat).unref();
     res.on("close", () => {
       clearInterval(beat);
+      pack?.destroy();
       this.#feeds.delete(res);
       if (page !== null) this.#idle(page);
       if (![...this.#feeds.values()].some((feed) => feed.id === id)) this.#alerts.gone(id); // one that only lost its connection says so again once it's back
