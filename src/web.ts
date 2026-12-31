@@ -153,13 +153,14 @@ export class Web {
   /** The pages that have lost their connection. Each keeps its thread for a while. */
   #lost = new Map<string, NodeJS.Timeout>();
   #keep: number;
+  #log: (line: string) => void;
   /** Goes up when the list of devices changes, so a page that shows it asks again. */
   #devicesAt = 0;
   #beat: number;
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT, keep = KEEP }: { keep?: number; link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT, keep = KEEP, log = () => {} }: { log?: (line: string) => void; keep?: number; link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
@@ -181,6 +182,7 @@ export class Web {
     this.#now = now;
     this.#beat = beat;
     this.#keep = keep;
+    this.#log = log;
     this.#link.setMaxListeners(100);
     this.#phone = phone;
     this.#server = this.#serve("mac");
@@ -262,6 +264,14 @@ export class Web {
       if (!Array.isArray(asks) || asks.length > 500 || !asks.every((one) => typeof one === "string" && one.length <= 200)) throw new Failure(400, "bad request");
       if (!isId(page) || typeof view !== "string" || view.length > 20 || (project !== null && !isShort(project)) || (open !== null && !isShort(open)) || typeof active !== "boolean") throw new Failure(400, "bad request");
       this.#alerts.here(device.id, { page, view, project, active, asks, open });
+      return void res.writeHead(204).end();
+    }
+    // A phone was back in someone's hand and has the news. Only how long that took goes in the log, to know whether the way there is quick enough.
+    if (path === "/api/back" && req.method === "POST" && door === "phone") {
+      const { away, took, vain = null } = await readBody(req), isTime = (ms: unknown): ms is number => Number.isFinite(ms) && (ms as number) >= 0 && (ms as number) < 1e10;
+      if (!isTime(away) || !isTime(took) || (vain !== null && !isTime(vain))) throw new Failure(400, "bad request");
+      const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+      this.#log(`A phone was back after ${Math.round(away / 1000)} s, and had the news after ${s(took)}.${vain === null ? "" : ` Before that it was put away again after ${s(vain)} without them.`}`);
       return void res.writeHead(204).end();
     }
     // The page shows no linked thread any more. That's for no project, so it can also leave one that was archived or taken off the list.

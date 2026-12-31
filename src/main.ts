@@ -253,7 +253,7 @@ export async function start(config: Config, io: Io, { background = false, root =
     if (error) said.set(key, error.message);
     else said.delete(key);
   };
-  const { web, ...app } = parts({ store, connect: () => connect(config), port: config.port, phone: { port: config.phonePort, tailscale: config.tailscale ?? null }, dir: config.dir, homes: config.homes, teamHome: config.teamHome, t3Home: config.teamT3Home, user: homedir(), coord: quoted(writeStarter(config.dir)), onProblem, post: config.pushes ? fetch : undefined });
+  const { web, ...app } = parts({ store, connect: () => connect(config), port: config.port, phone: { port: config.phonePort, tailscale: config.tailscale ?? null }, dir: config.dir, homes: config.homes, teamHome: config.teamHome, t3Home: config.teamT3Home, user: homedir(), coord: quoted(writeStarter(config.dir)), onProblem, log: background ? io.print : undefined, post: config.pushes ? fetch : undefined });
   try {
     await web.listen();
   } catch (error) {

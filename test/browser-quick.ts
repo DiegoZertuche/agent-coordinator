@@ -326,3 +326,42 @@ describe("a connection that says nothing", { concurrency: 4 }, () => {
     assert.equal(await where(page), "Juniper");
   });
 });
+
+describe("how long the news took goes in the app's log", { concurrency: 4 }, () => {
+  const setup = async (t: TestContext) => {
+    const said: string[] = [], app = await start(t, { before: (page) => page.clock.install(), log: (line) => said.push(line) }), { page } = app;
+    await until("it's there", async () => (await page.locator("[data-project]").count()) > 0);
+    return { ...app, said };
+  };
+
+  test("once for each return to the page, only times", async (t) => {
+    const { page, hold, go, asked, said } = await setup(t);
+    assert.deepEqual(said, [], "a page that has just started doesn't come back");
+    await away(page);
+    await page.clock.runFor(120_000);
+    hold();
+    await away(page, false);
+    await until("it asks for the news", () => asked("/api/live").length === 1);
+    await page.clock.runFor(3000);
+    await go();
+    await until("it's in the log", () => said.length === 1);
+    assert.match(said[0], /^A phone was back after 1\d\d s, and had the news after 3\.\d s\.$/);
+    await pause(200);
+    assert.equal(said.length, 1);
+  });
+
+  test("and what was put away without any news is told with the next one", async (t) => {
+    const { page, hold, go, asked, said } = await setup(t);
+    await away(page);
+    hold();
+    await away(page, false);
+    await page.clock.runFor(4000);
+    await away(page);
+    await page.clock.runFor(10_000);
+    await go();
+    await away(page, false);
+    await until("it's in the log", () => said.length === 1);
+    assert.match(said[0], /^A phone was back after 1\d s, and had the news after \d\.\d s\. Before that it was put away again after 4\.\d s without them\.$/);
+    assert.ok(asked().length > 0);
+  });
+});

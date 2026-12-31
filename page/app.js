@@ -342,12 +342,27 @@ async function front() {
   bell.turned();
   if (visible() && later !== null) retry();
   if (!visible()) led = null;
+  timed();
   // Whoever tapped an alert gets there first. The new files can wait for the next time.
   if (visible() && newer && !led && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false) && !led) return reload();
   if (!visible() || !hasBegun()) listen();
 }
 /** Where an alert has led since the page came to the front, and whether the page is on its way out for its new files. */
 let led = null, leaving = false;
+/** When the page came back to the front and was put away, and for how long it was there without any news. The app's log keeps only these times. */
+let backAt = null, gone = null, vain = null;
+function timed(news = false) {
+  const now = Date.now();
+  if (news && backAt !== null) {
+    call('/api/back', { away: backAt - gone, took: now - backAt, vain }).catch(() => {});
+    backAt = vain = null;
+  } else if (!news && visible()) backAt ??= gone && now;
+  else if (!news) {
+    if (backAt !== null) vain = now - backAt;
+    backAt = null;
+    gone = now;
+  }
+}
 /** Goes where the address says: to what an alert is about, as far as what's here leads there, while a new connection brings the rest. Or it signs in with a code. */
 function follow() {
   const connected = !S.past && !S.cut;
@@ -386,6 +401,7 @@ function setupDone() {
 function take({ projects, list, teams = [], teamList = [], talks = [], talkList = [], pages, setups, folder, ...live }) {
   renew(live.build); // first, in case this version can't show the rest
   if (wanted?.at && wanted.at !== placeKey()) wanted = null; // the user has gone on by themselves
+  if (FAR) timed(true);
   const before = S.setups;
   Object.assign(S, { live, cut: false, past: false, late: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
   const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
