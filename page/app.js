@@ -27,6 +27,8 @@ const S = {
   token: localStorage.getItem('token'),
   signedOut: false,
   cut: false, // the app's own server doesn't answer
+  past: false, // what's here is from before the connection that is being made now
+  late: false, // and the user has to know, because an alert led here or it takes longer than a moment
   live: null, // { build, status, versionNote, builtFor }
   projects: new Map(),
   teams: new Map(), // the projects that have a team
@@ -171,7 +173,7 @@ async function call(path, body, signal = AbortSignal.timeout(20_000)) {
 }
 const act = (pid, action, body = {}) => call(`/api/${S.teams.has(pid) ? 'teams' : 'projects'}/${encodeURIComponent(pid)}/${action}`, body);
 
-/** A project and a card to open as soon as they're there. An alert leads to one. */
+/** A project and a card to open. An alert leads to one. `at` is the place it has led to with what was here, until the news say the rest. */
 let wanted = null;
 /** What this page could still sign in with. The address and a cookie are the two ways a code gets from Safari to the app on the home screen. */
 let codes = [];
@@ -260,14 +262,25 @@ const visible = () => document.visibilityState === 'visible';
 let stream = new AbortController();
 /** The server says something every 15 seconds. A phone's connection can go silent without ending. */
 const SILENCE = 35_000, FIRST = 6_000, AGAIN = 10_000;
+/** For how long a new connection may take without a word about it. */
+const SLOW = 800;
+/** When the page last began to connect. What asks for a new connection right after that has one. */
+let begunAt = 0;
+const hasBegun = () => S.past && !stream.signal.aborted && Date.now() - begunAt < 1000;
 /**
  * Reads the live stream, and starts it again whenever it ends. Only while the page is visible, because a browser
  * allows few connections at once, and a handful of forgotten tabs would use them all.
  */
-async function listen() {
+async function listen(quietly = false) {
   stream.abort();
+  S.past = true;
+  S.late = false;
   if (!visible() || BROWSER) return;
   const mine = (stream = new AbortController());
+  begunAt = Date.now();
+  const late = () => { if (S.past && S.live && stream === mine) { S.late = true; draw(); } };
+  if (wanted && !quietly) late();
+  if (FAR && S.live) call('/api/alerts', undefined, AbortSignal.timeout(60_000)).catch(() => {}); // Safari finds out that a connection is dead only while a request stays open there
   for (let tries = 0; !mine.signal.aborted; tries++) {
     const one = new AbortController();
     let silence;
@@ -278,16 +291,16 @@ async function listen() {
       // The home screen starts the app with its first code every time, so a phone that is in doesn't ask with it again.
       if (codes.length && !(FAR && S.token)) await enter(one.signal);
       if (!S.token) return signedOut();
-      const response = await call('/api/live', undefined, one.signal);
+      const slow = setTimeout(late, SLOW), response = await call('/api/live', undefined, one.signal).finally(() => clearTimeout(slow));
       // It may have started again since, or have forgotten this page.
       feeds++;
       if (told !== null) told = undefined;
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       for (let rest = '', part; !(part = await reader.read()).done;) {
-        heard(SILENCE);
         const lines = (rest + part.value).split('\n');
         rest = lines.pop();
         for (const line of lines) if (line) take(JSON.parse(line));
+        heard(S.past || S.cut ? AGAIN : SILENCE); // while its first line is still coming, there's always more
         tries = 0;
       }
     } catch {}
@@ -329,11 +342,21 @@ async function front() {
   bell.turned();
   if (visible() && later !== null) retry();
   if (!visible()) led = null;
-  if (visible() && newer && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
-  listen();
+  // Whoever tapped an alert gets there first. The new files can wait for the next time.
+  if (visible() && newer && !led && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false) && !led) return reload();
+  if (!visible() || !hasBegun()) listen();
 }
 /** Where an alert has led since the page came to the front, and whether the page is on its way out for its new files. */
 let led = null, leaving = false;
+/** Goes where the address says: to what an alert is about, as far as what's here leads there, while a new connection brings the rest. Or it signs in with a code. */
+function follow() {
+  const connected = !S.past && !S.cut;
+  arrival();
+  lead();
+  // Also if it seems to be connected, because that may have ended without a word. Then it says so only if it takes long.
+  if (codes.length || !visible() || !hasBegun()) listen(connected);
+  else if (wanted && S.live) { S.late = true; draw(); }
+}
 /** Takes along where an alert was about to lead. Its tap brings the page to the front too, and may be told only then. */
 function reload() {
   leaving = true;
@@ -362,8 +385,9 @@ function setupDone() {
 
 function take({ projects, list, teams = [], teamList = [], talks = [], talkList = [], pages, setups, folder, ...live }) {
   renew(live.build); // first, in case this version can't show the rest
+  if (wanted?.at && wanted.at !== placeKey()) wanted = null; // the user has gone on by themselves
   const before = S.setups;
-  Object.assign(S, { live, cut: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
+  Object.assign(S, { live, cut: false, past: false, late: false, signedOut: false, folder, setups: new Map(setups.map((setup) => [setup.id, setup])) });
   const known = new Map([...S.teams, ...teams.map((one) => [one.id, one])]);
   S.teams = new Map(teamList.filter((id) => known.has(id)).map((id) => [id, known.get(id)]));
   for (const id of S.talks.keys()) if (!talkList.includes(id)) {
@@ -402,7 +426,7 @@ function take({ projects, list, teams = [], teamList = [], talks = [], talkList 
   draw(changed);
   settings.news();
   away.news();
-  lead();
+  lead(true);
   bell.arrived();
   attach.pump();
 }
@@ -434,26 +458,38 @@ function elsewhere() {
   }
   if (inside) away.gone(was);
 }
-/** Goes to what an alert is about: its card, in the chat or under its task, the page of instructions that was changed, or the teams' access to T3. If that's settled, the chat is where it was, and if the project was archived, the list. */
-function lead() {
-  if (!wanted) return;
-  const { project: to, card } = wanted, project = card === 't3' && !S.teams.has(to) ? [...S.teams.keys()][0] ?? to : to; // the access to T3 is the same for every team
-  wanted = null;
+const placeKey = () => JSON.stringify([S.main, S.inRoom, S.view, S.pid, S.open]);
+/**
+ * Goes to what an alert is about: its card, in the chat or under its task, the page of instructions that was changed, or the teams' access to T3. If that's
+ * settled, the chat is where it was, and if the project was archived, the list. Right after the tap it goes as far as what's here leads, and with
+ * the first news (`now`) the rest of the way, unless the user has done something since.
+ */
+function lead(now = false) {
+  if (!wanted || !S.live) return;
+  const { project: to, card, at } = wanted, project = card === 't3' && !S.teams.has(to) ? [...S.teams.keys()][0] ?? to : to; // the access to T3 is the same for every team
+  if (now) wanted = null;
   if (!isKnown(project)) {
-    if (away.led(project) && (isPhone() ? S.view !== 'home' : S.main !== 'projects')) pickMain('projects');
+    if (now && away.led(project) && (isPhone() ? S.view !== 'home' : S.main !== 'projects')) pickMain('projects');
     return;
   }
-  if (card === 't3' && S.teams.has(project)) return openItem('set-t3', project, 'set');
-  if (S.pid === project && S.open === card && viewNow() === 'thread') return;
-  places.toNew(`${project}:${card}`);
-  if (S.pid !== project || !['chat', 'setup'].includes(viewNow())) openProject(project);
-  if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
-  if (itemOf(S.projects.get(project), card)) return openItem(card, project);
-  const left = S.projects.get(project)?.cards.find((one) => one.id === card && one.away);
-  if (left) return openItem(left.task, project);
-  const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);
-  if (found) middle.scrollTop = startOf(found);
+  const toT3 = card === 't3' && S.teams.has(project), p = S.projects.get(project), open = toT3 ? 'set-t3' : itemOf(p, card) ? card : p?.cards.find((one) => one.id === card && one.away)?.task ?? null;
+  if (open === null || S.pid !== project || S.open !== open) go();
+  if (!now) wanted.at = placeKey();
+  function go() {
+    if (toT3) return openItem(open, project, 'set');
+    if (at && inRules(S.view)) return; // it's there already
+    places.toNew(`${project}:${card}`);
+    // What stood under a task before is in the chat again, or settled.
+    if (at && S.open !== null && open === null) return back((from) => from.view === 'chat' && from.pid === project);
+    if (S.pid !== project || (!at && !['chat', 'setup'].includes(viewNow()))) openProject(project);
+    if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
+    if (open !== null) return openItem(open, project);
+    const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);
+    if (found) middle.scrollTop = startOf(found);
+  }
 }
+// Whoever reads or types by now isn't taken anywhere else.
+for (const type of ['wheel', 'touchmove', 'keydown', 'input']) addEventListener(type, () => { if (wanted?.at) wanted = null; }, { passive: true, capture: true });
 
 // ---------- drawing ----------
 /** Who the box writes to. The title is in quotes, because it often reads like an instruction. Without room for all of it, only the title is cut. */
@@ -462,6 +498,7 @@ function lineNow() {
   if (S.signedOut) return 'This page isn’t signed in. Run npm start for a new link.';
   const { status, versionNote, builtFor } = S.live ?? { status: 'connecting' };
   if (S.cut) return FAR ? 'Can’t reach your Mac. Trying again.' : 'Not connected. Reconnecting.';
+  if (S.late) return 'Not connected. Reconnecting.';
   const t = team(), talk = t && ['chat', 'agent'].includes(viewNow()) ? talkNow() : undefined, key = boxNow();
   if (S.failed.has(key) && (t || status === 'connected') && (!isPhone() || talking())) return S.failed.get(key);
   if (t && key && draftOf(key).back && (!isPhone() || talking())) return GONE;
@@ -673,7 +710,7 @@ function lost() {
   losing ??= setTimeout(() => {
     losing = null;
     if (S.open === null || (team() ? crewOf(team(), S.open) : itemOf(here(), S.open))) return;
-    if ((S.live?.status !== 'connected' && !team()) || S.cut) return lost();
+    if ((S.live?.status !== 'connected' && !team()) || S.cut || S.past) return lost();
     // Words for it stay here until the user leaves by themselves. In the next box they would be for someone else.
     if (!team() && viewNow() === 'thread' && !toCoordinator() && draftOf(boxNow()).text.trim()) {
       if (S.strayed !== boxNow()) failed(S.strayed = boxNow(), S.failed.get(boxNow()) === REFUSED.team ? REFUSED.team : NO_THREAD), strayed(), draw();
@@ -714,7 +751,7 @@ let told = null, telling = false, feeds = 0;
 /** Tells the app which linked thread is on the screen, so that it sends that one and no other. One call after the other, so it never takes an earlier one for the one that's open now. */
 async function tell() {
   const on = () => (ofThread(S.shown ?? '') ? S.shown : null), open = on(), at = feeds;
-  if (telling || told === open || S.cut || !S.live || (open !== null && (S.live.status !== 'connected' || !itemOf(here(), S.open)))) return;
+  if (telling || told === open || S.cut || S.past || !S.live || (open !== null && (S.live.status !== 'connected' || !itemOf(here(), S.open)))) return;
   telling = true;
   let done = true;
   try { await (open === null ? call('/api/leave', {}) : act(here().id, 'open', { thread: S.open })); } catch { done = false; }
@@ -1130,7 +1167,7 @@ async function older() {
 const seen = new Map();
 async function see() {
   const p = here();
-  if (!p || S.shown !== p.id || !visible() || S.cut || S.live?.status !== 'connected') return;
+  if (!p || S.shown !== p.id || !visible() || S.cut || S.past || S.live?.status !== 'connected') return;
   const key = `${p.order.at(-1)} ${p.runId} ${p.mood}`;
   if (seen.get(p.id) === key) return;
   seen.set(p.id, key);
@@ -1604,7 +1641,7 @@ const readable = (view) => [...S.projects.values()].flatMap((p) => p.cards.filte
 )).map((card) => `${p.id} ${card.id}`));
 const bell = alerts({
   FAR, call, draw: () => { if (S.view === 'devices') draw(); }, note,
-  at: () => { const view = viewNow(); return S.live && !S.cut && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null, asks: readable(view), open: view === 'thread' ? S.open : null } : null; },
+  at: () => { const view = viewNow(); return S.live && !S.cut && !(S.past && visible()) && !S.signedOut ? { view, project: [S.projects, S.setups, S.teams].some((all) => all.has(S.pid)) && !PAGES.includes(view) && !inRules(view) && !['home', 'office'].includes(view) ? S.pid : null, asks: readable(view), open: view === 'thread' ? S.open : null } : null; },
 });
 /** "Devices and alerts" and "Add a phone". */
 const gear = devices({ bell, S, FAR, middle, call, draw: () => draw(), note, left, added: () => openPage('devices') });
@@ -1817,15 +1854,18 @@ middle.addEventListener('scroll', () => {
 }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (!visible()) keepPlace(); front(); });
 addEventListener('pagehide', () => keepPlace());
-addEventListener('hashchange', () => { arrival(); listen(); });
-// An alert was tapped while this page was open. A new connection first, because what it's about may not be here yet.
+addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#open=')) led = location.hash;
+  if (leaving) return reload();
+  follow();
+});
+// An alert was tapped while this page was open.
 navigator.serviceWorker?.addEventListener('message', ({ data }) => {
   if (!data?.lead) return;
   led = data.lead;
   if (leaving) return reload();
   history.replaceState(history.state, '', data.lead); // not a step of its own on the way back
-  arrival();
-  listen();
+  follow();
 });
 // Another tab signed in, or changed a draft that this one shows too.
 addEventListener('storage', (e) => {

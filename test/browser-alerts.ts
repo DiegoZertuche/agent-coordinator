@@ -358,7 +358,8 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     assert.deepEqual(await page.locator("#view .ask .q").allTextContents(), ["Blue?"]);
   });
 
-  for (const [when, order] of [["right before the page comes to the front", "tap first"], ["while the page already loads its new files", "tap last"]] as const) test(`after an update of the app, a tap still leads to the card: ${when}`, async (t) => {
+  // A tap that comes right before the page is in front waits for no new files: test/browser-quick.ts.
+  test("after an update of the app, a tap still leads to the card while the page already loads its new files", async (t) => {
     const { threads, board } = team(), { app, page, store, hide, link } = await start(t, threads, { away: true, board, size: "short" });
     const build = () => page.evaluate(() => document.documentElement.dataset.build);
     await until("the phone keeps the page", () => page.evaluate(async () => navigator.serviceWorker.controller !== null && (await caches.keys()).length === 1));
@@ -370,15 +371,14 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     asks(store);
     // What the service worker does with a tap: it tells the page where to go, and brings it to the front.
     const loaded = page.waitForEvent("load");
-    await page.evaluate(({ order, id }) => {
+    await page.evaluate((id) => {
       const tell = () => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { lead: `#open=juniper.${id}` } }));
       const front = () => { (window as any).away = false; document.dispatchEvent(new Event("visibilitychange")); };
-      if (order === "tap first") { tell(); front(); return; }
       // The old page doesn't hear from the Mac again before it goes, so only the new one can lead there. The tap comes before it has gone, however slow this computer is.
       window.fetch = () => new Promise(() => {});
       (window as any).navigation.addEventListener("navigate", () => queueMicrotask(tell), { once: true });
       front();
-    }, { order, id: `q${store.board.questions("juniper").at(-1)!.id}` });
+    }, `q${store.board.questions("juniper").at(-1)!.id}`);
     await loaded;
     await until("the new page is there", async () => (await build().catch(() => null)) === "another");
     const card = page.locator("#view .ask", { hasText: BODY });
