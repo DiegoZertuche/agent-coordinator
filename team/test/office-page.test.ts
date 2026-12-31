@@ -18,7 +18,7 @@ test("the page shows a team, and what the person writes and approves there goes 
   s.run("insert into tasks(title,body,state,role,created_by,holder) values(?,?,'working','engineer','coordinator','engineer-1')", evil, evil); s.set("activity:engineer-1", "busy");
   for (const [kind, text] of [["question", "which region?"], ["plan", `here is the plan.\n\n1. **engineer**: ${evil}`]]) s.run("insert into asks(agent,text,thread,kind,at) values('coordinator',?,'t',?,1)", text, kind);
   const say = (id: string, text: string) => s.run("insert into posts values(?,?,'engineer-1',?,?)", id, id, text, Date.now()); say("p1", evil);
-  const o = office({ key: "secret", build: "b", stop() {} }); await new Promise<void>((ok) => o.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(o.address() as AddressInfo).port}/`, p = await browser();
+  const o = office({ key: "secret", build: "b", stop() {} }); await new Promise<void>((ok) => o.listen(0, "127.0.0.1", ok)); const url = `http://127.0.0.1:${(o.address() as AddressInfo).port}/`, p = await browser().catch((e) => { o.close(); team.close(); throw e; });
   const has = (sel: string, text: string) => `document.querySelector(${JSON.stringify(sel)}).innerText.includes(${JSON.stringify(text)})`, press = (sel: string, text: string) => p.js(`[...document.querySelectorAll(${JSON.stringify(sel + " button")})].find((b) => b.innerText === ${JSON.stringify(text)}).click()`), box = "document.querySelector('#panel textarea')";
   /** A place on the floor, in the measures of the drawing. */
   const at = (x: number, y: number) => p.js(`(() => { const b = document.getElementById("floor").getBoundingClientRect(); return [b.left + ${x} * b.width / 1200, b.top + ${y} * b.width / 1200]; })()`) as Promise<[number, number]>;

@@ -97,12 +97,23 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
+  // Known from the start, because opening the page can fail at any step, and whatever goes on then would keep the tests from ever ending.
+  const ends: { [part in "context" | "unwatch" | "between" | "life" | "app" | "stand" | "store"]?: () => unknown } = { store: () => store.close() };
+  let problems: string[] = [];
+  t.after(async () => {
+    const wrong: unknown[] = []; // all of it ends, also when one of them can't
+    for (const part of ["context", "unwatch", "between", "life", "app", "stand", "store"] as const) try { await ends[part]?.(); } catch (error) { wrong.push(error); }
+    if (wrong.length > 0) throw wrong[0];
+    assert.deepEqual(problems, []);
+  });
   for (const [id, thread] of Object.entries(threads)) store.addProject({ ...standin.add(id, thread), name: (board && NAMES[id]) ?? id });
   mkdirSync(join(dir, "work"));
   copyFileSync(PICTURE, join(dir, "work", "the new page.png"));
   standin.folders = Object.keys(threads).map((id) => ({ id: `t3-${id}`, workspaceRoot: join(dir, "work") }));
   board?.(store.board, standin);
   const stand = await new StandTeams(dir).listen(), life = new TeamLife(stand, standin, pace);
+  ends.stand = () => stand.close();
+  ends.life = () => life.stop();
   for (const [name, team] of Object.entries(teams?.(stand) ?? {})) {
     store.addTeam({ name, repo: team.repo, place: team.place });
     life.begin(team, name);
@@ -111,22 +122,25 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   mkdirSync(user);
   fill?.(store, user);
   const between = away || reach ? await proxy(() => app.web.phonePort) : null;
+  ends.between = () => between?.close();
   const make = (port: number) => parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
     store, connect: standin.connect, port, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, act: (what) => stand.act(what), t3Home: stand.t3Home, teamEvery: 100, talkEvery: 50, agentSession,
     delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
   });
   let app = make(0);
+  ends.app = () => app.stop();
   const { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;
   if (between) await web.openPhone();
   app.start();
-  const unwatch = store.board.watch(100);
+  ends.unwatch = store.board.watch(100);
 
   const context = await browser.newContext({ ...windowOf(size), reducedMotion: still ? "reduce" : "no-preference" });
+  ends.context = () => context.close();
   const page = await context.newPage();
   page.setDefaultTimeout(LIMIT);
-  const problems = problemsOf(page, base);
+  problems = problemsOf(page, base);
   await page.addInitScript(() => {
     (window as any).away = false;
     Object.defineProperty(document, "visibilityState", { get: () => ((window as any).away ? "hidden" : "visible") });
@@ -144,13 +158,6 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => later(run, run.name === "unnote" ? 2 ** 31 - 1 : ms, ...rest)) as typeof setTimeout;
   });
   await unhurried(context);
-  t.after(async () => {
-    // All of it ends, also when one of them can't. Whatever went on would keep the tests from ever ending.
-    const wrong: unknown[] = [];
-    for (const end of [() => context.close(), unwatch, () => between?.close(), () => life.stop(), () => app.stop(), () => stand.close(), () => store.close()]) try { await end(); } catch (error) { wrong.push(error); }
-    if (wrong.length > 0) throw wrong[0];
-    assert.deepEqual(problems, []);
-  });
   await page.goto(away ? web.phoneCode()!.link : web.signInLink());
   if (Object.keys(threads).length || teams) await page.locator(".project, .need").first().waitFor();
 

@@ -308,8 +308,10 @@ export class StandTeams {
     return team;
   }
   async close() {
-    for (const team of this.all) team.close();
-    this.#server?.closeAllConnections();
-    await new Promise((resolve) => (this.#server ? this.#server.close(resolve) : resolve(null)));
+    try { for (const team of this.all) team.close(); }
+    finally { // a team that a test closed already says so, and a server that stays would keep the tests from ever ending
+      this.#server?.closeAllConnections();
+      await new Promise((resolve) => (this.#server ? this.#server.close(resolve) : resolve(null)));
+    }
   }
 }
