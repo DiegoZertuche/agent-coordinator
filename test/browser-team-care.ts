@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { allowPrs } from "../team/src/pr.ts";
 import { isPhone, sideways } from "./look.ts";
 import { start as begin } from "./page-teams.ts";
-import { button, open, pause, picture, tap, until } from "./page.ts";
+import { LIMIT, button, open, pause, picture, scrollTo, tap, until } from "./page.ts";
 
 const SIZES = ["wide", "phone"] as const;
 type App = Awaited<ReturnType<typeof begin>>;
@@ -26,7 +26,20 @@ async function settings(app: App, name = "Lab") {
   await app.view.getByRole("heading", { name: "Team settings" }).waitFor();
 }
 const into = (app: App, what: string) => app.view.locator(`[data-set="${what}"]`).click();
-const up = (app: App) => app.page.locator("#tochat, #back").filter({ visible: true }).click();
+/** One step back. On a phone its history takes a moment, and only then is the screen before it there. */
+async function up({ page }: App) {
+  const deep = () => page.evaluate(() => (history.state?.trail.length ?? 0) as number), was = await deep();
+  await page.locator("#tochat, #back").filter({ visible: true }).click();
+  if (was) await until("a step back", async () => (await deep()) < was);
+}
+/** Whatever the app does of this kind waits until the test says go. */
+function hold({ stand }: Pick<App, "stand">, kind: string) {
+  const { act } = stand;
+  let go = () => {};
+  const first = new Promise<void>((resolve) => { go = resolve; });
+  stand.act = async (what) => { if (what.do === kind) await first; return act(what); };
+  return go;
+}
 /** The form for a team, from an app that has none yet. */
 async function form(t: TestContext, options: Parameters<typeof open>[2] = {}, more: (user: string) => void = () => {}) {
   const app = await open(t, {}, { ...options, fill: (_, user) => more(user) }), { page, view } = app;
@@ -35,7 +48,10 @@ async function form(t: TestContext, options: Parameters<typeof open>[2] = {}, mo
   if (!(await team.isVisible())) await add.click();
   await team.click();
   const means = page.locator("#n-means"), go = page.locator("#n-create"), folder = page.locator("#n-folder");
-  return { ...app, means, go, folder, there: async (path: string) => { await page.locator("[data-where=have]").click(); if (!(await folder.isVisible())) await page.locator("[data-pick=other]").click(); await folder.fill(path); },
+  return { ...app, means, go, folder,
+    /** The folders to choose from. They come once the app has looked. */
+    folders: async () => { await page.locator("#n-folders .t").first().waitFor(); return page.locator("#n-folders .t").allTextContents(); },
+    there: async (path: string) => { await page.locator("[data-where=have]").click(); if (!(await folder.isVisible())) await page.locator("[data-pick=other]").click(); await folder.fill(path); },
     write: async (name = "Garden Plan", goal = "Plan the beds for spring.") => { await page.getByLabel("Name").fill(name); await page.getByLabel("What should be done?").fill(goal); },
     ready: () => until("the folder was looked at", () => go.isEnabled()), goal: view.locator(".msg.me", { hasText: "Plan the beds for spring." }), acts: () => app.stand.acts.map((act) => act.do).filter((what) => what !== "look") };
 }
@@ -51,9 +67,10 @@ for (const size of SIZES) test(`a team in a new folder: what goes in is said fir
   assert.equal(existsSync(home), false, "a look makes nothing");
   assert.deepEqual(await sideways(page), []);
   await picture(page, `new-team-${size}`);
-  app.stand.slow = { setup: 400, start: 400 };
+  const goOn = hold(app, "setup");
   await go.evaluate((el) => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
   await view.locator(".steps li", { hasText: "Safety rules" }).waitFor();
+  goOn();
   await app.goal.waitFor();
   assert.deepEqual(app.acts(), ["setup", "start"]);
   assert.equal(git(home, "rev-list", "--count", "HEAD").trim(), "1");
@@ -75,7 +92,7 @@ test("a team in a folder that exists takes none of the user’s work, and says w
   }), folder = join(app.user, "Projects", "garden");
   await app.write();
   await app.page.locator("[data-where=have]").click();
-  assert.deepEqual(await app.page.locator("#n-folders .t").allTextContents(), ["garden", "letters", "Another folder"]);
+  assert.deepEqual(await app.folders(), ["garden", "letters", "Another folder"]);
   assert.equal(await app.go.isDisabled(), true, "none is chosen yet");
   await app.page.locator("[data-pick]", { hasText: "garden" }).click();
   await app.ready();
@@ -125,7 +142,7 @@ for (const size of SIZES) test(`a repo where no team can work says why, and it f
   });
   await app.write();
   await app.page.locator("[data-where=have]").click();
-  assert.deepEqual((await app.page.locator("#n-folders .t").allTextContents()).sort(), ["Another folder", deep, "mine", "no-git"].sort());
+  assert.deepEqual((await app.folders()).sort(), ["Another folder", deep, "mine", "no-git"].sort());
   for (const [path, says] of [["~/Projects/plain.git", /bare repo/], ["~/Projects/mine", /You have changes in \.team\/config\.json/], ["~/Projects/no-git", /already a \.team\/config\.json in this folder/], [`~/Projects/${deep}`, /index\.lock/]] as const) {
     await app.there(path);
     await until(path, async () => says.test((await app.means.textContent())!));
@@ -133,7 +150,7 @@ for (const size of SIZES) test(`a repo where no team can work says why, and it f
     assert.equal(await app.go.isDisabled(), true, path);
     assert.deepEqual(await sideways(app.page), [], path);
   }
-  await app.means.scrollIntoViewIfNeeded();
+  await scrollTo(app.means);
   await picture(app.page, `new-team-refused-${size}`);
   assert.deepEqual(app.acts(), []);
 });
@@ -174,7 +191,7 @@ for (const size of SIZES) test(`an answer to Create that comes after the team is
   await app.ready();
   let go = () => {};
   const late = new Promise<void>((resolve) => { go = resolve; });
-  await page.route("**/api/new/team", async (route) => { const response = await route.fetch(); await late; await route.fulfill({ response }); });
+  await page.route("**/api/new/team", async (route) => { const response = await route.fetch({ timeout: LIMIT }); await late; await route.fulfill({ response }); });
   await app.go.click();
   await until("the team is there", () => store.teams().length === 1 && store.teamSetups().length === 0);
   await until("it has its goal", () => app.stand.calls.some(({ cmd }) => cmd === "goal"));
@@ -203,6 +220,7 @@ test("a team that doesn't answer isn't said to run, neither in its settings nor 
 for (const size of SIZES) test(`a team stops with one tap, Undo starts it, and a stopped one starts with one tap (${size})`, async (t) => {
   const app = await lab(t, { size }), { page, view, stand, made } = app, downs = () => stand.calls.filter(({ cmd }) => cmd === "down").length;
   await app.settings();
+  await view.getByRole("heading", { name: "Running" }).waitFor();
   assert.match((await view.textContent())!, /Running.*The team goes on when this app is closed/);
   await picture(page, `team-settings-${size}`);
   await button(view, "Stop the team").click();
@@ -223,7 +241,7 @@ for (const size of SIZES) test(`a team stops with one tap, Undo starts it, and a
   stand.slow.start = 300;
   await tap(button(bar, "Start again"));
   await app.box.waitFor();
-  assert.equal(await bar.isVisible(), false);
+  await bar.waitFor({ state: "hidden" });
   assert.deepEqual([downs(), app.does("start").length], [2, 2]);
   await until("the chat has both", async () => (await view.locator(".log").textContent())!.match(/You stopped the team\.|You started the team again\./g)?.length === 4);
   assert.equal(made.Lab.keeps.get("goal"), "Measure it.");
@@ -258,9 +276,19 @@ test("two windows and two taps are one stop and one start, and both show it", as
   await app.settings();
   await button(app.view, "Stop the team").evaluate((el) => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
   await other.locator("#down").getByText("The team is stopped.").waitFor();
-  app.stand.slow.start = 500;
-  const both = await Promise.all([button(app.view, "Start again"), button(other.locator("#down"), "Start again")].map((one) => one.elementHandle())); // the first tap takes the other window's button away
-  await Promise.all(both.map((one) => one!.evaluate((el) => (el as HTMLButtonElement).click())));
+  // The other window's tap waits on its way until this one's is made, because that takes its button away. And the start isn't over before both are there.
+  const goOn = hold(app, "start");
+  let tapped = false, go = () => {};
+  const first = new Promise<void>((resolve) => { go = resolve; });
+  await other.route("**/start", async (route) => { tapped = true; await first; await route.continue(); });
+  await button(other.locator("#down"), "Start again").click();
+  await until("the other window's tap is on its way", () => tapped);
+  const [mine, others] = [app.page, other].map((page) => page.waitForResponse("**/start"));
+  await button(app.view, "Start again").click();
+  await mine;
+  go();
+  await others;
+  goOn();
   await other.locator("#box").waitFor();
   await app.view.getByRole("heading", { name: "Running" }).waitFor();
   assert.deepEqual([app.stand.calls.filter(({ cmd }) => cmd === "down").length, app.does("start").length], [1, 1]);
