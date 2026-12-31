@@ -1,13 +1,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NotAllowed } from "../src/gate.ts";
 import { Store } from "../src/store.ts";
 import { Teams } from "../src/teams.ts";
 import { StandTeams, type StandTeam } from "./stand-teams.ts";
 import { temp } from "./temp.ts";
-import { pause, until } from "./until.ts";
+import { pause, timers, until } from "./until.ts";
 
 /** An app with these teams on its list, and the door to them. */
 async function setup(t: TestContext, options: Partial<ConstructorParameters<typeof Teams>[0]> = {}) {
@@ -96,7 +96,8 @@ test("it says how a team's program is", async (t) => {
 /** A program that hangs on one team, or dies on it, and answers for all others. */
 const program = (dir: string, onBad: string) => {
   const path = join(dir, "reader.ts");
-  writeFileSync(path, `import { createInterface } from "node:readline";
+  writeFileSync(path, `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, place } = JSON.parse(line);
   console.log(JSON.stringify({ id, now: "reading" }));
@@ -105,14 +106,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 }).on("close", () => process.exit(0));`);
   return path;
 };
-// Only the one that hangs is waited for. The time for that also counts for the program's own start, so on a busy computer it can't be short.
-for (const [how, what, patience] of [["hangs", "for (;;);", 5_000], ["ends", "process.exit(1);", undefined]] as const) {
+// Only the one that hangs is waited for. The time for that also counts for the program's own start, so it's over when the test says so: each time the program hangs, and at no other.
+const PATIENCE = 987_654;
+for (const [how, what] of [["hangs", "writeFileSync(process.argv[1] + \".hangs\", \"\"); for (;;);"], ["ends", "process.exit(1);"]] as const) {
   test(`a team on which reading ${how} is marked, and the others are still read`, async (t) => {
-    const { dir, store } = await setup(t), door = new Teams({ store, session: false, home: dir, every: 20, patience, program: program(dir, what) });
+    const waits = timers(t, PATIENCE), { dir, store } = await setup(t), path = program(dir, what), hangs = `${path}.hangs`, door = new Teams({ store, session: false, home: dir, every: 20, patience: PATIENCE, program: path });
     t.after(() => door.stop());
     const bad = store.addTeam({ name: "Bad", repo: "/bad", place: "bad" }).id, good = store.addTeam({ name: "Good", repo: "/good", place: "good" }).id;
     door.watch();
-    await until("the bad one is marked and the good one is there", () => door.of(bad).problem === "unreadable" && door.of(good).team?.goal === "good");
+    await until("the bad one is marked and the good one is there", async () => {
+      if (existsSync(hangs)) {
+        rmSync(hangs);
+        await pause(20);
+        await new Promise(setImmediate); // what it said before that has been read by then, also when this program stood still
+        waits.over();
+      }
+      return door.of(bad).problem === "unreadable" && door.of(good).team?.goal === "good";
+    });
     assert.equal(door.of(good).problem, null);
   });
 }

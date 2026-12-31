@@ -2,7 +2,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temp } from "./temp.ts";
 import { until } from "./until.ts";
@@ -11,12 +11,12 @@ import { until } from "./until.ts";
 function runs(t: TestContext) {
   const base = temp(t), dir = join(base, "turns"), at = join(base, "test");
   mkdirSync(at);
-  writeFileSync(join(at, "run.ts"), `import { turn } from ${JSON.stringify(join(import.meta.dirname, "turn.ts"))};
+  for (const name of ["run", "slow"]) writeFileSync(join(at, `${name}.ts`), `import { turn } from ${JSON.stringify(join(import.meta.dirname, "turn.ts"))};
     import { writeFileSync } from "node:fs"; const [root, dir, ...given] = process.argv.slice(2);
-    if (process.env.HAD) writeFileSync(\`\${dir}/\${process.env.HAD}-\${process.pid}\`, "/before"); await turn(given, { root, dir }); console.log("begins"); process.stdin.once("data", () => process.exit(0));`);
+    if (process.env.HAD) writeFileSync(\`\${dir}/\${process.env.HAD}-\${process.pid}\`, "/before"); const still = await turn(given, { root, dir }); console.log("begins"); process.stdin.on("data", (word) => (String(word) === "still" ? still() : process.exit(0)));`);
   const { TEST_TURN: _, CI: _c, ...env } = process.env;
-  const run = (root: string, given = ["test/*.test.ts"], more: NodeJS.ProcessEnv = {}) => {
-    const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(at, "run.ts"), root, dir, ...given], { env: { ...env, ...more }, stdio: "pipe" }), ended = new Promise((resolve) => child.once("exit", resolve));
+  const run = (root: string, given = ["test/*.test.ts"], more: NodeJS.ProcessEnv = {}, name = "run") => {
+    const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(at, `${name}.ts`), root, dir, ...given], { env: { ...env, ...more }, stdio: "pipe" }), ended = new Promise((resolve) => child.once("exit", resolve));
     let said = "";
     for (const out of [child.stdout, child.stderr]) out.on("data", (part) => { said += part; });
     t.after(async () => { child.kill("SIGKILL"); await ended; });
@@ -63,6 +63,19 @@ test("nobody waits for a run that isn't there any more, for another program with
   await run("/one").begins();
   await run("/two", undefined, { HAD: "0000000000003" }).waits(); // for the first one, and not for itself
   await until("what was left with its own ID is gone", () => !readdirSync(dir).some((name) => name.startsWith("0000000000003")));
+});
+
+test("the slow run takes a turn too, and nobody takes it for one that hangs while it says that it goes on", async (t) => {
+  const { dir, run } = runs(t), slow = run("/slow", ["*"], {}, "slow");
+  await slow.begins();
+  const [file] = readdirSync(dir).map((name) => join(dir, name)), long = Date.now() / 1000 - 3600;
+  utimesSync(file, long, long);
+  slow.child.stdin.write("still");
+  await until("it goes on", () => statSync(file).mtimeMs / 1000 > long + 1800);
+  const next = run("/one");
+  await next.waits();
+  await slow.end();
+  await next.begins();
 });
 
 test("where nobody can say what another program is, as in a sandbox, a run still waits for one that's there", async (t) => {

@@ -8,14 +8,29 @@ import type { Page } from "playwright-core";
 import { isPhone, sideways, type Size } from "./look.ts";
 import { MADE, madeTeams } from "./made-teams.ts";
 import { start } from "./page-teams.ts";
-import { button, pause, picture, until } from "./page.ts";
+import { button, pause, picture, scrollTo, until } from "./page.ts";
 
-const back = (page: Page) => page.locator("#back").click();
+/** One step back on a phone. Its history takes a moment, and only then is the screen before it there. */
+async function back(page: Page) {
+  await page.locator("#back").waitFor();
+  const deep = () => page.evaluate(() => (history.state?.trail.length ?? 0) as number), was = await deep();
+  await page.locator("#back").click();
+  await until("a step back", async () => (await deep()) < was);
+}
+/** How long the page runs, by the frames it draws. A computer that stands still for a moment doesn't draw any. */
+const byFrames = (page: Page) => page.addInitScript(() => {
+  let at = 0;
+  const next = window.requestAnimationFrame.bind(window), frame = () => { at += 16; next(frame); };
+  next(frame);
+  performance.now = () => at;
+  window.requestAnimationFrame = (run) => next(() => run(at));
+});
 const NOT_YET = /coming soon/i;
 
 describe("teams on the page", { concurrency: 4 }, () => {
 test("the list has teams with the coordinators, and whoever needs you first", async (t) => {
   const { page, row, order } = await start(t);
+  await until("whoever needs you is known", async () => (await order())[0] === "Juniper");
   const names = await order();
   assert.deepEqual(names.slice(0, 3), ["Juniper", "Trail Map", "Recipe Box"]);
   assert.deepEqual(names.slice(-3), ["Weather Desk", "Choir Site", "Bike Shop"]);
@@ -106,6 +121,7 @@ test("the office: who needs you is at your desk, and every team has a room to go
   const { page, ids, who, view, see } = await start(t);
   await page.getByRole("tab", { name: "Office" }).click();
   const office = page.locator("#office");
+  await office.locator(".caller", { hasText: "Juniper" }).waitFor();
   assert.deepEqual(await office.locator(".caller .name").allTextContents(), ["Juniper", "Trail Map", "Recipe Box"]);
   assert.equal(await office.locator(".seat", { hasText: "Juniper" }).locator(".st").textContent(), "With you");
   assert.deepEqual(await office.locator(".room .name").allTextContents(), Object.keys(MADE));
@@ -134,6 +150,7 @@ test("from the office, a coordinator opens in the list, and what a menu opens le
   await page.locator(".inside", { hasText: "Trail Map" }).waitFor();
   await page.locator("#view .plan").waitFor();
   await page.locator("[data-leave]").click();
+  await page.locator("#office .rooms").waitFor();
   await page.locator("#listdots").click();
   await page.getByRole("menuitem", { name: "Devices and alerts" }).click();
   await until("it's in the other layout", async () => (await main()) === "projects");
@@ -173,7 +190,7 @@ test("a phone: two tabs below, a team's three tabs, and the phone's own way back
   await picture(page, "office-phone");
   // The rooms below have their height before they come into view, so nothing moves under a finger.
   const high = () => page.locator(".rooms .room").evaluateAll((all) => all.map((el) => el.clientHeight)), were = await high();
-  await page.locator(".room", { hasText: "Choir Site" }).scrollIntoViewIfNeeded();
+  await scrollTo(page.locator(".room", { hasText: "Choir Site" }));
   await pause(200);
   assert.deepEqual(await high(), were);
   await page.locator(".room", { hasText: "Choir Site" }).tap();
@@ -189,7 +206,8 @@ test("a phone: two tabs below, a team's three tabs, and the phone's own way back
 });
 
 test("what changes in a team shows by itself, and nobody walks without a reason", async (t) => {
-  const { page, ids, made, who, see } = await start(t, { names: ["Weather Desk"], solo: false });
+  // Who was drawn more than 2 seconds ago doesn't walk any more.
+  const { page, ids, made, who, see } = await start(t, { names: ["Weather Desk"], solo: false, before: byFrames });
   await page.getByRole("tab", { name: "Office" }).click();
   await page.locator(`[data-room-of="${ids["Weather Desk"]}"]`).click();
   const place = (name: string) => who(name).evaluate((el) => (el as HTMLElement).style.transform);
@@ -295,7 +313,7 @@ for (const size of ["wide", "small", "phone", "slim", "sideways"] as Size[]) tes
   await fits("a brief");
   if (phone) { await back(page); await page.getByRole("tab", { name: "Room" }).click(); }
   else await button(page, "Go to the room").click();
-  await who("engineer-30").scrollIntoViewIfNeeded();
+  await scrollTo(who("engineer-30"));
   await picture(page, `crowd-${size}`);
   await fits("the room");
   // Whoever works isn't in the lounge, and whoever is in the room can be read and tapped: no name lies on another one.
@@ -306,7 +324,7 @@ for (const size of ["wide", "small", "phone", "slim", "sideways"] as Size[]) tes
   assert.deepEqual(over, []);
   if (phone) { await back(page); await page.locator("#dock").getByRole("tab", { name: "Office" }).click(); }
   else await page.locator("[data-leave]").click();
-  await page.locator(".rooms .room").nth(17).scrollIntoViewIfNeeded();
+  await scrollTo(page.locator(".rooms .room").nth(17));
   await fits("the office");
   await picture(page, `many-${size}`);
 });

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { letGo, ownPort } from "./port.ts";
 import { OFFICE } from "../src/copy.ts";
 import { program } from "./program.ts";
+import { LIMIT } from "./until.ts";
 
 const NAME = "my-mac.example.ts.net", OTHERS = { TCP: { 443: { HTTPS: true }, [OFFICE]: { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:4300" } } }, [`${NAME}:${OFFICE}`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } } } };
 /** A stand-in for `tailscale` that keeps what is shared in a file, and answers like Tailscale 1.102 does. */
@@ -38,7 +39,7 @@ function setUp(t: { after(f: () => Promise<void>): void }) {
 const linkIn = (out: string) => new URL(out.match(/https:\/\/\S+#\S+/)![0]);
 
 describe("the office on a phone", { concurrency: 4 }, () => {
-test("`team office --phone` gives the phone an address of its own, and takes only that away again", { timeout: 60_000 }, async (t) => {
+test("`team office --phone` gives the phone an address of its own, and takes only that away again", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t), a = await o.team(["office", "--phone"]); assert.equal(a.code, 0, a.err); const link = linkIn(a.out); assert.equal(link.origin, `https://${NAME}:${OFFICE + 1}`); // the first one is shared already, for something else
   assert.deepEqual(o.shared(), { TCP: { ...OTHERS.TCP, [OFFICE + 1]: { HTTPS: true } }, Web: { ...OTHERS.Web, [`${NAME}:${OFFICE + 1}`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${o.kept().port}` } } } } });
   assert.match((await o.phone("/")).text, /<canvas/); assert.equal((await o.phone("/state", {})).status, 401); const { key } = await o.phone("/sign-in", { code: link.hash.slice(1) }); assert.deepEqual((await o.phone("/state", {}, undefined, key)).rooms, []);
@@ -49,7 +50,7 @@ test("`team office --phone` gives the phone an address of its own, and takes onl
   const off = await o.team(["office", "--phone", "off"]); assert.equal(off.code, 0, off.err); assert.deepEqual(o.shared(), OTHERS); assert.equal((await o.phone("/")).status, 403); assert.equal((await o.phone("/", undefined, "localhost")).status, 200); // the office itself stays open
   assert.match((await o.team(["office", "--phone", "off"])).out, /no address/); assert.ok(!o.calls().some((c) => /reset|funnel/.test(c)));
 });
-test("the phone's address goes on working when the office starts again, and goes when it is closed", { timeout: 60_000 }, async (t) => {
+test("the phone's address goes on working when the office starts again, and goes when it is closed", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t), port = await ownPort(); o.put("office.json", { port }); const first = linkIn((await o.team(["office", "--phone"])).out), { key } = o.kept(), stop = async () => { await fetch(`http://127.0.0.1:${port}/stop`, { method: "POST", headers: { "x-office-key": key }, body: "{}" }); await letGo(port); };
   await stop(); const c = await o.team(["office"]); assert.equal(c.code, 0, c.err); assert.equal(o.kept().port, port); assert.equal((await o.phone("/state", {}, first.host, key)).status, 200);
   // Its port was taken by something else in the meantime, so the address has to follow it.
@@ -57,29 +58,29 @@ test("the phone's address goes on working when the office starts again, and goes
   try { const d = await o.team(["office"]); assert.equal(d.code, 0, d.err); const now = o.kept().port; assert.notEqual(now, port); assert.equal(o.shared().Web[first.host].Handlers["/"].Proxy, `http://127.0.0.1:${now}`); assert.equal((await o.phone("/state", {}, first.host, key)).status, 200); } finally { other.close(); other.closeAllConnections(); }
   assert.match((await o.team(["office", "stop"])).out, /closed/); assert.deepEqual(o.shared(), OTHERS); assert.equal(existsSync(o.file), false);
 });
-test("an address that someone else has set up in the meantime is left alone", { timeout: 60_000 }, async (t) => {
+test("an address that someone else has set up in the meantime is left alone", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t); await o.team(["office", "--phone"]); const theirs = o.shared(); theirs.Web[`${NAME}:${OFFICE + 1}`].Handlers["/"].Proxy = "http://127.0.0.1:9"; o.put("serve.json", theirs);
   const again = linkIn((await o.team(["office", "--phone"])).out); assert.equal(again.port, String(OFFICE + 2)); assert.equal(o.shared().Web[`${NAME}:${OFFICE + 1}`].Handlers["/"].Proxy, "http://127.0.0.1:9");
   await o.team(["office", "--phone", "off"]); assert.deepEqual(o.shared(), theirs);
   await o.team(["office", "--phone"]); const taken = o.shared(); taken.Web[`${NAME}:${OFFICE + 2}`].Handlers["/"].Proxy = "http://127.0.0.1:9"; o.put("serve.json", taken); await o.team(["office", "--phone", "off"]); assert.deepEqual(o.shared(), taken);
 });
-test("without Tailscale it says what to do, and changes nothing", { timeout: 60_000 }, async (t) => {
+test("without Tailscale it says what to do, and changes nothing", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t), says = async (what: RegExp, env = {}) => { const r = await o.team(["office", "--phone"], env); assert.equal(r.code, 1); assert.match(r.err, what); assert.doesNotMatch(r.err, /\n\s+at /); assert.equal(existsSync(o.file), false); };
   await says(/tailscale\.com\/download[\s\S]*phone/, { TEAM_TAILSCALE: join(o.home, "nothing") });
   o.put("status.json", { BackendState: "NeedsLogin", Self: { DNSName: "" } }); await says(/not on/); o.put("status.json", { BackendState: "Running", Self: { DNSName: "" } }); await says(/MagicDNS/); o.put("mode", "dead"); await says(/not on/);
   assert.deepEqual(o.shared(), OTHERS); assert.equal((await o.team(["office"], { TEAM_TAILSCALE: join(o.home, "nothing") })).code, 0); // the office does not need it
 });
-test("when Tailscale first wants to be asked, the person sees its page, and it goes on by itself", { timeout: 60_000 }, async (t) => {
+test("when Tailscale first wants to be asked, the person sees its page, and it goes on by itself", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t); o.put("mode", "wait"); let heard = ""; const r = await o.team(["office", "--phone"], {}, (s) => { heard += s; if (/f\/serve\?node=n1/.test(heard)) o.put("enabled", ""); });
   assert.equal(r.code, 0, r.err); assert.match(r.err, /https:\/\/login\.tailscale\.com\/f\/serve\?node=n1/); assert.equal(linkIn(r.out).origin, `https://${NAME}:${OFFICE + 1}`);
 });
-test("when Tailscale sets nothing up, that is not called a success", { timeout: 60_000 }, async (t) => {
+test("when Tailscale sets nothing up, that is not called a success", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t); o.put("mode", "refuse"); const r = await o.team(["office", "--phone"]); assert.equal(r.code, 1); assert.match(r.err, /did not[\s\S]*https:\/\/login\.tailscale\.com\/f\/serve\?node=n1/); assert.equal(o.kept().phone, undefined);
 });
-test("it says so when there is no phone in the network yet", { timeout: 60_000 }, async (t) => {
+test("it says so when there is no phone in the network yet", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t); assert.doesNotMatch((await o.team(["office", "--phone"])).out, /no phone/); o.put("status.json", { ...o.status, Peer: { k2: { OS: "linux" } } }); assert.match((await o.team(["office", "--phone"])).out, /no phone/);
 });
-test("an agent cannot open the office to a phone", { timeout: 60_000 }, async (t) => {
+test("an agent cannot open the office to a phone", { timeout: 5 * LIMIT }, async (t) => {
   const o = setUp(t); for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "engineer" }]) { const r = await o.team(["office", "--phone"], env); assert.equal(r.code, 1); assert.match(r.err, /inside an agent session/); } assert.deepEqual(o.calls(), []); assert.deepEqual(o.shared(), OTHERS);
 });
 });

@@ -109,7 +109,7 @@ const reply = (standin: any, thread: Thread, id: string, text: string) => { thre
 /** Juniper's coordinator asks something new. */
 const BODY = "Which phone should I try first?";
 const asks = (store: any) => store.board.ask("juniper", 2, { text: BODY, why: "I can only try one today.", answers: ["The old one", "The new one"] });
-const turnOn = async (page: Page) => { await settings(page); await button(page, "Turn on").click(); await page.getByText(/^On for this/).waitFor(); };
+const turnOn = async (page: Page) => { await settings(page); await button(page, "Turn on").click(); await page.getByText(/^On for this/).waitFor(); await until("the page has noted it too", () => button(page, "Turn off").isEnabled()); };
 
 describe("alerts on the page", { concurrency: 4 }, () => {
   for (const away of [true, false]) test(`Turn on, allowed, and the first alert, then off again: ${away ? "phone" : "Mac"}`, async (t) => {
@@ -124,7 +124,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     assert.deepEqual(await deliver(), [names().app, "Alerts are on."]);
     await button(page, "Turn off").click();
     await page.getByText(`Off for ${this_}`).waitFor();
-    assert.equal(has.sub, null);
+    await until("the browser has let go of it", () => has.sub === null);
     assert.equal(store.devices.list().some(({ id }) => store.devices.subscription(id) !== null), false);
   });
 
@@ -132,9 +132,8 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     const { page, service } = await start(t, chats(), { answer: "default" });
     await settings(page);
     await button(page, "Turn on").click();
-    await pause(300);
+    await until("it can be tried again", () => button(page, "Turn on").isEnabled());
     assert.equal(await page.getByText("Off for this browser").isVisible(), true);
-    assert.equal(await button(page, "Turn on").isEnabled(), true);
     assert.equal(service.tried.length, 0);
   });
 
@@ -176,6 +175,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     const { page } = await start(t, chats());
     await page.addInitScript(() => { delete (window as any).PushManager; });
     await page.reload();
+    await page.locator(".project").first().waitFor(); // the button is there before anything listens to it
     await settings(page);
     await page.getByText("This browser can’t show alerts.").waitFor();
     assert.equal(await button(page, "Turn on").count(), 0);
@@ -211,7 +211,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     await settings(page);
     await button(page, "Turn on").click();
     await page.locator("#note").getByText("That didn’t work. Try again.").waitFor();
-    assert.equal(await button(page, "Turn on").isEnabled(), true);
+    await until("it can be tried again", () => button(page, "Turn on").isEnabled());
   });
 
   test("the subscription is sent again if the browser changed it, and not otherwise", async (t) => {
@@ -283,7 +283,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
 
   for (const away of [true, false]) test(`the server hears where a question that has left the chat can still be read: ${away ? "phone" : "Mac"}`, async (t) => {
     const { threads, board } = team(), { page, store, looking } = await start(t, threads, { away, board }), Q1 = "juniper q1";
-    const hears = (what: string, view: string, asks: string[]) => until(what, () => [...looking.values()].some((one: any) => one.view === view && one.asks.join() === asks.join()), 10_000);
+    const hears = (what: string, view: string, asks: string[]) => until(what, () => [...looking.values()].some((one: any) => one.view === view && one.asks.join() === asks.join()));
     if (!away) await page.locator("[data-project=postcard]").click();
     await page.locator("[data-project=juniper]").first().click();
     await hears("it's in the chat, which needs no word", "chat", []);
@@ -374,9 +374,9 @@ describe("alerts on the page", { concurrency: 4 }, () => {
       const tell = () => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { lead: `#open=juniper.${id}` } }));
       const front = () => { (window as any).away = false; document.dispatchEvent(new Event("visibilitychange")); };
       if (order === "tap first") { tell(); front(); return; }
-      // The old page doesn't hear from the Mac again before it goes, so only the new one can lead there.
+      // The old page doesn't hear from the Mac again before it goes, so only the new one can lead there. The tap comes before it has gone, however slow this computer is.
       window.fetch = () => new Promise(() => {});
-      (window as any).navigation.addEventListener("navigate", () => setTimeout(tell), { once: true });
+      (window as any).navigation.addEventListener("navigate", () => queueMicrotask(tell), { once: true });
       front();
     }, { order, id: `q${store.board.questions("juniper").at(-1)!.id}` });
     await loaded;
@@ -454,7 +454,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
   });
 
   test("a tap with the page closed opens it at the card", async (t) => {
-    const { threads, board } = team(), { page, context, base, service, store, hide, deliver, tapped, prepare } = await start(t, threads, { away: true, board });
+    const { threads, board } = team(), { page, context, base, service, store, hide, deliver, tapped, prepare, worker } = await start(t, threads, { away: true, board });
     await turnOn(page);
     await hide(true);
     asks(store);
@@ -462,6 +462,7 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     const { body, navigate } = service.shown[1];
     await deliver(service.data[1]);
     await page.goto("about:blank");
+    await until("the browser knows that no page is open", () => worker().evaluate(async () => (await (globalThis as any).clients.matchAll({ type: "window", includeUncontrolled: true })).length === 0));
     assert.deepEqual(await tapped(body), [navigate]);
     assert.ok(navigate.startsWith(`${base}/#open=juniper.`), navigate);
     const next = await context.newPage();
@@ -481,7 +482,8 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     } });
     const at = async (hash: string) => { await page.evaluate((hash) => { location.hash = hash; }, hash); };
     await at("#open=juniper.q99");
-    await until("the chat", async () => (await page.locator("#where").textContent()) === "Juniper");
+    await view.locator(".log").waitFor();
+    assert.equal(await page.locator("#where").textContent(), "Juniper");
     assert.equal(await view.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2), true);
     await at("#open=lantern.s1-v999");
     await page.locator("#view .ask", { hasText: "Add this line?" }).waitFor();

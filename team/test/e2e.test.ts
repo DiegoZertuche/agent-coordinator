@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { needs } from "./on-a-mac.ts";
 import { signInAsPerson } from "./person.ts";
 import { program } from "./program.ts";
+import { until as wait } from "./until.ts";
 
 const missing = needs((() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })(), "openboard");
 const TEAM = join(import.meta.dirname, "../bin/team");
@@ -104,11 +105,11 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
     await assert.rejects(new Promise((ok, bad) => execFile(TEAM, ["prs", "off"], { cwd: repo, env: { ...env, TEAM_AS_PERSON: "", CLAUDECODE: "1" } }, (e, o, r) => (e ? bad(new Error(r)) : ok(o)))), /inside an agent session/);
     assert.equal(await team("pr", "team/result", "Two files", "--body", "What and why", "--base", "main"), "https://example.com/pull/1"); assert.equal(online(), "refs/heads/team/result\n"); assert.match(readFileSync(join(home, "gh-calls"), "utf8"), /^pr create --head team\/result --title Two files --body-file - --base main$/m); assert.equal(readFileSync(join(home, "gh-body"), "utf8"), "What and why"); assert.match(await team("branches"), /Pull request: https:\/\/example\.com\/pull\/1/);
     // A crash is named as one, and a restart keeps everything.
-    process.kill(Number(execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" })), "SIGKILL");
+    process.kill(Number(readFileSync(join(dir, "on"), "utf8")), "SIGKILL");
     await until("the crash", async () => team("status").then(() => false, (e) => /stopped without being told to/.test(e.message))); assert.equal((await post("/state", {}, key)).rooms[0].up, false); await team("up");
     assert.equal(JSON.parse(await team("status", "--json")).goal_state, "finished");
-    await team("down"); await new Promise((r) => setTimeout(r, 500)); // nothing may be left running, not even the board of the runner that was killed
-    assert.deepEqual((await post("/state", {}, key)).rooms, []); assert.throws(() => execFileSync("pgrep", ["-f", `data-dir ${home}`]), "a board is still running");
+    await team("down"); await wait("no board is running", () => { try { execFileSync("pgrep", ["-f", `data-dir ${home}`]); return false; } catch { return true; } }); // nothing may be left, not even the board of the runner that was killed
+    assert.deepEqual((await post("/state", {}, key)).rooms, []);
 
     // Another program got the board's port meanwhile. The team doesn't talk to it, and says what is wrong.
     const port = readFileSync(join(home, "state", readdirSync(join(home, "state"), { recursive: true }).map(String).find((f) => f.endsWith("board-port"))!), "utf8"), other = createServer((c) => c.destroy());

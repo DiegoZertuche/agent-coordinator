@@ -2,10 +2,10 @@
 // The team is the real program with its real board, git and hooks. Only its agents are scripted, so no model is asked, and T3 is the stand-in.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { signInAsPerson } from "../team/test/person.ts";
+import { pidsOf } from "../team/test/pids.ts";
 import { missing, WHOLE, world } from "./real-team-world.ts";
 import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
@@ -42,7 +42,7 @@ test("a real team goes on while the app is closed or cut off from T3", { skip: m
   assert.ok(app.shown().agents.some((agent) => agent.steps.length > 0));
 
   // It dies while the app is open. Then it's started again, and stopped as it should be.
-  process.kill(Number(execFileSync("pgrep", ["-f", `daemon.ts ${repo}`], { encoding: "utf8" })), "SIGKILL");
+  for (const pid of await pidsOf(`daemon.ts ${repo}`)) process.kill(Number(pid), "SIGKILL");
   await until("the crash shows", () => app.shown().state === "Stopped by itself");
   assert.equal(app.shown().goal, "add two files");
   await run("up");

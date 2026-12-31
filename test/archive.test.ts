@@ -97,7 +97,7 @@ async function page(t: TestContext) {
     }
   })().catch(() => {});
   const top = () => lines.at(-1), away = () => Object.fromEntries((top()?.archived ?? []).map((one: any) => [one.id, one.state]));
-  await until("all of it is there", () => store.projects().every(({ id }) => app.link.ready(id, null)) && [trail, weather].every((id) => app.teams.of(id).team));
+  await until("all of it is there", () => top() && store.projects().every(({ id }) => app.link.ready(id, null)) && [trail, weather].every((id) => app.teams.of(id).team));
   return { dir, stand, standin, store, made, other, trail, weather, app, post, get, lines, top, away };
 }
 

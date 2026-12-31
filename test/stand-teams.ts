@@ -16,6 +16,7 @@ import { setLimit } from "../team/src/limits.ts";
 import { setMay, setWish } from "../team/src/models.ts";
 import { allowPrs } from "../team/src/pr.ts";
 import { onFile, turnOff } from "../team/src/runs.ts";
+import { silent } from "../team/test/silent.ts";
 import { Blocked, look, onBranch, setup, within } from "../team/src/setup.ts";
 import type { Act, Acted, Looked } from "../src/teams.ts";
 
@@ -178,7 +179,16 @@ export class StandTeams {
   #folders: string;
   #server: Server | null = null;
   /** Takes calls and says nothing, as a team's program does that is very busy. */
-  silent = false;
+  get silent() { return this.#silent; }
+  set silent(is: boolean) {
+    this.#silent = is;
+    this.#says();
+    if (!is) for (const answer of this.#looks.splice(0)) answer(); // whoever still waits for whether it's there hears it now
+  }
+  #silent = false;
+  #looks: (() => void)[] = [];
+  /** Here a look only gives up on a port that a test calls silent. */
+  #says() { const at = this.#server?.address() as AddressInfo | null | undefined; if (at) silent(at.port, this.#silent); }
   /** Their programs are from before they said what they understand. */
   old = false;
   /** One word of what they say they understand that they leave out. */
@@ -276,8 +286,9 @@ export class StandTeams {
   async listen() {
     this.#server = createServer((req, res) => {
       const say = (code: number, body: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
-      if (this.silent) return;
-      if (req.method !== "POST" || req.headers["x-agent-team"] !== "1") return void say(403, this.old ? { error: "not allowed" } : { ...greeting(req.url, ...this.all.filter((team) => existsSync(team.dir)).map((team) => asking(team.dir))), takes: TAKES.filter((word) => word !== this.forgets) });
+      const isLook = req.method !== "POST" || req.headers["x-agent-team"] !== "1", there = () => void say(403, this.old ? { error: "not allowed" } : { ...greeting(req.url, ...this.all.filter((team) => existsSync(team.dir)).map((team) => asking(team.dir))), takes: TAKES.filter((word) => word !== this.forgets) });
+      if (this.silent) return void (isLook && this.#looks.push(there));
+      if (isLook) return there();
       let all = "";
       req.setEncoding("utf8").on("data", (part) => { all += part; }).on("end", async () => {
         const { key, cmd, args } = JSON.parse(all), team = this.all.find((one) => one.key === key), cut = this.cut.shift();
@@ -299,6 +310,7 @@ export class StandTeams {
       });
     });
     await new Promise<void>((resolve) => this.#server!.listen(0, "127.0.0.1", resolve));
+    this.#says();
     return this;
   }
   make(name: string, made: Made = {}): StandTeam { return this.#at(join(this.#folders, name)).fill(made); }

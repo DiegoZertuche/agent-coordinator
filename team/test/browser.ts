@@ -3,12 +3,13 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { needs } from "./on-a-mac.ts";
+import { LIMIT } from "./until.ts";
 
 export const CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/opt/google/chrome/chrome"].find((f) => existsSync(f));
 /** For `skip`. */
 export const noChrome = needs(CHROME, "Chrome");
 /** A hidden browser with one page. `problems` has every error that the page ran into. With `phone` it is as small as one, is touched instead of clicked, and finds that name on this computer. */
-export async function browser({ phone, lasts = 50_000 }: { phone?: string; lasts?: number } = {}) {
+export async function browser({ phone, lasts = 4 * LIMIT }: { phone?: string; lasts?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "team-browser-")), p = spawn(CHROME!, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", "--no-first-run", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${dir}`, "--window-size=1440,1300", ...(phone ? [`--host-resolver-rules=MAP ${phone} 127.0.0.1`] : []), "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const at = await new Promise<string>((ok, bad) => { let s = ""; p.stderr.on("data", (d) => { s += d; const m = s.match(/ws:\/\/(\S+?)\//); if (m) ok(m[1]); }); p.once("exit", () => bad(new Error(`the browser did not start: ${s}`))); });
   const late = setTimeout(() => p.kill("SIGKILL"), lasts); // one that got stuck would keep the tests from ever ending
@@ -27,7 +28,7 @@ export async function browser({ phone, lasts = 50_000 }: { phone?: string; lasts
     /** Run this in every page before the page itself does anything. */
     first: (source: string) => cdp("Page.addScriptToEvaluateOnNewDocument", { source }),
     /** Wait until this is true in the page. */
-    until: async (code: string) => { for (const end = Date.now() + 8000; Date.now() < end;) { if (await js(`!!(${code})`).catch(() => false)) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`this never became true in the page: ${code}\n${await js("document.body.innerText")}\n${problems.join("\n")}`); },
+    until: async (code: string) => { for (const end = performance.now() + LIMIT; performance.now() < end;) { if (await js(`!!(${code})`).catch(() => false)) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`this never became true in the page: ${code}\n${await js("document.body.innerText")}\n${problems.join("\n")}`); },
     close: async () => { clearTimeout(late); ws.close(); if (p.exitCode === null && !p.signalCode) { const left = new Promise((ok) => p.once("exit", ok)), force = setTimeout(() => p.kill("SIGKILL"), 3000); p.kill(); await left; clearTimeout(force); } try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* one of its helpers is still writing there. The system clears this folder */ } },
   };
 }

@@ -44,6 +44,7 @@ test("the app's board is the real team's board, and words from there reach its a
   // The plan waits in a thread. No word from the app says yes to it.
   await run("goal", "add two files");
   await until("a plan", () => app.shown().asks.some((ask) => ask.kind === "plan"));
+  await until("it hears what waited for it", () => heard("Which names will they get?").length > 0);
   assert.deepEqual(heard("Which names will they get?"), ["coordinator"], "it's told what waited for it, once");
   const plan = (await status()).asks[0];
   for (const [i, word] of ["approve", "yes", "ok", "Approve."].entries()) assert.deepEqual(await write(`word-${i}`, word, plan.thread), [200, { thread: plan.thread }]);

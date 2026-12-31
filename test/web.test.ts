@@ -118,13 +118,13 @@ test("what counts is the last news the page had at the tap, by this Mac's own cl
   await send("message-one", { waited: 0, saw: at });
   assert.deepEqual(away(), [], "the page didn't have it yet");
   await send("message-two", { waited: 0, saw: Date.now() });
-  assert.deepEqual(away(), [1]);
+  await until("it has left the chat", () => away().join() === "1");
   // As before for a page that doesn't say it yet, and for one that says nonsense.
   for (const saw of [undefined, null, "5", -1, 0, 1.5, Date.now() + 3_600_000]) {
     const one = ask(2);
     await quiet();
     await send(`message-${String(saw).replace(/\W/g, "")}`, { waited: 0, saw });
-    assert.ok(away().includes(one.id), String(saw));
+    await until(`it has left the chat, with ${String(saw)}`, () => away().includes(one.id));
     board.close("mine", one.id);
   }
   // The answer to a question under its task, with a newer one that the page doesn't show yet.
@@ -215,6 +215,7 @@ test("another name for this address, or another site, is refused everywhere", as
 
 test("another project's thread is refused by the server and T3 is never asked", async (t) => {
   const { ask, mine, standin, link } = await setup(t);
+  await until("T3 has nothing more to give", () => link.ready("mine", null));
   await calm();
   standin.calls.length = 0;
   for (const id of ["other", "thread-other", "t3-other", "home-other", "thread-mine", "home-mine", "__proto__", "..%2Fmine", "mine%00"]) {
@@ -250,7 +251,8 @@ test("only the page's own files are served", async (t) => {
 });
 
 test("wrong or huge input is refused before T3 sees it", async (t) => {
-  const { ask, mine, post, standin } = await setup(t);
+  const { ask, mine, post, standin, link } = await setup(t);
+  await until("T3 has nothing more to give", () => link.ready("mine", null));
   await calm();
   standin.calls.length = 0;
   for (const body of ["", "nonsense", "[]", "null", '{"id":"short","text":"x"}', '{"id":"12345678","text":"  "}', '{"id":"12345678","text":5}', '{"id":["12345678"],"text":"x"}']) {
@@ -457,10 +459,9 @@ test("a project that another program takes off the list while the page is being 
   t.mock.restoreAll();
   store.addProject(project);
   link.emit("change");
-  const again = () => lines.slice(gone).find((line) => line.list.includes("mine")); // the first with it, and more can have come since
-  await until("it's back", () => again() !== undefined);
-  const back = again().projects.find((one: any) => one.id === "mine");
-  assert.deepEqual([back.name, back.items.length, back.order.length], ["mine", 2, 2]);
+  const again = () => lines.slice(gone).flatMap((line) => line.projects).filter((one: any) => one.id === "mine"), items = () => again().flatMap((one: any) => one.items); // all that came of it since. It can be there before T3 has given its chat
+  await until("it's back", () => items().length >= 2);
+  assert.deepEqual([again()[0].name, items().length, again().findLast((one: any) => one.order).order.length], ["mine", 2, 2]);
 });
 
 test("a project whose own data makes no sense costs only that one, and is back once it does", async (t) => {

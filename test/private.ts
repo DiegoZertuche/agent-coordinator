@@ -16,7 +16,7 @@ const MADE_UP = ["someone", "sam", "a", "you"];
 const REPOS = ["agent-coordinator", "agent-team"];
 /** Whole texts by others, with the names and addresses of their authors. */
 const LICENSES = /^(vendor\/t3-client\/LICENSE|page\/fonts\/OFL-[a-z]+\.txt)$/;
-const PLAIN = new Set([".ts", ".js", ".mjs", ".cjs", ".md", ".json", ".html", ".css", ".svg", ".sh", ".yml", ".txt", ".webmanifest", ""]);
+const PLAIN = new Set([".ts", ".js", ".mjs", ".cjs", ".md", ".json", ".html", ".css", ".svg", ".sh", ".yml", ".Dockerfile", ".txt", ".webmanifest", ""]);
 const NEVER = /(^|\/)(\.env[^/]*|\.DS_Store|\.npmrc|t3-device\.json|[^/]*\.(db|db-\w+|log|pem|key|p12|sqlite\w*))$/;
 
 const KINDS: [what: string, form: RegExp, fine?: (found: RegExpExecArray) => boolean][] = [

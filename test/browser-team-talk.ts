@@ -233,8 +233,7 @@ test("a team that’s stopped gets nothing, and what was typed stays", async (t)
   await page.locator("#send").click();
   await page.locator("#line", { hasText: "The team isn’t running, so nothing was sent. Your words are still here." }).waitFor();
   await page.reload();
-  await app.box.waitFor();
-  assert.equal(await app.box.inputValue(), "Wait for me.");
+  await until("it's still in the box", async () => (await app.box.inputValue()) === "Wait for me.");
   made.Lab.up();
   await button(view, "Small").waitFor();
   await page.locator("#send").click();
@@ -309,6 +308,7 @@ test("everything else a team can ask has its way: work to approve, a failed agen
   await page.locator("#side").getByText("Engineer 1").click();
   await view.getByText("Engineer 1 can’t go on").waitFor();
   await tap(button(view, "Start it again"));
+  await button(view, "Undo").waitFor();
   await pass();
   await until("it was started again", () => stand.calls.at(-1)?.cmd === "retry");
 });
@@ -406,7 +406,7 @@ test("that words are back is said in each window and after a reload, until the u
   await line(page).waitFor();
   await app.box.fill("Green!");
   for (const one of [page, other]) await line(one).waitFor({ state: "detached" });
-  assert.equal(await other.locator("#text").inputValue(), "Green!");
+  await until("the other window has what's typed", async () => (await other.locator("#text").inputValue()) === "Green!");
 });
 
 test("words for a card stay with it while a tap on it can be undone", async (t) => {
@@ -468,15 +468,16 @@ for (const size of SIZES) test(`a team whose program is from an earlier version 
   if (isPhone(size)) await page.locator("#back").click();
   await app.row("Met").click();
   await view.getByText("All done.").waitFor();
+  const bar = page.locator("#down");
+  await bar.getByText("The team can’t hear you yet.").waitFor();
   assert.equal(await button(view, "Set the next goal").count(), 0);
   assert.equal(await app.box.isVisible(), false);
   assert.deepEqual(stand.calls, []);
   // One tap stops the old program and starts this version's.
-  const bar = page.locator("#down");
-  await bar.getByText("The team can’t hear you yet.").waitFor();
   assert.deepEqual(await sideways(page), []);
   await button(bar, "Start again").click();
   await button(view, "Set the next goal").waitFor();
-  assert.deepEqual([stand.acts.map(({ do: what }) => what), stand.calls, await bar.isVisible()], [["stop", "start"], [], false]);
+  await bar.waitFor({ state: "hidden" });
+  assert.deepEqual([stand.acts.map(({ do: what }) => what), stand.calls], [["stop", "start"], []]);
 });
 });

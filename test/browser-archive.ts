@@ -4,13 +4,18 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { isPhone, sideways, type Size } from "./look.ts";
 import { start as begin } from "./page-teams.ts";
-import { button, open, picture, until } from "./page.ts";
+import { button, either, open, picture, scrollTo, until } from "./page.ts";
 import { Thread } from "./threads.ts";
 
 const SIZES = ["wide", "phone"] as const;
+/** What the page does 4 seconds after its tap was taken, whatever it has heard until then, waits in `late` for a word of the test. On a slow computer the news can come later than that. */
+const patient = (page: Page) => page.context().addInitScript(() => {
+  const later = window.setTimeout, late: (() => void)[] = (window as any).late = [];
+  window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 4000 ? late.push(run) : later(run, ms, ...rest))) as typeof setTimeout;
+});
 /** Three coordinators and two teams, one of them at work. */
 async function start(t: TestContext, options: Parameters<typeof begin>[1] = {}) {
-  const app = await begin(t, { names: ["Weather Desk", "Bike Shop"], ...options }), { page, store } = app;
+  const app = await begin(t, { names: ["Weather Desk", "Bike Shop"], before: patient, ...options }), { page, store } = app;
   const row = (id: string) => page.locator(`#groups [data-project="${app.ids[id] ?? id}"]`).first();
   return { ...app, ...handles(page, options.size), row, away: () => [...store.archived()] };
 }
@@ -57,7 +62,7 @@ for (const size of SIZES) test(`the group shows who is archived and how they are
   assert.deepEqual(await them.locator(".st").allTextContents(), ["Waits for you", "Stopped"]);
   assert.equal(await group.locator(".mark, .says, .dot, .project").count(), 0, "nothing stands out, and nobody can be opened there");
   assert.deepEqual(await sideways(page), []);
-  await group.scrollIntoViewIfNeeded();
+  await scrollTo(group);
   await picture(page, `archived-${size}`);
   await button(group, "Bring back Juniper").click();
   await says("Juniper is back on the list.");
@@ -72,6 +77,7 @@ for (const size of SIZES) test(`the group shows who is archived and how they are
 
 for (const size of SIZES) test(`a team that runs is stopped first, as the menu says, and Undo starts it again (${size})`, async (t) => {
   const { page, row, offers, item, group, undo, says, away, stand, ids, them, fold } = await start(t, { size }), downs = () => stand.calls.filter(({ cmd }) => cmd === "down").length;
+  await until("it runs", async () => /at work|Resting|Working/.test((await row("Weather Desk").textContent())!));
   await row("Weather Desk").click();
   assert.deepEqual(await offers(), [isPhone(size) ? "Archive" : "Archive Weather Desk", "Stops the team. Whoever is working finishes"]);
   await picture(page, `archive-team-menu-${size}`);
@@ -169,11 +175,7 @@ test("the app itself ends while the team stops: once it's back and has looked, t
 });
 
 for (const [want, words] of [["up", "is running, so it isn’t archived."], ["down", "has stopped, but it isn’t archived."]] as const) test(`another tap comes so soon that the page never hears of the stop: it says so all the same (${want})`, async (t) => {
-  // What the page does 4 seconds after its tap was taken waits here for a word. On a busy computer the stop can take longer than that.
-  const { app, page, made, ids, row, offers, item, says, away, hears } = await start(t, { before: (page) => page.addInitScript(() => {
-    const later = window.setTimeout, late: (() => void)[] = (window as any).late = [];
-    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 4000 ? late.push(run) : later(run, ms, ...rest))) as typeof setTimeout;
-  }) }), id = ids["Weather Desk"], self = made["Weather Desk"].self, { teamCare, web } = app, putAway = teamCare.putAway.bind(teamCare), of = teamCare.of.bind(teamCare);
+  const { app, page, made, ids, row, offers, item, says, away, hears } = await start(t), id = ids["Weather Desk"], self = made["Weather Desk"].self, { teamCare, web } = app, putAway = teamCare.putAway.bind(teamCare), of = teamCare.of.bind(teamCare);
   let came = false;
   teamCare.putAway = async (...args) => { await putAway(...args); teamCare.turn(id, want, self); came = true; };
   // Of a stop that's this quick the page only gets the end.
@@ -201,12 +203,14 @@ test("another tap while a slow team is still asked whether it runs: the page say
 });
 
 test("a stopped team, and one whose work isn't running, say nothing more before the tap, and work that runs is named", async (t) => {
-  const { page, row, offers } = await start(t);
+  const { page, row, offers, item } = await start(t);
   await row("Bike Shop").click();
   assert.deepEqual(await offers(), ["Archive Bike Shop"]);
   await page.keyboard.press("Escape");
   await row("postcard").click();
-  assert.deepEqual(await offers(), ["Archive Postcard", "Work that’s running goes on in T3"]);
+  await offers();
+  await until("T3 has said that it works", async () => (await item.innerText()).includes("Work"));
+  assert.deepEqual((await item.innerText()).split("\n").map((line) => line.trim()).filter(Boolean), ["Archive Postcard", "Work that’s running goes on in T3"]);
 });
 
 test("one that can't be read may be running, so the menu and the page say what happens then", async (t) => {
@@ -348,7 +352,7 @@ for (const size of SIZES) for (const [what, id, goes] of [
   await hears();
   assert.deepEqual(away(), was, "nobody else is archived");
   // The next one opens as always, for whoever is open then.
-  if (await row("juniper").isVisible()) await row("juniper").click(); // a phone is back at the list after the first
+  if (await either(row("juniper"), page.locator("#back"))) await row("juniper").click(); // a phone is back at the list after the first
   await dots.click();
   assert.equal(await menu.isVisible(), true);
 });

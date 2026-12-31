@@ -9,7 +9,7 @@ import type { Link } from "../src/link.ts";
 import type { Store } from "../src/store.ts";
 import { Declined } from "../src/t3.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
-import { button, open, pause, picture, until } from "./page.ts";
+import { LIMIT, button, open, pause, picture, until } from "./page.ts";
 import { mockup } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -181,7 +181,7 @@ test("a failed one can be taken off the list, and what was made stays", async (t
   await off.click();
   await note.getByText("Picnic Club is off the list. Nothing was deleted.").waitFor();
   await page.locator("#box").waitFor();
-  assert.equal(await page.locator("#groups .project", { hasText: "Picnic Club" }).count(), 0);
+  await until("the list has heard of it", async () => (await page.locator("#groups .project", { hasText: "Picnic Club" }).count()) === 0);
   assert.deepEqual(store.pages.setups(), []);
   assert.ok(existsSync(join(user, "Projects", "picnic-club", ".git")) || readdirSync(join(user, "Coordinators")).includes("picnic-club"));
 });
@@ -220,6 +220,7 @@ test("until the hello is there, the last step is still going", async (t) => {
   await still({ page, hears }); // it waits a minute for the hello, and this computer may take longer
   await create.click();
   await until("the app is done", () => store.pages.setups().length === 0 && store.projects().length === 1);
+  await until("it waits for the hello", async () => (await steps()).at(-1) === "working Coordinator"); // the page knows which one it made once Create is answered
   await hears();
   assert.deepEqual(await steps(), ["done Folder", "done T3 project", "working Coordinator"]);
   assert.equal(await page.locator("#host canvas").getAttribute("data-mood"), "setup");
@@ -288,7 +289,7 @@ for (const size of ["wide", "phone"] as const) {
     await fill();
     let go = () => {};
     const late = new Promise<void>((resolve) => { go = resolve; }), quiet = told ? null : silence(t, store, link);
-    await page.route("**/api/new", async (route) => { const response = await route.fetch(); await late; await route.fulfill({ response }); });
+    await page.route("**/api/new", async (route) => { const response = await route.fetch({ timeout: LIMIT }); await late; await route.fulfill({ response }); });
     await create.click();
     const made = () => store.projects().find(({ name }) => name === "Picnic Club");
     await until("the app is done", () => store.pages.setups().length === 0 && made() !== undefined);

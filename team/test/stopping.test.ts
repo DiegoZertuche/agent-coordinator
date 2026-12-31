@@ -11,6 +11,9 @@ import { git, project } from "../src/project.ts";
 import { alive, isStarting, isOn, runs, stateOf } from "../src/runs.ts";
 import { end } from "../src/start.ts";
 import { e1, lead, running, team, wakes, you } from "./helpers.ts";
+import { pidsOf } from "./pids.ts";
+import { until } from "./until.ts";
+import { silent } from "./silent.ts";
 
 const B = (title: string, more: object = {}) => ({ to: "engineer", title, done: "it works", files: [`${title}.ts`], ...more });
 const HOUR = 3600_000;
@@ -89,8 +92,7 @@ function place(t: TestContext) {
   writeFileSync(join(repo, ".team/config.json"), JSON.stringify({ messages: fake("messages", "FakeMessages"), engine: fake("engine", "FakeEngine", engine), alerts: false, tick_ms: 50 }));
   const command = (more: object, ...a: string[]) => new Promise<string>((ok, bad) => execFile(join(import.meta.dirname, "../bin/team"), a, { cwd: repo, env: { ...env, ...more }, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o)) : ok(o.trim()))).stdin!.end());
   process.env.AGENT_TEAM_HOME = state; git(repo, "init", "-q"); const { dir } = project(repo); delete process.env.AGENT_TEAM_HOME;
-  const pids = () => new Promise<string[]>((ok) => execFile("pgrep", ["-f", `daemon.ts ${repo}`], (_e, o) => ok(o.trim().split("\n").filter(Boolean))));
-  const until = async (what: string, f: () => unknown) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 40))) if (await f()) return; throw new Error(`gave up waiting: ${what}`); };
+  const pids = () => pidsOf(`daemon.ts ${repo}`);
   t.after(async () => { for (const pid of await pids()) process.kill(Number(pid), "SIGKILL"); rmSync(home, { recursive: true, force: true }); });
   return { home, repo, dir, env, command, team: (...a: string[]) => command({}, ...a), pids, until, kept: () => new Store(join(dir, "team.db"), true) };
 }
@@ -113,7 +115,7 @@ test("a team that is started again while the last one still ends waits for it", 
   // It says again and again that it waits, and whoever looks finds that each time.
   let missed = 0; for (const end = Date.now() + 1500; Date.now() < end; await new Promise((r) => setImmediate(r))) for (let i = 0; i < 100; i++) if (!isStarting(p.dir)) missed++;
   assert.deepEqual([missed, (await p.pids()).length, await runs(p.dir)], [0, 2, "starting"], "it takes no calls while the first is at work"); writeFileSync(`${slow}-go`, "");
-  assert.match(await up, /running/); assert.equal((await p.pids()).length, 1);
+  assert.match(await up, /running/); await p.until("only the next one is left", async () => (await p.pids()).length === 1);
   const s = p.kept(); try { assert.equal(s.agents().filter((a) => a.name === "coordinator" && a.session).length, 1); assert.ok(Number(s.get("alive")) > 0); } finally { s.close(); }
 });
 test("a stop with an ID counts once, also when the team runs again by then", { timeout: LONG }, async (t) => {
@@ -162,7 +164,7 @@ test("On a Mac: a team that its person stopped stays stopped, also if its progra
 test("a system that ends a team in the middle of something leaves the next start to wait for it", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
   process.kill(Number((await p.pids())[0]), "SIGTERM"); await p.until("it takes no more calls", () => !existsSync(join(p.dir, "port"))); assert.equal(await runs(p.dir), "crashed"); const up = p.team("up"); await p.until("the next one waits", async () => (await p.pids()).length === 2 && (await runs(p.dir)) === "starting");
-  writeFileSync(`${slow}-go`, ""); assert.match(await up, /running/); assert.deepEqual([(await p.pids()).length, await runs(p.dir)], [1, "up"]);
+  writeFileSync(`${slow}-go`, ""); assert.match(await up, /running/); await p.until("only the next one is left", async () => (await p.pids()).length === 1); assert.equal(await runs(p.dir), "up");
 });
 test("a start that comes to nothing is no end by itself, unless whoever started it is gone too", { timeout: LONG }, async (t) => {
   const p = place(t), board = join(p.home, "messages.ts"), works = readFileSync(board, "utf8"), slow = join(p.home, "asked"); await p.team("setup");
@@ -170,7 +172,7 @@ test("a start that comes to nothing is no end by itself, unless whoever started 
   for (const said of ["throw new Error('the board is broken')", "process.exit(3)", "process.kill(process.pid, 'SIGKILL')"]) { writeFileSync(board, `export default () => ({ setup: async () => { ${said}; }, close: async () => {} });\n`); await assert.rejects(p.team("up"), /did not start/); assert.equal(await runs(p.dir), "stopped", said); }
   // The computer shuts down while it starts, so nobody is left who could say that it did not.
   writeFileSync(board, hangs); const up = p.team("up").catch(() => {}); await p.until("it is in the middle of its start", () => existsSync(slow)); assert.equal(await runs(p.dir), "starting");
-  const starter = await new Promise<string[]>((ok) => execFile("pgrep", ["-f", `${join(import.meta.dirname, "../src/cli.ts")} up`], (_e, o) => ok(o.trim().split("\n").filter(Boolean)))), daemon = Number((await p.pids())[0]);
+  const starter = await pidsOf(`${join(import.meta.dirname, "../src/cli.ts")} up`), daemon = Number((await p.pids())[0]);
   const mine = await new Promise<number>((ok) => execFile("ps", ["-o", "ppid=", "-p", String(daemon)], (_e, o) => ok(Number(o)))); assert.ok(starter.includes(String(mine)), `${mine} of ${starter}`);
   process.kill(mine, "SIGKILL"); process.kill(daemon, "SIGTERM"); await up; await p.until("both are gone, and the system has cleared them away", () => !alive(mine) && !alive(daemon)); assert.equal(await runs(p.dir), "crashed");
   writeFileSync(board, works); assert.match(await p.team("up"), /running/); assert.equal(await runs(p.dir), "up");
@@ -178,7 +180,7 @@ test("a start that comes to nothing is no end by itself, unless whoever started 
 // ---- a stop that the program itself does not take ----
 
 /** Its program hangs: it takes calls, and nobody answers. */
-const hangs = async (p: ReturnType<typeof place>) => { const [pid] = await p.pids(); process.kill(Number(pid), "SIGSTOP"); return { goesOn: () => process.kill(Number(pid), "SIGCONT") }; };
+const hangs = async (p: ReturnType<typeof place>) => { const [pid] = await p.pids(), port = Number(readFileSync(join(p.dir, "port"), "utf8")); silent(port); process.kill(Number(pid), "SIGSTOP"); return { goesOn: () => { silent(port, false); process.kill(Number(pid), "SIGCONT"); } }; };
 const act = (p: ReturnType<typeof place>, q: object, more: object = {}) => new Promise<any>((ok, bad) => execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/act.ts")], { env: { ...p.env, ...more } }, (e, o, r) => (e ? bad(new Error(r)) : ok(JSON.parse(o)))).stdin!.end(JSON.stringify(q)));
 const downs = (p: ReturnType<typeof place>) => { const s = p.kept(); try { return s.all("select 1 from log where actor='you' and kind='down'").length; } finally { s.close(); } };
 test("a team that hangs when its person stops it was stopped by them, whether it is killed or goes on", { timeout: LONG }, async (t) => {

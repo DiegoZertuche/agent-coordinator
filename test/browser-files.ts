@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Page, Request } from "playwright-core";
 import { Declined } from "../src/t3.ts";
 import { sideways } from "./look.ts";
-import { PICTURE, button, open, pause, picture, until } from "./page.ts";
+import { LIMIT, PICTURE, button, open, pause, picture, until } from "./page.ts";
 import { mockup } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -74,7 +74,7 @@ async function start(t: Parameters<typeof open>[0], options: Parameters<typeof o
     let how: "taken" | "never" | "late" = "taken", asked = 0, late: Request | null = null;
     standin.push = () => {};
     await page.route("**/send", async (route) => {
-      if (how === "taken") await route.fetch();
+      if (how === "taken") await route.fetch({ timeout: LIMIT });
       if (how === "late") late = route.request();
       await route.abort();
       asked++;
@@ -127,6 +127,7 @@ describe("files", { concurrency: 4 }, () => {
     assert.equal(await mine.locator(".file").textContent(), "list.csv");
     assert.equal(standin.calls.filter(([what]) => what === "file").length, 0, "the page knows its own picture already");
     assert.deepEqual([await tiles.count(), await box.inputValue()], [0, ""]);
+    await until("the browser has let go of them", async () => (await kept(page)) === 0);
     await page.reload();
     await mine.locator("img[src^='blob:']").waitFor(); // from T3 now
     assert.equal(await tiles.count(), 0);
@@ -273,7 +274,7 @@ describe("files", { concurrency: 4 }, () => {
     await says("Look").waitFor();
     await pause(200);
     assert.deepEqual(sent().map((one) => one.attachments.map((file: any) => file.sizeBytes)), [[6 * MB]]);
-    assert.equal(await page.locator("#added li").count(), 0);
+    await until("the box is empty again", async () => (await page.locator("#added li").count()) === 0);
   });
 
   test("a question asked while the files of a sent message are still going stays in the chat", async (t) => {
@@ -323,9 +324,10 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a question that hasn't got to the page yet stays, also if it was asked before the user tapped", async (t) => {
-    const { app, page, box, send, says, store } = await start(t), heard = () => page.evaluate(() => (window as any).heard as number), was = await heard();
+    const { app, page, box, send, says, store, hears } = await start(t), heard = () => page.evaluate(() => (window as any).heard as number);
+    await hears();
     // The page's connection has gone silent, and it hasn't noticed yet. What it was waiting for still comes.
-    await page.evaluate(() => { ReadableStreamDefaultReader.prototype.read = () => new Promise(() => {}); });
+    const was = await page.evaluate(() => { ReadableStreamDefaultReader.prototype.read = () => new Promise(() => {}); return (window as any).heard as number; });
     app.web.onDevices();
     await until("the last that it hears", async () => (await heard()) > was);
     store.board.addTask("mine", { title: "Logo", state: "working" });
@@ -382,16 +384,15 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a file added while a message is being sent belongs to the next one", async (t) => {
-    const { box, add, uploaded, send, sent, standin, says, page, tiles } = await start(t);
-    let go = () => {};
-    await page.route("**/send", async (route) => { await new Promise<void>((resolve) => { go = resolve; }); await route.continue(); });
+    const { box, add, uploaded, send, sent, standin, says, page, tiles, holdSend } = await start(t), it = await holdSend();
     await box.fill("First words");
     await send.click();
+    await it.isHeld;
     await page.locator("#box.sending").waitFor();
     await add(file("next.txt"));
     await pause(200);
     assert.equal(await tiles.count(), 0);
-    go();
+    it.go();
     await says("First words").waitFor();
     await uploaded(1);
     await page.unroute("**/send");
@@ -757,6 +758,7 @@ describe("files", { concurrency: 4 }, () => {
     await page.reload();
     const open = button(page, "Open old.png");
     await open.locator("img[src^='blob:']").waitFor();
+    await view.locator(".file", { hasText: "gone.png" }).waitFor();
     assert.equal(await view.locator("a.file", { hasText: "plan.pdf" }).count(), 1);
     const before = await view.evaluate((el) => el.scrollTop);
     await open.press("Enter");

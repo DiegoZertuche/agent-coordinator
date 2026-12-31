@@ -228,9 +228,10 @@ describe("on a computer", { concurrency: 4 }, () => {
   });
 
   test("a model that went away since the list was opened isn’t set", async (t) => {
-    const { now, pop, row, standin, changes } = await start(t);
+    const { now, pop, row, standin, changes } = await start(t), asked = standin.asked;
     await now.click();
     await row("GPT-6 Luna").waitFor();
+    await until("the page has asked what there is", () => standin.asked > asked); // or it would hear of the next change, and Luna would be gone
     standin.providers = providersWith("codex", { enabled: false });
     await row("GPT-6 Luna").click();
     await pop.locator(".wrong").waitFor();
@@ -293,6 +294,7 @@ describe("on a phone", () => {
     await entry.click();
     await screen.waitFor();
     await button(page, "Back").click();
+    await page.locator("#box").waitFor();
     await button(page, "Back").click();
     await page.locator("#listdots").click();
     assert.equal(await page.getByRole("menuitem", { name: /’s model/ }).count(), 0);

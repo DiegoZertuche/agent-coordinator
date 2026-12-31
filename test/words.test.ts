@@ -36,7 +36,7 @@ test("help lists the npm commands, ends with 0 and does nothing", async (t) => {
   for (const [args, { code, out, err }] of answers) assert.deepEqual([args, code, out, err], [args, 0, answers[0][1].out, ""]);
   assert.deepEqual(touched(), untouched);
   const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  for (const name of Object.keys(scripts)) if (!["preinstall", "test", "test:app", "test:browser", "test:mac"].includes(name)) assert.match(answers[0][1].out, new RegExp(`^ *npm ${name === "start" ? "" : "run "}${name}\\b`, "m"), name);
+  for (const name of Object.keys(scripts)) if (!["preinstall", "test", "test:app", "test:browser", "test:mac", "test:slow"].includes(name)) assert.match(answers[0][1].out, new RegExp(`^ *npm ${name === "start" ? "" : "run "}${name}\\b`, "m"), name);
 });
 
 test("a word or option a command doesn't know gets a few lines too, doesn't end with 0, and does nothing", async (t) => {

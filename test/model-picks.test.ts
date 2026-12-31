@@ -303,11 +303,14 @@ test("a message that's written right after waits until T3 has the choice, and on
   const held = new Promise<void>((resolve) => { go = resolve; });
   standin.onTheWay = () => held;
   picks.tap("a", SONNET);
+  // It waits for 5 seconds at most, and they mustn't run out on a slow computer.
+  const { now } = performance, clock = t.mock.method(performance, "now", () => now.call(performance) / 10);
   const settled = picks.settled("a").then(() => { done = true; });
   await looked();
   assert.equal(done, false);
   go();
   await settled;
+  clock.mock.restore();
   assert.equal(chat.model.model, SONNET.model);
   standin.onTheWay = null;
   await until("it's over", () => picks.of("a") === null);

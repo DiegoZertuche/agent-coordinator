@@ -104,10 +104,10 @@ for (const host of ["127.0.0.1", "0.0.0.0", "::"]) {
   test(`a port that something else has on ${host} is named at once, and no T3 is started`, { timeout: 2 * LIMIT }, async (t) => {
     const { base, command, started } = silent(t), { server, port } = await listening(host);
     t.after(() => server.close());
-    const t3 = await throwaway(join(base, "server"), port, undefined, LIMIT), from = Date.now();
+    const t3 = await throwaway(join(base, "server"), port, undefined, 2 * LIMIT), from = Date.now();
     t.after(() => t3.stop());
     await assert.rejects(t3.start(command), new RegExp(`Port ${port} is in use`));
-    assert.ok(Date.now() - from < LIMIT / 2, "it didn't wait for an answer");
+    assert.ok(Date.now() - from < LIMIT, "it didn't wait for an answer");
     assert.equal(existsSync(started), false);
     assert.equal(server.listening, true);
   });

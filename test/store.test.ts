@@ -51,11 +51,11 @@ test("reading waits while another command writes", async () => {
   const dir = folder(), store = new Store(dir);
   const writer = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "-e", `
     const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(join(dir, "coordinator.db"))});
-    db.exec("BEGIN EXCLUSIVE"); console.log("locked"); setTimeout(() => db.exec("COMMIT"), 300);`]);
+    db.exec("BEGIN EXCLUSIVE"); console.log("locked"); setTimeout(() => db.exec("COMMIT"), 300);`]), ended = once(writer, "exit"); // it can end before the next line goes on
   await once(writer.stdout, "data");
   assert.deepEqual(store.projects(), []);
   store.close();
-  await once(writer, "exit");
+  await ended;
 });
 
 test("a removed project is gone from the list", () => {

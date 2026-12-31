@@ -12,7 +12,7 @@ const item = (page: Page, name: string) => page.getByRole("menuitem", { name, ex
 const choose = async (page: Page, name: string) => { await page.locator(".dots:visible").first().click(); await item(page, name).click(); };
 /** What the camera of a phone would read off the screen. */
 const scan = async (page: Page): Promise<string> => {
-  const shot = (await page.locator(".qr").screenshot()).toString("base64");
+  const shot = (await page.locator(".qr").screenshot({ animations: "disabled" })).toString("base64");
   return page.evaluate(async (shot) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(shot), (c) => c.charCodeAt(0))]));
     return (await new (window as any).BarcodeDetector({ formats: ["qr_code"] }).detect(image))[0].rawValue;
@@ -186,7 +186,9 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     await stranger.getByRole("alert").getByText("That code didn’t work.").waitFor();
     await button(app, "Continue").click();
     await app.locator(".project").waitFor();
+    const answer = stranger.waitForResponse("**/api/signin");
     await button(stranger, "Continue").click();
+    assert.equal((await answer).status(), 401);
     await stranger.getByRole("alert").getByText("That code didn’t work.").waitFor();
     assert.deepEqual([phones().length, web.codes.came], [1, 1]);
   });
@@ -269,7 +271,7 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     assert.deepEqual(await sideways(page), []);
     await picture(page, "phone-devices");
     await page.locator("#back").click();
-    assert.equal(await page.locator("#list").isVisible(), true);
+    await page.locator("#list").waitFor();
     await page.goForward();
     await page.locator(".device button").click();
     await page.getByRole("heading", { name: "Type the code from your Mac" }).waitFor();

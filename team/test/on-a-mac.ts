@@ -2,7 +2,7 @@
 
 /** The name of a test, or of a group, begins with this if it needs a Mac: for a command that only macOS has or that says something else there, for its disk, which doesn't tell upper and lower case apart,
  *  or for what the person's Mac does with a script or a key. That also goes for one that would pass elsewhere without trying what it's for. On a Mac all tests run. Elsewhere the runners leave these out,
- *  and GitHub has a job on a Mac that runs just these (test/mac.ts in the app). */
+ *  and test/mac.ts in the app runs just these. */
 export const MARK = "On a Mac: ";
 /** What `node --test` gets for that. In the tests of the runners, TEST_SYSTEM takes the place of the computer's own system. */
 export const here = () => ((process.env.TEST_SYSTEM ?? process.platform) === "darwin" ? [] : [`--test-skip-pattern=${MARK}`]);

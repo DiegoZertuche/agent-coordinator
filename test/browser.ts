@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Refused, Unreachable } from "../src/t3.ts";
 import { SignedOut } from "../src/device.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
-import { LIMIT, PICTURE, open, picture, until } from "./page.ts";
+import { LIMIT, PICTURE, open, picture, scrollTo, until } from "./page.ts";
 import { mockup, months, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -48,9 +48,9 @@ describe("the page", { concurrency: 4 }, () => {
       assert.deepEqual(await sideways(page), []);
       const text = (await view.textContent())!;
       for (const hidden of ["SECRET", "Nothing for you.", "The worker for part", "Every morning"]) assert.equal(text.includes(hidden), false, hidden);
-      await page.locator("#view img[src^='blob:']").scrollIntoViewIfNeeded();
+      await scrollTo(page.locator("#view img[src^='blob:']"));
       await picture(page, `${size}-4-picture`);
-      await page.locator("#view table").last().scrollIntoViewIfNeeded();
+      await scrollTo(page.locator("#view table").last());
       await picture(page, `${size}-5-table`);
     });
   }
@@ -78,7 +78,7 @@ describe("the page", { concurrency: 4 }, () => {
     const used = new Promise<void>((resolve) => { go = resolve; });
     await page.route("**/api/signin", async (route) => {
       if (++tries === 1) {
-        await route.fetch();
+        await route.fetch({ timeout: LIMIT });
         if (how === "gets lost") await route.abort();
       } else {
         await used;
@@ -106,7 +106,7 @@ describe("the page", { concurrency: 4 }, () => {
     const { page, web, store } = await open(t, { mine: new Thread().ask("One").says("Two.").end() });
     const [{ id }] = store.devices.list(), before = await page.evaluate(() => localStorage.token);
     let taken = false;
-    await page.route("**/api/signin", async (route) => { await route.fetch(); taken = true; }, { times: 1 });
+    await page.route("**/api/signin", async (route) => { await route.fetch({ timeout: LIMIT }); taken = true; }, { times: 1 });
     await page.evaluate((hash) => { location.hash = hash; }, new URL(web.signInLink()).hash);
     await until("the app has taken it", () => taken);
     await page.reload();
@@ -476,7 +476,6 @@ describe("the page", { concurrency: 4 }, () => {
     for (let i = 0; i < 8; i++) {
       await look(last, true);
       last = await app.page.context().newPage();
-      last.setDefaultTimeout(LIMIT);
       await last.addInitScript(() => { (window as any).away = false; Object.defineProperty(document, "visibilityState", { get: () => ((window as any).away ? "hidden" : "visible") }); });
       await last.goto(app.web.signInLink());
       await last.locator(".msg", { hasText: "First." }).waitFor();
@@ -500,7 +499,7 @@ describe("the page", { concurrency: 4 }, () => {
     copyFileSync(new URL("./picture-tall.png", import.meta.url), join(dir, "work", "the new page.png"));
     thread.ask("Fix it").says(`Fixed.\n\n${text}`).end();
     standin.push("mine");
-    await until("both pictures", async () => (await pictures.count()) === 2);
+    await until("both pictures", async () => (await pictures.evaluateAll((all) => all.filter((img) => (img as HTMLImageElement).naturalWidth > 0).length)) === 2);
     const [first, second] = await pictures.evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth));
     assert.notEqual(first, second);
   });
@@ -575,6 +574,7 @@ describe("the page", { concurrency: 4 }, () => {
     const list = page.locator("#list");
     assert.equal(await box.isVisible(), false);
     await page.locator("#listdots").tap();
+    await page.locator("#menu").waitFor(); // a tap's click can come a little later
     assert.deepEqual(await page.locator("#menu > :visible").allTextContents(), ["Instructions", "Devices and alerts", "Add a phone"]);
     await page.locator("#title").tap();
     assert.equal(await page.locator(".need").getByRole("link", { name: "Answer in T3" }).isVisible(), true);
@@ -630,6 +630,6 @@ describe("the page", { concurrency: 4 }, () => {
     assert.equal(await says("It’s up.").isVisible(), true);
     assert.deepEqual(await sideways(page), []);
     await page.locator("#back").click();
-    assert.equal(await page.locator("#list").isVisible(), true);
+    await page.locator("#list").waitFor();
   });
 });

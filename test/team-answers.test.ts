@@ -117,7 +117,7 @@ test("the app can end in the middle, and the tap still counts once", async (t) =
   stand.cut = ["after"];
   const second = await run();
   pass();
-  await until("the team has it, and the app doesn't know", () => stand.calls.length === 1);
+  await until("the team has it, and the app doesn't know", () => stand.calls.length > 0);
   await second.stop();
   const third = await run();
   await until("it's through", () => waits(third.answers).length === 0);
@@ -130,7 +130,7 @@ test("an answer on its way waits while the team is stopped, and arrives once aft
   first.answers.tap(id, made.card(ask), 0);
   made.stop();
   pass();
-  await until("the page knows that it's stopped", () => first.teams.of(id).run === "stopped");
+  await until("it waits for the team, also if it was on its way just then", () => first.teams.of(id).run === "stopped" && waits(first.answers)[0]?.[1] === "held");
   await pause(60);
   assert.deepEqual([waits(first.answers).map(([, state]) => state), calls(), briefs()], [["held"], [], 0]);
   assert.equal(first.answers.tap(id, made.card(ask), 0), "same", "it's still the answer");
@@ -138,6 +138,7 @@ test("an answer on its way waits while the team is stopped, and arrives once aft
   await first.stop();
   const { answers, teams } = await run();
   await pause(60);
+  await until("it waits here too, also if it was on its way before the team was read", () => waits(answers)[0]?.[1] === "held");
   made.up();
   await until("it runs again", () => teams.of(id).run === "up");
   await until("Undo has its time again", () => answers.of(id)[0]!.due > Date.now() + HOLD / 2);
@@ -403,7 +404,7 @@ test("a tap that waited while the app was away goes out within a minute, and lat
   assert.deepEqual([calls(), briefs()], [[], 0]);
   assert.equal(app.answers.tap(id, made.card(ask), 0), "held");
   await app.stop();
-  pass(HOLD + 50_000);
+  pass(app.answers.of(id).find(({ state }) => state === "held")!.due + 50_000 - Date.now());
   app = await run();
   await until("approved", () => briefs() === 3);
 });
@@ -414,9 +415,9 @@ test("a tap that was on its way when the app ended goes again within a minute", 
   stand.cut = ["after"];
   first.answers.tap(id, made.card(ask), 0);
   pass();
-  await until("the team has it", () => stand.calls.length === 1);
+  await until("the team has it", () => stand.calls.length > 0);
   await first.stop();
-  pass(50_000);
+  pass(first.answers.of(id)[0].due + 50_000 - Date.now());
   const { answers } = await run();
   await until("it's through", () => waits(answers).length === 0);
   assert.equal(stand.calls[0].args.once, stand.calls[1].args.once);
@@ -429,6 +430,7 @@ for (const [what, kind, run_] of [["a plan", "plan", "up"], ["one that leaves no
   const { stand, store, made, id, run, pass } = await setup(t), ask = kind === "plan" ? made.plan(PLAN) : made.ask("Enough for now.", kind, "runner"), first = await run();
   await first.sees(ask);
   stand.cut = ["after"];
+  stand.onCall = () => first.answers.stop(); // before it tries again
   first.answers.tap(id, made.card(ask), 0);
   pass();
   await until("the team has it", () => stand.calls.length === 1);

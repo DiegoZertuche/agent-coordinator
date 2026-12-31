@@ -23,6 +23,7 @@ import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
 import { Refused } from "../team/src/core/team.ts";
 import { pause, until } from "./until.ts";
+import { silent } from "../team/test/silent.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WAIT = 5 * SECOND;
 /** Today, because what reads the teams is a program of its own, with the computer's clock. For that one an access that began on a fixed day would be over some day. */
@@ -206,6 +207,8 @@ test("On a Mac: a team that's only slow has not stopped by itself, and one whose
   const other = spawn(process.execPath, ["-e", 'const s = require("node:http").createServer(() => {}).listen(0, "127.0.0.1", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => other.kill());
   const [port] = await once(other.stdout, "data");
+  silent(Number(port));
+  t.after(() => silent(Number(port), false));
   made.crash();
   writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
   writeFileSync(join(made.dir, "port"), String(port).trim());

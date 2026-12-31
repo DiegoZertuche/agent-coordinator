@@ -16,7 +16,7 @@ import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
 import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
-import { pause, until } from "./until.ts";
+import { LIMIT, pause, until } from "./until.ts";
 
 /** A fake `t3` command that notes how it was called, and a T3 that accepts its code. */
 async function setup(t: TestContext) {
@@ -286,7 +286,9 @@ for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first
   store.close();
   const env = { PATH: "/usr/bin:/bin", HOME: base, COORDINATOR_T3_HOME: join(base, "t3-home"), COORDINATOR_DIR: config.dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: "0", COORDINATOR_PHONE_PORT: "0", COORDINATOR_T3_URL: t3.url, COORDINATOR_T3_COMMAND: config.t3Command,
     COORDINATOR_TAILSCALE: tailscale, COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(base, "agents"), COORDINATOR_NO_BROWSER: "1", COORDINATOR_PUSHES: "off" };
-  const app = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "../src/main.ts"), "start"], { env, stdio: ["pipe", "pipe", "inherit"] });
+  // However slow this computer is, for the app only 100 ms go by between the two that are one press.
+  const clock = later ? [] : ["--import", 'data:text/javascript,let at = 0; performance.now = () => at; process.on("SIGINT", () => { at += 100; });'];
+  const app = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", ...clock, join(import.meta.dirname, "../src/main.ts"), "start"], { env, stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => { writeFileSync(go, ""); app.kill("SIGKILL"); });
   const ended = new Promise<number | null>((resolve) => app.once("exit", resolve));
   let out = "";
@@ -307,7 +309,7 @@ test("an agent's session can't get at the data of the app in another folder, and
   const home = temp(t), dir = join(home, names().data), main = join(import.meta.dirname, "../src/main.ts"), coord = writeStarter((new Store(dir).close(), dir)), own = readFileSync(coord, "utf8");
   const all = () => JSON.stringify(readdirSync(dir).sort().map((name) => [name, statSync(join(dir, name)).mtimeMs, readFileSync(join(dir, name), "latin1")]));
   const call = (args: string[], more: Record<string, string> = {}) => new Promise<string>((resolve) => {
-    execFile(process.execPath, ["--disable-warning=ExperimentalWarning", main, ...args], { env: { ...process.env, HOME: home, COORDINATOR_NO_BROWSER: "1", ...more }, timeout: 20_000 }, (_error, out, err) => resolve(out + err)).stdin!.end();
+    execFile(process.execPath, ["--disable-warning=ExperimentalWarning", main, ...args], { env: { ...process.env, HOME: home, COORDINATOR_NO_BROWSER: "1", ...more }, timeout: LIMIT }, (_error, out, err) => resolve(out + err)).stdin!.end();
   });
   const NOBODY = ["remove", "--name", "Nobody"], theirs = /belongs to the app in \/somewhere\/else/;
   writeFileSync(coord, own.replace(/^app=.*$/m, "app='/somewhere/else/src/coord.ts'"));

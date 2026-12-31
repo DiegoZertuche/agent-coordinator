@@ -9,6 +9,7 @@ import openboard, { split } from "../src/connectors/messages/openboard.ts";
 import { needs } from "./on-a-mac.ts";
 import { signInAsPerson } from "./person.ts";
 import { program } from "./program.ts";
+import { until } from "./until.ts";
 
 const missing = needs((() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })(), "openboard");
 
@@ -111,7 +112,6 @@ const hold = (port: number, host = "127.0.0.1") => new Promise<Server & { drop: 
   s.drop = () => new Promise<void>((r) => { s.close(() => r()); for (const c of calls) c.destroy(); });
   s.once("error", bad); s.listen(port, host, () => ok(s));
 });
-const until = async <T>(f: () => T | undefined | false) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) { const v = f(); if (v) return v; } throw new Error("gave up waiting"); };
 
 /** Another program has the port that a new board was to get. */
 const portTaken = (host: string) => async () => {
@@ -121,7 +121,7 @@ const portTaken = (host: string) => async () => {
   const b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }); let other: Awaited<ReturnType<typeof hold>> | undefined;
   try {
     const ready = b.setup(["runner", "ada"]); ready.catch(() => {});
-    const port = Number((await until(() => existsSync(asked) && readFileSync(asked, "utf8"))).match(/--port (\d+)/)![1]);
+    const port = Number((await until("it was asked for a port", () => existsSync(asked) && readFileSync(asked, "utf8"))).match(/--port (\d+)/)![1]);
     other = await hold(port, host); writeFileSync(go, "");
     await ready;
     const start = (await b.since(null)).bookmark; await b.post("ada", "here"); assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["here"]);

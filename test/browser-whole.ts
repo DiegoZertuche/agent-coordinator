@@ -2,40 +2,53 @@
 // Run: npm run test:browser. With PICTURES=<folder> it also saves what the screens look like.
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import type { Page } from "playwright-core";
 import { isPhone, sideways } from "./look.ts";
-import { drawn, open, pause, picture, until } from "./page.ts";
-import { after } from "./until.ts";
+import { LIMIT, drawn, either, open, pause, picture, until } from "./page.ts";
 import { BRIEF, team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
 const LAYOUT = "Fit checkout on a phone", OLD = "Try it on old phones", JUNIPER = { from: "agent", sender: "thread-juniper" } as const;
 
+/** By this clock the page looks 4 seconds for the place where a thread was left. A slow computer can need longer, so here it goes on only when a test says so. */
+const ownClock = (page: Page) => page.addInitScript(() => { let at = Date.now(); Date.now = () => at; (window as any).later = (ms: number) => { at += ms; }; });
 /** Juniper's threads are h1 to h4. `fill` changes them before the app starts. */
 async function start(t: TestContext, { size = "wide", fill = () => {}, ...more }: Partial<Parameters<typeof open>[2]> & { fill?: (threads: (name: string) => Thread) => void } = {}) {
   const { threads, board } = team({ asking: false });
-  const all = await open(t, threads, { size, still: true, ...more, board: (one, standin) => { board(one, standin); fill((name) => standin.threads.get(`thread-${name}`)!); } }), { page, view, standin } = all, log = view.locator(":scope > .log");
+  const all = await open(t, threads, { size, still: true, before: ownClock, ...more, board: (one, standin) => { board(one, standin); fill((name) => standin.threads.get(`thread-${name}`)!); } }), { page, view, standin } = all, log = view.locator(":scope > .log");
   const worker = (name: string) => standin.threads.get(`thread-${name}`)!;
+  /** One step back on a phone. Its history takes a moment, and a second tap before that would go too far. */
+  const back = async (on = page) => { const now = () => on.locator("#app").getAttribute("data-view"), was = await now(); await on.locator("#back").tap(); await until("a step back", async () => (await now()) !== was); };
   const go = async (title: string, on = page) => {
     if (isPhone(size)) {
-      if (await on.locator("[data-project=juniper]").first().isVisible()) await on.locator("[data-project=juniper]").first().tap();
-      while (!await on.locator("#tabs").isVisible()) await on.locator("#back").tap();
+      if (await either(on.locator("[data-project=juniper]").first(), on.locator("#back"))) await on.locator("[data-project=juniper]").first().tap();
+      while (!await on.locator("#tabs").isVisible()) await back(on);
       await on.locator("#tabs").getByText("Threads").tap();
-    } else if (!await on.locator("#side").isVisible()) await on.locator("#toggle").click();
+    } else if (await either(on.locator("#toggle"), on.locator("#side"))) await on.locator("#toggle").click();
     if (!isPhone(size)) await on.locator("#sidetabs").getByText("Threads").click();
-    if (!await on.locator("#lists").getByText(title).isVisible()) await on.locator("#lists .fold").click();
+    if (!await either(on.locator("#lists").getByText(title), on.locator("#lists .fold"))) await on.locator("#lists .fold").click();
     await on.locator("#lists").getByText(title).click();
     await on.locator("#view").getByRole("heading", { name: title }).waitFor({ state: "attached" });
     await on.locator("#view > .log > .msg").first().waitFor({ state: "attached" });
   };
   return { ...all, log, worker, go,
     push: (name: string) => standin.push(name),
-    chat: async () => { if (!isPhone(size)) await page.getByRole("button", { name: "Back to chat" }).click(); else { while (!await page.locator("#tabs").isVisible()) await page.locator("#back").tap(); await page.locator("#tabs").getByText("Chat").tap(); } await until("the chat", async () => await page.locator("#view h1").count() === 0); },
+    /** Back to the chat. The app knows it then and the page has let go of the thread, or whatever comes there next would count as read here. Without a connection the app can't hear it. */
+    chat: async (hears = true) => { const heard = hears && page.waitForResponse("**/api/leave"); if (!isPhone(size)) await page.getByRole("button", { name: "Back to chat" }).click(); else { while (!await page.locator("#tabs").isVisible()) await back(); await page.locator("#tabs").getByText("Chat").tap(); } await until("the chat", async () => await page.locator("#view h1").count() === 0); if (await heard) await all.hears(); },
     /** What a person can see of it, in order. */
     rows: (on = page) => on.locator("#view > .log > :is(.msg, .end)").evaluateAll((all) => all.filter((el) => el.getClientRects().length > 0).map((el) => el.textContent!.replace(/\s+/g, " ").trim())),
     /** The first of these rows that is in view, and where it is. */
     first: () => view.evaluate((el) => { const top = el.getBoundingClientRect().top, one = [...el.querySelectorAll(":scope > .log > :is(.msg, .end)")].find((row) => row.getClientRects().length > 0 && row.getBoundingClientRect().bottom > top + 1)!; return { text: one.textContent!.slice(0, 40), at: Math.round(one.getBoundingClientRect().top - top) }; }),
     /** Where the row that starts this way is now. */
     at: (text: string) => view.evaluate((el, text) => { const row = [...el.querySelectorAll(":scope > .log > :is(.msg, .end)")].find((row) => row.textContent!.startsWith(text)); return row ? Math.round(row.getBoundingClientRect().top - el.getBoundingClientRect().top) : null; }, text),
+    /** One older part more. The page hears of it before its request is answered. The other way round it would ask for the next one too, and all of them could come at once. */
+    part: async () => {
+      await page.route("**/older", async (route) => { const response = await route.fetch({ timeout: LIMIT }); await all.hears(); await route.fulfill({ response }); }, { times: 1 });
+      const now = await view.evaluate((el) => el.scrollHeight), answered = page.waitForResponse("**/older");
+      await view.evaluate((el) => { el.scrollTop = 0; });
+      await answered;
+      await until("an older part", async () => (await view.evaluate((el) => el.scrollHeight)) > now);
+    },
     up: async () => { await view.evaluate((el) => { el.scrollTop = 0; }); await drawn(page); } };
 }
 /** Turns with a number each. Every one has a remark that's folded. */
@@ -154,9 +167,9 @@ describe("a whole thread", { concurrency: 4 }, () => {
   });
 
   for (const size of ["wide", "phone"] as const) test(`${size}: it opens again where the user left it, also after the page was loaded again, and else at the first message they haven't seen`, async (t) => {
-    const { page, view, log, go, chat, first, worker, push, end, scroll, at } = await start(t, { size, fill: (of) => { const old = of("old"); old.end(); long(old, 1, 40).from = old.items.length - 60; } });
+    const { page, view, log, go, chat, first, worker, push, end, scroll, at, part } = await start(t, { size, fill: (of) => { const old = of("old"); old.end(); long(old, 1, 40).from = old.items.length - 60; } });
     await go(OLD);
-    for (let i = 0; i < 2; i++) { const all = await view.evaluate((el) => { el.scrollTop = 0; return el.scrollHeight; }); await until("more", async () => (await view.evaluate((el) => el.scrollHeight)) > all); }
+    for (let i = 0; i < 2; i++) await part();
     await view.evaluate((el) => { el.scrollTop = 900; });
     await drawn(page);
     const was = await first();
@@ -266,12 +279,14 @@ describe("a whole thread", { concurrency: 4 }, () => {
   });
 
   test("a new start of the app while older parts are read: they stay where they are, and the rest comes after it", async (t) => {
-    const { page, view, go, first, rows, restart, worker, push, up, end } = await start(t, { fill: (of) => { const old = of("old"); old.end(); long(old, 1, 60).from = old.items.length - 30; } });
+    const { page, view, go, first, rows, restart, worker, push, up, end, part } = await start(t, { fill: (of) => { const old = of("old"); old.end(); long(old, 1, 60).from = old.items.length - 30; } });
     await go(OLD);
-    await until("more than T3 sends at once", async () => { await view.evaluate((el) => { el.scrollTop = 0; }); return numbers(await rows(), "Answer")[0] < 40; });
+    while (numbers(await rows(), "Answer")[0] >= 40) await part(); // more than T3 sends at once
     await view.evaluate((el) => { el.scrollTop = 900; });
     await drawn(page);
     const was = await first(), had = numbers(await rows(), "Answer");
+    // After a start the app doesn't know the thread for a moment, and after 3 seconds the page would take it for gone. Here it waits.
+    await page.evaluate(() => { const later = setTimeout; window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => later(run, ms === 3000 && String(run).includes("losing") ? 2 ** 31 - 1 : ms, ...rest)) as typeof setTimeout; });
     await restart();
     worker("old").ask("Still there?").says("Yes.").end();
     push("old");
@@ -301,7 +316,7 @@ describe("a whole thread", { concurrency: 4 }, () => {
   });
 
   test("while older parts load, the rows that are there stay the same ones, with the remarks that are open", async (t) => {
-    const { page, view, log, go, rows, first } = await start(t, { fill: (of) => { const old = of("old"); old.end(); long(old, 1, 80).from = old.items.length - 30; } });
+    const { page, view, log, go, rows, first, part } = await start(t, { fill: (of) => { const old = of("old"); old.end(); long(old, 1, 80).from = old.items.length - 30; } });
     let opens = 0;
     page.on("request", (request) => { if (request.url().endsWith("/open")) opens++; });
     await go(OLD);
@@ -309,10 +324,10 @@ describe("a whole thread", { concurrency: 4 }, () => {
     await log.getByText("Remark 80.").waitFor();
     await view.evaluate((el) => { for (const row of el.querySelectorAll(":scope > .log > .msg")) (row as any).mine = true; });
     const had = await view.evaluate((el) => el.querySelectorAll(":scope > .log > .msg").length);
-    for (let part = 0; part < 3; part++) {
+    for (let i = 0; i < 3; i++) {
       const now = (await rows()).length;
-      await view.evaluate((el) => { el.scrollTop = 0; });
-      await until("an older part", async () => (await rows()).length > now);
+      await part();
+      assert.ok((await rows()).length > now);
     }
     assert.ok((await first()).text);
     assert.equal(await view.evaluate((el) => [...el.querySelectorAll(":scope > .log > .msg")].filter((row) => (row as any).mine).length), had);
@@ -323,13 +338,12 @@ describe("a whole thread", { concurrency: 4 }, () => {
   test("a place that isn't found holds a long thread up for 4 seconds, however many parts it has", async (t) => {
     const { page, go, view, standin, rows } = await start(t, { fill: (of) => { const old = of("old"); old.end(); long(old, 1, 200).from = old.items.length - 30; } });
     await page.evaluate(() => localStorage.setItem("places", JSON.stringify({ "juniper:h3": { id: "gone-since", top: 40, last: "gone-too" } })));
-    standin.beforeHistory = () => pause(400);
-    let late = false;
-    t.after(after(9_000, () => { late = true; }));
+    standin.beforeHistory = () => page.evaluate(() => (window as any).later(1500)); // so long each takes, by the page's clock
+    await page.evaluate(() => { const w = window as any, began = Date.now(); w.late = false; new MutationObserver(() => { w.late ||= Date.now() - began > 4000 && document.querySelector("#view > .coming") !== null; }).observe(document.querySelector("#view")!, { childList: true, subtree: true }); });
     await go(OLD);
     await until("it shows", () => view.evaluate((el) => !el.querySelector(".coming")));
     assert.ok(numbers(await rows(), "Answer")[0] > 1, "not all of it was needed for that");
-    assert.equal(late, false, "it waited for every part");
+    assert.equal(await page.evaluate(() => (window as any).late), false, "it still waited with what came after 4 seconds");
   });
 
   test("a thread that's left while the Mac can't be reached doesn't come to the page any more once it's back", async (t) => {
@@ -338,7 +352,7 @@ describe("a whole thread", { concurrency: 4 }, () => {
     assert.notEqual(link.whole("juniper", 2), null);
     between.set("down");
     await line.getByText("Can’t reach your Mac").waitFor();
-    await chat();
+    await chat(false);
     between.set("on");
     await until("it's let go", () => link.whole("juniper", 2) === null);
   });
@@ -383,12 +397,12 @@ describe("a whole thread", { concurrency: 4 }, () => {
     await until("the app was told", () => opened.length === 3);
     assert.deepEqual(opened, ["h2", "h3", null]);
     await hears();
-    const read = await page.evaluate(() => { const was = TextDecoder.prototype.decode; (window as any).got = ""; TextDecoder.prototype.decode = function (...of) { const text = was.apply(this, of); (window as any).got += text; return text; }; });
-    assert.equal(read, undefined);
+    await page.evaluate(() => { const { read } = ReadableStreamDefaultReader.prototype; (window as any).got = ""; ReadableStreamDefaultReader.prototype.read = function (this: any) { return read.call(this).then((part: any) => { (window as any).got += part.value; return part; }); } as any; });
     worker("old").says("Something new.");
     push("old");
     await hears();
-    assert.equal(await page.evaluate(() => /Something new|"juniper:h3"/.test((window as any).got)), false);
+    const got = await page.evaluate(() => (window as any).got as string);
+    assert.deepEqual([got.length > 0, /Something new|"juniper:h3"/.test(got)], [true, false]);
     await go(OLD);
     await view.getByText("Something new.").waitFor();
   });
@@ -407,7 +421,7 @@ describe("a whole thread", { concurrency: 4 }, () => {
     standin.drop(); // the next connection asks at once where it sits
     await log.getByText("I’m back.").waitFor();
     assert.ok((await rows()).length > 2);
-    assert.equal(await page.locator("#line").textContent(), "");
+    await until("the line is gone", async () => (await line.textContent()) === "");
   });
 
   test("older parts of the open thread load although those of the one before are still on their way", async (t) => {

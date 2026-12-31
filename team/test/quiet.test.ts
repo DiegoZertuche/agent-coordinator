@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { as, boxes, dies, e1, lead, running, team, wakes, you } from "./helpers.ts";
+import { LIMIT } from "./until.ts";
 
 /** A turn of this agent ends. Says whether the person was spared the news. */
 const ends = async (x: any, a: string, more = {}) => { const n = x.engine.hushed.length; assert.equal(await x.runner.hook({ event: "Stop", cwd: `/w/${a}`, ...more }), ""); return x.engine.hushed.length > n && x.engine.hushed.at(-1) === a; };
@@ -36,7 +37,7 @@ test("the turn that only sets an agent up is not news either, even before its fo
   const x = await team(); x.engine.workdir = (a: string) => `/w/${a}`; x.t.setGoal(you, "g"); await x.runner.tick(); assert.equal(x.store.agent("engineer-1")!.workdir, null);
   assert.equal(await ends(x, "engineer-1"), true); assert.equal(x.store.agent("engineer-1")!.workdir, "/w/engineer-1");
 });
-test("when many agents start at once, none of their first turns is news", { timeout: 5000 }, async () => {
+test("when many agents start at once, none of their first turns is news", { timeout: LIMIT }, async () => {
   const names = Array.from({ length: 8 }, (_, i) => `engineer-${i + 1}`), x = await team({}, names); x.engine.workdir = (a: string) => `/w/${a}`; x.t.setGoal(you, "g"); await x.runner.tick(); const all = x.store.agents().filter((a) => a.session && !a.workdir).length; assert.ok(all >= 8, String(all));
   // A turn that ends waits only a few seconds for the team. So the engine is asked about all of them at the same time, and once.
   let asked = 0, go = () => {}; const together = new Promise<void>((ok) => (go = ok)), status = x.engine.status.bind(x.engine); x.engine.status = async (id: string) => { if (++asked === all) go(); await together; return status(id); };

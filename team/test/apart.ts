@@ -15,13 +15,13 @@ const OWN = [".gitconfig", ".npm", ...(process.platform === "darwin" ? ["Library
 
 /** What tests are started with: a home folder of their own, nothing that says where the real ones are, and stand-ins for the commands that would reach them. */
 export function apart(from: NodeJS.ProcessEnv = process.env) {
-  const at = realpathSync(mkdtempSync(join(tmpdir(), "apart-"))), home = join(at, "home"), bin = join(at, "bin"), js = join(at, "js"), reached = join(at, "reached"); for (const dir of [home, bin, js]) mkdirSync(dir);
+  const at = realpathSync(mkdtempSync(join(tmpdir(), "apart-"))), home = join(at, "home"), bin = join(at, "bin"), js = join(at, "js"), reached = join(at, "reached"), silent = join(at, "silent"); for (const dir of [home, bin, js, silent]) mkdirSync(dir);
   writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
   // What every program of a test is (program.ts): it runs the text beside it. Nobody may write into it, because all of them would change.
   const known = join(at, "known"); writeFileSync(known, '#!/bin/sh\n. "$0.sh"\n', { mode: 0o555 });
   for (const name of ["t3", "open", "osascript", "tailscale"]) { linkSync(known, join(bin, name)); writeFileSync(join(bin, `${name}.sh`), `[ "$*" = --version ] || echo "${name} $*" >> '${reached}'\nexit 1\n`); }
   const kept = Object.entries(from).filter(([name]) => !/^(COORDINATOR|AGENT_TEAM|TEAM|T3|T3CODE|CLAUDECODE|GIT)(_|$)/.test(name));
-  const env: NodeJS.ProcessEnv = { ...Object.fromEntries(kept), HOME: home, PATH: `${bin}:${quick(from)}`, TEST_REACHED: reached, TEST_PROGRAM: known, TEST_GIT: behind, TEST_JS: js,
+  const env: NodeJS.ProcessEnv = { ...Object.fromEntries(kept), HOME: home, PATH: `${bin}:${quick(from)}`, TEST_REACHED: reached, TEST_SILENT: silent, TEST_PROGRAM: known, TEST_GIT: behind, TEST_JS: js,
     GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsync", GIT_CONFIG_VALUE_0: "none", // as in apart.mjs
     NODE_OPTIONS: [from.NODE_OPTIONS, `--import=${pathToFileURL(join(import.meta.dirname, "apart.mjs"))}`].filter(Boolean).join(" "),
     COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(at, "LaunchAgents"), COORDINATOR_TAILSCALE: "/nowhere/tailscale", TEAM_TAILSCALE: "/nowhere/tailscale" };

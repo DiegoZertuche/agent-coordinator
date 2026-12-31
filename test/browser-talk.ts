@@ -3,7 +3,7 @@ import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { Messages } from "../src/messages.ts";
 import { sideways, isPhone, type Size } from "./look.ts";
-import { open, pause, picture, tap, until } from "./page.ts";
+import { either, open, pause, picture, tap, until } from "./page.ts";
 import { team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -13,13 +13,13 @@ async function start(t: TestContext, { size = "wide" as Size, juniper = new Thre
   const { threads } = team(), app = await open(t, { ...threads, juniper, postcard: new Thread().ask("Hi").says("Hello.").end() }, { size, still: true, board: () => {} });
   const { page, store, standin, link } = app, messages = new Messages(store), thread = (id: string) => standin.threads.get(`thread-${id}`)!;
   const go = async (id: string) => {
-    if (isPhone(size) && await page.locator("#back").isVisible()) await page.locator("#back").click();
+    if (isPhone(size) && await either(page.locator("#back"), page.locator(`[data-project=${id}]`).first())) await page.locator("#back").click();
     await page.locator(`[data-project=${id}]`).first().click();
   };
   const from = page.locator("#view .msg.from");
   /** As `coord tell` does it. Then the app brings it. */
   const tell = async (to: string, text: string, by = "postcard") => {
-    const before = messages.delivered(to).size;
+    const before = app.app.messages.delivered(to).size;
     messages.send(by, to, text);
     await until("it's there", () => app.app.messages.delivered(to).size > before);
   };
@@ -73,7 +73,7 @@ describe("from another project", { concurrency: 4 }, () => {
   });
 
   for (const size of ["wide", "phone"] as const) test(`${size}: a long one folds, and opens and closes without moving its first line`, async (t) => {
-    const { page, view, from, tell, top } = await start(t, { size, juniper: new Thread().ask("Tell me everything").says(words(20)).end().ask(ASK).says("I’ve asked them.").end() }), long = words(12, "Point");
+    const { page, view, from, tell, says, top } = await start(t, { size, juniper: new Thread().ask("Tell me everything").says(words(20)).end().ask(ASK).says("I’ve asked them.").end() }), long = words(12, "Point");
     await tell("juniper", long);
     const by = from.locator(".fold"), said = from.locator(".said"), tall = () => said.evaluate((el) => el.clientHeight);
     await by.waitFor();
@@ -90,7 +90,9 @@ describe("from another project", { concurrency: 4 }, () => {
     await by.click();
     assert.equal(await tall(), short);
     assert.equal(await top("Point 1."), at);
+    says("juniper", "They’ve said a lot."); // the next one comes once the coordinator rests
     await tell("juniper", "One.\nTwo.\nThree.\nFour.");
+    await until("it's on the page", async () => (await from.count()) === 2);
     assert.equal(await view.locator(".msg.from .fold").count(), 1, "four lines don't fold");
   });
 

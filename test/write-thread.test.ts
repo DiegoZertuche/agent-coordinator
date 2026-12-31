@@ -14,7 +14,7 @@ import { StandTeams } from "./stand-teams.ts";
 import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
-import { pause, until } from "./until.ts";
+import { pause, timers, until } from "./until.ts";
 
 const HERE = "coordinator-ui:mine:message:h1:";
 /** The last message is one that the user wrote in the app. */
@@ -196,7 +196,7 @@ test("a page gets only the thread it has open, and another page its own", async 
 });
 
 test("a thread that no page has open is let go: at once when the last one leaves it, and a while after its connection has ended", async (t) => {
-  const all = await setup(t, { keep: 60 }), { opens, app } = all, isOpen = () => app.link.whole("mine", 1) !== null;
+  const KEEP = 987_654, keeps = timers(t, KEEP), all = await setup(t, { keep: KEEP }), { opens, app } = all, isOpen = () => app.link.whole("mine", 1) !== null;
   const leaves = async (page: string) => [(await fetch(`${all.base}/api/leave`, { method: "POST", headers: { ...all.headers, "x-page": page }, body: "{}" })).status];
   const one = await watch(t, all, "page-one"), two = await watch(t, all, "page-two");
   await opens("h1", "page-one");
@@ -210,11 +210,15 @@ test("a thread that no page has open is let go: at once when the last one leaves
 
   await opens("h1", "page-one");
   one.stop();
+  await until("it has lost its connection", () => keeps.count() === 1);
   const back = await watch(t, all, "page-one");
-  await pause(150);
-  assert.deepEqual([isOpen(), back.now().size], [true, 1], "it only lost its connection");
+  await until("it has it again", () => back.now().size === 1);
+  assert.deepEqual([isOpen(), keeps.count()], [true, 0], "it only lost its connection");
   back.stop();
-  await until("it's let go", () => !isOpen());
+  await until("it has gone", () => keeps.count() === 1);
+  assert.equal(isOpen(), true);
+  keeps.over();
+  assert.equal(isOpen(), false, "it's let go");
   assert.equal((await watch(t, all, "page-one")).now().size, 0);
 
   // What it opened can arrive after it has gone.
@@ -223,8 +227,11 @@ test("a thread that no page has open is let go: at once when the last one leaves
   app.link.shut = function (...of) { if (locked++ === 0) throw new Error("the database is locked"); return shut.apply(this, of); };
   await opens("h1", "page-gone");
   assert.equal(isOpen(), true);
-  await until("that's let go too, although it didn't work the first time", () => !isOpen());
-  assert.equal(locked, 2);
+  await until("nobody has it", () => keeps.count() === 1);
+  keeps.over();
+  assert.deepEqual([isOpen(), locked, keeps.count()], [true, 1, 1], "it didn't work, so that's tried again");
+  keeps.over();
+  assert.deepEqual([isOpen(), locked], [false, 2]);
 });
 
 test("a page can leave its thread also after the project was archived, and gets nothing of it once that's back", async (t) => {

@@ -13,7 +13,7 @@ import { Thread } from "./threads.ts";
 import { pause, until } from "./until.ts";
 
 // How the app reads what the agents of a team say in T3.
-async function setup(t: TestContext, { grace = 0 } = {}) {
+async function setup(t: TestContext, { grace = 0, wait = 10 } = {}) {
   const dir = temp(t), stand = await new StandTeams(dir).listen(), standin = new Standin(), store = new Store(join(dir, "data"));
   const made = stand.make("trail", { goal: "Work without signal.", agents: [{ name: "coordinator" }, { name: "engineer-1" }] });
   const id = store.addTeam({ name: "Trail Map", repo: made.repo, place: made.place }).id;
@@ -21,7 +21,7 @@ async function setup(t: TestContext, { grace = 0 } = {}) {
   /** An agent's own thread, in the T3 project of the team's folder. */
   const talks = (name: string, thread: Thread, projectId = "t3-trail") => { thread.projectId = projectId; standin.threads.set(`session-${name}`, thread); return thread; };
   const teams = new Teams({ store, session: false, home: stand.home, every: 20 }), link = new Link({ connect: standin.connect, projects: () => store.projects(), delay: () => pause(5), member: memberOf(store, teams) });
-  const all = new Talks({ store, teams, link, every: 5, wait: () => 10, grace });
+  const all = new Talks({ store, teams, link, every: 5, wait: () => wait, grace });
   const leave = teams.watch();
   link.start();
   all.start();
@@ -73,7 +73,8 @@ test("a thread that sits in another T3 project is never shown, also if it moves 
 });
 
 test("a conversation that's only being made isn't called lost, and one that can't be shown after a while is", async (t) => {
-  const { talks, says, all, id, standin } = await setup(t, { grace: 400 }), lead = talks("coordinator", brief().says("Hello.").end(), "t3-other"), tries = () => standin.calls.filter(([what]) => what === "follow").length;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() }); // the while passes only when the test says so
+  const { talks, says, all, id, standin } = await setup(t, { grace: 400, wait: 0 }), lead = talks("coordinator", brief().says("Hello.").end(), "t3-other"), tries = (name = "coordinator") => standin.calls.filter(([what, thread]) => what === "follow" && thread === `session-${name}`).length;
   const lost: boolean[] = [], look = () => { lost.push(all.of(id, "coordinator")!.lost); };
   all.on("change", look);
   await until("T3 has refused it some times", () => tries() > 3);
@@ -82,6 +83,9 @@ test("a conversation that's only being made isn't called lost, and one that can'
   assert.deepEqual([...new Set(lost)], [false]);
   const engineer = talks("engineer-1", brief().says("SECRET").end(), "t3-other");
   all.open(id, "engineer-1");
+  await until("T3 has refused that one too", () => tries("engineer-1") > 1);
+  assert.equal(all.of(id, "engineer-1")!.lost, false);
+  t.mock.timers.tick(400);
   await until("it's called lost", () => all.of(id, "engineer-1")!.lost);
   engineer.projectId = "t3-trail";
   await until("and no more once it's there", () => all.of(id, "engineer-1")!.loaded && !all.of(id, "engineer-1")!.lost);
@@ -147,7 +151,8 @@ test("a thread that can't be an agent's is never shown, whatever the team's data
   session(two, "engineer-1");
   const second = stand.make("second", { goal: "Another.", agents: [{ name: "coordinator" }] });
   second.keeps.run("update agents set session=? where name='coordinator'", across);
-  store.addTeam({ name: "Second", repo: second.repo, place: second.place });
+  const next = store.addTeam({ name: "Second", repo: second.repo, place: second.place }).id;
+  await until("the app has read whose thread the second team's is", () => teams.of(next).team?.talks.coordinator.session === across);
   for (const thread of [mine, linked, two, across]) {
     session("session-coordinator");
     await until("its own thread is there", () => all.of(id, "coordinator")?.loaded === true);

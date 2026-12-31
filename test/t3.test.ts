@@ -8,6 +8,11 @@ import { COPY } from "../src/copy.ts";
 import { Declined, NotPaired, Refused, Unreachable, connect, declined } from "../src/t3.ts";
 import { program } from "../team/test/program.ts";
 import { temp } from "./temp.ts";
+import { LIMIT } from "./until.ts";
+
+// The app gives T3 a few seconds for an answer. A busy computer can take longer, and here every answer comes.
+const { timeout } = AbortSignal;
+AbortSignal.timeout = () => timeout.call(AbortSignal, LIMIT);
 
 const dir = temp();
 const key = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" });

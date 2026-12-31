@@ -12,6 +12,7 @@ import { git, project } from "../src/project.ts";
 import { command, TAKES } from "../src/core/commands.ts";
 import { asking, greeting } from "../src/greeting.ts";
 import { as, e1, lead, running, you } from "./helpers.ts";
+import { silent } from "./silent.ts";
 
 const B = (title: string, f = {}) => ({ to: "engineer", title, body: "The words of it.", done: "it works", files: ["a.ts"], ...f });
 
@@ -30,7 +31,7 @@ function shown(t: TestContext) {
 /** Something that answers on a port, or takes a call and says nothing. */
 async function answers(t: TestContext, code: number | null, body: string | ((url?: string) => string) = "") {
   const s = createServer((q, r) => { if (code !== null) { r.writeHead(code); r.end(typeof body === "string" ? body : body(q.url)); } }); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); t.after(() => { s.closeAllConnections(); s.close(); });
-  return String((s.address() as AddressInfo).port);
+  const { port } = s.address() as AddressInfo; silent(port, code === null); t.after(() => silent(port, false)); return String(port);
 }
 /** What the program of the team in this folder says, and what one from before it said that much. */
 const ours = (dir: string) => (url?: string) => JSON.stringify(greeting(url, asking(dir))), OLD = JSON.stringify({ error: "not allowed" });

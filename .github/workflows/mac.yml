@@ -1,0 +1,33 @@
+# Only the tests whose names say that they need a Mac (test/mac.ts). It starts only by hand, with "Run workflow" on GitHub: GitHub has few Macs, and a job that never gets one makes its run fail,
+# whatever the workflow says about it. A run that failed should always mean that something is broken. So these tests run on the user's own Mac before each push, with `npm run test:slow`.
+name: Tests that need a Mac
+on:
+  workflow_dispatch:
+    inputs:
+      node:
+        description: The version of Node
+        type: choice
+        options: ["22.20", "24"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: On a Mac
+    runs-on: macos-latest
+    timeout-minutes: 30 # far more than it takes, so it only ends what hangs
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node }}
+      - run: npm ci
+      - name: Install Openboard, for the end-to-end test of the teams
+        run: |
+          printf 'retry = 5\nretry-all-errors\n' > ~/.curlrc # a download that breaks off says nothing about the app
+          curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh -s -- --version v0.6.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Give git a name to commit with
+        run: |
+          git config --global user.name test
+          git config --global user.email test@example.com
+      - run: npm run test:mac

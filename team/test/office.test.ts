@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
 import { office } from "../src/office/server.ts";
+import { until } from "./until.ts";
+import { silent } from "./silent.ts";
 
 /** An office with two teams: one that answers, and one whose program has died. */
 async function open(t: { after(f: () => void): void }) {
@@ -33,7 +35,7 @@ test("a room for each team that runs or has died, and none for a team that was s
 });
 test("On a Mac: a team that died is not said to run because another program has its port now", async (t) => {
   const o = await open(t), port = join(o.home, "projects/dead-00000000/port"), dead = async () => (await o.post("/state")).rooms[0]; const other = createServer((_, r) => { r.end("hello"); }), mute = netServer((c) => { c.on("error", () => {}); });
-  for (const s of [other, mute]) { await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); t.after(() => { s.close(); other.closeAllConnections(); }); writeFileSync(port, String((s.address() as AddressInfo).port)); let up = true; for (let i = 0; i < 20 && up; i++) up = (await dead()).up; assert.equal(up, false); } // a busy system may not say at once whose port that is
+  for (const s of [other, mute]) { await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); const its = (s.address() as AddressInfo).port; silent(its, s === mute); t.after(() => { s.close(); other.closeAllConnections(); silent(its, false); }); writeFileSync(port, String((s.address() as AddressInfo).port)); await until("it is not said to run", async () => !(await dead()).up); } // a busy system may not say at once whose port that is
 });
 test("what the person clicks goes to the right team, with the person's key, and nothing else does", async (t) => {
   const o = await open(t), room = "demo-app-12ab34cd"; assert.equal((await o.post("/do", { room, cmd: "answer", args: { id: 3, text: "approve", more: 1 } })).text, "ok");

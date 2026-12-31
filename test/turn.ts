@@ -13,18 +13,19 @@ const runs = (pid: string) => {
   if (pid === String(process.pid)) return false;
   try { process.kill(Number(pid), 0); } catch { return false; }
   // Where `ps` isn't allowed, whatever has that ID counts as the run.
-  try { return /test\/(run|all)\.ts\b/.test(execFileSync("ps", ["-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return true; }
+  try { return /test\/(run|all|slow)\.ts\b/.test(execFileSync("ps", ["-o", "command=", "-p", pid], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return true; }
 };
 
-/** Waits for this run's turn, if it takes one. Each run has a file here, `<when it came>-<process ID>`, with its folder in it. */
+/** Waits for this run's turn, if it takes one. Each run has a file here, `<when it came>-<process ID>`, with its folder in it. Gives what a run that takes longer than that says now and then: it isn't hanging. */
 export async function turn(given: string[], { root = join(import.meta.dirname, ".."), dir = join(tmpdir(), "coordinator-test-turns") } = {}) {
   const inside = process.env.TEST_TURN;
   process.env.TEST_TURN = "1"; // whatever this run starts is part of it
-  if (process.env.CI || inside || !given.some((word) => !word.startsWith("-") && word.includes("*"))) return;
+  if (process.env.CI || inside || !given.some((word) => !word.startsWith("-") && word.includes("*"))) return () => {};
   mkdirSync(dir, { recursive: true });
   const mine = `${String(Date.now()).padStart(13, "0")}-${process.pid}`, file = join(dir, mine);
   writeFileSync(file, root);
   process.on("exit", () => rmSync(file, { force: true }));
+  const still = () => utimesSync(file, new Date(), new Date());
   /** The first one that came before this one, from another folder. */
   const before = () => readdirSync(dir).sort().filter((name) => name < mine).find((name) => {
     try {
@@ -37,7 +38,8 @@ export async function turn(given: string[], { root = join(import.meta.dirname, "
   for (let said = false, other = before(); other; other = before()) {
     if (!said) console.error(`Tests of another folder run on this Mac (process ${other.split("-")[1]}). This run waits until they're done.`);
     said = true;
-    utimesSync(file, new Date(), new Date()); // it isn't hanging
+    still();
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  return still;
 }

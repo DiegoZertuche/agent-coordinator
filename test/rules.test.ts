@@ -42,7 +42,7 @@ async function setup(t: TestContext, { noteWait = 3_600_000, hold = 60 } = {}) {
   const { token } = (await raw("POST", "/api/signin", { code: new URL(app.web.signInLink()).hash.slice(1) })).json;
   const get = (path: string) => raw("GET", path, undefined, token), post = (path: string, body: object = {}) => raw("POST", path, body, token);
   /** The first line of the live stream. */
-  const live = async () => { const stop = new AbortController(), response = await fetch(`${url}/api/live`, { headers: { "x-page-token": token }, signal: stop.signal }); const { value } = await response.body!.getReader().read(); stop.abort(); return JSON.parse(Buffer.from(value!).toString().split("\n")[0]); };
+  const live = async () => { const stop = new AbortController(), response = await fetch(`${url}/api/live`, { headers: { "x-page-token": token }, signal: stop.signal }), reader = response.body!.pipeThrough(new TextDecoderStream()).getReader(); let text = ""; while (!text.includes("\n")) text += (await reader.read()).value; stop.abort(); return JSON.parse(text.split("\n")[0]); };
   return { base, user, dir, standin, store, pages, app, raw, get, post, live, token };
 }
 

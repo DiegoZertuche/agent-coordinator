@@ -255,7 +255,9 @@ test("the page gets names, and none of T3's IDs for files", async (t) => {
   await add(1, PNG, { name: "the page.png" });
   await send("message-1", [1]);
   const stop = new AbortController(), response = await fetch(`${now().base}/api/live`, { headers: { "x-page-token": now().token }, signal: stop.signal });
-  const { value } = await response.body!.getReader().read(), text = Buffer.from(value!).toString();
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  while (!text.includes("\n")) text += (await reader.read()).value;
   stop.abort();
   assert.deepEqual(JSON.parse(text.split("\n")[0]).projects[0].items.at(-1).files, [{ name: "the page.png", picture: true }]);
   assert.equal(/pending-|thread-\d/.test(text), false);

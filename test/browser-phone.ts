@@ -67,8 +67,10 @@ describe("the page on a phone", { concurrency: 4 }, () => {
   test("35 silent seconds count as lost, and a connection that only has nothing new doesn't", async (t) => {
     const { page, between, line } = await open(t, chat(), { size: "phone", away: true, beat: 200, before: (page) => page.clock.install() });
     /** The page has heard from the Mac again, which has nothing new, and what it does then is done: it only reads on after that. */
-    const hears = async () => { const heard = () => page.evaluate(() => (window as any).heard), before = await heard(); await until("it hears from the Mac", async () => (await heard()) >= before + 2); };
+    const heard = () => page.evaluate(() => (window as any).heard as number), hears = async () => { const before = await heard(); await until("it hears from the Mac", async () => (await heard()) >= before + 2); };
     await page.locator(".project").click();
+    await hears();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 20_000)); // from here on its time passes only when the test says so
     for (let i = 0; i < 3; i++) {
       await hears();
       await page.clock.fastForward(30_000);
@@ -78,10 +80,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     assert.equal(between.asked.filter((what) => what === "GET /api/live").length, 1, "still the first connection");
     between.set("asleep");
     // The last word from before may only just get to the page, and then the silence starts later.
-    for (let i = 0; i < 3 && !(await line.isVisible()); i++) {
-      await pause(300);
-      await page.clock.fastForward(36_000);
-    }
+    await until("36 seconds went by without a word", async () => { const before = await heard(); await page.clock.fastForward(36_000); return (await heard()) === before; });
     await line.getByText("Can’t reach your Mac. Trying again.").waitFor();
   });
 
@@ -106,6 +105,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     between.set("off");
     await page.locator("#send").click();
     await until("it says so", async () => /Not sent|Can’t reach/.test((await line.textContent())!));
+    await until("it was tried", async () => !(await box.evaluate((el: HTMLTextAreaElement) => el.readOnly)));
     assert.equal(await box.inputValue(), "Only once");
     assert.equal(sent().length, 0);
     between.set("on");
@@ -128,6 +128,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     await until("the app has it", () => store.board.answers("juniper").length + sent().length > 0);
     between.state.lose = null;
     await until("the card is gone", async () => (await page.locator(".need [data-card]").count()) === 0);
+    await until("it was given", () => sent().length > 0);
     await pause(600);
     assert.equal(sent().length, 1);
   });
@@ -173,6 +174,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     store.board.emit("change");
     await until("it has tried", () => asked() > before);
     await until("a file didn't arrive", () => between.asked.slice(between.asked.lastIndexOf("GET /sw.js")).some((one) => one.includes("/ibm-plex-mono-400")));
+    await until("it has given up", () => page.evaluate(async () => !(await navigator.serviceWorker.getRegistration())!.installing));
     await pause(500);
     for (let i = 0; i < 5; i++) { store.board.addTask("mine", { title: `Task ${i}` }); await pause(60); }
     assert.deepEqual([await cached(), asked()], [`page-${first}`, before + 1], "not again with everything that happens");

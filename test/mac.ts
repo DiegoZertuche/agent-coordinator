@@ -1,4 +1,4 @@
-// Runs only the tests that need a Mac, of the app and of the teams: those whose names begin with `MARK` (team/test/on-a-mac.ts). GitHub runs them on a Mac, and all others on Linux.
+// Runs only the tests that need a Mac, of the app and of the teams: those whose names begin with `MARK` (team/test/on-a-mac.ts). All others run on Linux, on GitHub and with `npm run test:slow`.
 //   npm run test:mac
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";

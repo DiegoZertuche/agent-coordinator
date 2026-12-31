@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { createServer, Socket, type Server } from "node:net";
 import { join } from "node:path";
 import { Store } from "../src/store.ts";
 import { findCommand } from "../src/command.ts";
@@ -256,6 +256,7 @@ test("the command is found in PATH first, then in the usual places", () => {
 });
 
 test("a program that listens on the port is noticed", async (t) => {
+  t.mock.method(Socket.prototype, "setTimeout", function (this: Socket) { return this; }); // one that says nothing for a second counts as there, and a busy computer can be that slow
   const server: Server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());

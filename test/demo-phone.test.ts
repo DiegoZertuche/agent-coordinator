@@ -26,7 +26,9 @@ async function setup(t: TestContext, first: Parameters<typeof standTailscale>[1]
     t.after(() => { child.kill("SIGKILL"); });
     let said = "";
     for (const out of [child.stdout, child.stderr]) out.on("data", (part) => { said += part; });
-    const ended = () => child.exitCode !== null || child.signalCode !== null;
+    let over = false; // and all it said has come
+    child.once("close", () => { over = true; });
+    const ended = () => over;
     return { child, said: () => said, says: (what: string | RegExp) => until(`it says ${what}`, () => (typeof what === "string" ? said.includes(what) : what.test(said))), end: () => until("it has ended", ended),
       stop: async (signal: NodeJS.Signals = "SIGINT") => { child.kill(signal); await until("it has ended", ended); return child.exitCode; } };
   };
@@ -104,7 +106,7 @@ test("one entry, a code for one phone, a new one with Enter, and after Ctrl+C ev
 
 test("the window that opens as a phone is still there, with the same code", async (t) => {
   const { demo } = await setup(t), run = demo(["--phone"]);
-  await run.says(/\d{4} \d{4}/);
+  await run.says(/http:\/\/phone\.localhost:\d+\/#[\w-]+\n/);
   const window = /http:\/\/(phone\.localhost:(\d+))\/#([\w-]+)/.exec(run.said())!;
   assert.ok(linksIn(run.said())[0].endsWith(`#${window[3]}`));
   const page = (host: string, origin = `http://${host}`) => new Promise<number>((resolve, reject) => { request({ host: "127.0.0.1", port: window[2], path: "/", headers: { host, origin } }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject).end(); });

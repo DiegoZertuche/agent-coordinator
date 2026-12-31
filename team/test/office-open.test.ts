@@ -7,8 +7,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { letGo, ownPort } from "./port.ts";
+import { LIMIT } from "./until.ts";
 
-test("`team office` opens it once, signs a browser in, and closes it again", { timeout: 60_000 }, async () => {
+test("`team office` opens it once, signs a browser in, and closes it again", { timeout: 5 * LIMIT }, async () => {
   const home = mkdtempSync(join(tmpdir(), "team-open-")), file = join(home, "office.json"), asked: string[] = [], taken = createServer((q, r) => { asked.push(q.url!); r.writeHead(404).end("{}"); }); await new Promise<void>((ok) => taken.listen(0, "127.0.0.1", ok));
   const team = (env: object, ...a: string[]) => new Promise<string>((ok, bad) => { execFile(join(import.meta.dirname, "../bin/team"), a, { encoding: "utf8", cwd: home, env: { ...process.env, AGENT_TEAM_HOME: home, TEAM_NODE: process.execPath, TEAM_KEY: "", CLAUDECODE: "", ...env } }, (e, o, r) => (e ? bad(new Error(r)) : ok(o))); }), link = async () => new URL((await team({}, "office")).split("\n")[0]);
   const post = async (at: URL, path: string, body: object, key = "") => { const r = await fetch(new URL(path, at.origin), { method: "POST", headers: { "x-office-key": key }, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() as any }; };
@@ -22,7 +23,7 @@ test("`team office` opens it once, signs a browser in, and closes it again", { t
     let stops = 0; const own = await ownPort(); writeFileSync(file, JSON.stringify({ key, port: own }), { mode: 0o600 }); const old = createServer((q, r) => { const j = q.url === "/ping" ? { build: "old" } : {}; r.writeHead(200).end(JSON.stringify(j), () => { if (q.url === "/stop") { stops++; old.close(); old.closeAllConnections(); } }); }); await new Promise<void>((ok) => old.listen(own, "127.0.0.1", ok));
     const c = await link();
     assert.equal(stops, 1); assert.equal(Number(c.port), own); assert.equal((await post(c, "/state", {}, key)).status, 200);
-    assert.match(await team({}, "office", "stop"), /closed/); assert.equal(existsSync(file), false); assert.match(await team({}, "office", "stop"), /not open/); await assert.rejects(fetch(c.origin)); assert.equal(readFileSync(join(home, "office.log"), "utf8"), "");
+    assert.match(await team({}, "office", "stop"), /closed/); assert.equal(existsSync(file), false); assert.match(await team({}, "office", "stop"), /not open/); await letGo(Number(c.port)); assert.equal(readFileSync(join(home, "office.log"), "utf8"), "");
     await link(); assert.equal(statSync(file).mode & 0o077, 0); assert.notEqual(JSON.parse(readFileSync(file, "utf8")).key, "mine"); // closing it signs every browser out
   } finally { await team({}, "office", "stop").catch(() => {}); taken.close(); rmSync(home, { recursive: true, force: true }); }
 });

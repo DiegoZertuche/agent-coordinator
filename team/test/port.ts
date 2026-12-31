@@ -1,4 +1,5 @@
 import { createServer } from "node:net";
+import { until } from "./until.ts";
 
 /** A port that is still free after a test has let it go. The system hands out higher ones for `listen(0)`, so another test can have those a moment later.
  *  The app's tests run at the same time and have those from 30,000. */
@@ -11,7 +12,5 @@ export async function ownPort(): Promise<number> {
 
 /** Wait until nobody listens at a port any more. A request that is cut off is not enough: a program that stops ends its connections a moment before it lets go of the port. */
 export async function letGo(port: number) {
-  for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50)))
-    if (await fetch(`http://127.0.0.1:${port}/`).then(() => false, (e) => e.cause?.code === "ECONNREFUSED")) return;
-  throw new Error(`something still listens at port ${port}`);
+  await until(`nobody listens at port ${port}`, () => fetch(`http://127.0.0.1:${port}/`).then(() => false, (e) => e.cause?.code === "ECONNREFUSED"));
 }

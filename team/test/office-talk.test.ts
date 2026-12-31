@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
 import { office } from "../src/office/server.ts";
 import { browser, noChrome } from "./browser.ts";
+import { LIMIT } from "./until.ts";
 
 /** The office with one team, whose coordinator has done and said so much that its panel is several screens long. */
 async function open(phone?: string) {
@@ -28,7 +29,7 @@ async function open(phone?: string) {
     async end() { await p.close(); for (const x of [o, team]) { x.close(); x.closeAllConnections(); } s.close(); if (was === undefined) delete process.env.AGENT_TEAM_HOME; else process.env.AGENT_TEAM_HOME = was; rmSync(home, { recursive: true, force: true }); },
   };
 }
-const SKIP = { skip: noChrome, timeout: 60_000 };
+const SKIP = { skip: noChrome, timeout: 5 * LIMIT };
 
 test("the field to write to an agent is in view as soon as it is chosen, and stays there", SKIP, async () => {
   const x = await open(), { p, s } = x; try {
@@ -52,7 +53,7 @@ test("a message goes out with Enter, and the answer to it comes back in the same
   } finally { await x.end(); }
 });
 test("on a phone the field is in view too, and Enter starts a new line there", SKIP, async () => {
-  const x = await open("my-mac.tail1234.example"), { p } = x, settled = () => p.until("(() => { const y = scrollY; return new Promise((ok) => setTimeout(() => ok(scrollY === y), 120)); })()"); try {
+  const x = await open("my-mac.tail1234.example"), { p } = x, settled = () => p.js("new Promise((ok) => { let was, n = 0; requestAnimationFrame(function look() { const is = scrollY; n = is === was ? n + 1 : 0; was = is; n < 10 ? requestAnimationFrame(look) : ok(); }); })"); try {
     await x.press("#roster", "coordinator"); await p.until(x.has("news 7")); await p.until("document.querySelector('#panel').getBoundingClientRect().top < 40"); await settled(); assert.equal(await x.sees(), "true,true");
     await p.js("scrollBy(0, 900)"); await settled(); assert.equal(await x.sees(), "true,true"); assert.equal(await p.js("document.documentElement.scrollWidth"), 390); assert.ok(await p.js(`parseFloat(getComputedStyle(${x.box}).fontSize)`) >= 16);
     await p.js(`${x.box}.focus()`); await p.type("one"); for (const type of ["keyDown", "keyUp"]) await p.cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" && { text: "\r" }) }); assert.deepEqual([x.got, await p.js(`${x.box}.value`)], [[], "one\n"]);

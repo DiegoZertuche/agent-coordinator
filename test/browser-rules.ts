@@ -650,7 +650,7 @@ describe("a file changed outside the app", { concurrency: 4 }, () => {
     await doc("checklists");
     await card.getByText("twice").waitFor();
     // A tap in the instant the card changes counts for nothing.
-    const tapped = page.evaluate((limit) => new Promise<void>((done, no) => {
+    await page.evaluate((limit) => void ((window as any).tapped = new Promise<void>((done, no) => {
       setTimeout(() => no(new Error("the card never changed")), limit);
       const seen = new MutationObserver(() => {
         const button = document.querySelector("[data-keep=outside]");
@@ -661,8 +661,9 @@ describe("a file changed outside the app", { concurrency: 4 }, () => {
         done();
       });
       seen.observe(document.querySelector("#view")!, { subtree: true, childList: true, characterData: true, attributes: true });
-    }), LIMIT);
-    await Promise.all([again("Skip it"), tapped]);
+    })), LIMIT);
+    await again("Skip it");
+    await page.evaluate(() => (window as any).tapped);
     await pause(300);
     assert.equal(now("checklists").id, before.id);
     // The page hasn't heard of the next text yet, so the card still shows the old one.

@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
 import { office } from "../src/office/server.ts";
 import { browser, noChrome } from "./browser.ts";
+import { LIMIT } from "./until.ts";
 
-test("the page shows a team, and what the person writes and approves there goes out as they meant it", { skip: noChrome, timeout: 60_000 }, async () => {
+test("the page shows a team, and what the person writes and approves there goes out as they meant it", { skip: noChrome, timeout: 5 * LIMIT }, async () => {
   const home = mkdtempSync(join(tmpdir(), "team-page-")), was = process.env.AGENT_TEAM_HOME, dir = join(home, "projects/demo-12345678"); process.env.AGENT_TEAM_HOME = home; mkdirSync(dir, { recursive: true });
   const s = new Store(join(dir, "team.db")), got: any[] = [], evil = `<img src=x onerror="window.bad=1"> **bold** \`code\` https://example.com/a?b=1&c="x"`;
   const team = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { if (b) { const { cmd, args } = JSON.parse(b); got.push([cmd, args]); if (cmd === "answer") s.run("update asks set answer='x' where id=?", args.id); } if (q.method === "GET") r.writeHead(403); r.end(JSON.stringify(q.method === "GET" ? { error: "not allowed" } : { text: "noted" })); }); });
@@ -36,12 +37,13 @@ test("the page shows a team, and what the person writes and approves there goes 
     await press("#panel", "Approve"); await p.until(`!${has("#panel", "here is the plan")}`); assert.deepEqual(got.pop(), ["answer", { id: 2, text: "approve" }]);
 
     // Into the room and out again, by clicking on the floor.
-    const high = await p.js("document.getElementById('floor').clientHeight"); await p.click(...await at(200, 500)); await p.until(has("#panel h2", "demo")); await p.until(`document.getElementById("floor").clientHeight > ${high} + 100 && !document.getElementById("back").hidden`);
+    // The floor may still be on its way back from the room. Its height counts once that stays the same.
+    const high = await p.js("new Promise((ok) => { let was, n = 0; requestAnimationFrame(function look() { const is = document.getElementById('floor').clientHeight; n = is === was ? n + 1 : 0; was = is; n < 20 ? requestAnimationFrame(look) : ok(is); }); })"); await p.click(...await at(200, 500)); await p.until(has("#panel h2", "demo")); await p.until(`document.getElementById("floor").clientHeight > ${high} + 100 && !document.getElementById("back").hidden`);
     await press("#roster", "engineer-1"); await p.until(has("#panel h2", "engineer-1")); await p.js(`${box}.focus()`); await p.type("use tabs"); await press("#panel", "Send"); await p.until(has("#panel", "noted")); assert.deepEqual(got.pop(), ["tell", { agent: "engineer-1", text: "use tabs" }]); assert.equal(await p.js(`${box}.value`), "");
     // Two verifiers that wait for a fix. Each is where a click finds it, and not under the other one.
     for (const n of [1, 2]) { s.run("insert into agents(name,role,key_hash,state) values(?,'verifier','x','active')", `verifier-${n}`); s.run("insert into tasks(title,body,state,role,created_by,holder,reviewer) values(?,'b','working','engineer','coordinator','engineer-2',?)", `Lesson ${n}`, `verifier-${n}`); s.set(`activity:verifier-${n}`, "idle"); }
     // They walk there by at most a twentieth of a second with each picture that the page draws, so on a busy computer that takes longer.
-    const finds = async (name: string, x: number, y: number, ...says: string[]) => { for (const end = Date.now() + 20_000; Date.now() < end && !(await p.js(has("#panel h2", name)));) { await p.click(...await at((x + 20) * 1.92, (y + 20) * 1.92)); await new Promise((r) => setTimeout(r, 100)); } for (const t of [name, ...says]) assert.ok(await p.js(has("#panel", t)), `${name} at ${x},${y}: ${t}`); };
+    const finds = async (name: string, x: number, y: number, ...says: string[]) => { for (const end = performance.now() + LIMIT; performance.now() < end && !(await p.js(has("#panel h2", name)));) { await p.click(...await at((x + 20) * 1.92, (y + 20) * 1.92)); await new Promise((r) => setTimeout(r, 100)); } for (const t of [name, ...says]) assert.ok(await p.js(has("#panel", t)), `${name} at ${x},${y}: ${t}`); };
     await finds("verifier-1", 444, 268, "waiting for a fix", "Lesson 1"); await finds("verifier-2", 524, 268, "waiting for a fix", "Lesson 2");
     s.run("update tasks set state='review' where reviewer='verifier-1'"); await finds("verifier-1", 552, 193, "Lesson 1"); await finds("verifier-2", 524, 268); // the fix is there, so only that one goes to the review table
     await press("#roster", "engineer-1"); await p.until(has("#panel h2", "engineer-1"));

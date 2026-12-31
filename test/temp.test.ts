@@ -72,6 +72,6 @@ test("Ctrl+C on the demo takes its folder along, also when the signal comes more
 test("every test and check makes its folders with `temp`", () => {
   const files = readdirSync(HERE, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".ts")).map((entry) => relative(HERE, join(entry.parentPath, entry.name)));
   assert.ok(files.includes("live/app.ts") && files.includes("page.ts"));
-  // What turn.ts keeps there is for the runs of all folders, so it can't be in the one of a run.
-  assert.deepEqual(files.filter((file) => !["temp.ts", "temp.test.ts", "run.ts", "turn.ts"].includes(file) && /mkdtemp|tmpdir\(/.test(readFileSync(join(HERE, file), "utf8"))), []);
+  // What turn.ts keeps there is for the runs of all folders, so it can't be in the one of a run. What slow.ts keeps is what a failed run said.
+  assert.deepEqual(files.filter((file) => !["temp.ts", "temp.test.ts", "run.ts", "slow.ts", "turn.ts"].includes(file) && /mkdtemp|tmpdir\(/.test(readFileSync(join(HERE, file), "utf8"))), []);
 });

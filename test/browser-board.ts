@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { ServerResponse } from "node:http";
 import type { Locator, Page } from "playwright-core";
 import { SIZES, isPhone, problemsOf, sideways, type Size } from "./look.ts";
-import { atOnce, button, open, pause, picture, rest, tap, until } from "./page.ts";
+import { LIMIT, atOnce, button, open, pause, picture, rest, scrollTo, tap, until } from "./page.ts";
 import { after } from "./until.ts";
 import { team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
@@ -72,6 +72,7 @@ describe("cards", { concurrency: 4 }, () => {
     const other = await page.context().newPage(), problems = problemsOf(other, base);
     await other.goto(web.signInLink());
     await button(other.locator("#view"), "That morning").waitFor();
+    await button(view, "The day before").waitFor();
     await pause(450);
     const click = (page: Page, name: string) => page.evaluate((name) => ([...document.querySelectorAll("#view .btn")].find((el) => el.textContent === name) as HTMLElement).click(), name);
     // Neither answer gets to the app before both are given.
@@ -104,7 +105,7 @@ describe("cards", { concurrency: 4 }, () => {
     store.board.ask("juniper", 1, { text: "On Sundays too?", why: "Few people book then.", answers: ["Yes", "No"] });
     answering = new Promise<void>((resolve) => { go = resolve; });
     await tap(button(view, "Yes"));
-    store.board.hold({ id: "elsewhere", projectId: "juniper", target: "q2", what: { link: null }, label: "No", due: Date.now() + 60_000 });
+    store.board.hold({ id: "elsewhere", projectId: "juniper", target: "q2", what: { link: null }, label: "No", due: Date.now() + 3_600_000 });
     go();
     await page.locator("#note").getByText("Already answered.").waitFor();
     assert.deepEqual(sent(), []);
@@ -141,6 +142,7 @@ describe("cards", { concurrency: 4 }, () => {
 
   test("Deny goes to T3 too, and characters that draw as nothing are named", async (t) => {
     const { page, view, standin } = await open(t, { juniper: wants("echo safe\u202e # evas; \u200b") }, { hold: 100 });
+    await view.locator(".ask pre").waitFor();
     assert.deepEqual(await view.locator(".ask pre .named").allTextContents(), ["U+202E", "U+200B"]);
     await picture(page, "wide-named");
     await tap(button(view, "Deny"));
@@ -220,6 +222,7 @@ describe("cards", { concurrency: 4 }, () => {
     standin.threads.get("thread-layout")!.wants({ input: Array.from({ length: 6 }, (_, i) => `echo ${i}`).join("\n") });
     standin.push("layout");
     await button(view, "Allow once").waitFor();
+    await view.getByText("It starts 12.").waitFor();
     const first = button(view, "The day before");
     await scroll(10_000);
     await scroll(-100); // The user reads on from here, so the reply grows below and pushes the card down.
@@ -245,6 +248,7 @@ describe("cards", { concurrency: 4 }, () => {
     assert.equal(await view.locator(".settled").count(), 0, "no tap counted while it moved");
     threads.juniper.update({ streaming: false }).end();
     standin.push("juniper");
+    await view.locator(".typing").waitFor({ state: "detached" }); // or the tap could come while this moves it once more
     await tap(first);
     await view.locator(".settled").waitFor();
     assert.deepEqual(sent(), []);
@@ -256,6 +260,7 @@ describe("cards", { concurrency: 4 }, () => {
     const thread = new Thread().ask("Do all.").wants({ input: lines(4) }).wants({ input: "two" }).wants({ input: lines(40) });
     const { page, view } = await open(t, { juniper: thread });
     const allow = button(view, "Allow once"), first = allow.first();
+    await first.waitFor();
     await view.evaluate((el) => { el.scrollTop = 0; });
     await rest(first);
     const box = (await first.boundingBox())!, at = [box.x + 30, box.y + box.height / 2] as const;
@@ -491,7 +496,7 @@ describe("cards", { concurrency: 4 }, () => {
   });
 
   for (const size of ["small", "wide"] as const) test(`${size}: with the panel closed, "Tasks" has the red dot while a question is only under its task`, async (t) => {
-    const { threads, board } = team(), { page, store, standin, box, view, says } = await open(t, threads, { board, size }), { juniper } = threads;
+    const { threads, board } = team(), { page, store, standin, box, view, says, hears } = await open(t, threads, { board, size }), { juniper } = threads;
     if (size === "wide") await page.locator("#shut").click();
     const dot = page.locator("#toggle .dot"), asks = view.locator(".ask .q"), row = page.locator("#list [data-project=juniper]");
     await asks.waitFor();
@@ -502,7 +507,7 @@ describe("cards", { concurrency: 4 }, () => {
     await page.keyboard.type("Is the sign-in link done?");
     await page.keyboard.press("Enter");
     await until("it made room", async () => (await asks.count()) === 0);
-    await pause(100);
+    await hears();
     assert.equal(await dot.isVisible(), false, "the coordinator is busy with it");
     juniper.says("Yes, since this morning.").end();
     standin.push("juniper");
@@ -571,6 +576,7 @@ describe("tasks and threads", { concurrency: 4 }, () => {
       await lists.getByText("Checkout on phones").click();
       await view.getByRole("heading", { name: "Checkout on phones" }).waitFor();
       assert.deepEqual(await view.locator(".steps li").evaluateAll((els) => els.map((el) => el.className)), ["done", "done", "working"]);
+      await until("T3 has said which threads it has", async () => (await view.locator(".links .t").count()) === 2);
       assert.deepEqual(await view.locator(".links .t").allTextContents(), ["Fit checkout on a phone", "Try it on old phones"]);
       await pause(250);
       await shot("task");
@@ -635,9 +641,9 @@ describe("tasks and threads", { concurrency: 4 }, () => {
     assert.equal(await page.locator("#side").isVisible(), false);
     assert.equal(await focus(), "toggle");
     await page.reload();
-    await page.locator("#toggle").waitFor();
+    await view.locator(".ask").waitFor(); // the button is there before anything listens to it
     await page.locator("#toggle").click();
-    assert.equal(await focus(), "Tasks");
+    await until("the keyboard goes on in the panel", async () => (await focus()) === "Tasks");
   });
 
   test("a narrower window: the panel slides over the chat, and closes with Escape or a click beside it", async (t) => {
@@ -708,7 +714,7 @@ describe("tasks and threads", { concurrency: 4 }, () => {
     threads.juniper = new Thread().ask("Start.").says(words(30)).end().ask("About Checkout on phones: Can the total stay in view?").says("It stays in view now.").end().ask("Good.").says(words(30, "More")).end();
     const { page, view, scroll, top } = await open(t, threads, { board });
     await view.getByText("More 30.").waitFor();
-    await view.locator(".about").scrollIntoViewIfNeeded();
+    await scrollTo(view.locator(".about"));
     await scroll(120);
     const was = await top("Can the total stay in view?");
     await view.locator(".about").click();
@@ -733,6 +739,7 @@ describe("tasks and threads", { concurrency: 4 }, () => {
     worker.ask("Again", { from: "agent" });
     standin.push("worker");
     await log.locator(".tail .dots3").waitFor();
+    await log.getByText("Again", { exact: true }).waitFor();
     assert.deepEqual((await rows()).slice(-3), ["The email is written.", "This turn ended with an error.", "From another agentAgain"]);
   });
 
@@ -777,7 +784,7 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
     await page.locator("#note").getByText("The title can have 120 characters").waitFor();
     assert.equal(await box.inputValue(), long);
     let lose = true;
-    await page.route("**/task", async (route) => { if (!lose) return route.continue(); lose = false; await route.fetch(); await route.abort(); });
+    await page.route("**/task", async (route) => { if (!lose) return route.continue(); lose = false; await route.fetch({ timeout: LIMIT }); await route.abort(); });
     await box.fill("Opening hours");
     await box.press("Enter");
     await page.locator("#note").getByText("That didn’t work. Try again.").waitFor();
@@ -823,14 +830,15 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
 
   test("Start says so if T3 can't be reached, and works later", async (t) => {
     const { threads, board } = team();
-    const { page, view, sent, standin, line } = await open(t, threads, { board });
+    const { page, view, sent, standin, line, link } = await open(t, threads, { board });
     await sideLists(page).getByText("Welcome page").click();
     standin.problem = new Error("away");
     standin.drop();
     await tap(button(view, "Start"));
     await page.locator("#note").getByText("That didn’t work. Try again.").waitFor();
     standin.problem = null;
-    await until("T3 is back", async () => (await line.textContent()) === "");
+    await until("T3 is back", () => standin.connections === 2 && link.ready("juniper", null));
+    await until("the page says nothing of it any more", async () => (await line.textContent()) === "");
     await tap(button(view, "Start"));
     await until("it was sent", () => sent().length === 1);
     await button(view, "Start").waitFor({ state: "detached" });
@@ -922,7 +930,7 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
 
     // The panel
     const lists = sideLists(page), at = (el: Locator) => el.evaluate((el) => Math.round(el.getBoundingClientRect().top));
-    await lists.getByText("Later 20", { exact: true }).scrollIntoViewIfNeeded();
+    await scrollTo(lists.getByText("Later 20", { exact: true }));
     const row = lists.getByText("Later 20", { exact: true }), was = await at(row);
     await soon(() => {
       list.changeTask("juniper", 3, { state: "working" });
@@ -934,7 +942,7 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
     list.changeTask("juniper", 2, { steps: Array.from({ length: 40 }, (_, i) => `Step ${i + 1}`), stepsDone: 3 });
     await lists.getByText("Checkout on phones").click();
     const step = view.getByText("Step 35", { exact: true });
-    await step.scrollIntoViewIfNeeded();
+    await scrollTo(step);
     const before = await at(step);
     await soon(() => list.changeTask("juniper", 2, { now: "Now with a much longer sentence about where it stands, so that it takes another line or even two of them on the page.", steps: ["One more", ...Array.from({ length: 40 }, (_, i) => `Step ${i + 1}`)].slice(0, 40) }), () => view.getByText("One more").waitFor({ state: "attached" }));
     assert.ok(Math.abs((await at(step)) - before) <= 40, `${await at(step)} ${before}`);
@@ -945,7 +953,7 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
     standin.push("old");
     await view.getByText("Try it on old phones").click();
     const part = view.getByText("Part 35.");
-    await part.scrollIntoViewIfNeeded();
+    await scrollTo(part);
     const place = await at(part);
     await soon(() => {
       list.ask("juniper", 1, { text: "Other?", why: "It’s ready.", answers: ["Yes", "No"] });

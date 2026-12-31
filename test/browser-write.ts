@@ -3,7 +3,7 @@
 import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { isPhone, sideways, type Size } from "./look.ts";
-import { button, open, picture, tap, until } from "./page.ts";
+import { button, either, open, picture, tap, until } from "./page.ts";
 import { team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -14,10 +14,11 @@ async function start(t: TestContext, { size = "wide" as Size, asking = false, ..
   const { threads, board } = team({ asking }), all = await open(t, threads, { board, size, ...more }), { page, view, box, standin } = all, about = page.locator("#about"), worker = (name: string) => standin.threads.get(`thread-${name}`)!;
   const list = async (tab: string) => {
     if (isPhone(size)) {
-      if (await page.locator("[data-project=juniper]").first().isVisible()) await page.locator("[data-project=juniper]").first().tap();
+      if (await either(page.locator("[data-project=juniper]").first(), page.locator("#back"))) await page.locator("[data-project=juniper]").first().tap();
       await page.locator("#tabs").getByText(tab).tap();
+      await page.locator("#tabs [aria-selected=true]", { hasText: tab }).waitFor(); // a tap's click can come a little later
     } else {
-      if (!await page.locator("#side").isVisible()) await page.locator("#toggle").click();
+      if (await either(page.locator("#toggle"), page.locator("#side"))) await page.locator("#toggle").click();
       await page.locator("#sidetabs").getByText(tab).click();
     }
   };
@@ -29,7 +30,7 @@ async function start(t: TestContext, { size = "wide" as Size, asking = false, ..
     /** Opens a thread's page as a person does. */
     async go(title: string) {
       await list("Threads");
-      if (!await page.locator("#lists").getByText(title).isVisible()) await page.locator("#lists .fold").click();
+      if (!await either(page.locator("#lists").getByText(title), page.locator("#lists .fold"))) await page.locator("#lists .fold").click();
       await page.locator("#lists").getByText(title).click();
       await view.getByRole("heading", { name: title }).waitFor();
       await until("the box is for it", async () => (await who()) === `To “${title}”`);
@@ -188,6 +189,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
     await picture(page, "wide-thread-asks");
     assert.deepEqual([await box.inputValue(), to()], ["Yes, do it", []]);
     await tap(view.locator(".ask .answers button").first());
+    await view.locator(".settled").waitFor(); // the app has it, so its time can go by
     await pass();
     await until("the card is gone", async () => (await view.locator(".ask, .settled").count()) === 0);
     await write("Yes, do it");
@@ -309,7 +311,7 @@ describe("writing to a thread", { concurrency: 4 }, () => {
 
   for (const size of ["wide", "phone"] as const) test(`${size}: a question in the chat stays there while the user writes to a thread, and moves to Tasks once they write to the coordinator`, async (t) => {
     const { page, view, box, about, go, write, threads, standin, to } = await start(t, { size, asking: true }), phone = isPhone(size);
-    const dot = page.locator(phone ? "#tabs .dot" : "#toggle .dot"), chat = async () => { if (phone) while (!await page.locator("#tabs").isVisible()) await button(page, "Back").first().click(); if (phone) await page.locator("#tabs").getByText("Chat").tap(); else { await button(page, "Back to chat").click(); await button(page, "Close the panel").click(); } }, asks = () => view.locator(".ask");
+    const dot = page.locator(phone ? "#tabs .dot" : "#toggle .dot"), chat = async () => { if (phone) { await button(page, "Back").first().click(); await page.locator("#tabs").getByText("Chat").tap(); await view.waitFor(); } else { await button(page, "Back to chat").click(); await button(page, "Close the panel").click(); } }, asks = () => view.locator(".ask");
     await go(LAYOUT);
     await write("Can the total stay in view?");
     await chat();

@@ -28,18 +28,28 @@ before(async () => { browser = await chromium.launch({ channel: "chrome", args: 
 after(() => browser.close());
 
 export const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: true });
-/** Waits until the page itself has seen a button in its place for a moment. The page looks once per frame, and on a busy computer the next frame can be long in coming. */
+/** Waits until the page shows one of the two, and gives whether it's the first. Whoever looks only once can take the wrong way right after a page has loaded: neither may be there yet, or a button that's
+ *  part of the empty page and goes once the page is drawn. So the projects have to be there first. */
+export async function either(one: Locator, other: Locator) {
+  await one.page().locator("#groups [data-project]").first().waitFor({ state: "attached" });
+  await one.or(other).filter({ visible: true }).first().waitFor();
+  return one.first().isVisible();
+}
+/** Scrolls to something. Playwright's own way fails if the page draws it anew right then. */
+export const scrollTo = (one: Locator) => until("it's in view", () => one.evaluate((el) => { (el as any).scrollIntoViewIfNeeded(); return el.isConnected; }));
+/** Waits until the page itself has seen a button in its place for a moment. The page looks once per frame, and on a busy computer the next frame can be long in coming. If the page puts another one in its place meanwhile, as when more has come, it begins with that one. */
 export async function rest(button: Locator) {
-  await button.scrollIntoViewIfNeeded();
-  await button.evaluate((el) => new Promise<void>((done) => {
+  await until("it stays in its place", () => button.evaluate((el) => new Promise<boolean>((done) => {
     let was: DOMRect | null = null, since = 0;
+    (el as any).scrollIntoViewIfNeeded();
     requestAnimationFrame(function look() {
       const is = el.getBoundingClientRect(), now = performance.now();
+      if (!el.isConnected) return done(false);
       if (!was || Math.abs(is.x - was.x) > 1 || Math.abs(is.y - was.y) > 1) [was, since] = [is, now];
-      if (now - since >= 450) done();
+      if (now - since >= 450) done(true);
       else requestAnimationFrame(look);
     });
-  }));
+  })));
 }
 /** Taps a button that has been in its place for a moment, as a person does. */
 export async function tap(button: Locator) {
@@ -138,8 +148,8 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
 
   const context = await browser.newContext({ ...windowOf(size), reducedMotion: still ? "reduce" : "no-preference" });
   ends.context = () => context.close();
+  context.setDefaultTimeout(LIMIT);
   const page = await context.newPage();
-  page.setDefaultTimeout(LIMIT);
   problems = problemsOf(page, base);
   await page.addInitScript(() => {
     (window as any).away = false;
@@ -160,6 +170,8 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   await unhurried(context);
   await page.goto(away ? web.phoneCode()!.link : web.signInLink());
   if (Object.keys(threads).length || teams) await page.locator(".project, .need").first().waitFor();
+  // A phone gets its worker right after the first page. A test that cuts the connection means a phone that has it, and Chrome would write an error of its own about one that's cut off.
+  if (away) await page.evaluate(async () => { if ("Notification" in window) await navigator.serviceWorker?.ready; });
 
   const heard = () => page.evaluate(() => (window as any).heard as number);
   const view = page.locator("#view"), box = page.locator("#text"), line = page.locator("#line");
@@ -171,7 +183,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
       const el = [...document.querySelectorAll("#view .msg p, #view .end")].find((el) => el.textContent!.includes(text));
       return el ? Math.round(el.getBoundingClientRect().top - document.querySelector("#view")!.getBoundingClientRect().top) : null;
     }, text),
-    /** The time for Undo goes by, for every tap until now. The app looks for what's due every 200 ms at most. */
+    /** The time for Undo goes by, for every tap that the app has: first see "Undo", because a tap still on its way isn't one of them. The app looks for what's due every 200 ms at most. What comes of it can take longer, so wait for that. */
     async pass() {
       for (const table of ["answers", "suggestions", "teamTaps"]) store.pages.run(`UPDATE ${table} SET due = due - ?`, hold);
       await pause(450);

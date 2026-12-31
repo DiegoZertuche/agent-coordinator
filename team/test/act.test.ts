@@ -8,6 +8,9 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { COPY } from "../src/copy.ts";
 import { program, SHORT_PATH } from "./program.ts";
+import { pidsOf } from "./pids.ts";
+import { until } from "./until.ts";
+import { silent } from "./silent.ts";
 
 const TEAM = [".claude/settings.json", ".team/config.json"];
 /** A computer of its own, with stand-ins for the programs that a team needs, and the program that acts for the person. */
@@ -28,7 +31,7 @@ function computer(t: TestContext) {
   };
   /** What the program that only reads says about the team of a repo. */
   const shown = (q: object) => new Promise<any>((ok) => { const c = spawn(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/show.ts")], { env, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: c.stdout }).on("line", (l) => { const a = JSON.parse(l); if (a.now) return; c.stdin.end(); ok(a); }); c.stdin.write(JSON.stringify({ id: 1, ...q }) + "\n"); });
-  const pids = (dir = at) => new Promise<string[]>((ok) => execFile("pgrep", ["-f", `daemon.ts ${dir}$`], (_e, o) => ok(o.trim().split("\n").filter(Boolean))));
+  const pids = (dir = at) => pidsOf(`daemon.ts ${dir}$`);
   t.after(async () => { for (const pid of await pids(home + ".*")) process.kill(Number(pid), "SIGKILL"); rmSync(home, { recursive: true, force: true }); });
   return { home, at, put, env, act, git, repo, recorded, shown, pids, bin, calls: () => (existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "") };
 }
@@ -90,15 +93,15 @@ test("On a Mac: a program from before it said which team it is is stopped withou
   const old = (name: string, db: string, at = join(dir, "port")) => { const file = c.put(join(c.home, `${name}.ts`), `import { createServer } from "node:http"; import { DatabaseSync } from "node:sqlite"; import { appendFileSync, writeFileSync, rmSync } from "node:fs";
 const db = globalThis.db = new DatabaseSync(${JSON.stringify(db)}); db.exec("create table if not exists x(a)"); process.on("SIGTERM", () => { rmSync(${JSON.stringify(join(dir, "port"))}, { force: true }); setTimeout(() => process.exit(0), 300); });
 createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)).on("end", () => { appendFileSync(${JSON.stringify(join(c.home, "got"))}, s); r.writeHead(403).end('{"error":"not allowed"}'); }); }).listen(0, "127.0.0.1", function () { writeFileSync(${JSON.stringify(at)}, String(this.address().port)); });`); const p = spawn(process.execPath, ["--no-warnings", file], { stdio: "ignore" }); t.after(() => p.kill("SIGKILL")); return p; };
-  const until = async (what: string, f: () => unknown) => { for (let i = 0; i < 400; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error(`never: ${what}`); }, isUp = () => until("it is up", async () => (await c.shown({ ask: "where", place })).run === "up");
+  const isUp = () => until("it is up", async () => (await c.shown({ ask: "where", place })).run === "up");
   // Something else of the person's has the same file open and also listens, but not where the team does.
   const beside = old("beside", join(dir, "team.db"), join(c.home, "beside-port")); await until("the other one is up", () => existsSync(join(c.home, "beside-port")));
   const mine = old("mine", join(dir, "team.db")); await isUp(); assert.equal((await c.act({ do: "stop", repo: c.at }, { CLAUDECODE: "1" })).no, "session"); assert.equal(mine.exitCode, null);
   assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false }); assert.deepEqual([beside.exitCode, beside.signalCode], [null, null]); assert.notEqual(mine.exitCode ?? (await new Promise((ok) => mine.once("exit", (code) => ok(code)))), null); assert.equal((await c.shown({ ask: "where", place })).run, "stopped");
   beside.kill("SIGKILL");
   // One that hangs takes calls and doesn't answer them. It never took the lock that newer ones hold, and it still runs the team.
-  assert.ok(existsSync(join(dir, "running.db"))); const stuck = old("stuck", join(dir, "team.db")); await isUp(); stuck.kill("SIGSTOP"); assert.equal((await c.shown({ ask: "where", place })).run, "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true }); assert.deepEqual(await c.pids(), []);
-  stuck.kill("SIGCONT"); await isUp(); assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false });
+  assert.ok(existsSync(join(dir, "running.db"))); const stuck = old("stuck", join(dir, "team.db")); await isUp(); const port = Number(readFileSync(join(dir, "port"), "utf8")); silent(port); stuck.kill("SIGSTOP"); assert.equal((await c.shown({ ask: "where", place })).run, "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true }); assert.deepEqual(await c.pids(), []);
+  silent(port, false); stuck.kill("SIGCONT"); await isUp(); assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: false });
   // Another program got the port that this team had.
   const other = old("other", join(c.home, "other.db")); await isUp(); const r = await c.act({ do: "stop", repo: c.at }); assert.deepEqual([r.no, other.exitCode], ["failed", null], JSON.stringify(r)); assert.equal(existsSync(join(c.home, "got")) ? readFileSync(join(c.home, "got"), "utf8") : "", "");
 });
@@ -179,25 +182,25 @@ test("`team up` changes nothing while the team runs, whatever branch is checked 
   c.git(c.at, "checkout", "-q", "before"); const was = head(c); assert.equal(team(c, {}, "up"), "already running\n"); assert.match(team(c, {}, "up", "--check", "true"), /already running[\s\S]*team down/);
   assert.deepEqual([head(c), c.git(c.at, "status", "--porcelain"), await c.pids()], [was, "", pids]);
 });
-/** A team whose program crashed, with a program that says nothing at its old port. `lsof` says for each call of the system's own command, one after the other, what comes of it: it hangs, breaks, finds none, or is the real one. The last one goes on. */
+/** A team whose program crashed, with a program that says nothing at its old port. `lsof` says for each call of the system's own command, one after the other, what comes of it: it hangs, breaks, finds none, or is the real one. The last of at most two goes on. */
 async function crashed(t: TestContext) {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), run = async () => (await c.shown({ ask: "where", place })).run, start = () => c.act({ do: "start", repo: c.at }); await start(); const [pid] = await c.pids();
-  const mute = createServer((c) => { c.on("error", () => {}); }); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); t.after(() => mute.close()); const port = join(dir, "port"), real = readFileSync(port, "utf8"), taken = () => writeFileSync(port, String((mute.address() as { port: number }).port));
+  const mute = createServer((c) => { c.on("error", () => {}); }); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); const its = (mute.address() as { port: number }).port; silent(its); t.after(() => { mute.close(); silent(its, false); }); const port = join(dir, "port"), real = readFileSync(port, "utf8"), taken = () => writeFileSync(port, String((mute.address() as { port: number }).port));
   const next = join(c.home, "lsof-next"), lsof = (...how: ("hangs" | "breaks" | "none" | "real")[]) => writeFileSync(next, how.join("\n") + "\n");
-  c.put(join(c.bin, "lsof"), `#!/bin/sh\nhow=$(head -n 1 "${next}"); [ "$(wc -l < "${next}")" -gt 1 ] && { tail -n +2 "${next}" > "${next}.$$"; mv "${next}.$$" "${next}"; }\ncase "$how" in hangs) exec sleep 60;; breaks) kill -9 $$;; none) exit 1;; esac\nexec "$(PATH=/usr/sbin:/usr/bin:/bin command -v lsof)" "$@"\n`, 0o755);
-  const crash = async () => { writeFileSync(port, real); process.kill(Number(pid), "SIGKILL"); for (let i = 0; i < 200 && (await c.pids()).length; i++) await new Promise((r) => setTimeout(r, 25)); taken(); };
+  c.put(join(c.bin, "lsof"), `#!/bin/sh\n{ read -r how; read -r then; } < "${next}"; [ -n "$then" ] && echo "$then" > "${next}"\ncase "$how" in hangs) exec sleep 60;; breaks) kill -9 $$;; none) exit 1;; esac\nexec "$(PATH=/usr/sbin:/usr/bin:/bin command -v lsof)" "$@"\n`, 0o755);
+  const crash = async () => { writeFileSync(port, real); process.kill(Number(pid), "SIGKILL"); await until("it is gone", async () => (await c.pids()).length === 0); taken(); };
   return { ...c, dir, place, run, start, taken, lsof, crash };
 }
 test("a team that crashed starts again, also when a program that says nothing has its old port", { timeout: LONG }, async (t) => {
   const c = await crashed(t);
   // While it still runs, a program that doesn't answer is a busy one, whatever the system says.
   c.lsof("breaks"); c.taken(); assert.equal(await c.run(), "quiet"); assert.deepEqual(await c.start(), { ok: true, already: true });
-  await c.crash(); c.lsof("none"); assert.equal(await c.run(), "crashed");
+  await c.crash(); c.lsof("none"); await until("it is seen as crashed", async () => (await c.run()) === "crashed");
   // On a busy computer the system doesn't say in time whose port that is. A start asks for longer, and doesn't take that for a team that runs.
   c.lsof("hangs", "none"); assert.deepEqual(await c.start(), { ok: true, already: false }); assert.equal(await c.run(), "up"); assert.equal((await c.pids()).length, 1);
 });
 test("a team from before the lock that crashed starts again too", { timeout: LONG }, async (t) => {
-  const c = await crashed(t); await c.crash(); rmSync(join(c.dir, "running.db")); c.lsof("none"); assert.equal(await c.run(), "crashed"); assert.deepEqual(await c.start(), { ok: true, already: false }); assert.equal((await c.pids()).length, 1);
+  const c = await crashed(t); await c.crash(); rmSync(join(c.dir, "running.db")); c.lsof("none"); await until("it is seen as crashed", async () => (await c.run()) === "crashed"); assert.deepEqual(await c.start(), { ok: true, already: false }); assert.equal((await c.pids()).length, 1);
 });
 test("when nobody can tell whether a team runs, a start says so and starts nothing, and the next one can", { timeout: LONG }, async (t) => {
   const c = await crashed(t); await c.crash(); c.lsof("hangs", "breaks");

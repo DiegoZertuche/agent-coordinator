@@ -72,15 +72,7 @@ test("what the user writes is on the team's board once, as theirs, in the thread
   assert.deepEqual([args.once, args.of], ["another-message", made.self]);
 });
 test("it's there once, also when the answer to it got lost", async (t) => {
-  const { write: tap, mine, stand, made } = await setup(t);
-  /** The app gives a team 1 second to say how it is, and doesn't ask it if that takes longer. Only then this taps again, until the team was reached. */
-  const write = async (...given: Parameters<typeof tap>) => {
-    for (let tries = 0; ; tries++) {
-      const calls = stand.calls.length, cuts = stand.cut.length, from = performance.now(), answer = await tap(...given);
-      if (stand.calls.length > calls || stand.cut.length < cuts || tries === 20) return answer;
-      assert.ok(answer[0] === 502 && performance.now() - from >= 1_000, `${answer[0]}, and the team wasn't asked`);
-    }
-  };
+  const { write, mine, stand, made } = await setup(t);
   stand.cut = ["after"];
   assert.equal((await write("hello"))[0], 502);
   const [status, { thread }] = await write("hello");

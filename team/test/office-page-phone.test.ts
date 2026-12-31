@@ -9,8 +9,9 @@ import { Store } from "../src/core/store.ts";
 import { TALL } from "../src/office/places.js";
 import { office } from "../src/office/server.ts";
 import { browser, noChrome } from "./browser.ts";
+import { LIMIT } from "./until.ts";
 
-test("on a phone the person sees who works, taps someone to read more, and answers", { skip: noChrome, timeout: 60_000 }, async () => {
+test("on a phone the person sees who works, taps someone to read more, and answers", { skip: noChrome, timeout: 5 * LIMIT }, async () => {
   const home = mkdtempSync(join(tmpdir(), "team-page-phone-")), was = process.env.AGENT_TEAM_HOME, dir = join(home, "projects/demo-12345678"); process.env.AGENT_TEAM_HOME = home; mkdirSync(dir, { recursive: true });
   const s = new Store(join(dir, "team.db")), got: any[] = [], team = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { if (b) { const { cmd, args } = JSON.parse(b); got.push([cmd, args]); if (cmd === "answer") s.run("update asks set answer='x' where id=?", args.id); } if (q.method === "GET") r.writeHead(403); r.end(JSON.stringify(q.method === "GET" ? { error: "not allowed" } : { text: "noted" })); }); });
   await new Promise<void>((ok) => team.listen(0, "127.0.0.1", ok)); writeFileSync(join(dir, "port"), String((team.address() as AddressInfo).port)); writeFileSync(join(dir, "person.key"), "k");

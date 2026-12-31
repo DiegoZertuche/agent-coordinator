@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { isPhone, sideways } from "./look.ts";
 import { PLAN } from "./made-teams.ts";
 import { start } from "./page-teams.ts";
-import { button, pause, picture, tap, until } from "./page.ts";
+import { button, picture, tap, until } from "./page.ts";
 import type { Made } from "./stand-teams.ts";
 
 const SIZES = ["wide", "phone"] as const;
@@ -20,6 +20,12 @@ const mine = (app: App, name: string) => app.made[name].board.posts.filter((post
 async function write(app: App, words: string) {
   await app.box.fill(words);
   await app.page.locator("#send").click();
+}
+/** One step back on a phone. Its history takes a moment, and a second tap before that could go too far. */
+async function back({ page }: App) {
+  const view = () => page.locator("#app").getAttribute("data-view"), was = await view();
+  await page.locator("#back").click();
+  await until("a step back", async () => (await view()) !== was);
 }
 async function toRoom(app: App, name: string) {
   if (!isPhone(app.size as never)) await app.page.locator("[data-main=office]:visible").click();
@@ -154,9 +160,10 @@ for (const size of SIZES) test(`"approve" on the board approves nothing, and the
   await until("it stands there", async () => (await msgs(app)).at(-1) === "approve");
   await app.hears();
   assert.deepEqual([lab.keeps.all("select 1 from tasks").length, lab.keeps.one("select answer from asks where id=?", ask)!.answer], [0, null]);
-  if (isPhone(size)) { for (let i = 0; i < 2; i++) { await page.locator("#back").click(); await pause(100); } await page.getByRole("tab", { name: "Chat" }).click(); }
+  if (isPhone(size)) { await back(app); await back(app); await page.getByRole("tab", { name: "Chat" }).click(); }
   else { await button(page, "All threads").click(); await button(page, "Back to the coordinator").click(); }
   await tap(button(page, "Approve the plan"));
+  await button(page, "Undo").waitFor();
   await app.pass();
   await until("only the button does", () => lab.keeps.all("select 1 from tasks").length === 3);
 });
@@ -273,13 +280,15 @@ for (const size of SIZES) test(`a board with hundreds of posts comes in parts, a
   assert.equal(await page.locator("#view .msg").count(), 50);
   await page.evaluate(() => { document.querySelector("#view")!.scrollTop = 0; });
   await until("the ones before come by themselves", async () => (await page.locator("#view .msg").count()) >= 100);
-  for (let i = 0; i < 12; i++) { await page.evaluate(() => { document.querySelector("#view")!.scrollTop = 0; }); await pause(150); }
-  await until("as many as a page takes", async () => (await page.locator("#view .msg").count()) === 300);
+  const scrolled = async () => { await page.evaluate(() => { document.querySelector("#view")!.scrollTop = 0; }); return page.locator("#view .msg").count(); };
+  await until("as many as a page takes", async () => (await scrolled()) >= 300);
   await app.view.getByText("These are the latest 300 replies.").waitFor();
+  await scrolled(); await app.hears();
+  assert.equal(await scrolled(), 300);
   assert.deepEqual(await sideways(page), []);
 
   // Nobody looks at the board any more, so nothing of it is asked for.
-  if (isPhone(size)) { for (let i = 0; i < 2; i++) { await page.locator("#back").click(); await pause(100); } } else { await button(page, "All threads").click(); await button(page, "Back to the coordinator").click(); }
+  if (isPhone(size)) { await back(app); await back(app); } else { await button(page, "All threads").click(); await button(page, "Back to the coordinator").click(); }
   await until("nothing is under way", async () => { const n = asked.length; await app.hears(); return n === asked.length; });
   const before = asked.length;
   for (let i = 0; i < 5; i++) { made.Lab.post("engineer-1", `Nobody looks ${i}`); await app.hears(); }
@@ -305,7 +314,7 @@ test("when the board can't be read the page says so, tries again, and shows what
 for (const size of SIZES) test(`a board with something on it that makes no sense says so, and everything else goes on (${size})`, async (t) => {
   const app = { ...(await start(t, { size })), size }, { page, made, line } = app, { keeps } = made["Weather Desk"], [{ id, text }] = keeps.all("select id, text from posts where thread=id limit 1");
   const odd = (text: unknown) => keeps.run("update posts set text=? where id=?", text, id);
-  const away = async () => { if (size === "wide") return page.getByRole("tab", { name: "Projects" }).click(); while (await page.locator("#back").isVisible()) await page.locator("#back").click(); };
+  const away = async () => { if (size === "wide") return page.getByRole("tab", { name: "Projects" }).click(); while (await page.locator("#back").isVisible()) await back(app); };
   odd(new Uint8Array([1, 2]));
   await toBoard(app, "Weather Desk");
   await until("a line", async () => (await line.textContent()) === "The board can’t be read right now. Trying again.");
