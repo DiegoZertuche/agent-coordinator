@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as netServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
@@ -12,7 +12,7 @@ import { office } from "../src/office/server.ts";
 async function open(t: { after(f: () => void): void }) {
   const home = mkdtempSync(join(tmpdir(), "team-office-")), was = process.env.AGENT_TEAM_HOME; process.env.AGENT_TEAM_HOME = home;
   const got: any[] = [], answer = { status: 200, body: { text: "ok" } as object };
-  const daemon = createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)); q.on("end", () => { if (q.method === "POST") got.push({ url: q.url, stamp: q.headers["x-agent-team"], ...JSON.parse(s) }); r.writeHead(q.method === "POST" ? answer.status : 403); r.end(JSON.stringify(answer.body)); }); });
+  const daemon = createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)); q.on("end", () => { if (q.method === "POST") got.push({ url: q.url, stamp: q.headers["x-agent-team"], ...JSON.parse(s) }); r.writeHead(q.method === "POST" ? answer.status : 403); r.end(JSON.stringify(q.method === "POST" ? answer.body : { error: "not allowed" })); }); });
   await new Promise<void>((ok) => daemon.listen(0, "127.0.0.1", ok));
   const make = (id: string, port?: number, goal = "ship it") => { const d = join(home, "projects", id); mkdirSync(d, { recursive: true }); const s = new Store(join(d, "team.db")); s.set("goal", goal); s.close(); writeFileSync(join(d, "person.key"), `key of ${id}\n`); if (port) writeFileSync(join(d, "port"), String(port)); };
   make("demo-app-12ab34cd", (daemon.address() as AddressInfo).port); make("dead-00000000", 1); make("asleep-11111111");
@@ -30,6 +30,10 @@ test("a room for each team that runs or has died, and none for a team that was s
   const dir = join(o.home, "projects/asleep-11111111"), ids = async () => (await o.post("/state")).rooms.map((r: any) => [r.id, r.up]); writeFileSync(join(dir, "on"), "1"); assert.deepEqual((await ids())[0], ["asleep-11111111", false]); assert.match((await o.post("/do", { room: "asleep-11111111", cmd: "pause" })).error, /team up/);
   writeFileSync(join(dir, "starting"), String(process.pid)); assert.equal((await ids()).length, 2);
   rmSync(join(o.home, "projects/dead-00000000/team.db")); await o.post("/state"); assert.equal(existsSync(join(o.home, "projects/dead-00000000/team.db")), false); // looking leaves nothing behind
+});
+test("a team that died is not said to run because another program has its port now", async (t) => {
+  const o = await open(t), port = join(o.home, "projects/dead-00000000/port"), dead = async () => (await o.post("/state")).rooms[0]; const other = createServer((_, r) => { r.end("hello"); }), mute = netServer((c) => { c.on("error", () => {}); });
+  for (const s of [other, mute]) { await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); t.after(() => { s.close(); other.closeAllConnections(); }); writeFileSync(port, String((s.address() as AddressInfo).port)); let up = true; for (let i = 0; i < 20 && up; i++) up = (await dead()).up; assert.equal(up, false); } // a busy system may not say at once whose port that is
 });
 test("what the person clicks goes to the right team, with the person's key, and nothing else does", async (t) => {
   const o = await open(t), room = "demo-app-12ab34cd"; assert.equal((await o.post("/do", { room, cmd: "answer", args: { id: 3, text: "approve", more: 1 } })).text, "ok");

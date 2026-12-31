@@ -16,6 +16,9 @@ export const NO_T3 = "Teams have no T3 to work in. Say which one when you start 
 /** For a tap that was meant for the team before this one. */
 export const OVER = "The team in this folder was started over since then, so nothing was done.";
 
+/** Nobody can tell whether it runs, so nothing says that it does. */
+export const UNSURE = "The team doesn’t answer, so it may still be running. Try again in a moment.";
+
 const some = (what: string[] = []) => (what.length > 3 ? `${what.slice(0, 3).join(", ")} and ${what.length - 3} more` : what.length > 1 ? `${what.slice(0, -1).join(", ")} and ${what.at(-1)}` : what[0] ?? "");
 /** What's in the way of a team in a folder. */
 export function inTheWay({ why, what = [] }: NonNullable<Seen["no"]>): string {
@@ -50,6 +53,7 @@ export function whyNot({ no, what, why }: Acted, doing: string, { place, home }:
   if (no === "t3") return "T3 didn’t take it. Open T3 Code, then try again.";
   if (no === "other") return "This folder belongs to another copy of agent-team.";
   if (no === "over") return OVER;
+  if (no === "unsure") return UNSURE;
   if (no === "gone") return "The team’s folder isn’t there any more.";
   if (no === "not-set-up") return "The team’s safety rules aren’t in the latest commit of its folder, so it can’t work there. Put .claude/settings.json and .team/config.json back, and commit them.";
   if (no === "in-the-way" && why) return inTheWay(why);

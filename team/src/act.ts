@@ -9,7 +9,7 @@ import { setLimit } from "./limits.ts";
 import { setMay, setWish } from "./models.ts";
 import { allowPrs, remoteOf } from "./pr.ts";
 import { git, home, project, settings } from "./project.ts";
-import { isOn, runs, turnOff } from "./runs.ts";
+import { isOn, runs, turnOff, Unsure } from "./runs.ts";
 import { Blocked, engineOf, look, onBranch, onlyOurs, placeCommand, ready, setup, within } from "./setup.ts";
 import { end, inSession, prepare, start } from "./start.ts";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ import { join } from "node:path";
  *  The answer has "ok", or "no" with a word for why. "said" is for a log or for whoever wants to know more. It never has a key in it.
  *  An agent's session can use none of this but "look", as with the command. */
 
-type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed";
+type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "unsure" | "failed";
 class Not extends Error { no: No; more: object; constructor(no: No, said = "", more: object = {}) { super(said); this.no = no; this.more = more; } }
 
 const works = (bin: string, a = ["--version"], env = process.env) => { try { execFileSync(bin, a, { stdio: "ignore", timeout: 20_000, env: { ...env, GH_PROMPT_DISABLED: "1" } }); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "ETIMEDOUT"; } };
@@ -143,5 +143,5 @@ function hostOf(repo: string, remote: string): string | null {
 
 let answer: object;
 try { answer = { ok: true, ...(await act(JSON.parse(readFileSync(0, "utf8")))) }; }
-catch (e) { answer = e instanceof Not ? { no: e.no, said: e.message, ...e.more } : e instanceof Blocked ? { no: "in-the-way", why: e.no } : { no: "failed", said: (e as Error).message }; }
+catch (e) { answer = e instanceof Not ? { no: e.no, said: e.message, ...e.more } : e instanceof Blocked ? { no: "in-the-way", why: e.no } : { no: e instanceof Unsure ? "unsure" : "failed", said: (e as Error).message }; }
 process.stdout.write(`${JSON.stringify(answer)}\n`, () => process.exit(0));

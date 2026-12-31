@@ -75,6 +75,7 @@ test("when it can't be sure, it says so and claims nothing", () => {
   assert.deepEqual(view({ agents: crew }, { run: "crashed" }).agents.map((agent) => agent.words), ["stopped", "stopped"]);
   assert.match(view({ agents: crew }, { run: "crashed" }).line, /without being told to\. Nothing is lost/);
   assert.match(view({ agents: crew }, { run: "quiet" }).line, /doesn’t answer/);
+  assert.deepEqual([view({ agents: crew }, { run: "quiet" }).power.sure, view({ agents: crew }, {}).power.sure], [false, true]);
   assert.equal(view({ ...asks("question", "Which one?") }, { problem: "unreadable" }).asks.length, 1, "what was last known stays");
 });
 

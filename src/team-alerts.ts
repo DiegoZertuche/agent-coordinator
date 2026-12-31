@@ -80,7 +80,7 @@ export class TeamAlerts {
       isSeen: (_row, { kind, since }) => kind !== "card" && Boolean(team?.said.some((one) => ["goal", "tell", "answer", "changes"].includes(one.kind) && one.at > since)),
       reasons: () => {
         const all = new Map<string, Reason>();
-        if (broke) all.set(...failed(setup?.step ?? (run === "up" || run === "quiet" ? "stop" : "coordinator")));
+        if (broke) all.set(...failed(setup?.step ?? (run === "up" || (run === "quiet" && care.failed === "stop") ? "stop" : "coordinator")));
         if (!isRead) return all;
         const now = this.#o.now(), taps = store.teamTaps(id), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "", back?: number) => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, back, ...this.#saidBy(told) });
         if (run === "crashed" && !setup && !broke && !care.doing) card(crashKey(known.since), "The team stopped by itself. Nothing is lost.", undefined);

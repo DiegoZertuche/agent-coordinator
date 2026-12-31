@@ -111,7 +111,7 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     await until("nothing of it runs", () => daemons(repo).length === 0);
     assert.equal((await app.post(`${path}/start`, { of: app.shown().self })).status, 410);
     assert.equal((await app.post(`${path}/back`, {})).status, 204);
-    assert.deepEqual([store.isArchived(id), app.shown().power, daemons(repo).length], [false, { is: "stopped", paused: false, problem: null }, 0]);
+    assert.deepEqual([store.isArchived(id), app.shown().power, daemons(repo).length], [false, { is: "stopped", sure: true, paused: false, problem: null }, 0]);
     await start();
     assert.deepEqual([app.shown().asks[0].id, w.keeps((s) => s.tasks().length)], [plan.id, 0]);
     assert.equal((await yes()).status, 204);

@@ -185,6 +185,21 @@ for (const size of SIZES) test(`an answer to Create that comes after the team is
   assert.equal(await view.locator(".steps").count(), 0);
 });
 
+test("a team that doesn't answer isn't said to run, neither in its settings nor by what archiving would do", async (t) => {
+  const app = await lab(t), { page, view, stand } = app;
+  await app.settings();
+  await view.getByRole("heading", { name: "Running" }).waitFor();
+  stand.silent = true;
+  await view.getByRole("heading", { name: "Doesn’t answer" }).waitFor();
+  assert.match((await view.locator("[data-k=power] .hint").textContent())!, /^The team’s program doesn’t answer right now\./);
+  assert.equal(await button(view, "Stop the team").isEnabled(), true);
+  await page.locator("#listdots").click();
+  assert.match((await page.locator("#menu [data-do=archive]").textContent())!, /If the team is running, it’s stopped first/);
+  await page.keyboard.press("Escape");
+  stand.silent = false;
+  await view.getByRole("heading", { name: "Running" }).waitFor();
+});
+
 for (const size of SIZES) test(`a team stops with one tap, Undo starts it, and a stopped one starts with one tap (${size})`, async (t) => {
   const app = await lab(t, { size }), { page, view, stand, made } = app, downs = () => stand.calls.filter(({ cmd }) => cmd === "down").length;
   await app.settings();

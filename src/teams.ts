@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { NotAllowed } from "./gate.ts";
 import type { Store } from "./store.ts";
 
-/** How a team's own program is. `quiet` takes calls and doesn't answer, `crashed` ended without being told to. */
+/** How a team's own program is. `quiet`: whatever has its port takes calls and doesn't answer, so nobody can be sure that it runs. `crashed` ended without being told to. */
 export type Run = "up" | "starting" | "stopped" | "crashed" | "quiet";
 /** Why a team can't be read. `gone`: it isn't there any more. `version`: kept by another version. `long`: more than a page can show. */
 export type Why = "gone" | "version" | "long" | "unreadable";
@@ -56,8 +56,8 @@ export type Act = { do: "look"; folder: string } | ({ do: "setup"; folder: strin
 export type Told = { repo: string; branch: string | null };
 /** About one team. `of` is the team that was on the screen, and nothing is done to one that was started over in the same folder since. `stop` is for a program that's too old to be told, and `off` only writes down that the user stopped it, for one that doesn't answer. */
 export type ForOne = { of?: string } & ({ do: "start" | "stop" | "off" | "github" } | { do: "limit"; name: string; value: number } | { do: "model"; role: string; model?: string; effort?: string } | { do: "may"; models: string[] | null } | { do: "prs"; on: boolean });
-/** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `over`: another team is in that folder now. `lost`: it ended without a word, or took too long. */
-export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "failed" | "lost";
+/** Why it didn't. `session`: the app runs in an agent's session, where the user's commands are refused. `over`: another team is in that folder now. `unsure`: nobody can tell whether it runs. `lost`: it ended without a word, or took too long. */
+export type No = "session" | "missing" | "no-t3" | "t3" | "other" | "not-set-up" | "gone" | "in-the-way" | "over" | "refused" | "unsure" | "failed" | "lost";
 export type Acted = { ok?: true; no?: No; said?: string; what?: string[]; why?: { why: string; what?: string[] }; access?: Access; repo?: string; place?: string; remote?: boolean; gh?: "ready" | "missing" | "signed-out"; account?: string | null; key?: { name: string; host: string | null } };
 export type Looked = { no: No; what?: string[]; said?: string } | ({ ok: true } & Seen);
 /** `read` is when the agent got it, or null while it waits. `once` is the ID the call came with, `about` what it answers, and `unmerged` the branches of the result before it, if those aren't merged. */
@@ -271,14 +271,14 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     }
   }
 
-  /** Whether nothing of it runs, for sure. Its program says that without what the team keeps, so it's known also when that can't be read. */
-  async isOff(id: string): Promise<boolean> {
+  /** Whether nothing of it runs, for sure. Its program says that without what the team keeps, so it's known also when that can't be read. Null while nobody can tell. */
+  async isOff(id: string): Promise<boolean | null> {
     const { place } = this.#find(id);
     try {
       const { run, problem } = await this.#reader.ask({ ask: "where", place }, this.#o.patience);
-      return problem === "gone" || run === "stopped" || run === "crashed";
+      return problem === "gone" || run === "stopped" || run === "crashed" || (run === "quiet" ? null : false);
     } catch {
-      return false;
+      return null;
     }
   }
 

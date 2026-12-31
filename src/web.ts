@@ -802,7 +802,7 @@ const UNREAD: Known = { run: null, problem: null, team: null, old: false, since:
 const unread = ({ id, name }: Project) => ({ model: null, models: [], id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
 /** How an archived one is, in the words of the group. Nothing there stands out, but whoever opens it sees who's held up. */
 const UNSEEN = { needs: "Waits for you", working: "Still working", resting: "Resting", unsure: "Can’t be read" };
-const restOf = ({ mood, state, off, asks }: ShownTeam) => (mood === "unsure" ? state : `${off ? state : "Running"}${asks.length > 0 ? ", waits for you" : ""}`);
+const restOf = ({ mood, state, off, asks, power }: ShownTeam) => (mood === "unsure" ? state : `${off ? state : power.sure ? "Running" : "Doesn’t answer"}${asks.length > 0 ? ", waits for you" : ""}`);
 type Chatty = { id: string; items: { of: { id: string }; json: string }[] };
 /** Tells what is new about conversations since the last time, as JSON. One that is all the same is left out. */
 function news(): (all: Chatty[]) => string[] {

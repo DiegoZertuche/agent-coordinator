@@ -12,7 +12,7 @@ import { record } from "./office/record.ts";
 import { setLimit, showLimits } from "./limits.ts";
 import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
-import { keepOn, runs, turnOff } from "./runs.ts";
+import { keepOn, running, runs, turnOff } from "./runs.ts";
 import { engineOf, onlyOurs, placeCommand, ready, repoOf, setup } from "./setup.ts";
 import { byAgent, hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
 
@@ -160,7 +160,7 @@ async function up() {
   // The branch that is checked out can be one from before the team, so neither of these asks whether the rules are there.
   const here = repoOf(process.cwd());
   if (here && hadTeam(here)) personOnly(); // so no agent starts a team again that its person stopped
-  if (here && ["up", "quiet"].includes(await runs(project(here).dir))) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); keepOn(project(here).dir); return "already running"; }
+  if (here && await running(project(here).dir)) { if (wishes) throw new Error("the team is already running. Run `team down` first, and then this again"); keepOn(project(here).dir); return "already running"; }
   if (process.env.TEAM_KEY) personOnly();
   if (wishes || first) console.log(await setUp());
   const hooks = placeCommand(byAgent()), { repo } = project(process.cwd()); await start(repo);

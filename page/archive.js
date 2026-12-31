@@ -7,7 +7,7 @@ const FAILED = 'That didn’t work. Try again.', CHANGED = 'This has changed. Lo
 const LATE = 4000;
 /** Whether the team has to be stopped, as far as the page knows. */
 const runs = (t) => ['up', 'starting', 'stopping'].includes(t.power.is);
-const first = (t) => (runs(t) ? 'Stops the team. Whoever is working finishes' : t.power.is === 'unsure' && !t.gone ? 'If the team is running, it’s stopped first' : '');
+const first = (t) => (runs(t) && (t.power.sure || t.power.is !== 'up') ? 'Stops the team. Whoever is working finishes' : ['up', 'unsure'].includes(t.power.is) && !t.gone ? 'If the team is running, it’s stopped first' : '');
 /** The app can't stop what a coordinator started in T3. */
 const goesOn = (p) => (p.mood === 'working' || p.threads.some(({ state }) => state === 'working') ? 'Work that’s running goes on in T3' : '');
 
@@ -56,7 +56,7 @@ export function archive({ S, call, draw, note, offer, isPhone, isBare, open, foc
       else if (t?.power.problem && (one.heard || t.power.problem !== one.old)) { asked = null; note(t.power.problem, 8000); }
       else if (!isThere(one.id)) asked = null; // it was taken off the list
       // Another tap came in between, or the app itself ended. Right after that it still has to look.
-      else if (one.heard && t?.power.is !== 'unsure') { asked = null; if (t) note(`${one.name} ${t.power.is === 'stopped' ? 'has stopped, but it' : 'is running, so it'} isn’t archived.`, 8000); }
+      else if (one.heard && t?.power.is !== 'unsure') { asked = null; if (t) note(t.power.is === 'up' && !t.power.sure ? 'The team doesn’t answer, so it may still be running. Try again in a moment. It isn’t archived.' : `${one.name} ${t.power.is === 'stopped' ? 'has stopped, but it' : 'is running, so it'} isn’t archived.`, 8000); }
     }
     if (back && isThere(back.id)) {
       const { id, name, undone, from } = back;

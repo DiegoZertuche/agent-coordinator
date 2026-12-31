@@ -128,6 +128,21 @@ for (const size of SIZES) test(`another window's tap comes in between: the one t
   assert.deepEqual(away(), []);
 });
 
+test("the app itself ends while the team stops, and then the team doesn't answer: the page doesn't say that it runs", async (t) => {
+  const { app, ids, row, offers, item, says, away, stand, page, hears } = await start(t), id = ids["Weather Desk"], { of } = app.teams;
+  stand.silent = true;
+  await row("Weather Desk").click();
+  await offers();
+  await item.click();
+  await says("Weather Desk is archived as soon as it has stopped.");
+  await page.locator("#down", { hasText: "Stopping…" }).waitFor();
+  app.teamCare.of = () => ({ doing: null, problem: null });
+  app.teams.of = (one) => ({ ...of.call(app.teams, one), ...(one === id && { run: "quiet" as const }) });
+  await hears();
+  await says("The team doesn’t answer, so it may still be running. Try again in a moment. It isn’t archived.");
+  assert.deepEqual(away(), []);
+});
+
 test("the app itself ends while the team stops: once it's back and has looked, the page says that it isn't archived", async (t) => {
   const { page, app, store, made, ids, row, offers, item, note, says, away, stand, hears } = await start(t), id = ids["Weather Desk"], { of } = app.teams;
   stand.silent = true;

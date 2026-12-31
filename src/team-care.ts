@@ -4,14 +4,14 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Problem } from "./board.ts";
 import { NotAllowed } from "./gate.ts";
-import { OVER, whyNot } from "./team-words.ts";
+import { OVER, UNSURE, whyNot } from "./team-words.ts";
 import { SESSION, type Access, type Acted, type Teams } from "./teams.ts";
 
-/** `doing` is what's under way. `problem` is why the last start or stop didn't work. */
-export type Care = { doing: "starting" | "stopping" | null; problem: string | null };
+/** `doing` is what's under way. `problem` is why the last start or stop didn't work, and `failed` which of them that was. */
+export type Care = { doing: "starting" | "stopping" | null; problem: string | null; failed?: "start" | "stop" };
 export type T3Now = Access & { doing: "connecting" | "disconnecting" | null; problem: string | null };
 /** `of` is the team that the last tap was for, and `then` what a stop was for, if it's not only that. */
-type Power = { want: "up" | "down"; of: string; runs: boolean; problem: string | null; then?: () => void };
+type Power = { want: "up" | "down"; of: string; runs: boolean; problem: string | null; then?: () => void; /** It wasn't seen running when nobody could tell. */ unseen?: boolean };
 
 /** The upper limits that can be set on the page, and the least and most of each. */
 export const LIMITS: Record<string, [least: number, most: number]> = { max_working: [1, 200], max_agents: [5, 600], hours_per_goal: [1, 1000], review_attempts: [1, 100], replies_without_you: [1, 1000], steps_per_look: [1, 100] };
@@ -43,11 +43,14 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
 
   of(teamId: string): Care {
     const power = this.#power.get(teamId);
-    return power ? { doing: power.runs ? (power.want === "up" ? "starting" : "stopping") : null, problem: power.runs || (power.want === "down" && this.#ended(teamId)) ? null : power.problem } : NONE;
+    if (!power) return NONE;
+    // Once the team is seen running, it's no problem any more that it may be. If it was seen before, as an older program is, that says nothing.
+    const isOver = power.want === "down" ? this.#seen(teamId, "stopped", "crashed") : power.unseen && this.#seen(teamId, "up"), problem = power.runs || isOver ? null : power.problem;
+    return { doing: power.runs ? (power.want === "up" ? "starting" : "stopping") : null, problem, ...(problem !== null && { failed: power.want === "up" ? "start" as const : "stop" as const }) };
   }
-  /** It may still end after a stop that nobody answered. */
-  #ended(teamId: string): boolean {
-    try { return ["stopped", "crashed"].includes(this.#teams.of(teamId).run ?? ""); } catch { return false; }
+  /** Whether it's seen to be so by now. It may still end after a stop that nobody answered. */
+  #seen(teamId: string, ...runs: string[]): boolean {
+    try { return runs.includes(this.#teams.of(teamId).run ?? ""); } catch { return false; }
   }
 
   /** Only a team on the list, and only if it's still the one that was on the screen. One that's started over in the same folder is another. */
@@ -89,9 +92,13 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
         let problem = await (did === "up" ? this.#start(teamId, power.of) : this.#end(teamId, power.of));
         // One that never ran, or only an older program, gets its name when it starts.
         if (did === "up" && !problem && power.of === "") power.of = this.#teams.of(teamId).team?.self ?? "";
-        if (did === "down" && power.then) problem = problem ? `${problem} It isn’t archived.` : (await this.#teams.isOff(teamId)) ? null : "The team still runs, so it isn’t archived. Try again in a moment.";
+        if (did === "down" && power.then) {
+          const off = problem ? null : await this.#teams.isOff(teamId);
+          problem = off ? null : off === false ? "The team still runs, so it isn’t archived. Try again in a moment." : `${problem ?? UNSURE} It isn’t archived.`;
+        }
         if (power.want !== did) continue;
         power.problem = problem;
+        power.unseen = problem === UNSURE && !this.#seen(teamId, "up");
         if (!problem) power.then?.();
       }
     } catch (error) {
@@ -120,7 +127,7 @@ export class TeamCare extends EventEmitter<{ change: [] }> {
       }
       await wait(500);
     } while (!this.#stopped && Date.now() <= until); // a computer that slept meanwhile doesn't stop a team hours later
-    return "The team doesn’t answer, so it may still be running. Try again in a moment.";
+    return UNSURE;
   }
 
   /** Lets everyone rest, or go on. */

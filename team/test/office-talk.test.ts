@@ -12,7 +12,7 @@ import { browser, CHROME } from "./browser.ts";
 /** The office with one team, whose coordinator has done and said so much that its panel is several screens long. */
 async function open(phone?: string) {
   const home = mkdtempSync(join(tmpdir(), "team-talk-")), was = process.env.AGENT_TEAM_HOME, dir = join(home, "projects/demo-12345678"); process.env.AGENT_TEAM_HOME = home; mkdirSync(dir, { recursive: true });
-  const s = new Store(join(dir, "team.db")), got: any[] = [], team = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { if (b) { const { cmd, args } = JSON.parse(b); got.push([cmd, args]); } r.end(JSON.stringify({ text: "noted" })); }); });
+  const s = new Store(join(dir, "team.db")), got: any[] = [], team = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { if (b) { const { cmd, args } = JSON.parse(b); got.push([cmd, args]); } if (q.method === "GET") r.writeHead(403); r.end(JSON.stringify(q.method === "GET" ? { error: "not allowed" } : { text: "noted" })); }); });
   await new Promise<void>((ok) => team.listen(0, "127.0.0.1", ok)); writeFileSync(join(dir, "port"), String((team.address() as AddressInfo).port)); writeFileSync(join(dir, "person.key"), "k");
   s.set("goal", "ship it"); s.set("goal_state", "active"); s.set("activity:coordinator", "busy"); for (const [n, w] of [["coordinator"], ["coordinator-checker", "coordinator"], ["engineer-1"]]) s.run("insert into agents(name,role,watches,key_hash,state) values(?,?,?,'x','active')", n, w ? "checker" : n.split("-")[0], w ?? null);
   let n = 0; const say = (author: string, text: string, thread = `t${n}`) => s.run("insert into posts values(?,?,?,?,?)", `p${++n}`, thread, author, text, Date.now());

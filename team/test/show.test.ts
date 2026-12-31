@@ -60,7 +60,7 @@ test("it says how the team's program is", async (t) => {
   port(await answers(t, 403, ours(dir))); assert.equal(await run(), "up"); port(await answers(t, 403, OLD)); assert.equal(await run(), "up", "it is there, and from an earlier version");
   port(await answers(t, 403, ours(s.keep("other-0123abcd", x.store)))); assert.equal(await run(), "crashed", "its port went to another team");
   port(await answers(t, 200, "another program")); assert.equal(await run(), "crashed", "its port went to someone else");
-  port(await answers(t, null)); assert.equal(await run(), "quiet", "busy is not gone");
+  port(await answers(t, null)); const own = new Store(join(dir, "team.db")); assert.equal(await run(), "quiet", "busy is not gone: it has the team's own file open"); own.close();
   port("nonsense"); assert.equal(await run(), "crashed"); assert.ok(Math.abs((await s.team("demo-0123abcd")).since - Date.now()) < 60_000, "one end can be told from the next"); starting(process.pid); assert.equal(await run(), "starting", "it comes up again, and its old port is still there");
 });
 test("a team that can't be read says why, and the others are still shown", async (t) => {

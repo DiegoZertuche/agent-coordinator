@@ -63,6 +63,7 @@ test("a start that doesn't work says why in plain words, and never in the team's
   for (const [said, words] of [
     [{ no: "session" }, /started by an agent.*npm start/s], [{ no: "missing", what: ["openboard"] }, /Openboard isn’t installed.*install\.sh/s], [{ no: "missing", what: ["git", "t3"] }, /Git isn’t.*T3’s own command/s], [{ no: "no-t3" }, /COORDINATOR_T3_HOME/],
     [{ no: "t3", said: "SECRET" }, /Open T3 Code/], [{ no: "other", said: "SECRET" }, /another copy/], [{ no: "gone" }, /isn’t there any more/], [{ no: "not-set-up" }, /safety rules/], [{ no: "failed", said: "it did not start:\nSECRET" }, /didn’t start\. What it said last is in .*daemon\.log\.$/], [{ no: "lost" }, /didn’t start/],
+    [{ no: "unsure", said: "SECRET" }, /^The team doesn’t answer, so it may still be running\. Try again in a moment\.$/],
   ] as const) {
     stand.says.start = said as any;
     care.turn(id, "up", self);
@@ -74,6 +75,30 @@ test("a start that doesn't work says why in plain words, and never in the team's
   assert.equal(care.of(id).problem, null, "a new try");
   await still();
   assert.equal(care.of(id).problem, null);
+});
+
+test("a start that couldn't tell whether the team runs says so until it's seen running", async (t) => {
+  const { stand, teams, care, made, id, still, self } = await setup(t), { of } = teams, line = "The team doesn’t answer, so it may still be running. Try again in a moment.";
+  made.stop();
+  stand.says.start = { no: "unsure" };
+  care.turn(id, "up", self);
+  await still();
+  for (const run of ["crashed", "quiet", null, "crashed"] as const) {
+    teams.of = (one) => ({ ...of.call(teams, one), run });
+    assert.deepEqual(care.of(id), { doing: null, problem: line, failed: "start" }, String(run));
+  }
+  teams.of = (one) => ({ ...of.call(teams, one), run: "up" });
+  assert.deepEqual(care.of(id), { doing: null, problem: null });
+});
+
+test("starting again one with an older program says it too if nobody can tell which program that is, although it runs", async (t) => {
+  const { teams, care, id, still, self } = await setup(t), { of } = teams, tried: string[] = [];
+  teams.of = (one) => ({ ...of.call(teams, one), old: true });
+  teams.act = async (_id, what) => { tried.push(what.do); return { no: "unsure" }; };
+  care.turn(id, "up", self);
+  await still();
+  assert.deepEqual([tried, teams.of(id).run], [["start"], "up"]);
+  assert.deepEqual(care.of(id), { doing: null, problem: "The team doesn’t answer, so it may still be running. Try again in a moment.", failed: "start" });
 });
 
 test("a team that doesn't answer a stop isn't said to be stopped, and a lost answer is no problem", async (t) => {
@@ -404,6 +429,15 @@ test("a team that doesn't answer isn't archived, the page says so, and another t
   await archive();
   await still();
   assert.deepEqual([away(), care.of(id).problem], [true, null]);
+});
+
+test("when nobody can tell whether a team still runs, it isn't archived, and nothing says that it runs", async (t) => {
+  const { stand, care, id, made, away, archive, still } = await archiving(t);
+  // It took the stop, and since then something takes calls at its port and doesn't answer.
+  stand.onCall = (_team, cmd) => { if (cmd === "down") { made.up(); stand.silent = true; } };
+  await archive();
+  await still();
+  assert.deepEqual([away(), care.of(id).problem], [false, "The team doesn’t answer, so it may still be running. Try again in a moment. It isn’t archived."]);
 });
 
 test("a team that says it stops and still runs isn't archived", async (t) => {

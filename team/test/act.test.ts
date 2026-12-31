@@ -179,17 +179,31 @@ test("`team up` changes nothing while the team runs, whatever branch is checked 
   c.git(c.at, "checkout", "-q", "before"); const was = head(c); assert.equal(team(c, {}, "up"), "already running\n"); assert.match(team(c, {}, "up", "--check", "true"), /already running[\s\S]*team down/);
   assert.deepEqual([head(c), c.git(c.at, "status", "--porcelain"), await c.pids()], [was, "", pids]);
 });
+/** A team whose program crashed, with a program that says nothing at its old port. `lsof` says for each call of the system's own command, one after the other, what comes of it: it hangs, breaks, finds none, or is the real one. The last one goes on. */
+async function crashed(t: TestContext) {
+  const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), run = async () => (await c.shown({ ask: "where", place })).run, start = () => c.act({ do: "start", repo: c.at }); await start(); const [pid] = await c.pids();
+  const mute = createServer((c) => { c.on("error", () => {}); }); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); t.after(() => mute.close()); const port = join(dir, "port"), real = readFileSync(port, "utf8"), taken = () => writeFileSync(port, String((mute.address() as { port: number }).port));
+  const next = join(c.home, "lsof-next"), lsof = (...how: ("hangs" | "breaks" | "none" | "real")[]) => writeFileSync(next, how.join("\n") + "\n");
+  c.put(join(c.bin, "lsof"), `#!/bin/sh\nhow=$(head -n 1 "${next}"); [ "$(wc -l < "${next}")" -gt 1 ] && { tail -n +2 "${next}" > "${next}.$$"; mv "${next}.$$" "${next}"; }\ncase "$how" in hangs) exec sleep 60;; breaks) kill -9 $$;; none) exit 1;; esac\nexec "$(PATH=/usr/sbin:/usr/bin:/bin command -v lsof)" "$@"\n`, 0o755);
+  const crash = async () => { writeFileSync(port, real); process.kill(Number(pid), "SIGKILL"); for (let i = 0; i < 200 && (await c.pids()).length; i++) await new Promise((r) => setTimeout(r, 25)); taken(); };
+  return { ...c, dir, place, run, start, taken, lsof, crash };
+}
 test("a team that crashed starts again, also when a program that says nothing has its old port", { timeout: LONG }, async (t) => {
-  const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), run = async () => (await c.shown({ ask: "where", place })).run; await c.act({ do: "start", repo: c.at }); const [pid] = await c.pids();
-  const mute = createServer((c) => { c.on("error", () => {}); }); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); t.after(() => mute.close());
-  // While it still runs, a program that doesn't answer is a busy one.
-  const real = readFileSync(join(dir, "port"), "utf8"); writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port)); assert.equal(await run(), "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true });
-  writeFileSync(join(dir, "port"), real); process.kill(Number(pid), "SIGKILL"); for (let i = 0; i < 200 && (await c.pids()).length; i++) await new Promise((r) => setTimeout(r, 25));
-  writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port));
-  // Whose port that is, the system has to say within 3 seconds. Where it takes longer, a team that crashed counts as a busy one, and a start says that it runs already and starts nothing.
-  // That is a known mistake of `stateOf` in runs.ts. This asks again only then, so once that is mended, `said` can go.
-  const said = async <T>(ask: () => Promise<T>, busy: (a: T) => boolean) => { for (;;) { const from = Date.now(), a = await ask(); if (!busy(a) || Date.now() - from < 3000) return a; } };
-  assert.equal(await said(run, (a) => a === "quiet"), "crashed"); assert.deepEqual(await said(() => c.act({ do: "start", repo: c.at }), (a) => a.already), { ok: true, already: false }); assert.equal(await run(), "up"); assert.equal((await c.pids()).length, 1);
+  const c = await crashed(t);
+  // While it still runs, a program that doesn't answer is a busy one, whatever the system says.
+  c.lsof("breaks"); c.taken(); assert.equal(await c.run(), "quiet"); assert.deepEqual(await c.start(), { ok: true, already: true });
+  await c.crash(); c.lsof("none"); assert.equal(await c.run(), "crashed");
+  // On a busy computer the system doesn't say in time whose port that is. A start asks for longer, and doesn't take that for a team that runs.
+  c.lsof("hangs", "none"); assert.deepEqual(await c.start(), { ok: true, already: false }); assert.equal(await c.run(), "up"); assert.equal((await c.pids()).length, 1);
+});
+test("a team from before the lock that crashed starts again too", { timeout: LONG }, async (t) => {
+  const c = await crashed(t); await c.crash(); rmSync(join(c.dir, "running.db")); c.lsof("none"); assert.equal(await c.run(), "crashed"); assert.deepEqual(await c.start(), { ok: true, already: false }); assert.equal((await c.pids()).length, 1);
+});
+test("when nobody can tell whether a team runs, a start says so and starts nothing, and the next one can", { timeout: LONG }, async (t) => {
+  const c = await crashed(t); await c.crash(); c.lsof("hangs", "breaks");
+  assert.equal((await c.start()).no, "unsure"); assert.deepEqual(await c.pids(), []); assert.equal((await c.act({ do: "stop", repo: c.at })).no, "unsure"); assert.equal(await c.run(), "quiet");
+  assert.match(team(c, {}, "up"), /^no: .*does not answer, so it may still be running/); assert.deepEqual(await c.pids(), []);
+  c.lsof("none"); assert.deepEqual(await c.act({ do: "stop", repo: c.at }), { ok: true, already: true }); assert.equal(team(c, {}, "up").split("\n")[0], "running"); assert.equal((await c.pids()).length, 1);
 });
 test("GitHub's command is asked only about a place that it is signed in to, and a key in the environment goes to no other", async (t) => {
   const c = computer(t); c.repo(); c.recorded(); await c.act({ do: "setup", folder: c.at }); c.git(c.at, "remote", "add", "origin", "https://ghe.example.com/a/b.git"); const calls = join(c.home, "gh-calls");

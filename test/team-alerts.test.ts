@@ -180,7 +180,7 @@ test("a team that's only slow has not stopped by itself, and one whose port anot
   made.crash();
   writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
   writeFileSync(join(made.dir, "port"), String(port).trim());
-  // The system has 3 seconds to say whose port it is. Only where it takes longer may the team still count as slow, which is a known mistake of `stateOf` in team/src/runs.ts.
+  // The system has 3 seconds to say whose port it is. Where it takes longer nobody can tell yet, and the app looks again.
   for (const from = performance.now(); texts().length === 0 && performance.now() - from < 3 * MINUTE;) {
     const asked = performance.now();
     await pass(10 * SECOND, 10 * SECOND);
@@ -219,6 +219,18 @@ test("a start that failed, and the next one that fails is news again", async (t)
   await fails();
   await pass(MINUTE);
   assert.equal(texts().length, 2);
+});
+
+test("a start that came to nothing because nobody can tell whether the team runs is told as a start", async (t) => {
+  const { pass, texts, care, teams, stand, id } = await setup(t), tried = new Promise<void>((ok) => care.on("change", () => { if (!care.of(id).doing) ok(); }));
+  stand.silent = true;
+  await pass();
+  assert.equal(teams.of(id).run, "quiet");
+  stand.says.start = { no: "unsure" };
+  care.turn(id, "up", teams.of(id).team!.self);
+  await tried;
+  await pass(MINUTE, 20 * SECOND);
+  assert.deepEqual(texts(), [["phone", "Trail Map", "The team didn’t start."]]);
 });
 
 test("a team that couldn't be made, also before it's on the list, and it leads to its page", async (t) => {

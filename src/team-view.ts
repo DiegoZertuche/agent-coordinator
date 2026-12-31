@@ -29,7 +29,8 @@ export type ShownTeam = {
   /** Nobody is there, or nobody knows. */
   off: boolean; /** It isn't there any more. */ gone: boolean; /** Its program is from before this version, so it can't be told anything. */ old: boolean; goal: string | null; line: string; trouble: string[]; asks: ShownAsk[]; settled: ShownTap[]; /** Agents that can't go on although nothing asks about it. */ restarts: ShownAsk[];
   /** Whether it runs, and why the last start or stop didn't work. */
-  power: { is: "up" | "stopped" | "starting" | "stopping" | "unsure"; paused: boolean; problem: string | null };
+  /** `sure`: not while its program doesn't answer, because then nobody can tell whether it runs. */
+  power: { is: "up" | "stopped" | "starting" | "stopping" | "unsure"; sure: boolean; paused: boolean; problem: string | null };
   /** What the user set for it. Null if that can't be told. */
   set: ShownSet | null;
   /** The goal on the screen, so that the next one can't replace another, or go to a team that was started over. */ goalId: string; briefs: ShownBrief[]; agents: ShownAgent[]; topics: number;
@@ -134,7 +135,7 @@ export class TeamView {
     return {
       id, name, seat, self: team?.self ?? "", mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
-      power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
+      power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), sure: sure && run !== "quiet", paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
       board: { posts: team?.board ?? 0, writes: writes ?? null, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => (typeof thread === "string" ? thread : [])))] },
       agents: team ? this.#agents(id, team, { off, sure, up, asks: up && asks.length > 0, met }) : [],
     };
