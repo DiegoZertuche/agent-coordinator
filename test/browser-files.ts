@@ -55,6 +55,8 @@ async function start(t: Parameters<typeof open>[0], options: Parameters<typeof o
   await page.addInitScript(patient, 10 * LIMIT);
   await page.evaluate(patient, 10 * LIMIT);
   const tiles = page.locator("#added li"), going = page.locator("#going"), send = button(page, "Send");
+  /** Taps Send. While a message is being sent the box takes no tap, also when T3 already shows it. */
+  const press = () => page.locator("#box:not(.sending) #send").click();
   /** Holds every upload after its first part until it's let go. */
   const stuck = () => { let go = () => {}; const gone = new Promise<void>((resolve) => { go = resolve; }); standin.taking = () => gone; return () => { standin.taking = () => {}; go(); }; };
   /** Holds the next send. `lose` lets T3 take it, loses the answer and keeps T3 away until `back`. */
@@ -85,7 +87,7 @@ async function start(t: Parameters<typeof open>[0], options: Parameters<typeof o
     });
     return {
       /** Taps Send and waits until the page has given up. */
-      send: async (next: typeof how = "taken") => { const before = asked; how = next; await send.click(); await until("the page gave up", async () => asked > before && (await page.locator("#box.sending").count()) === 0); },
+      send: async (next: typeof how = "taken") => { const before = asked; how = next; await press(); await until("the page gave up", async () => asked > before && (await page.locator("#box.sending").count()) === 0); },
       answers: () => page.unroute("**/send"),
       show: () => { delete (standin as { push?: unknown }).push; standin.push("mine"); },
       late: async () => { await page.context().request.fetch(late!); },
@@ -93,7 +95,7 @@ async function start(t: Parameters<typeof open>[0], options: Parameters<typeof o
   };
   /** What T3 took: the words, without what the app says about files, and the names of the files. */
   const took = () => standin.took("message.dispatch").map(({ text, attachments }) => [text.split("\n").at(-1), attachments.map((one: any) => one.name)]);
-  return { ...app, tiles, going, send, stuck, holdSend, unheard, took, add: (...files: File[]) => page.locator("#pick").setInputFiles(files),
+  return { ...app, tiles, going, send, press, stuck, holdSend, unheard, took, add: (...files: File[]) => page.locator("#pick").setInputFiles(files),
     /** One byte more than what's taken. */
     addTooLarge: (name: string) => { const path = join(app.dir, name); writeFileSync(path, Buffer.alloc(50 * MB + 1)); return page.locator("#pick").setInputFiles(path); },
     uploaded: (n: number) => until(`${n} are uploaded`, async () => (await tiles.count()) === n && (await page.locator("#added .open").count()) === 0),
@@ -139,17 +141,17 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("only files, also about a task, show without the words T3 sends for them", async (t) => {
-    const { page, add, uploaded, send, sent, view } = await start(t, { board: (board) => { board.addTask("mine", { title: "Logo" }); } });
+    const { page, add, uploaded, press, sent, view } = await start(t, { board: (board) => { board.addTask("mine", { title: "Logo" }); } });
     await add(photo());
     await uploaded(1);
-    await send.click();
+    await press();
     await until("sent", () => sent().length === 1);
     await view.locator(".msg.me [data-large]").waitFor();
     assert.equal((await view.textContent())!.includes("attached one or more"), false);
     await page.locator("#lists [data-open]", { hasText: "Logo" }).click();
     await add(file("notes.txt"));
     await uploaded(1);
-    await send.click();
+    await press();
     await until("sent", () => sent().length === 2);
     assert.equal(sent()[1].text, "About Logo:");
     await view.locator(".msg.me .file", { hasText: "notes.txt" }).waitFor();
@@ -199,7 +201,7 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("30 photos at once, the same one twice and strange names all arrive in their order, once", async (t) => {
-    const { add, uploaded, send, sent, line, tiles, page, view } = await start(t, { size: "phone" }, { mine: chat() });
+    const { add, uploaded, press, sent, line, tiles, page, view } = await start(t, { size: "phone" }, { mine: chat() });
     await page.locator("[data-project=mine]").click();
     const names = [...Array.from({ length: 28 }, (_, i) => `photo ${i + 1}.png`), "same.png", "same.png"];
     await add(...names.map(photo));
@@ -210,7 +212,7 @@ describe("files", { concurrency: 4 }, () => {
     await add(...Array.from({ length: 70 }, (_, i) => file(`more ${i}.txt`)));
     await line.filter({ hasText: "A message can have up to 100 files, so “more 69.txt” wasn’t added." }).waitFor();
     await uploaded(100);
-    await send.click();
+    await press();
     await until("sent", () => sent().length === 1);
     assert.deepEqual(sent()[0].attachments.map((one: any) => one.name).slice(0, 31), [...names, "nöte <b>\"x\" 📎.txt".replace("/", "_")]);
     await until("the box is empty", async () => (await tiles.count()) === 0);
@@ -242,12 +244,12 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("Send before a file is there waits for it, and other words wait for another Send", async (t) => {
-    const { page, box, add, going, send, sent, stuck, says } = await start(t);
+    const { page, box, add, going, press, sent, stuck, says } = await start(t);
     let go = stuck();
     await add(photo());
     await going.filter({ hasText: "Uploading, " }).waitFor();
     await box.pressSequentially("Look"); // typing goes on
-    await send.click();
+    await press();
     await going.filter({ hasText: "Sends when it’s uploaded, " }).waitFor();
     await box.pressSequentially(" here");
     await going.filter({ hasText: "Uploading, " }).waitFor();
@@ -257,7 +259,7 @@ describe("files", { concurrency: 4 }, () => {
     assert.equal(sent().length, 0);
     go = stuck();
     await add(file("a.txt"));
-    await send.click();
+    await press();
     await page.locator(".project").first().waitFor();
     go();
     await says("Look here").waitFor();
@@ -266,12 +268,12 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("T3 going away in the middle of a file: it starts again by itself, and arrives once", async (t) => {
-    const { page, box, add, send, sent, standin, says, line } = await start(t);
+    const { page, box, add, press, sent, standin, says, line } = await start(t);
     let cut = 0;
     standin.taking = (_name, bytes) => { if (bytes > MB && cut++ === 0) { standin.problem = new Error("cut"); standin.drop(); } };
     await add(file("large.bin", Buffer.alloc(6 * MB, 7), "application/octet-stream"));
     await box.fill("Look");
-    await send.click();
+    await press();
     await line.filter({ hasText: "Reconnecting" }).waitFor();
     assert.equal(sent().length, 0);
     standin.problem = null;
@@ -282,11 +284,11 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a question asked while the files of a sent message are still going stays in the chat", async (t) => {
-    const { page, box, add, send, stuck, says, store, going, holdSend } = await start(t), go = stuck(), it = await holdSend(), asks = page.locator("#view .ask .q");
+    const { page, box, add, press, stuck, says, store, going, holdSend } = await start(t), go = stuck(), it = await holdSend(), asks = page.locator("#view .ask .q");
     store.board.addTask("mine", { title: "Logo", state: "working" });
     await add(photo());
     await box.fill("Look here");
-    await send.click();
+    await press();
     await going.waitFor();
     await pause(100);
     store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
@@ -302,12 +304,12 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   for (const size of ["wide", "phone"] as const) test(`a question asked while a message is on its way stays in the chat, and leaves once the user writes after it (${size})`, async (t) => {
-    const { page, box, send, says, store, holdSend } = await start(t, { size }), asks = page.locator("#view .ask .q"), left = () => [...store.board.away("mine")];
+    const { page, box, press, says, store, holdSend } = await start(t, { size }), asks = page.locator("#view .ask .q"), left = () => [...store.board.away("mine")];
     if (size === "phone") await page.locator("[data-project=mine]").first().tap();
     store.board.addTask("mine", { title: "Logo", state: "working" });
     const it = await holdSend();
     await box.fill("Go on");
-    await send.click();
+    await press();
     await it.isHeld;
     store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
     await asks.waitFor();
@@ -319,16 +321,16 @@ describe("files", { concurrency: 4 }, () => {
     await page.unroute("**/send");
     await page.route("**/send", (route) => route.abort(), { times: 1 });
     await box.fill("Take the usual one");
-    await send.click();
+    await press();
     await page.getByText("Not sent").filter({ visible: true }).first().waitFor();
     assert.deepEqual(left(), []);
-    await send.click();
+    await press();
     await says("Take the usual one").waitFor();
     await until("it has left the chat", async () => left().join() === "1" && (await asks.count()) === 0);
   });
 
   test("a question that hasn't got to the page yet stays, also if it was asked before the user tapped", async (t) => {
-    const { app, page, box, send, says, store, hears } = await start(t), heard = () => page.evaluate(() => (window as any).heard as number);
+    const { app, page, box, press, says, store, hears } = await start(t), heard = () => page.evaluate(() => (window as any).heard as number);
     await hears();
     // The page's connection has gone silent, and it hasn't noticed yet. What it was waiting for still comes.
     const was = await page.evaluate(() => { ReadableStreamDefaultReader.prototype.read = () => new Promise(() => {}); return (window as any).heard as number; });
@@ -338,7 +340,7 @@ describe("files", { concurrency: 4 }, () => {
     store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
     await pause(50);
     await box.fill("Go on");
-    await send.click();
+    await press();
     await until("it's sent", async () => (await box.inputValue()) === "");
     await pause(300);
     assert.deepEqual([...store.board.away("mine")], []);
@@ -348,11 +350,11 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a page closed in the middle still has the words and the files, and they go on", async (t) => {
-    const { page, box, add, tiles, going, stuck, uploaded, send, sent, says } = await start(t), go = stuck();
+    const { page, box, add, tiles, going, stuck, uploaded, press, sent, says } = await start(t), go = stuck();
     await box.fill("Look");
     await add(photo(), file("a.txt"), file("b.txt"));
     await until("they're there", async () => (await tiles.count()) === 3);
-    await send.click();
+    await press();
     await page.reload();
     await until("still there", async () => (await tiles.count()) === 3);
     await page.locator("#added img[src^='blob:']").waitFor();
@@ -361,13 +363,13 @@ describe("files", { concurrency: 4 }, () => {
     await uploaded(3);
     assert.equal(await going.isVisible(), false);
     assert.equal(sent().length, 0, "it waits for another tap");
-    await send.click();
+    await press();
     await says("Look").waitFor();
     assert.deepEqual(sent().map((one) => one.attachments.length), [3]);
   });
 
   test("a file that was on its way while the page signed in again is refused with the old sign-in, and goes once more with the new one", async (t) => {
-    const { page, web, box, add, uploaded, send, sent, line, tiles } = await start(t), old = await page.evaluate(() => localStorage.token);
+    const { page, web, box, add, uploaded, press, sent, line, tiles } = await start(t), old = await page.evaluate(() => localStorage.token);
     const before = await holding(page, "**/upload?*");
     await box.fill("Look");
     await add(photo());
@@ -378,7 +380,7 @@ describe("files", { concurrency: 4 }, () => {
     assert.equal(await before.go(), 401);
     await uploaded(1);
     assert.deepEqual([await line.textContent(), await tiles.count()], ["", 1]);
-    await send.click();
+    await press();
     await until("it's sent", () => sent().length === 1);
     assert.equal(sent()[0].attachments.length, 1);
   });
@@ -395,19 +397,19 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("files T3 has no more go once more by themselves, and a lost answer doubles nothing", async (t) => {
-    const { box, add, uploaded, send, sent, standin, says, link } = await start(t);
+    const { box, add, uploaded, send, press, sent, standin, says, link } = await start(t);
     await box.fill("One more");
     await add(photo());
     await uploaded(1);
     standin.files.clear();
-    await send.click();
+    await press();
     await says("One more").waitFor();
     assert.equal(standin.took("message.dispatch").length, 1);
     await box.fill("Another");
     await add(photo());
     await uploaded(1);
     standin.dropAfterDispatch = true;
-    await send.click();
+    await press();
     await says("Another").waitFor();
     await until("connected", () => link.status === "connected");
     await until("the box is empty", async () => (await box.inputValue()) === "" && !(await send.isVisible()));
@@ -416,9 +418,9 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a file added while a message is being sent belongs to the next one", async (t) => {
-    const { box, add, uploaded, send, sent, standin, says, page, tiles, holdSend } = await start(t), it = await holdSend();
+    const { box, add, uploaded, press, sent, standin, says, page, tiles, holdSend } = await start(t), it = await holdSend();
     await box.fill("First words");
-    await send.click();
+    await press();
     await it.isHeld;
     await page.locator("#box.sending").waitFor();
     await add(file("next.txt"));
@@ -428,17 +430,17 @@ describe("files", { concurrency: 4 }, () => {
     await says("First words").waitFor();
     await uploaded(1);
     await page.unroute("**/send");
-    await send.click();
+    await press();
     await until("sent", () => sent().length === 2);
     assert.deepEqual(standin.took("message.dispatch").map((one) => one.attachments.length), [0, 1]);
   });
 
   test("only files, with Send tapped while they're still being prepared, go out by themselves", async (t) => {
-    const { page, add, addTooLarge, going, send, sent, line, tiles } = await start(t);
+    const { page, add, addTooLarge, going, press, sent, line, tiles } = await start(t);
     let go = await holdPictures(page);
     await add(photo());
     await going.filter({ hasText: "Adding 1 of 1" }).waitFor();
-    await send.click();
+    await press();
     await going.filter({ hasText: "Sends when" }).waitFor();
     assert.equal(sent().length, 0);
     await go();
@@ -449,7 +451,7 @@ describe("files", { concurrency: 4 }, () => {
     await line.filter({ hasText: "too large" }).waitFor();
     go = await holdPictures(page);
     await add(photo(), file("empty.txt", ""));
-    await send.click();
+    await press();
     await going.filter({ hasText: "Sends when" }).waitFor();
     await go();
     await line.filter({ hasText: "“empty.txt” is empty" }).waitFor();
@@ -459,12 +461,12 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a file added while a message is on its way whose answer gets lost: neither is lost, and nothing is doubled", async (t) => {
-    const { box, add, uploaded, send, standin, tiles, says, holdSend } = await start(t);
+    const { box, add, uploaded, press, standin, tiles, says, holdSend } = await start(t);
     await box.fill("Deploy it");
     await add(file("a.txt"));
     await uploaded(1);
     const it = await holdSend();
-    await send.click();
+    await press();
     await it.isHeld;
     await add(file("next.txt"));
     await it.lose();
@@ -473,19 +475,19 @@ describe("files", { concurrency: 4 }, () => {
     await says("Deploy it").waitFor();
     await uploaded(1);
     assert.deepEqual([await box.inputValue(), await tiles.allTextContents()], ["", ["next.txt"]], "only what T3 doesn't have is left");
-    await send.click();
+    await press();
     await until("sent", () => standin.took("message.dispatch").length === 2);
     assert.deepEqual(standin.took("message.dispatch").map(({ text, attachments }) => [text.slice(0, 9), attachments.map((one: any) => one.name)]), [["Deploy it", ["a.txt"]], ["[User att", ["next.txt"]]]);
   });
 
   test("a file that waits behind another project's never joins a message T3 may have", async (t) => {
-    const { page, box, add, send, standin, tiles, holdSend, uploaded } = await start(t, {}, { mine: chat(), other: chat() });
+    const { page, box, add, press, standin, tiles, holdSend, uploaded } = await start(t, {}, { mine: chat(), other: chat() });
     const go = await holdPictures(page);
     await add(photo("mine 1.png"), photo("mine 2.png"));
     await page.locator("[data-project=other]").click();
     await box.fill("Second project");
     const it = await holdSend();
-    await send.click();
+    await press();
     await it.isHeld;
     await add(file("later.txt"));
     await it.lose();
@@ -499,7 +501,7 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("words sent again about another task aren't taken for the ones T3 has", async (t) => {
-    const { page, box, add, uploaded, send, unheard, took, line, stuck, going, tiles } = await start(t, { board: (board) => { for (const title of ["Logo", "Fonts"]) board.addTask("mine", { title }); } });
+    const { page, box, add, uploaded, press, unheard, took, line, stuck, going, tiles } = await start(t, { board: (board) => { for (const title of ["Logo", "Fonts"]) board.addTask("mine", { title }); } });
     const task = (name: string) => page.locator("#lists [data-open]", { hasText: name }).click();
     await task("Logo");
     await box.fill("Looks good");
@@ -511,7 +513,7 @@ describe("files", { concurrency: 4 }, () => {
     await pause(500);
     assert.deepEqual([await box.inputValue(), await line.textContent()], ["Looks good", "Not sent. Your message is still here."]);
     await it.answers();
-    await send.click();
+    await press();
     await until("both are there", () => took().length === 2);
     await until("the box is empty", async () => (await box.inputValue()) === "");
     // The same while the second one waits for a file.
@@ -525,7 +527,7 @@ describe("files", { concurrency: 4 }, () => {
     await add(file("b.txt"));
     await until("it's added", async () => (await tiles.count()) === 2);
     await again.answers();
-    await send.click();
+    await press();
     await going.filter({ hasText: "Sends when" }).waitFor();
     again.show();
     await pause(300);
@@ -558,7 +560,7 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a message that is the same again is the same message, whatever was added in between", async (t) => {
-    const { page, box, add, uploaded, send, unheard, took, line } = await start(t);
+    const { page, box, add, uploaded, press, unheard, took, line } = await start(t);
     await box.fill("Deploy it");
     const it = await unheard();
     await it.send("taken");
@@ -568,7 +570,7 @@ describe("files", { concurrency: 4 }, () => {
     await uploaded(1);
     await button(page, "Take off b.txt").click();
     await it.answers();
-    await send.click();
+    await press();
     await until("the box is empty", async () => (await box.inputValue()) === "");
     assert.deepEqual(took(), [["Deploy it", []]]);
     it.show();
@@ -591,13 +593,13 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a file added just as T3 has lost the others: the message goes, or the page says that it didn't", async (t) => {
-    const { page, box, add, uploaded, send, standin, took, line, holdSend, stuck, tiles } = await start(t);
+    const { page, box, add, uploaded, press, standin, took, line, holdSend, stuck, tiles } = await start(t);
     await box.fill("Look");
     await add(file("a.txt"));
     await uploaded(1);
     standin.files.clear();
     const it = await holdSend(), go = stuck();
-    await send.click();
+    await press();
     await it.isHeld;
     await add(file("b.txt"));
     await until("it's ready to join", async () => (await kept(page)) === 2);
@@ -608,13 +610,13 @@ describe("files", { concurrency: 4 }, () => {
     assert.equal(took().length, 0);
     assert.equal(await line.textContent(), "Not sent. Your message is still here.");
     await page.unroute("**/send");
-    await send.click();
+    await press();
     await until("sent", () => took().length === 1);
     assert.deepEqual(took(), [["Look", ["a.txt", "b.txt"]]]);
   });
 
   test("a message that waits for its files still goes when the one before turns up", async (t) => {
-    const { box, add, uploaded, send, unheard, took, tiles, going, stuck } = await start(t);
+    const { box, add, uploaded, press, unheard, took, tiles, going, stuck } = await start(t);
     await box.fill("Look");
     await add(file("a.txt"));
     await uploaded(1);
@@ -623,7 +625,7 @@ describe("files", { concurrency: 4 }, () => {
     await it.answers();
     await add(file("b.txt"));
     await box.fill("And this one");
-    await send.click();
+    await press();
     await going.filter({ hasText: "Sends when" }).waitFor();
     it.show();
     await until("only the new one is left", async () => (await tiles.count()) === 1);
@@ -634,10 +636,10 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("why a file wasn't added stays when the message on its way arrives", async (t) => {
-    const { box, add, send, says, line, holdSend } = await start(t);
+    const { box, add, press, says, line, holdSend } = await start(t);
     await box.fill("First words");
     const it = await holdSend();
-    await send.click();
+    await press();
     await it.isHeld;
     await add(file("empty.txt", ""));
     await line.filter({ hasText: "“empty.txt” is empty" }).waitFor();
@@ -648,7 +650,7 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   for (const lose of [false, true]) test(`a file sent about a thread that is settled meanwhile still goes to the coordinator, once${lose ? ", also with T3 gone in between" : ""}`, async (t) => {
-    const { page, box, add, send, standin, store, stuck, going, took, tiles, link } = await start(t, { settleEvery: 20, board: (board, standin) => { board.addTask("mine", { title: "Logo", state: "working" }); board.link("mine", 1, standin.work("mine", "worker", new Thread().ask("Draw it.", { from: "agent" }).says("Drawn.").end()), "Draw it."); } });
+    const { page, box, add, press, standin, store, stuck, going, took, tiles, link } = await start(t, { settleEvery: 20, board: (board, standin) => { board.addTask("mine", { title: "Logo", state: "working" }); board.link("mine", 1, standin.work("mine", "worker", new Thread().ask("Draw it.", { from: "agent" }).says("Drawn.").end()), "Draw it."); } });
     standin.threads.get("thread-worker")!.title = "Draw the logo";
     standin.push("worker");
     await page.locator("#lists [data-open=t1]").click();
@@ -658,7 +660,7 @@ describe("files", { concurrency: 4 }, () => {
     const go = stuck();
     await add(file("sketch.txt"));
     await box.fill("Like this");
-    await send.click();
+    await press();
     await going.filter({ hasText: "Sends when" }).waitFor();
     store.board.changeTask("mine", 1, { state: "done" });
     await until("the thread is settled", () => standin.took("thread.settle").length === 1);
@@ -674,7 +676,7 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("the browser's storage failing once loses no file", async (t) => {
-    const { page, add, uploaded, box, send, says, line } = await start(t);
+    const { page, add, uploaded, box, press, says, line } = await start(t);
     await page.evaluate(() => {
       const { get } = IDBObjectStore.prototype;
       let left = 3; // as when an iPhone has closed the connection to it
@@ -684,7 +686,7 @@ describe("files", { concurrency: 4 }, () => {
     await uploaded(1);
     assert.equal(await line.textContent(), "");
     await box.fill("Look");
-    await send.click();
+    await press();
     await says("Look").waitFor();
   });
 
@@ -715,16 +717,16 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("after T3 has said no for a while, Send works again", async (t) => {
-    const { box, add, uploaded, send, standin, line, says } = await start(t);
+    const { box, add, uploaded, press, standin, line, says } = await start(t);
     await box.fill("Look");
     await add(file("a.txt"));
     await uploaded(1);
     standin.before = (what) => { if (what === "message.dispatch") throw new Declined("T3 has trouble."); };
-    await send.click();
+    await press();
     await line.filter({ hasText: "Not sent. Your message is still here." }).waitFor();
     assert.ok(standin.uploads.length <= 3, `${standin.uploads.length} uploads`);
     standin.before = () => {};
-    await send.click();
+    await press();
     await says("Look").waitFor();
     assert.equal(standin.took("message.dispatch").length, 1);
   });
@@ -771,14 +773,14 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a file that doesn't go through is said, and Send tries again", async (t) => {
-    const { box, page, add, line, send, says } = await start(t);
+    const { box, page, add, line, press, says } = await start(t);
     await page.route("**/upload?*", (route) => route.fulfill({ status: 502, body: "{}" }));
     await box.fill("Look");
     await add(file("a.txt"));
-    await send.click();
+    await press();
     await line.filter({ hasText: "“a.txt” didn’t go through. Tap Send to try again." }).waitFor();
     await page.unroute("**/upload?*");
-    await send.click();
+    await press();
     await says("Look").waitFor();
   });
 
@@ -806,7 +808,7 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   for (const size of ["wide", "phone", "slim", "sideways"] as const) test(`${size}: what's added, on its way, too large and sent`, async (t) => {
-    const { page, add, addTooLarge, box, going, tiles, line, send, view, standin } = await start(t, { size, still: true, board: () => {} }, mockup());
+    const { page, add, addTooLarge, box, going, tiles, line, press, view, standin } = await start(t, { size, still: true, board: () => {} }, mockup());
     await page.locator("[data-project=postcard]").first().click();
     await page.getByText("So much better already.").waitFor();
     await add(await garden(page), file("the front page.png", readFileSync(PICTURE), "image/png"), file("price list.pdf", "x", "application/pdf"));
@@ -833,7 +835,7 @@ describe("files", { concurrency: 4 }, () => {
     await line.filter({ hasText: "too large" }).waitFor();
     assert.deepEqual(await sideways(page), []);
     await picture(page, `${size}-files-too-large`);
-    await send.click();
+    await press();
     await view.locator(".msg.me [data-large] img[src]").nth(2).waitFor();
     await until("at the end", async () => (await view.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)) < 2);
     assert.deepEqual(await sideways(page), []);
