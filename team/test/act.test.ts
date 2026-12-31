@@ -33,6 +33,8 @@ function computer(t: TestContext) {
   return { home, at, put, env, act, git, repo, recorded, shown, pids, bin, calls: () => (existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "") };
 }
 
+/** Only ends a test that hangs. Four at a time, and next to other tests, one that starts teams can take a minute. */
+const LONG = 240_000;
 describe("what the app does for the person", { concurrency: 4 }, () => {
 test("it says what a team in a folder would mean, and changes nothing", async (t) => {
   const c = computer(t), look = (folder: string) => c.act({ do: "look", folder }), dirs = () => execFileSync("find", [join(c.home, "code"), "-not", "-path", "*/.git/*"], { encoding: "utf8" });
@@ -68,20 +70,20 @@ test("what is missing on the computer is named before anything is changed", asyn
   rmSync(join(c.bin, "openboard")); assert.deepEqual([(await set()).no, (await set()).what], ["missing", ["openboard"]]); assert.deepEqual((await c.act({ do: "look", folder: c.at })).missing, ["openboard"]);
   c.put(join(c.bin, "openboard"), "#!/bin/sh\n", 0o755); if (COPY) assert.equal((await set({ AGENT_TEAM_T3_HOME: "" })).no, "no-t3"); assert.equal(existsSync(join(c.at, ".git")), false);
 });
-test("a team is started, goes on by itself, and a second start changes nothing", { timeout: 60_000 }, async (t) => {
+test("a team is started, goes on by itself, and a second start changes nothing", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at });
   assert.equal((await c.shown({ ask: "where", place })).problem, "gone"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: false });
   assert.equal((await c.shown({ ask: "where", place })).run, "up"); const [pid] = await c.pids(); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true }); assert.deepEqual(await c.pids(), [pid]);
   const seen = await c.act({ do: "look", folder: c.at }); assert.deepEqual([seen.run, seen.team], ["up", { goal: null, goal_id: 0, state: "none" }]);
 });
-test("what was meant for a team that was started over in the same folder does nothing", { timeout: 60_000 }, async (t) => {
+test("what was meant for a team that was started over in the same folder does nothing", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), file = join(c.at, ".team/config.json"), was = readFileSync(file, "utf8");
   const all = (of: unknown) => [{ do: "start" }, { do: "stop" }, { do: "limit", name: "max_working", value: 9 }, { do: "prs", on: true }, { do: "may", models: null }, { do: "model", role: "engineer" }].map((q) => ({ ...q, repo: c.at, of }));
   assert.equal((await c.act({ do: "start", repo: c.at, of: "" })).ok, true, "one that never ran has no name yet"); const { team: { self } } = await c.shown({ ask: "team", place }), [pid] = await c.pids();
   for (const q of [...all("0123456789abcdef"), ...all(""), ...all(5)]) assert.equal((await c.act(q)).no, "over", q.do);
   assert.deepEqual([await c.pids(), readFileSync(file, "utf8")], [[pid], was]); assert.equal((await c.act({ do: "limit", repo: c.at, name: "max_working", value: 9, of: self })).ok, true); assert.ok(existsSync(dir));
 });
-test("a program from before it said which team it is is stopped without getting a key", { timeout: 60_000 }, async (t) => {
+test("a program from before it said which team it is is stopped without getting a key", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place); await c.act({ do: "start", repo: c.at }); await c.act({ do: "stop", repo: c.at });
   assert.deepEqual([await c.pids(), (await c.shown({ ask: "where", place })).run], [[], "stopped"], "one from now can be stopped like this too"); assert.equal((await c.act({ do: "stop", repo: c.at })).ok, true, "there is nothing to stop");
   // It keeps the team's own file open, answers as it always did, and writes down whatever it gets.
@@ -100,14 +102,14 @@ createServer((q, r) => { let s = ""; q.on("data", (d) => (s += d)).on("end", () 
   // Another program got the port that this team had.
   const other = old("other", join(c.home, "other.db")); await isUp(); const r = await c.act({ do: "stop", repo: c.at }); assert.deepEqual([r.no, other.exitCode], ["failed", null], JSON.stringify(r)); assert.equal(existsSync(join(c.home, "got")) ? readFileSync(join(c.home, "got"), "utf8") : "", "");
 });
-test("a team starts also while someone looks whether it runs, and names in the environment don't reach what it starts", { timeout: 60_000 }, async (t) => {
+test("a team starts also while someone looks whether it runs, and names in the environment don't reach what it starts", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const env = join(c.home, "env"), { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place);
   // The lock is taken just when the program asks for it the first time. The port is still there from one that crashed.
   const busy = c.put(join(c.home, "busy.mjs"), `import { writeFileSync } from "node:fs"; import { DatabaseSync } from "node:sqlite"; if (process.argv[1]?.endsWith("daemon.ts")) { writeFileSync(${JSON.stringify(env)}, JSON.stringify(process.env)); const was = DatabaseSync.prototype.exec; let n = 0; DatabaseSync.prototype.exec = function (sql) { if (sql === "begin exclusive" && !n++) throw new Error("database is locked"); return was.call(this, sql); }; }`);
   c.put(join(dir, "port"), "1"); const r = await c.act({ do: "start", repo: c.at }, { NODE_OPTIONS: `--import=${busy}`, GIT_DIR: join(c.home, "nowhere"), GIT_INDEX_FILE: join(c.home, "none") }); assert.deepEqual(r, { ok: true, already: false }); assert.equal((await c.pids()).length, 1);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(env, "utf8"))).filter((name) => ["GIT_DIR", "GIT_INDEX_FILE"].includes(name)), []);
 });
-test("a start that cannot work says why", { timeout: 60_000 }, async (t) => {
+test("a start that cannot work says why", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); assert.equal((await c.act({ do: "start", repo: c.at })).no, "not-set-up"); assert.equal((await c.act({ do: "start", repo: join(c.home, "nowhere") })).no, "gone");
   c.recorded(); await c.act({ do: "setup", folder: c.at }); c.put(join(c.home, "messages.ts"), "export default () => ({ setup: async () => { throw new Error('the board is broken'); }, close: async () => {} });\n");
   const r = await c.act({ do: "start", repo: c.at }); assert.equal(r.no, "failed"); assert.match(r.said, /the board is broken/); assert.deepEqual(await c.pids(), []);
@@ -119,7 +121,7 @@ test("inside an agent's session it only looks", async (t) => {
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const q of [{ do: "setup", folder: c.at }, { do: "start", repo: c.at }, { do: "stop", repo: c.at }, { do: "limit", repo: c.at, name: "max_working", value: 9 }, { do: "prs", repo: c.at, on: true }, { do: "model", repo: c.at, role: "engineer", model: "x" }, { do: "may", repo: c.at, models: [] }, { do: "connect" }, { do: "disconnect" }]) assert.equal((await c.act(q, env)).no, "session", q.do);
   assert.equal(readFileSync(join(c.at, ".team/config.json"), "utf8"), file); assert.deepEqual(await c.pids(), []); assert.equal((await c.act({ do: "look", folder: c.at }, { CLAUDECODE: "1" })).ok, true);
 });
-test("limits, models and pull requests are changed where the team reads them, and show with who chose what", { timeout: 60_000 }, async (t) => {
+test("limits, models and pull requests are changed where the team reads them, and show with who chose what", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at });
   const set = async () => (await c.shown({ ask: "team", place, repo: c.at })).team.set, ok = async (q: object) => assert.equal((await c.act({ repo: c.at, ...q })).ok, true, JSON.stringify(q));
   let s = await set(); assert.deepEqual([s.limits.max_working, s.limits.max_agents, s.prs, s.models.may, s.problem], [20, 60, false, null, null]); assert.deepEqual(s.models.all.map((m: any) => m.name), ["big-2", "small-2"]); assert.deepEqual(s.models.roles[0], { role: "coordinator", by: null, on: null, else: null });
@@ -150,13 +152,13 @@ test("the account that pull requests would come from is the active one, for the 
 /** The command itself, as a person or in an agent's session. */
 const team = (c: ReturnType<typeof computer>, more: NodeJS.ProcessEnv, ...a: string[]) => { try { return execFileSync(join(import.meta.dirname, "../bin/team"), a, { cwd: c.at, env: { ...c.env, TEAM_NODE: process.execPath, ...more }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { return `no: ${(e as { stderr: string }).stderr}`; } };
 const head = (c: ReturnType<typeof computer>, branch = "HEAD") => c.git(c.at, "rev-parse", branch).trim();
-test("no agent starts a team that its person stopped, also not on a branch without the rules", { timeout: 60_000 }, async (t) => {
+test("no agent starts a team that its person stopped, also not on a branch without the rules", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); c.git(c.at, "branch", "before"); await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at }); assert.equal((await c.pids()).length, 1); await c.act({ do: "stop", repo: c.at });
   c.git(c.at, "checkout", "-q", "before"); const was = head(c);
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const a of [[], ["--check", "true"]]) { assert.match(team(c, env, "up", ...a), /^no: [\s\S]*person/); assert.deepEqual([await c.pids(), head(c), c.git(c.at, "status", "--porcelain")], [[], was, ""]); }
   assert.match(team(c, {}, "up"), /running/); assert.equal((await c.pids()).length, 1, "its person can");
 });
-test("an agent that tries another copy of this program leaves the hooks of the person's teams with the one they call", { timeout: 60_000 }, async (t) => {
+test("an agent that tries another copy of this program leaves the hooks of the person's teams with the one they call", { timeout: LONG }, async (t) => {
   const c = computer(t), hooks = join(c.home, "state/bin/team"), own = realpathSync(join(import.meta.dirname, "../bin/team")), other = join(c.home, "it's installed/bin/team"), now = () => readFileSync(hooks, "utf8");
   const calls = (program: string, more = "") => { c.put(hooks, `#!/bin/sh\n${more}TEAM_NODE='/a/node' exec '${program.replaceAll("'", `'\\''`)}' "$@"\n`, 0o755); return now(); }, mine = () => now().endsWith(`exec '${own}' "$@"\n`) && !now().includes("/a/node");
   c.put(other, "#!/bin/sh\n", 0o755); c.recorded();
@@ -172,18 +174,21 @@ test("an agent that tries another copy of this program leaves the hooks of the p
   calls(other); assert.doesNotMatch(team(c, {}, "setup"), /hooks/); assert.ok(mine());
   for (const env of [{}, { T3CODE_THREAD_ID: "thread" }]) { calls(other); assert.equal((await c.act({ do: "start", repo: c.at }, env)).ok, true); assert.ok(mine()); await c.act({ do: "stop", repo: c.at }); }
 });
-test("`team up` changes nothing while the team runs, whatever branch is checked out", { timeout: 60_000 }, async (t) => {
+test("`team up` changes nothing while the team runs, whatever branch is checked out", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); c.git(c.at, "branch", "before"); await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at }); const pids = await c.pids();
   c.git(c.at, "checkout", "-q", "before"); const was = head(c); assert.equal(team(c, {}, "up"), "already running\n"); assert.match(team(c, {}, "up", "--check", "true"), /already running[\s\S]*team down/);
   assert.deepEqual([head(c), c.git(c.at, "status", "--porcelain"), await c.pids()], [was, "", pids]);
 });
-test("a team that crashed starts again, also when a program that says nothing has its old port", { timeout: 60_000 }, async (t) => {
+test("a team that crashed starts again, also when a program that says nothing has its old port", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place), run = async () => (await c.shown({ ask: "where", place })).run; await c.act({ do: "start", repo: c.at }); const [pid] = await c.pids();
-  const mute = createServer(() => {}); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); t.after(() => mute.close());
+  const mute = createServer((c) => { c.on("error", () => {}); }); await new Promise<void>((ok) => mute.listen(0, "127.0.0.1", ok)); t.after(() => mute.close());
   // While it still runs, a program that doesn't answer is a busy one.
   const real = readFileSync(join(dir, "port"), "utf8"); writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port)); assert.equal(await run(), "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true });
   writeFileSync(join(dir, "port"), real); process.kill(Number(pid), "SIGKILL"); for (let i = 0; i < 200 && (await c.pids()).length; i++) await new Promise((r) => setTimeout(r, 25));
-  writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port)); assert.equal(await run(), "crashed"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: false }); assert.equal(await run(), "up"); assert.equal((await c.pids()).length, 1);
+  writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port));
+  // Whose port that is, the system has to say within 3 seconds. Until it does, the team counts as a busy one, so on a computer that takes longer it is asked again.
+  const said = async <T>(ask: () => Promise<T>, busy: (a: T) => boolean) => { for (;;) { const from = Date.now(), a = await ask(); if (!busy(a) || Date.now() - from < 3000) return a; } };
+  assert.equal(await said(run, (a) => a === "quiet"), "crashed"); assert.deepEqual(await said(() => c.act({ do: "start", repo: c.at }), (a) => a.already), { ok: true, already: false }); assert.equal(await run(), "up"); assert.equal((await c.pids()).length, 1);
 });
 test("GitHub's command is asked only about a place that it is signed in to, and a key in the environment goes to no other", async (t) => {
   const c = computer(t); c.repo(); c.recorded(); await c.act({ do: "setup", folder: c.at }); c.git(c.at, "remote", "add", "origin", "https://ghe.example.com/a/b.git"); const calls = join(c.home, "gh-calls");

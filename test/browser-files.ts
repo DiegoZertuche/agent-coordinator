@@ -283,7 +283,7 @@ describe("files", { concurrency: 4 }, () => {
     await box.fill("Look here");
     await send.click();
     await going.waitFor();
-    await pause(100);
+    await pause(2_000); // the app reckons back to the tap from when the message gets to it, and on a busy computer that way takes a while too
     store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
     await asks.waitFor();
     await pause(100);

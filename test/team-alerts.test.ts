@@ -180,7 +180,7 @@ test("a team that's only slow has not stopped by itself, and one whose port anot
   made.crash();
   writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
   writeFileSync(join(made.dir, "port"), String(port).trim());
-  for (let looks = 0; looks < 10 && texts().length === 0; looks++) await pass(10 * SECOND, 10 * SECOND); // a busy computer may take a while to say whose port it is, and until then the team counts as slow
+  for (const from = performance.now(); texts().length === 0 && performance.now() - from < 3 * MINUTE;) await pass(10 * SECOND, 10 * SECOND); // a busy computer may take a while to say whose port it is, and until then the team counts as slow
   assert.deepEqual([teams.of(id).run, texts()], ["crashed", [["phone", "Trail Map", "The team stopped by itself. Nothing is lost."]]]);
 });
 

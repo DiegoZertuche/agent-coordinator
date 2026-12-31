@@ -72,7 +72,15 @@ test("what the user writes is on the team's board once, as theirs, in the thread
   assert.deepEqual([args.once, args.of], ["another-message", made.self]);
 });
 test("it's there once, also when the answer to it got lost", async (t) => {
-  const { write, mine, stand, made } = await setup(t);
+  const { write: tap, mine, stand, made } = await setup(t);
+  /** On a busy computer the app may not hear in time how the team is, and then it doesn't ask it. So this taps again until the team was reached. */
+  const write = async (...given: Parameters<typeof tap>) => {
+    for (let tries = 0; ; tries++) {
+      const calls = stand.calls.length, cuts = stand.cut.length, answer = await tap(...given);
+      if (stand.calls.length > calls || stand.cut.length < cuts || tries === 20) return answer;
+      assert.equal(answer[0], 502);
+    }
+  };
   stand.cut = ["after"];
   assert.equal((await write("hello"))[0], 502);
   const [status, { thread }] = await write("hello");

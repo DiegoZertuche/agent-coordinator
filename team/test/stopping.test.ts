@@ -95,15 +95,17 @@ function place(t: TestContext) {
   return { home, repo, dir, env, command, team: (...a: string[]) => command({}, ...a), pids, until, kept: () => new Store(join(dir, "team.db"), true) };
 }
 
+/** Only ends a test that hangs. Four at a time, and next to other tests, one that starts teams can take a minute. */
+const LONG = 240_000;
 describe("stopping and starting the program itself", { concurrency: 4 }, () => {
-test("two that start a team at the same time start one", { timeout: 60_000 }, async (t) => {
+test("two that start a team at the same time start one", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup");
   for (const said of await Promise.all([p.team("up"), p.team("up"), p.team("up")])) assert.match(said, /running/);
   await p.until("only one is left", async () => (await p.pids()).length === 1); assert.equal(await runs(p.dir), "up");
   await p.team("goal", "g"); await p.until("one coordinator", () => { const s = p.kept(); try { return s.agent("coordinator")?.session; } finally { s.close(); } });
   await p.team("down"); await p.until("it has ended", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "stopped");
 });
-test("a team that is started again while the last one still ends waits for it", { timeout: 60_000 }, async (t) => {
+test("a team that is started again while the last one still ends waits for it", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g");
   await p.until("it is in the middle of something", () => existsSync(slow));
   await p.team("down"); await p.until("it takes no more calls", async () => (await runs(p.dir)) === "stopped"); assert.equal((await p.pids()).length, 1, "it still ends what it began");
@@ -114,7 +116,7 @@ test("a team that is started again while the last one still ends waits for it", 
   assert.match(await up, /running/); assert.equal((await p.pids()).length, 1);
   const s = p.kept(); try { assert.equal(s.agents().filter((a) => a.name === "coordinator" && a.session).length, 1); assert.ok(Number(s.get("alive")) > 0); } finally { s.close(); }
 });
-test("a stop with an ID counts once, also when the team runs again by then", { timeout: 60_000 }, async (t) => {
+test("a stop with an ID counts once, also when the team runs again by then", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up");
   const down = async (args: object = {}) => (await fetch(`http://127.0.0.1:${readFileSync(join(p.dir, "port"), "utf8")}/rpc`, { method: "POST", headers: { "x-agent-team": "1" }, body: JSON.stringify({ key: readFileSync(join(p.dir, "person.key"), "utf8").trim(), cmd: "down", args: { once: "tap-1", ...args } }) })).status;
   const s = p.kept(), of = s.get("self"); s.close();
@@ -122,27 +124,27 @@ test("a stop with an ID counts once, also when the team runs again by then", { t
   assert.equal(await down({ of }), 200); await p.until("it has ended", async () => (await p.pids()).length === 0); await p.team("up");
   assert.equal(await down({ of }), 200); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up");
 });
-test("an agent cannot start a team again that its person stopped, and hears what to do", { timeout: 60_000 }, async (t) => {
+test("an agent cannot start a team again that its person stopped, and hears what to do", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own)); await p.team("down");
   await p.until("it has ended", async () => (await p.pids()).length === 0);
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k", TEAM_DIR: p.dir }]) await assert.rejects(p.command(env, "up"), /inside an agent session/);
   const said = await new Promise<string>((ok) => execFile(own, ["tasks"], { cwd: p.repo, env: p.env }, (_e, _o, r) => ok(r))); assert.match(said, /has stopped\. Commit your work and end your turn/); assert.doesNotMatch(said, /team up/);
   assert.deepEqual(await p.pids(), []);
 });
-test("what an agent was saying when its person stopped the team is written down before the program ends", { timeout: 60_000 }, async (t) => {
+test("what an agent was saying when its person stopped the team is written down before the program ends", { timeout: LONG }, async (t) => {
   const p = place(t); writeFileSync(join(p.home, "messages.ts"), `import { existsSync, writeFileSync } from "node:fs"; import { FakeMessages } from ${JSON.stringify(join(import.meta.dirname, "../src/connectors/messages/fake.ts"))};
 const made = new FakeMessages(), post = made.post.bind(made); made.post = async (...a) => { if (a[1].includes("which colour")) { writeFileSync(${JSON.stringify(join(p.home, "asking"))}, ""); while (!existsSync(${JSON.stringify(join(p.home, "go"))})) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 300)); } return post(...a); };\nexport default () => made;\n`);
   await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own));
   const said = new Promise<string>((ok) => execFile(own, ["ask", "which colour?"], { cwd: p.repo, env: p.env }, (_e, o, r) => ok(o + r))); await p.until("it is asking", () => existsSync(join(p.home, "asking"))); await p.team("down"); writeFileSync(join(p.home, "go"), "");
   await p.until("it has ended", async () => (await p.pids()).length === 0); const s = p.kept(); try { assert.ok(s.all("select text from asks").some((a) => a.text === "which colour?"), await said); } finally { s.close(); }
 });
-test("a start that comes to nothing says why, and leaves nothing running", { timeout: 60_000 }, async (t) => {
+test("a start that comes to nothing says why, and leaves nothing running", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); writeFileSync(join(p.home, "messages.ts"), "export default () => ({ setup: async () => { throw new Error('the board is broken'); }, close: async () => {} });\n");
   await assert.rejects(p.team("up"), /did not start:\n[^]*the board is broken/); assert.deepEqual(await p.pids(), []); assert.equal(await runs(p.dir), "stopped");
 });
 /** How each of these ways to end leaves the team: only its person's own stop counts as one. */
 const kills = async (p: ReturnType<typeof place>, signal: NodeJS.Signals) => { for (const pid of await p.pids()) process.kill(Number(pid), signal); await p.until("it has ended", async () => (await p.pids()).length === 0); };
-test("a team that the system ends, as when the computer restarts, was not stopped by its person, and goes on where it was", { timeout: 90_000 }, async (t) => {
+test("a team that the system ends, as when the computer restarts, was not stopped by its person, and goes on where it was", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); await p.until("its coordinator is there", () => { const s = p.kept(); try { return s.agent("coordinator")?.session; } finally { s.close(); } });
   let last = 0; for (const signal of ["SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"] as const) {
     await kills(p, signal); const { run, since } = await stateOf(p.dir); assert.equal(run, "crashed", signal); assert.ok(since! > last, "each end is one of its own"); last = since!;
@@ -151,18 +153,18 @@ test("a team that the system ends, as when the computer restarts, was not stoppe
   }
   await p.team("down"); await p.until("it has ended", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "stopped"); await assert.rejects(p.team("status"), /not running here/);
 });
-test("a team that its person stopped stays stopped, also if its program is killed before it is through", { timeout: 60_000 }, async (t) => {
+test("a team that its person stopped stays stopped, also if its program is killed before it is through", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
   await p.team("down"); assert.equal(await runs(p.dir), "stopped", "from the moment that it says so"); assert.equal((await p.pids()).length, 1); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "stopped");
   // One that is ended without a call, as one that is too old for one, was stopped by its person too.
   await p.team("up"); assert.equal(await end(p.dir), true); assert.equal(await runs(p.dir), "stopped");
 });
-test("a system that ends a team in the middle of something leaves the next start to wait for it", { timeout: 60_000 }, async (t) => {
+test("a system that ends a team in the middle of something leaves the next start to wait for it", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
   process.kill(Number((await p.pids())[0]), "SIGTERM"); await p.until("it takes no more calls", () => !existsSync(join(p.dir, "port"))); assert.equal(await runs(p.dir), "crashed"); const up = p.team("up"); await p.until("the next one waits", async () => (await p.pids()).length === 2 && (await runs(p.dir)) === "starting");
   writeFileSync(`${slow}-go`, ""); assert.match(await up, /running/); assert.deepEqual([(await p.pids()).length, await runs(p.dir)], [1, "up"]);
 });
-test("a start that comes to nothing is no end by itself, unless whoever started it is gone too", { timeout: 90_000 }, async (t) => {
+test("a start that comes to nothing is no end by itself, unless whoever started it is gone too", { timeout: LONG }, async (t) => {
   const p = place(t), board = join(p.home, "messages.ts"), works = readFileSync(board, "utf8"), slow = join(p.home, "asked"); await p.team("setup");
   const hangs = `import { writeFileSync } from "node:fs";\nexport default () => ({ setup: () => { writeFileSync(${JSON.stringify(slow)}, ""); return new Promise((r) => setTimeout(r, 60_000)); }, close: async () => {} });\n`;
   for (const said of ["throw new Error('the board is broken')", "process.exit(3)", "process.kill(process.pid, 'SIGKILL')"]) { writeFileSync(board, `export default () => ({ setup: async () => { ${said}; }, close: async () => {} });\n`); await assert.rejects(p.team("up"), /did not start/); assert.equal(await runs(p.dir), "stopped", said); }
@@ -179,7 +181,7 @@ test("a start that comes to nothing is no end by itself, unless whoever started 
 const hangs = async (p: ReturnType<typeof place>) => { const [pid] = await p.pids(); process.kill(Number(pid), "SIGSTOP"); return { goesOn: () => process.kill(Number(pid), "SIGCONT") }; };
 const act = (p: ReturnType<typeof place>, q: object, more: object = {}) => new Promise<any>((ok, bad) => execFile(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/act.ts")], { env: { ...p.env, ...more } }, (e, o, r) => (e ? bad(new Error(r)) : ok(JSON.parse(o)))).stdin!.end(JSON.stringify(q)));
 const downs = (p: ReturnType<typeof place>) => { const s = p.kept(); try { return s.all("select 1 from log where actor='you' and kind='down'").length; } finally { s.close(); } };
-test("a team that hangs when its person stops it was stopped by them, whether it is killed or goes on", { timeout: 90_000 }, async (t) => {
+test("a team that hangs when its person stops it was stopped by them, whether it is killed or goes on", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up");
   for (const stop of [() => p.team("down"), () => act(p, { do: "off", repo: p.repo }).then((r) => JSON.stringify(r))]) {
     await hangs(p); const said = await stop(); assert.match(said, /does not answer\. It counts as stopped|"ok":true/); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "stopped", "killed after that"); await p.team("up"); assert.equal(await runs(p.dir), "up");
@@ -187,29 +189,29 @@ test("a team that hangs when its person stops it was stopped by them, whether it
   const before = downs(p), { goesOn } = await hangs(p); assert.equal((await act(p, { do: "off", repo: p.repo })).ok, true); goesOn();
   await p.until("it ends by itself once it can", async () => (await p.pids()).length === 0); assert.deepEqual([await runs(p.dir), downs(p)], ["stopped", before + 1]);
 });
-test("a start takes back a stop that a team which hangs has not heard of yet", { timeout: 60_000 }, async (t) => {
+test("a start takes back a stop that a team which hangs has not heard of yet", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); const { goesOn } = await hangs(p); await act(p, { do: "off", repo: p.repo }); assert.match(await p.team("up"), /running/); goesOn();
   await p.until("it answers", async () => (await runs(p.dir)) === "up"); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up"); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "crashed");
 });
-test("one that is ended without a call counts as stopped, also if it is killed on its way out", { timeout: 60_000 }, async (t) => {
+test("one that is ended without a call counts as stopped, also if it is killed on its way out", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
   await hangs(p); const ended = end(p.dir); await p.until("it was told", () => !isOn(p.dir)); assert.ok(existsSync(join(p.dir, "port"))); await kills(p, "SIGKILL"); await ended; assert.equal(await runs(p.dir), "stopped");
 });
-test("a team that ended with the computer can be set to stopped without starting it, by its person only", { timeout: 60_000 }, async (t) => {
+test("a team that ended with the computer can be set to stopped without starting it, by its person only", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); await kills(p, "SIGTERM"); assert.equal(await runs(p.dir), "crashed");
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k", TEAM_DIR: p.dir }]) { await assert.rejects(p.command(env, "down")); assert.equal((await act(p, { do: "off", repo: p.repo }, env)).no, "session"); } assert.equal(await runs(p.dir), "crashed");
   assert.equal((await act(p, { do: "off", repo: p.repo, of: "another" })).no, "over"); assert.equal(await runs(p.dir), "crashed");
   assert.match(await p.team("down"), /stopped/); assert.deepEqual([await runs(p.dir), await p.pids()], ["stopped", []]); await assert.rejects(p.team("down"), /not running here/);
   assert.match(await p.team("up"), /running/); const s = p.kept(); try { assert.equal(s.get("goal"), "g"); } finally { s.close(); }
 });
-test("agents that were there before call the program that runs the team now, also when the one from before is gone", { timeout: 60_000 }, async (t) => {
+test("agents that were there before call the program that runs the team now, also when the one from before is gone", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own));
   const was = readFileSync(own, "utf8"); await p.team("down"); await p.until("it ended", async () => (await runs(p.dir)) === "stopped");
   // As a version in another folder wrote it. That folder can be gone after an update.
   writeFileSync(own, was.replace(/exec '[^']+'/, "exec '/nowhere/agent-team/bin/team'"), { mode: 0o700 }); assert.notEqual(readFileSync(own, "utf8"), was);
   await p.team("up"); assert.equal(readFileSync(own, "utf8"), was, "the same key, and the command of this program"); assert.equal(statSync(own).mode & 0o777, 0o700);
 });
-test("an agent whose command can't be read gets a new key at the next start, and the team's log says so", { timeout: 60_000 }, async (t) => {
+test("an agent whose command can't be read gets a new key at the next start, and the team's log says so", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); await p.team("up"); await p.team("goal", "g"); const own = join(p.dir, "agents/coordinator/team"); await p.until("its command", () => existsSync(own));
   const keyOf = () => /^TEAM_KEY='(\w+)' /m.exec(readFileSync(own, "utf8"))![1], logged = () => { const s = p.kept(); try { return s.all("select actor, kind, data from log where kind in ('agent.key', 'error') order by id").map((r) => ({ actor: r.actor, kind: r.kind, data: JSON.parse(r.data) })); } finally { s.close(); } };
   const who = (key: string) => call("/rpc", p.dir, { key, cmd: "whoami", args: {} }), again = async () => { await p.team("down"); await p.until("it ended", async () => (await runs(p.dir)) === "stopped"); };

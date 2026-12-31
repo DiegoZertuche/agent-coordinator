@@ -96,13 +96,13 @@ Or use it up on this Mac, in a narrow window: ${window}`);
   return {
     door: { port: PORT, address: () => tailscale.address() ?? (alone ? here() : null), reach: () => tailscale.reach(), publish },
     invite,
-    /** Takes the entry away. Ctrl+C also ends a `tailscale` that is at work right now, and people press it more than once, so it's tried again for a while. */
+    /** Takes the entry away. Ctrl+C also ends a `tailscale` that is at work right now, and people press it more than once, so it's tried again for about 6 seconds, and longer where each try takes long. */
     async close() {
       over = true;
       input.close();
-      const had = store.setting("httpsPort") !== null, until = performance.now() + 6000;
+      const had = store.setting("httpsPort") !== null;
       let reach = await tailscale.withdraw();
-      while (reach.state === "trouble" && reach.why === "failed" && performance.now() < until) {
+      for (let left = 12; reach.state === "trouble" && reach.why === "failed" && left > 0; left--) {
         await new Promise((resolve) => setTimeout(resolve, 400));
         reach = await tailscale.withdraw();
       }
