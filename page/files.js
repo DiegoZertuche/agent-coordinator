@@ -245,7 +245,7 @@ export function attachments({ drafts, projects, here, online, sending, token, si
     }).catch(() => 'unread');
     if (going.get(id) === one) going.delete(id);
     if (one.stopped) return pump();
-    if (status === 401) return signedOut();
+    if (status === 401 && one.token === token()) return signedOut(); // with another one by now, it goes once more
     if (status === 204) {
       tries.delete(id);
       change(pid, (files) => files.map((other) => (other.id === id ? { ...other, up: true } : other)));
@@ -270,7 +270,7 @@ export function attachments({ drafts, projects, here, online, sending, token, si
     let stalled;
     const moves = () => { clearTimeout(stalled); stalled = setTimeout(() => request.abort(), STALLED); };
     request.open('POST', path);
-    request.setRequestHeader('x-page-token', token());
+    request.setRequestHeader('x-page-token', one.token = token());
     request.upload.onprogress = ({ loaded }) => { one.sent = loaded; moves(); changed(pid); };
     request.onloadend = () => { clearTimeout(stalled); resolve(request.status); };
     moves();

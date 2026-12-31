@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Refused, Unreachable } from "../src/t3.ts";
 import { SignedOut } from "../src/device.ts";
 import { SIZES, isPhone, sideways, type Size } from "./look.ts";
-import { LIMIT, PICTURE, open, picture, scrollTo, until } from "./page.ts";
+import { LIMIT, PICTURE, holding, open, picture, scrollTo, until } from "./page.ts";
 import { mockup, months, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -113,6 +113,48 @@ describe("the page", { concurrency: 4 }, () => {
     await page.locator(".project").first().waitFor();
     assert.notEqual(await page.evaluate(() => localStorage.token), before);
     assert.deepEqual(store.devices.list().map((device) => device.id), [id]);
+  });
+
+  // What a page asked with a sign-in that it no longer has can be refused later than it signs in again.
+  for (const by of ["a new link", "another tab"]) test(`signing in again on the Mac with ${by}: a late no to what was asked before signs nothing out`, async (t) => {
+    const { page, web, base, box, sent, line } = await open(t, { mine: new Thread().ask("One").says("Two.").end() });
+    const old = await page.evaluate(() => localStorage.token), before = await holding(page, "**/send");
+    await box.fill("Still me");
+    await page.locator("#send").click();
+    await before.asked;
+    const isIn = page.waitForResponse((response) => response.url().endsWith("/api/live") && response.request().headers()["x-page-token"] !== old && response.ok());
+    if (by === "another tab") await (await page.context().newPage()).goto(web.signInLink());
+    else await page.evaluate((hash) => { location.hash = hash; }, new URL(web.signInLink()).hash);
+    await isIn;
+    await until("it says that it's in", async () => (await line.textContent()) === "");
+    assert.equal(await before.go(), 401);
+    await line.filter({ hasText: /Not sent|signed in/ }).waitFor();
+    assert.equal(await line.textContent(), "Not sent. Your message is still here.");
+    await page.locator("#send").click();
+    await until("it's sent, and gone from the box", async () => sent().length === 1 && (await box.inputValue()) === "");
+    assert.equal(page.url(), `${base}/`);
+  });
+
+  for (const from of ["the live data", "a message from before it connected again"]) test(`signed out elsewhere: the page says so at once if it hears it from ${from}, and is in again once another tab is`, async (t) => {
+    const { page, web, store, box, line } = await open(t, { mine: new Thread().ask("One").says("Two.").end() });
+    const [{ id }] = store.devices.list(), live = "**/api/live", out = line.filter({ hasText: "This page isn’t signed in. Run npm start for a new link." });
+    if (from === "the live data") store.devices.out(id);
+    else {
+      const before = await holding(page, "**/send");
+      await box.fill("Still me");
+      await page.locator("#send").click();
+      await before.asked;
+      const again = page.waitForResponse(live);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await again;
+      await page.route(live, (route) => route.abort());
+      store.devices.out(id);
+      assert.equal(await before.go(), 401);
+    }
+    await out.waitFor();
+    await page.unroute(live);
+    await (await page.context().newPage()).goto(web.signInLink());
+    await until("it's in again", async () => !/signed in|connect/.test((await line.textContent())!));
   });
 
   test("opens at the first unread message", async (t) => {

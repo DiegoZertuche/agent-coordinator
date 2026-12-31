@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Page, Request } from "playwright-core";
 import { Declined } from "../src/t3.ts";
 import { sideways } from "./look.ts";
-import { LIMIT, PICTURE, button, open, pause, picture, until } from "./page.ts";
+import { LIMIT, PICTURE, button, holding, open, pause, picture, until } from "./page.ts";
 import { mockup } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -50,6 +50,10 @@ const chat = () => new Thread().ask("One").says("First.").end();
 
 async function start(t: Parameters<typeof open>[0], options: Parameters<typeof open>[2] = {}, threads: Record<string, Thread> = { mine: chat() }) {
   const app = await open(t, threads, options), { page, standin } = app;
+  // An upload that hasn't moved for 30 seconds begins again. One that a test holds back can take longer than that on a slow computer.
+  const patient = (limit: number) => { const later = window.setTimeout; window.setTimeout = ((run: () => void, ms?: number, ...more: unknown[]) => later(run, ms === 30_000 ? limit : ms, ...more)) as typeof setTimeout; };
+  await page.addInitScript(patient, 10 * LIMIT);
+  await page.evaluate(patient, 10 * LIMIT);
   const tiles = page.locator("#added li"), going = page.locator("#going"), send = button(page, "Send");
   /** Holds every upload after its first part until it's let go. */
   const stuck = () => { let go = () => {}; const gone = new Promise<void>((resolve) => { go = resolve; }); standin.taking = () => gone; return () => { standin.taking = () => {}; go(); }; };
@@ -360,6 +364,34 @@ describe("files", { concurrency: 4 }, () => {
     await send.click();
     await says("Look").waitFor();
     assert.deepEqual(sent().map((one) => one.attachments.length), [3]);
+  });
+
+  test("a file that was on its way while the page signed in again is refused with the old sign-in, and goes once more with the new one", async (t) => {
+    const { page, web, box, add, uploaded, send, sent, line, tiles } = await start(t), old = await page.evaluate(() => localStorage.token);
+    const before = await holding(page, "**/upload?*");
+    await box.fill("Look");
+    await add(photo());
+    await before.asked;
+    const isIn = page.waitForResponse((response) => response.url().endsWith("/api/live") && response.request().headers()["x-page-token"] !== old && response.ok());
+    await page.evaluate((hash) => { location.hash = hash; }, new URL(web.signInLink()).hash);
+    await isIn;
+    assert.equal(await before.go(), 401);
+    await uploaded(1);
+    assert.deepEqual([await line.textContent(), await tiles.count()], ["", 1]);
+    await send.click();
+    await until("it's sent", () => sent().length === 1);
+    assert.equal(sent()[0].attachments.length, 1);
+  });
+
+  test("signed out while a file is on its way, the page says so at once if only the upload tells it", async (t) => {
+    const { page, add, line, store, box } = await start(t), before = await holding(page, "**/upload?*");
+    await box.fill("Look");
+    await add(photo());
+    await before.asked;
+    await page.route("**/api/live", (route) => route.abort());
+    store.devices.out(store.devices.list()[0].id);
+    assert.equal(await before.go(), 401);
+    await line.filter({ hasText: "This page isn’t signed in. Run npm start for a new link." }).waitFor();
   });
 
   test("files T3 has no more go once more by themselves, and a lost answer doubles nothing", async (t) => {

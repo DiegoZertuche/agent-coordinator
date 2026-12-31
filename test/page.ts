@@ -63,6 +63,21 @@ export async function atOnce(page: Page, work: () => Promise<unknown>) {
   await page.evaluate(() => { delete (performance as { now?: unknown }).now; });
 }
 
+/** Holds the page's next request to an address, with the sign-in it was made with, until the test lets it go. That gives how the app answered. */
+export async function holding(page: Page, url: string) {
+  const come = Promise.withResolvers<void>(), free = Promise.withResolvers<void>(), status = Promise.withResolvers<number>();
+  await page.route(url, async (route) => {
+    come.resolve();
+    await free.promise;
+    try {
+      const response = await route.fetch({ timeout: LIMIT });
+      status.resolve(response.status());
+      await route.fulfill({ response }).catch(() => {}); // a page that was loaded again has given it up
+    } catch (error) { status.reject(error); }
+  }, { times: 1 });
+  return { asked: come.promise, go: () => { free.resolve(); return status.promise; } };
+}
+
 /** A page gives up on an answer that takes longer than 20 seconds. A slow computer can need longer, and so can a test that holds the answer back, so here it waits. */
 export const unhurried = (context: BrowserContext) => context.addInitScript((limit) => {
   const { timeout } = AbortSignal;

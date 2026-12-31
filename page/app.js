@@ -160,8 +160,11 @@ function fit() {
 
 // ---------- signing in and the live data ----------
 async function call(path, body, signal = AbortSignal.timeout(20_000)) {
-  const response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': S.token, 'x-page': ID }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
-  if (response.status === 401 && path !== '/api/signin' && !BROWSER) signedOut();
+  const { token } = S, response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': token, 'x-page': ID }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
+  if (response.status === 401 && path !== '/api/signin') {
+    if (token !== S.token) throw new Error(path); // it's about the sign-in that this was asked with, and the page has another one by now, so it's as if no answer came
+    if (!BROWSER) signedOut();
+  }
   if (!response.ok) throw Object.assign(new Error(path), { status: response.status, ...await response.json().then(({ error, field }) => ({ says: error, field }), () => ({})) });
   return response;
 }
@@ -224,7 +227,7 @@ async function enter(signal) {
 function signedOut() {
   stream.abort();
   if (FAR) {
-    localStorage.removeItem('token');
+    if (localStorage.getItem('token') === S.token) localStorage.removeItem('token'); // another tab may be in again, and this one hears of it a moment later
     places.forget();
     // Nothing of what it showed stays on a phone that was signed out, and no file that waited to be sent.
     const cleared = attach.clear();

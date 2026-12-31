@@ -244,6 +244,52 @@ describe("adding a phone, and the devices", { concurrency: 4 }, () => {
     await app.locator(".project").waitFor();
   });
 
+  for (const [knows, says] of [[true, "signs neither out"], [false, "leaves both in, also if it comes before the first one knows"]] as const) test(`signed out, and in again with the digits in another tab: a late no to what the first tab asked before ${says}`, async (t) => {
+    const { page, web, store, between } = await open(t, chat(), { reach: on });
+    const context = await contextOf(page), first = await iPhone(context, true), start = `${between.address.origin}/`;
+    t.after(() => context.close());
+    // The message waits in the page, because what a phone asks can go through its service worker, and Playwright doesn't see that.
+    await first.addInitScript((knows) => {
+      const { fetch } = window, here = window as any;
+      addEventListener("storage", (e) => {
+        if (e.key !== "token" || !e.newValue) return;
+        if (!knows) e.stopImmediatePropagation(); // it's still on its way to the page
+        here.told = true;
+      });
+      Object.defineProperty(document, "visibilityState", { get: () => (here.away ? "hidden" : "visible") });
+      here.others = 0;
+      window.fetch = async (path, how) => {
+        if (!String(path).endsWith("/send")) { here.others++; return fetch(path, how).finally(() => { here.others--; }); }
+        await new Promise<void>((go) => { here.letGo = go; });
+        const response = await fetch(path, how);
+        here.answered = response.status;
+        return response;
+      };
+    }, knows);
+    await first.goto(web.phoneCode()!.link);
+    await first.locator(".project").click();
+    await first.locator("#text").fill("Still me");
+    await first.locator("#send").click();
+    await until("the message is on its way", () => first.evaluate(() => Boolean((window as any).letGo)));
+    // A tab in the background says so, and then asks for nothing. So this one doesn't hear that the phone was signed out.
+    await first.evaluate(() => { (window as any).away = true; document.dispatchEvent(new Event("visibilitychange")); });
+    await until("it has said so", () => first.evaluate(() => (window as any).others === 0));
+    store.devices.out(store.devices.list().find(({ door }) => door === "phone")!.id);
+    const second = await iPhone(context, true);
+    await second.goto(start);
+    await second.getByRole("textbox").fill(web.phoneCode()!.digits);
+    await button(second, "Continue").click();
+    await second.locator(".project").waitFor();
+    const token = await second.evaluate(() => localStorage.token);
+    await until("the browser has told the first one", () => first.evaluate(() => (window as any).told));
+    const loaded = knows ? null : first.waitForEvent("load");
+    await first.evaluate(() => (window as any).letGo());
+    await (loaded ?? first.locator("#line").filter({ hasText: "Not sent. Your message is still here." }).waitFor());
+    if (knows) assert.deepEqual(await first.evaluate(() => [(window as any).answered, document.querySelector<HTMLTextAreaElement>("#text")!.value]), [401, "Still me"]);
+    assert.equal(await second.evaluate(() => localStorage.token), token);
+    for (const one of [first, second]) { await one.goto("about:blank"); await one.goto(start); await one.locator(".project").waitFor(); }
+  });
+
   test("a phone signed out on the Mac shows nothing of a chat any more, and asks for the digits", async (t) => {
     const { page, web } = await open(t, chat(), { reach: on });
     const context = await contextOf(page), app = await iPhone(context, true);
