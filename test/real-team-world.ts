@@ -9,6 +9,7 @@ import { Store } from "../src/store.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
 import { needs } from "../team/test/on-a-mac.ts";
+import { pidsOf } from "../team/test/pids.ts";
 import { program } from "../team/test/program.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
@@ -63,6 +64,8 @@ export async function world(t: TestContext, engine: string, { alerts = false, pa
   const open = async () => (app = await begin()), close = async () => { await app?.close(); app = null; };
   t.after(async () => {
     await run("down").catch(() => {});
+    // That's said before the program has ended, because what's under way ends first. Until then it still writes into the folder.
+    await until("the team's program ended", async () => (await pidsOf(`daemon.ts ${repo}$`)).length === 0);
     await boardOff();
     await close();
     store.close();
