@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { needs } from "./on-a-mac.ts";
 import { signInAsPerson } from "./person.ts";
+import { pidsOf } from "./pids.ts";
 import { program } from "./program.ts";
 import { until as wait } from "./until.ts";
 
@@ -117,5 +118,5 @@ test("a goal goes from the person to a merged, checked result", { skip: missing,
     try { await assert.rejects(team("up"), (e: Error) => new RegExp(`^team: it did not start:\\n[^]*another program uses port ${port}`).test(e.message) && !/^\s+at |Node\.js v/m.test(e.message)); }
     finally { await new Promise((r) => other.close(r)); }
   } catch (e) { const at = readdirSync(home, { recursive: true }).map(String).find((f) => f.endsWith("daemon.log")); console.error(`What the team's program said:\n${at ? readFileSync(join(home, at), "utf8").slice(-6000) : "nothing"}`); throw e;
-  } finally { await team("down").catch(() => {}); await team("office", "stop").catch(() => {}); rmSync(home, { recursive: true, force: true }); }
+  } finally { await team("down").catch(() => {}); await wait("its program ended, which writes into the folder until then", async () => !(await pidsOf(`daemon.ts ${repo}`)).length); await team("office", "stop").catch(() => {}); rmSync(home, { recursive: true, force: true }); }
 });

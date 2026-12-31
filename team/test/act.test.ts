@@ -36,7 +36,7 @@ function computer(t: TestContext) {
   /** What the program that only reads says about the team of a repo. */
   const shown = (q: object) => new Promise<any>((ok) => { const c = spawn(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/show.ts")], { env, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: c.stdout }).on("line", (l) => { const a = JSON.parse(l); if (a.now) return; c.stdin.end(); ok(a); }); c.stdin.write(JSON.stringify({ id: 1, ...q }) + "\n"); });
   const pids = (dir = at) => pidsOf(`daemon.ts ${dir}$`);
-  t.after(async () => { for (const pid of await pids(home + ".*")) process.kill(Number(pid), "SIGKILL"); rmSync(home, { recursive: true, force: true }); });
+  t.after(async () => { for (const pid of await pids(home + ".*")) process.kill(Number(pid), "SIGKILL"); await until("they are gone", async () => !(await pids(home + ".*")).length); rmSync(home, { recursive: true, force: true }); });
   return { home, at, put, env, act, git, repo, recorded, shown, pids, bin, calls: () => (existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "") };
 }
 
