@@ -173,7 +173,7 @@ async function call(path, body, signal = AbortSignal.timeout(20_000)) {
 }
 const act = (pid, action, body = {}) => call(`/api/${S.teams.has(pid) ? 'teams' : 'projects'}/${encodeURIComponent(pid)}/${action}`, body);
 
-/** A project and a card to open. An alert leads to one. `at` is the place it has led to with what was here, until the news say the rest. */
+/** A project and a card to open. An alert leads to one. `at` is where the user is until the news say the rest, and `went` whether it has led there. */
 let wanted = null;
 /** What this page could still sign in with. The address and a cookie are the two ways a code gets from Safari to the app on the home screen. */
 let codes = [];
@@ -283,7 +283,7 @@ async function listen(quietly = false) {
   if (FAR && S.live) call('/api/alerts', undefined, AbortSignal.timeout(60_000)).catch(() => {}); // Safari finds out that a connection is dead only while a request stays open there
   for (let tries = 0; !mine.signal.aborted; tries++) {
     const one = new AbortController();
-    let silence;
+    let silence, slow, reads = false;
     const heard = (ms) => { clearTimeout(silence); silence = setTimeout(() => one.abort(), ms); };
     mine.signal.addEventListener('abort', () => one.abort(), { signal: one.signal });
     try {
@@ -291,7 +291,8 @@ async function listen(quietly = false) {
       // The home screen starts the app with its first code every time, so a phone that is in doesn't ask with it again.
       if (codes.length && !(FAR && S.token)) await enter(one.signal);
       if (!S.token) return signedOut();
-      const slow = setTimeout(late, SLOW), response = await call('/api/live', undefined, one.signal).finally(() => clearTimeout(slow));
+      slow = setTimeout(late, SLOW);
+      const response = await call('/api/live', undefined, one.signal);
       // It may have started again since, or have forgotten this page.
       feeds++;
       if (told !== null) told = undefined;
@@ -299,12 +300,18 @@ async function listen(quietly = false) {
       for (let rest = '', part; !(part = await reader.read()).done;) {
         const lines = (rest + part.value).split('\n');
         rest = lines.pop();
+        reads = true;
         for (const line of lines) if (line) take(JSON.parse(line));
+        reads = false;
         heard(S.past || S.cut ? AGAIN : SILENCE); // while its first line is still coming, there's always more
         tries = 0;
       }
-    } catch {}
+    } catch {
+      // This version can't show what came, and the new files are there. A tap may have led past them.
+      if (reads && newer && !leaving && !['new', 'newmodel'].includes(S.view) && !attach.busy() && await caches.has(`page-${newer}`).catch(() => false)) return reload();
+    }
     clearTimeout(silence);
+    clearTimeout(slow);
     one.abort(); // also if this page couldn't read what came, so the connection isn't kept
     if (mine.signal.aborted) return;
     S.cut = true;
@@ -365,11 +372,12 @@ function timed(news = false) {
 }
 /** Goes where the address says: to what an alert is about, as far as what's here leads there, while a new connection brings the rest. Or it signs in with a code. */
 function follow() {
-  const connected = !S.past && !S.cut;
+  const connected = !S.past && !S.cut, begun = hasBegun();
+  S.past = true; // before it goes anywhere, so that nothing there counts as seen yet
   arrival();
   lead();
   // Also if it seems to be connected, because that may have ended without a word. Then it says so only if it takes long.
-  if (codes.length || !visible() || !hasBegun()) listen(connected);
+  if (codes.length || !visible() || !begun) listen(connected);
   else if (wanted && S.live) { S.late = true; draw(); }
 }
 /** Takes along where an alert was about to lead. Its tap brings the page to the front too, and may be told only then. */
@@ -482,22 +490,23 @@ const placeKey = () => JSON.stringify([S.main, S.inRoom, S.view, S.pid, S.open])
  */
 function lead(now = false) {
   if (!wanted || !S.live) return;
-  const { project: to, card, at } = wanted, project = card === 't3' && !S.teams.has(to) ? [...S.teams.keys()][0] ?? to : to; // the access to T3 is the same for every team
+  const { project: to, card, went } = wanted, project = card === 't3' && !S.teams.has(to) ? [...S.teams.keys()][0] ?? to : to; // the access to T3 is the same for every team
   if (now) wanted = null;
   if (!isKnown(project)) {
     if (now && away.led(project) && (isPhone() ? S.view !== 'home' : S.main !== 'projects')) pickMain('projects');
+    if (!now) wanted.at = placeKey();
     return;
   }
   const toT3 = card === 't3' && S.teams.has(project), p = S.projects.get(project), open = toT3 ? 'set-t3' : itemOf(p, card) ? card : p?.cards.find((one) => one.id === card && one.away)?.task ?? null;
   if (open === null || S.pid !== project || S.open !== open) go();
-  if (!now) wanted.at = placeKey();
+  if (!now) Object.assign(wanted, { at: placeKey(), went: true });
   function go() {
     if (toT3) return openItem(open, project, 'set');
-    if (at && inRules(S.view)) return; // it's there already
+    if (went && inRules(S.view)) return; // it's there already
     places.toNew(`${project}:${card}`);
     // What stood under a task before is in the chat again, or settled.
-    if (at && S.open !== null && open === null) return back((from) => from.view === 'chat' && from.pid === project);
-    if (S.pid !== project || (!at && !['chat', 'setup'].includes(viewNow()))) openProject(project);
+    if (went && S.open !== null && open === null) return back((from) => from.view === 'chat' && from.pid === project);
+    if (S.pid !== project || (!went && !['chat', 'setup'].includes(viewNow()))) openProject(project);
     if (/^o\d+$/.test(card) && rules.changed(Number(card.slice(1)))) return;
     if (open !== null) return openItem(open, project);
     const found = card && visibly(`#view .ask[data-slot="${CSS.escape(baseOf(card))}"]`);

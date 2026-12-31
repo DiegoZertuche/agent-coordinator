@@ -37,6 +37,8 @@ async function start(t: TestContext, options: Parameters<typeof open>[2] = {}, m
     async go() { const all = held ?? []; held = null; for (const route of all) await route.continue().catch(() => {}); },
   };
 }
+/** Playwright's clock goes on by itself until it's stopped. */
+const stopClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 const project = async (page: Page, id: string) => { await page.locator("[data-project=" + id + "]").first().click(); };
 const card = (page: Page, text = BODY) => page.locator("#view .ask", { hasText: text });
 
@@ -274,6 +276,61 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     await until("the new page is there", async () => (await build().catch(() => null)) === "another");
   });
 
+  test("whoever goes on before a project that's new to this page is there stays where they are", async (t) => {
+    const { page, store, standin, box, hold, go, line } = await start(t);
+    await away(page);
+    hold();
+    store.addProject(standin.add("fresh", new Thread().ask("One").says("Brand new.").end()));
+    await alert(page, "fresh");
+    await project(page, "postcard");
+    await box.pressSequentially("Half a thought");
+    await go();
+    await until("the news are there", async () => (await line.textContent()) === "" && (await page.locator("[data-project=fresh]").count()) > 0);
+    await pause(200);
+    assert.deepEqual([await where(page), await box.inputValue()], ["Postcard", "Half a thought"]);
+  });
+
+  test("a tap while the page is in front and seems connected marks nothing as read before the news", async (t) => {
+    const { page, store, hold, go, asked } = await start(t);
+    await project(page, "postcard");
+    await until("it's been seen", () => asked().some((path) => path.endsWith("/postcard/seen")));
+    hold();
+    await alert(page, `juniper.${asks(store)}`, false);
+    assert.equal(await where(page), "Juniper");
+    await until("it asks for the news", () => asked("/api/live").length === 1);
+    await pause(300);
+    assert.deepEqual(asked().filter((path) => /seen|here/.test(path)), []);
+    await go();
+    await card(page).waitFor();
+    await until("it's marked now", () => asked().some((path) => path.endsWith("/juniper/seen")));
+  });
+
+  test("news that this version can't read bring the new files, and the tap still gets there", async (t) => {
+    const { page, app, link, store } = await start(t), build = () => page.evaluate(() => document.documentElement.dataset.build).catch(() => null);
+    await until("the phone keeps the page", () => page.evaluate(async () => navigator.serviceWorker.controller !== null && (await caches.keys()).length === 1));
+    app.web.build = "another";
+    link.emit("change");
+    await until("the phone has the new files", () => page.evaluate(async () => (await caches.keys()).join() === "page-another"));
+    await away(page);
+    await page.route("**/api/live", async (route) => ((await build()) === "another" ? route.fallback() : route.fulfill({ contentType: "application/x-ndjson", body: `${JSON.stringify({ build: "another", something: "else" })}\n` })));
+    await alert(page, `juniper.${asks(store)}`).catch(() => {});
+    await until("the new page is there", async () => (await build()) === "another");
+    await card(page).waitFor();
+    assert.equal(await where(page), "Juniper");
+  });
+
+  test("each tap has an ID of its own", async (t) => {
+    const { page, store } = await start(t), said: string[] = [];
+    page.on("request", (request) => { if (/\/(answer|undo)$/.test(request.url())) said.push(JSON.parse(request.postData()!).once); });
+    await project(page, "juniper");
+    asks(store);
+    await tap(card(page).getByRole("button", { name: "The old one" }));
+    await tap(page.getByRole("button", { name: "Undo" }));
+    await tap(card(page).getByRole("button", { name: "The old one" }));
+    await until("all three went out", () => said.length === 3);
+    assert.deepEqual([new Set(said).size, said.every((one) => /^[\w-]{8,64}$/.test(one))], [3, true]);
+  });
+
   test("a tap makes one connection, not two", async (t) => {
     const { page, store, hold, go, asked } = await start(t);
     for (const order of ["told first", "in front first"]) {
@@ -296,6 +353,7 @@ describe("a connection that says nothing", { concurrency: 4 }, () => {
     const app = await start(t, { before: (page) => page.clock.install() });
     await project(app.page, "postcard");
     await away(app.page);
+    await stopClock(app.page);
     return app;
   };
 
@@ -311,6 +369,24 @@ describe("a connection that says nothing", { concurrency: 4 }, () => {
     await until("it's connected", async () => (await line.textContent()) === "");
   });
 
+  test("it says so too while the first news are still coming, however slowly", async (t) => {
+    const { page, line, asked, hold } = await begin(t);
+    hold();
+    // The answer has begun, and its first line hasn't ended yet.
+    await page.evaluate(() => {
+      const own = window as any, ask = window.fetch;
+      window.fetch = (path: any, how: any) => (String(path) === "/api/live" ? (own.began = true, Promise.resolve(new Response(new ReadableStream({ start(one) { one.enqueue(new TextEncoder().encode(" ")); how.signal.addEventListener("abort", () => one.error(new TypeError("over"))); } })))) : ask(path, how));
+    });
+    await away(page, false);
+    await until("the answer began", () => page.evaluate(() => (window as any).began));
+    await page.clock.runFor(1000);
+    await line.getByText(NOT_YET).waitFor();
+    // Nothing more comes, so after 10 seconds it tries again.
+    await page.clock.runFor(10_000);
+    await line.getByText("Can’t reach your Mac. Trying again.").waitFor();
+    assert.equal(asked("/api/live").length, 0);
+  });
+
   test("after a tap it's the right project all the while, it says that the Mac can't be reached, and goes on trying", async (t) => {
     const { page, line, hold, asked, go } = await begin(t);
     hold();
@@ -321,8 +397,7 @@ describe("a connection that says nothing", { concurrency: 4 }, () => {
     await line.getByText("Can’t reach your Mac. Trying again.").waitFor();
     assert.equal(await where(page), "Juniper");
     await go();
-    for (let i = 0; i < 20 && (await line.textContent()) !== ""; i++) { await page.clock.runFor(1000); await pause(100); }
-    await until("it's back", async () => (await line.textContent()) === "");
+    await until("it's back", async () => { await page.clock.runFor(200); return (await line.textContent()) === ""; });
     assert.equal(await where(page), "Juniper");
   });
 });
@@ -331,6 +406,7 @@ describe("how long the news took goes in the app's log", { concurrency: 4 }, () 
   const setup = async (t: TestContext) => {
     const said: string[] = [], app = await start(t, { before: (page) => page.clock.install(), log: (line) => said.push(line) }), { page } = app;
     await until("it's there", async () => (await page.locator("[data-project]").count()) > 0);
+    await stopClock(page);
     return { ...app, said };
   };
 

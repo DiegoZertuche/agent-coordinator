@@ -481,7 +481,7 @@ If a push service doesn't answer, the app tries again after 5 seconds, 30 second
 - **The page was open:** it goes to the project right away with what it already has, and to the card if that's here too. Meanwhile it says "Not connected. Reconnecting." The first news lead the rest of the way: to a new card, to one that has moved under its task, or to the list if the project was archived. A card that's settled is gone then.
 - **What's here from before counts for nothing:** until the news are there, no chat is marked as read and nobody counts as looking at it. An answer that's tapped on such a card is handled as always, so one that came too late says so.
 - **Whoever does something first stays where they are.** If the user scrolls, types or goes elsewhere before the news are there, nothing leads them on.
-- **New files of the page can wait.** After a tap, a newer version is loaded the next time the page comes to the front, because loading takes longer than the way to the card.
+- **New files of the page can wait.** After a tap, a newer version is loaded the next time the page comes to the front, because loading takes longer than the way to the card. Only if this version can't show the news is the new one loaded at once, and it goes on to the card.
 - **One tap makes one connection,** although it reaches the page twice: as a message where to go, and because the page comes to the front.
 - **The page wasn't open:** the phone keeps the page's files, so only the data has to come.
 
