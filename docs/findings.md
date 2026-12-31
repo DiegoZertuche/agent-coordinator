@@ -224,6 +224,23 @@ Go through this by hand after a change to the phone, to sign-in or to alerts. Be
 | 9 | Turn Tailscale off on the phone, close the app fully and open it | "Can't reach your Mac". Turn Tailscale on, and the projects come back by themselves |
 | 10 | In a chat, tap the paperclip. Take a photo, then choose three from your photos. Turn on flight mode for a moment, then tap Send | The photos show in the box. After flight mode they go on by themselves, and the message arrives once, with four pictures |
 
+## From a tap on an alert to the right screen
+
+Seen on 2026-12-31 with `test/speed/how-fast.ts`, in Chrome and in WebKit, the engine of Safari, as Playwright has it. In between is a stand-in for a phone on the road: 200 ms for a round trip, 8 Mbit/s, and `https` with one connection for all requests (HTTP/2), as Tailscale Serve gives it by its source. Five projects with long chats and three teams, the middle one of three tries. No iPhone was in it.
+
+| The page | Before: right project and card | Now: right project | Now: card |
+|---|---|---|---|
+| was open | 0.74 s | 0.02 s | 0.34 s |
+| was open, with a newer version waiting | 0.75 s | 0.03 s | 0.34 s |
+| was open, about a thread | 0.74 s | 0.03 s | 0.35 s |
+| wasn't open | 1.5 s | 1.1 s | 1.1 s |
+| was open, and its connection had died | 14 s in WebKit, 31 s in Chrome | 0.03 s | 14 s in WebKit, 31 s in Chrome |
+
+- **Before, the page waited for all of its data** until it went anywhere, and that was 494 KB. Packed it's 92 KB.
+- **A connection that died without a word** is the long wait. The browser sends each new request over it too, until it finds out by itself. WebKit takes about 13 seconds for that, and only while a request stays open there: with each one ended after a second, it hadn't found out after 45 seconds. Chrome takes 11 to 31 seconds.
+- **A request without credentials is no way around it.** Browsers keep such requests on a connection of their own, so with only the usual one open before the sleep, one got through in 0.8 s in both. But they also open that other connection by themselves when the page starts, WebKit for the manifest and Chrome as a spare, and then it's just as dead. In WebKit it helped every second time, in Chrome never. No other kind of request got a new connection either: other modes, `keepalive`, `XMLHttpRequest`, a picture or an `EventSource`. Only a WebSocket did, in 0.7 s.
+- **Not known:** whether an iPhone leaves the page with a dead connection at all. iOS may close it when the phone sleeps, and the wait may then come from somewhere else, such as Tailscale waking up. The app's log says how long it really takes: "A phone was back after 340 s, and had the news after 1.2 s."
+
 ## Coordinators that ask each other
 
 Seen on 2026-12-25 with T3 Code 0.1.16, on throwaway servers with their own data (`test/live/talk.ts`).

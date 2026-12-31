@@ -475,6 +475,19 @@ If a push service doesn't answer, the app tries again after 5 seconds, 30 second
 
 **How it gets there:** a hidden page gets no updates, so the server sends them: [Web Push](https://www.rfc-editor.org/rfc/rfc8030), encrypted with Node's own crypto, through the push service of each browser. It calls only the known hosts of Apple, Google, Mozilla and Microsoft, only over `https`, and follows no redirects. On the iPhone this needs the app on the home screen. The alert is written so that iOS shows and opens it by itself ([Declarative Web Push](https://webkit.org/blog/16535/meet-declarative-web-push/)), because a tap on the older kind [sometimes gets lost there](https://bugs.webkit.org/show_bug.cgi?id=268797).
 
+**After a tap** the page is there at once, and what's new comes a moment later:
+
+- **The page was open:** it goes to the project right away with what it already has, and to the card if that's here too. Meanwhile it says "Not connected. Reconnecting." The first news lead the rest of the way: to a new card, to one that has moved under its task, or to the list if the project was archived. A card that's settled is gone then.
+- **What's here from before counts for nothing:** until the news are there, no chat is marked as read and nobody counts as looking at it. An answer that's tapped on such a card is handled as always, so one that came too late says so.
+- **Whoever does something first stays where they are.** If the user scrolls, types or goes elsewhere before the news are there, nothing leads them on.
+- **New files of the page can wait.** After a tap, a newer version is loaded the next time the page comes to the front, because loading takes longer than the way to the card.
+- **One tap makes one connection,** although it reaches the page twice: as a message where to go, and because the page comes to the front.
+- **The page wasn't open:** the phone keeps the page's files, so only the data has to come.
+
+**The live data to a phone is packed** (gzip), which makes the first line about a fifth as long. Each line is packed by itself, without a look at the ones before, and sent at once. So its length never tells anyone who sees only sizes how much a new line is like an earlier one, and what the page sends, such as its sign-in, is in no answer.
+
+**How quick it is** goes in the app's log, one line for each time a phone comes back to the page: for how long it was away, how long the news took, and whether it was put away before that without any. Only these times, and only on this Mac.
+
 **Once it's answered,** the alert goes from the phone when the app is opened there, because iOS allows no silent removal. On the Mac an open page clears it within a minute.
 
 ### Alerts about teams
@@ -581,7 +594,7 @@ The server sees every linked thread live, so it tells the coordinator about thes
 - **The script holds the full path of Node** and of the folders with `t3` and `tailscale`, because macOS starts it with a very small `PATH`. If that Node is gone or too old, it looks for another that can run the app.
 - **After a crash** macOS starts it again after 30 seconds. After 5 crashes in 10 minutes it stays off until the next login or `npm start`. If the app isn't paired or already runs, it ends without a failure, so nothing starts it again.
 - **After an update** `npm start` compares the running app with the files, and restarts it if they differ. An open page loads the new files the next time it comes to the front, never while someone types.
-- **The log** is `~/.coordinator/app.log`. At 1 MB it becomes `app.log.1`, and the one before is deleted. It holds no chat text, key or sign-in link. A crash is logged with the kind of error and the place in the code, without its message.
+- **The log** is `~/.coordinator/app.log`. At 1 MB it becomes `app.log.1`, and the one before is deleted. It holds no chat text, key or sign-in link. How long the news took when a phone came back is in there too, without what they were about. A crash is logged with the kind of error and the place in the code, without its message.
 - **Not in Desktop, Documents or Downloads,** because macOS may block the app there in the background. `on` says so.
 
 ## Security
@@ -654,6 +667,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 - **Teams:** the fast and the browser tests write files as a team does (`test/stand-teams.ts`) and read them with the real `team/src/show.ts`. What the user sends there is taken with agent-team's own rules. `test/real-team.test.ts` runs the real `team` with scripted agents: a goal, a message, changes and an approval from the app, and the team going on while the app is closed or cut off from T3. `test/real-team-alerts.test.ts` checks with such a team who tells the user: with the page closed, T3 away, the app closed, killed and back, and a phone and a Mac at once. `test/real-team-made.test.ts` makes a team from the app in a new and an existing folder, stops it while a plan waits and again in the middle of work, and lets it finish. Both are skipped without `openboard`. `test/real-team-board.test.ts` writes in the app and on Openboard's own page, and sees both in both. It's skipped too. `test/live/teams.ts` reads agents' conversations from a throwaway T3, and `test/live/connect.ts` gives teams their access to one and takes it back.
 - **The connection:** `test/live/`, on a throwaway T3 server with its own data folder and port. Tests never use the real T3 or other projects.
 - **Starting a T3 for a test:** Claude Code loads no `CLAUDE.md` inside its own scratch folder (`/private/tmp/claude-…`), so the live checks refuse to run there.
+- **How fast a tap on an alert is:** `node test/run.ts test/speed/how-fast.ts` measures it with a slow connection in between (`test/speed/slow-line.ts`). It says numbers and never fails for one, so it's no test. The order of things is tested in `test/browser-quick.ts`, without a stopwatch.
 - **The iPhone:** the keyboard, safe areas, swiping back and alerts can't be checked on a Mac. [findings.md](findings.md#on-a-real-iphone-five-minutes) has the list to go through.
 
 ## Where it differs from the mockups
