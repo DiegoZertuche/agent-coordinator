@@ -1704,7 +1704,7 @@ async function press(button, action, body, pid = S.pid) {
   const all = button.closest('.answers')?.querySelectorAll('button') ?? [button];
   for (const el of all) el.disabled = true;
   try {
-    await act(pid, action, body);
+    await act(pid, action, { ...body, once: crypto.randomUUID() }); // it can get there twice
     return true;
   } catch (error) {
     refocus = null;

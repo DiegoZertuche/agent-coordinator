@@ -95,6 +95,8 @@ const BACKLOG_LIMIT = 16 * 1024 * 1024;
 const BEAT = 15_000;
 /** For how many pages the app remembers which thread they have open, and for how long after their connection has ended. */
 const PAGES = 200, KEEP = 10 * 60_000;
+/** How many taps it remembers. */
+const TAPS = 500;
 
 /** An answer other than success. The text is for the page's log and says nothing private. */
 class Failure extends Error {
@@ -147,6 +149,8 @@ export class Web {
   /** The open live feeds, with the device each belongs to. */
   /** What can't be shown right now and was said to be so. */
   #oddOnes = new Set<string>();
+  /** How the last taps went, by their own IDs. */
+  #taps = new Map<string, Promise<void>>();
   #feeds = new Map<ServerResponse, { id: string; page: string | null; changed: () => void }>();
   /** The linked thread each page has open, by its device and its own ID, the latest last. */
   #threads = new Map<string, { projectId: string; linkId: number }>();
@@ -327,7 +331,8 @@ export class Web {
       const board = (does === "board" && req.method === "GET") || (does === "post" && req.method === "POST");
       if (board && this.#store.teams().some((team) => team.id === teamId)) return json(res, does === "board" ? await this.#boardOf(teamId, new URLSearchParams(query)) : await this.#write(teamId, await readBody(req)));
       if (req.method !== "POST" || !Object.hasOwn(this.#teamActions, does) || !this.#store.teams().some((team) => team.id === teamId)) throw new Failure(404, "not found");
-      await this.#teamActions[does](teamId, await readBody(req));
+      const body = await readBody(req);
+      await this.#once(teamId, body.once, () => this.#teamActions[does](teamId, body));
       return void res.writeHead(204).end();
     }
     const [, id, action] = /^\/api\/projects\/([^/]+)\/(\w+)$/.exec(path) ?? [];
@@ -338,8 +343,20 @@ export class Web {
     if (req.method === "POST" && action === "upload") return this.#upload(req, res, id, new URLSearchParams(query));
     const act = this.#actions[action];
     if (req.method !== "POST" || act === undefined || !Object.hasOwn(this.#actions, action)) throw new Failure(404, "not found");
-    await act(id, await readBody(req), page);
+    const body = await readBody(req);
+    await this.#once(id, body.once, () => act(id, body, page));
     res.writeHead(204).end();
+  }
+
+  /** Does what a tap says one time, however often it comes. Each has an ID of its own, and the same one again gets the same answer. */
+  #once(to: string, tap: unknown, act: () => Promise<void>): Promise<void> {
+    if (!isId(tap)) return act();
+    const key = `${to} ${tap}`, before = this.#taps.get(key);
+    if (before) return before;
+    const done = act();
+    this.#taps.set(key, done);
+    if (this.#taps.size > TAPS) this.#taps.delete(this.#taps.keys().next().value!);
+    return done;
   }
 
   /** An archived project can only be brought back, also by a page that hasn't heard of it yet. */
