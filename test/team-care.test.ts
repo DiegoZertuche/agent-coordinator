@@ -390,9 +390,14 @@ test("one that can't be read is archived if it's off, and one whose folder is go
 });
 
 test("a team that doesn't answer isn't archived, the page says so, and another tap can still do it", async (t) => {
-  const { stand, care, id, away, archive, still } = await archiving(t, { patience: 2_000 }, 1);
+  // It waits a second for each answer here, and the time that it keeps trying for passes only when the test says so.
+  const { stand, care, teams, id, away, archive, still } = await archiving(t, { patience: 1_000 }), { now } = Date, tries = t.mock.method(teams, "call");
+  let shift = 0;
+  t.mock.method(Date, "now", () => now() + shift);
   stand.silent = true;
   await archive();
+  await until("it tried more than once", () => tries.mock.callCount() > 1);
+  shift = 60_000;
   await still();
   assert.deepEqual([away(), care.of(id).problem], [false, "The team doesn’t answer, so it may still be running. Try again in a moment. It isn’t archived."]);
   stand.silent = false;

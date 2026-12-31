@@ -11,7 +11,7 @@ import { Standin } from "./standin.ts";
 import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
-import { pause, until } from "./until.ts";
+import { after, pause, until } from "./until.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE, START = Date.UTC(2026, 11, 24, 10);
 
@@ -240,12 +240,12 @@ test("a turn is snoozed within a second of its start, so a short one ends silent
   quiet.start();
   t.after(() => quiet.stop());
   const count = () => standin.taken.filter(({ type, threadId }) => type === "thread.snooze" && threadId === "thread-one").length, before = count();
-  // Timers go off in their order however slow this computer is, so one of a second that begins with the turn tells if the snooze came in time.
+  // A second that begins with the turn, however slow this computer is, tells if the snooze came in time.
   let late = false, inTime: boolean | null = null;
   const { onCommand } = standin;
   standin.onCommand = (command) => { if (command.type === "thread.snooze") inTime ??= !late; onCommand(command); };
   chat.ask("A note", { from: "agent" });
-  setTimeout(() => { late = true; }, 1000).unref();
+  t.after(after(1000, () => { late = true; }));
   standin.push("one");
   await until("the snooze", () => count() > before);
   assert.equal(inTime, true, "within a second");

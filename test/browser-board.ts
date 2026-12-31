@@ -6,6 +6,7 @@ import { ServerResponse } from "node:http";
 import type { Locator, Page } from "playwright-core";
 import { SIZES, isPhone, problemsOf, sideways, type Size } from "./look.ts";
 import { atOnce, button, open, pause, picture, rest, tap, until } from "./page.ts";
+import { after } from "./until.ts";
 import { team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -891,17 +892,17 @@ describe("adding, starting and writing about something", { concurrency: 4 }, () 
       return write.apply(this, what);
     });
     /**
-     * A second of the app and the page, however long this computer takes for it: the app tells the page before a timer of a second that began with
+     * A second of the app and the page, however long this computer takes for it: the app tells the page before it had a second since
      * the change, and the page shows it while its own time stands still.
      */
     const soon = async (change: () => void, shows: () => Promise<unknown>) => {
       await hears();
       await new Promise<void>((resolve) => { told = resolve; web.onDevices(); }); // after this one nothing is on its way that could take the change along
-      let late = false, timer: NodeJS.Timeout | undefined;
-      const tells = new Promise<void>((resolve) => { told = resolve; timer = setTimeout(() => { late = true; resolve(); }, 1000); });
+      let late = false, stop = () => {};
+      const tells = new Promise<void>((resolve) => { told = resolve; stop = after(1000, () => { late = true; resolve(); }); });
       change();
       await tells;
-      clearTimeout(timer);
+      stop();
       assert.equal(late, false, "the app says it within a second");
       await shows();
     };

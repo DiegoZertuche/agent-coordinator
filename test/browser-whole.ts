@@ -4,6 +4,7 @@ import { describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { isPhone, sideways } from "./look.ts";
 import { drawn, open, pause, picture, until } from "./page.ts";
+import { after } from "./until.ts";
 import { BRIEF, team, words } from "./samples.ts";
 import { Thread } from "./threads.ts";
 
@@ -323,11 +324,12 @@ describe("a whole thread", { concurrency: 4 }, () => {
     const { page, go, view, standin, rows } = await start(t, { fill: (of) => { const old = of("old"); old.end(); long(old, 1, 200).from = old.items.length - 30; } });
     await page.evaluate(() => localStorage.setItem("places", JSON.stringify({ "juniper:h3": { id: "gone-since", top: 40, last: "gone-too" } })));
     standin.beforeHistory = () => pause(400);
-    const began = Date.now();
+    let late = false;
+    t.after(after(9_000, () => { late = true; }));
     await go(OLD);
     await until("it shows", () => view.evaluate((el) => !el.querySelector(".coming")));
     assert.ok(numbers(await rows(), "Answer")[0] > 1, "not all of it was needed for that");
-    assert.ok(Date.now() - began < 9000, `after ${Date.now() - began} ms`);
+    assert.equal(late, false, "it waited for every part");
   });
 
   test("a thread that's left while the Mac can't be reached doesn't come to the page any more once it's back", async (t) => {

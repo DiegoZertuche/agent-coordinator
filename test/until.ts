@@ -6,6 +6,14 @@ export const LIMIT = Number(process.env.TEST_LIMIT) || 60_000;
 
 export const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Does something once this program had so much time. While a busy computer doesn't let it go on, only one of these small parts passes. For what has to come within a time that the user notices. Gives a way to stop. */
+export function after(ms: number, then: () => void): () => void {
+  let left = Math.ceil(ms / 50), timer: NodeJS.Timeout;
+  const next = () => { timer = setTimeout(() => (--left > 0 ? next() : then()), 50); };
+  next();
+  return () => clearTimeout(timer);
+}
+
 /** Waits until something has happened. By a clock that a test can't stop. */
 export async function until(what: string, check: () => unknown, limit = LIMIT): Promise<void> {
   const from = performance.now(), end = from + limit;

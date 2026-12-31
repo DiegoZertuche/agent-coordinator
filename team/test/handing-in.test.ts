@@ -38,9 +38,11 @@ test("a checker can hold a piece of work up once, and then its agent decides", a
   x.t.brief(lead, B("two", { to: "engineer-1", files: ["one.ts"] })); x.t.dispatch(); did(x, "three"); await assert.rejects(handIn(x, () => x.t.note(as(c), "third"), { id: 2 }), /third/); // the next piece starts afresh
 });
 test("nobody waits long for a checker that is slow, and not at all for one that cannot look", async () => {
-  const x = await atWork({ seconds_for_checker: 0.05 }), at = Date.now(); did(x, "one"); await handIn(x, () => new Promise((r) => setTimeout(r, 400))); assert.equal(x.store.task(1)!.state, "done"); assert.ok(Date.now() - at < 390);
+  // Whether it is done before this program had so much time. While a busy computer does not let it go on, only one small part passes.
+  const within = async (ms: number, work: Promise<unknown>) => { let done = false; const end = work.finally(() => { done = true; }); for (; ms > 0 && !done; ms -= 10) await new Promise((r) => setTimeout(r, 10)); const yes = done; await end; return yes; };
+  const x = await atWork({ seconds_for_checker: 0.05 }); did(x, "one"); assert.equal(await within(390, handIn(x, () => new Promise((r) => setTimeout(r, 1000)))), true); assert.equal(x.store.task(1)!.state, "done");
   for (const cannot of [(y: any) => y.store.run(`update agents set state='failed' where name='${c}'`), (y: any) => y.store.set("paused", "1"), (y: any) => y.store.set("transcript:engineer-1", null), (y: any) => y.store.set(`activity:${c}`, "needs-person")]) {
-    const y = await atWork(); cannot(y); const from = Date.now(); await command(y.t, e1, "done", { id: 1, text: "ok" }); assert.equal(y.store.task(1)!.state, "done"); assert.ok(Date.now() - from < 1000, String(cannot));
+    const y = await atWork(); cannot(y); assert.equal(await within(1000, command(y.t, e1, "done", { id: 1, text: "ok" })), true, String(cannot)); assert.equal(y.store.task(1)!.state, "done");
   }
 });
 test("an agent whose hand-in still waits for its checker is not told to get on with it", async () => {
