@@ -9,37 +9,71 @@ on:
 permissions:
   contents: read
 jobs:
-  # GitHub gives this repo five Macs at once, and whatever is sixth waits for one of them. So there are five jobs, each with a part of both suites.
-  # Each test file runs in exactly one part, and test/run.test.ts checks that. The page's parts are in another order, so the slowest parts of both suites aren't in the same job.
-  part:
-    name: Part ${{ matrix.part }}
-    runs-on: macos-latest
+  # GitHub has few Macs, and sometimes a job never gets one. So everything that doesn't need a Mac runs on Linux, in parts side by side, each with a part of both suites.
+  # Each test file runs in exactly one part, and test/run.test.ts checks that. The page's parts are in another order, so that the slowest parts of both suites aren't in the same job.
+  linux:
+    name: Linux, part ${{ matrix.part }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: 1, page: 4 }
-          - { part: 2, page: 5 }
-          - { part: 3, page: 1 }
-          - { part: 4, page: 2 }
+          - { part: 1, page: 8 }
+          - { part: 2, page: 4 }
+          - { part: 3, page: 2 }
+          - { part: 4, page: 7 }
           - { part: 5, page: 3 }
+          - { part: 6, page: 5 }
+          - { part: 7, page: 1 }
+          - { part: 8, page: 6 }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - &checkout
+        uses: actions/checkout@v7
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node }}
-      - run: npm ci
-      - name: Install Openboard, for the end-to-end test of the teams
+      - &packages
+        run: npm ci
+      - &openboard
+        name: Install Openboard, for the end-to-end test of the teams
         run: |
           curl -fsSL https://raw.githubusercontent.com/ozten/openboard/main/scripts/install.sh | sh -s -- --version v0.6.0
-          "$HOME/.local/bin/openboard" --version # or the tests that need it would be skipped, and nobody would see that
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: The fast tests of the app and the teams, and the type check
+      - &git
+        name: Give git a name to commit with
         run: |
           git config --global user.name test
           git config --global user.email test@example.com
-          npm test -- --test-shard=${{ matrix.part }}/5
+      - name: The fast tests of the app and the teams, and the type check
+        run: npm test -- --test-shard=${{ matrix.part }}/8
       - name: The page in Chrome
         if: ${{ !cancelled() }} # also when a fast test has failed, so one run says all there is to say
-        run: npm run test:browser -- --test-shard=${{ matrix.page }}/5
+        run: npm run test:browser -- --test-shard=${{ matrix.page }}/8
+  # Only the tests whose names say that they need a Mac (test/mac.ts).
+  mac:
+    name: On a Mac
+    runs-on: macos-latest
+    timeout-minutes: 15
+    outputs:
+      began: ${{ steps.began.outputs.began }}
+    steps:
+      - id: began
+        run: echo "began=yes" >> "$GITHUB_OUTPUT"
+      - *checkout
+      - *node
+      - *packages
+      - *openboard
+      - *git
+      - run: npm run test:mac
+  # Its name says in the list of jobs whether a red Mac part is about the code at all.
+  mac-began:
+    name: ${{ needs.mac.outputs.began == 'yes' && 'The Mac part began' || 'The Mac part never began (no free Mac). Nothing is broken, run it again' }}
+    needs: mac
+    if: ${{ !cancelled() }} # also after a job that never got a Mac, which counts as failed or as cancelled. But not if a newer push took the place of this whole run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - if: ${{ needs.mac.outputs.began != 'yes' }}
+        run: echo "::warning title=The Mac part never began::GitHub had no Mac for the tests that need one, so they didn't run. Nothing is broken. Choose 'Re-run failed jobs' at the top of this page."

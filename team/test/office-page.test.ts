@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
 import { office } from "../src/office/server.ts";
-import { browser, CHROME } from "./browser.ts";
+import { browser, noChrome } from "./browser.ts";
 
-test("the page shows a team, and what the person writes and approves there goes out as they meant it", { skip: !CHROME && "Chrome is not installed", timeout: 60_000 }, async () => {
+test("the page shows a team, and what the person writes and approves there goes out as they meant it", { skip: noChrome, timeout: 60_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "team-page-")), was = process.env.AGENT_TEAM_HOME, dir = join(home, "projects/demo-12345678"); process.env.AGENT_TEAM_HOME = home; mkdirSync(dir, { recursive: true });
   const s = new Store(join(dir, "team.db")), got: any[] = [], evil = `<img src=x onerror="window.bad=1"> **bold** \`code\` https://example.com/a?b=1&c="x"`;
   const team = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { if (b) { const { cmd, args } = JSON.parse(b); got.push([cmd, args]); if (cmd === "answer") s.run("update asks set answer='x' where id=?", args.id); } if (q.method === "GET") r.writeHead(403); r.end(JSON.stringify(q.method === "GET" ? { error: "not allowed" } : { text: "noted" })); }); });

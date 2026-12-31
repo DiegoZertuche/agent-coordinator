@@ -40,7 +40,7 @@ async function both(t: TestContext) {
   };
 }
 
-describe("alerts of a real team, with none lost and none said twice", { skip: missing, concurrency: 4, timeout: WHOLE }, () => {
+describe("On a Mac: alerts of a real team, with none lost and none said twice", { skip: missing, concurrency: 4, timeout: WHOLE }, () => {
   test("from the app while it's there, also without T3, and from agent-team while it's closed", async (t) => {
     const w = await both(t), { first, open, close, said, got, service, standin, run, asks, arrives, heard } = w;
     await run("goal", "Ask me: Nobody has alerts on?");

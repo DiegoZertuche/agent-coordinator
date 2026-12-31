@@ -6,7 +6,9 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temp } from "./temp.ts";
 import { until } from "./until.ts";
+import { MARK } from "../team/test/on-a-mac.ts";
 import { program } from "../team/test/program.ts";
+import { SIDES, marked, notRun } from "./mac.ts";
 
 test("tests that leave a program running fail, and it's stopped", async (t) => {
   const dir = temp(t), says = (stops: boolean) => {
@@ -67,6 +69,54 @@ test("the parts of the page's tests that GitHub runs side by side are all of the
   for (const name of files) if (/^import .* from "\.\/page\.ts";$/m.test(read(`test/${name}`))) assert.match(name, /^(browser.*|page-teams)\.ts$/, "a test of the page has a name that npm run test:browser finds");
   const names = [...files.filter((name) => /^browser.*\.ts$/.test(name)), "browser-later.ts"].map((name) => name.replace(/ts$/, "mjs"));
   assert.deepEqual(runs(temp(t), "test/run.ts", names, "browser*.mjs", all), names.sort());
+});
+
+test("each test runs on GitHub: on Linux, or on a Mac if its name says that it needs one", (t) => {
+  // The same samples go through both runners, once as on Linux and once as in the job on a Mac.
+  const sample = `import { describe, test } from "node:test"; const ran = (name) => () => console.log("ran", name);
+    test("one", ran("one")); test("${MARK}two", ran("two")); test("not ${MARK.toLowerCase()}three", ran("three")); test("four", { skip: false }, async (t) => { await t.test("in four", ran("in four")); });
+    describe("five", () => { test("in five", ran("in five")); test("${MARK}also in five", ran("also in five")); }); describe("${MARK}six", () => { test("in six", ran("in six")); });`;
+  for (const [folder, runner] of SIDES) {
+    const dir = join(temp(t), folder), file = join(dir, "a.test.mjs");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, sample);
+    const ran = (system: string, ...args: string[]) => [...spawnSync(process.execPath, [join(ROOT, runner), file, ...args, "--test-reporter=tap"], { env: { ...ENV, TEST_SYSTEM: system }, encoding: "utf8" }).stdout.matchAll(/^# ran (.+)$/gm)].map(([, name]) => name);
+    assert.deepEqual(ran("linux"), ["one", "three", "in four", "in five"], runner);
+    assert.deepEqual(ran("darwin", `--test-name-pattern=${MARK}`), ["two", "also in five", "in six"], runner);
+    // One within a test that was left out would run nowhere. The job on a Mac fails then.
+    writeFileSync(file, `import { test } from "node:test"; test("${MARK}eight's \\#1", () => {}); test("nine", async () => { await test("${MARK}in nine", () => {}); }); test("${MARK}ten", { skip: true }, () => {});`);
+    const { stdout } = spawnSync(process.execPath, [join(ROOT, runner), file, `--test-name-pattern=${MARK}`, "--test-reporter=tap"], { env: { ...ENV, TEST_SYSTEM: "darwin" }, encoding: "utf8" });
+    assert.deepEqual(notRun(["eight's #1", "in nine", "ten"].map((name) => MARK + name), stdout), [`${MARK}in nine`, `${MARK}ten`], runner);
+    writeFileSync(file, sample);
+    assert.equal(ran("darwin").length, 7, "on a Mac at home all of them run");
+  }
+});
+
+test("a test that needs a Mac is found by the job on a Mac, and none is left out in another way", () => {
+  const found = marked().map(({ files }) => files);
+  assert.ok(found.every((files) => files.length > 0));
+  for (const [i, [folder, , tests]] of SIDES.entries()) for (const name of readdirSync(join(ROOT, folder)).filter((name) => name.endsWith(".ts"))) {
+    if (["on-a-mac.ts", "mac.ts"].includes(name)) continue;
+    const text = read(`${folder}/${name}`), all = text.split(MARK).length - 1, named = [...text.matchAll(new RegExp(`(?<![.\\w]|await )(?:test|describe)\\(["\`]${MARK}`, "g"))].length;
+    // A test within a test runs only if that one does, so its name can't say it.
+    assert.equal(all, named, `${folder}/${name}: "${MARK}" stands at the beginning of a name, of a test or a group that's not within a test`);
+    assert.equal(found[i].includes(`${folder}/${name}`), named > 0, name);
+    if (!tests.test(name) || name === "run.test.ts") continue; // this one has samples of all that
+    // On GitHub nobody would see that a test was skipped. So only a copy of the app may leave some out, and `needs` fails there.
+    for (const [, why] of text.matchAll(/\bskip: ([^,}]+?) *[,}]/g)) assert.match(why, /^(missing|noChrome|COPY === "" && "this is the real one")$/, `${folder}/${name}: skipped for ${why}`);
+    assert.doesNotMatch(text, /\.(skip|todo|only)\(|\btodo: /, `${folder}/${name} leaves out a test`);
+    assert.doesNotMatch(text, /process\.platform|\bplatform\(\)/, `${folder}/${name}: whether a test needs a Mac is said in its name`);
+  }
+});
+
+test("GitHub runs the tests that need a Mac in one job there, and all others on Linux", () => {
+  const jobs = read(".github/workflows/all-tests.yml").split(/^(?=  [\w-]+:$)/m).slice(1), of = (what: RegExp) => jobs.filter((job) => what.test(job));
+  assert.equal(JSON.parse(read("package.json")).scripts["test:mac"].split(" && exec ")[1], "node --disable-warning=ExperimentalWarning test/mac.ts");
+  const mac = of(/^      - run: npm run test:mac$/m), linux = of(/npm test -- .*\n[^]*npm run test:browser -- /);
+  assert.deepEqual([mac.length, linux.length], [1, 1]);
+  assert.match(mac[0], /^    runs-on: macos-latest$/m);
+  assert.match(linux[0], /^    runs-on: ubuntu-\d+\.\d+$/m);
+  for (const job of [mac[0], linux[0]]) assert.doesNotMatch(job, /continue-on-error|^    if:/m);
 });
 
 test("GitHub runs all of it for each change with the version of Node that the app names first, and once a day with the other one", () => {

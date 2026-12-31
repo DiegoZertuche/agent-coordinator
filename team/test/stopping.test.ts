@@ -153,7 +153,7 @@ test("a team that the system ends, as when the computer restarts, was not stoppe
   }
   await p.team("down"); await p.until("it has ended", async () => (await p.pids()).length === 0); assert.equal(await runs(p.dir), "stopped"); await assert.rejects(p.team("status"), /not running here/);
 });
-test("a team that its person stopped stays stopped, also if its program is killed before it is through", { timeout: LONG }, async (t) => {
+test("On a Mac: a team that its person stopped stays stopped, also if its program is killed before it is through", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
   await p.team("down"); assert.equal(await runs(p.dir), "stopped", "from the moment that it says so"); assert.equal((await p.pids()).length, 1); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "stopped");
   // One that is ended without a call, as one that is too old for one, was stopped by its person too.
@@ -193,7 +193,7 @@ test("a start takes back a stop that a team which hangs has not heard of yet", {
   const p = place(t); await p.team("setup"); await p.team("up"); const { goesOn } = await hangs(p); await act(p, { do: "off", repo: p.repo }); assert.match(await p.team("up"), /running/); goesOn();
   await p.until("it answers", async () => (await runs(p.dir)) === "up"); await new Promise((r) => setTimeout(r, 500)); assert.equal(await runs(p.dir), "up"); await kills(p, "SIGKILL"); assert.equal(await runs(p.dir), "crashed");
 });
-test("one that is ended without a call counts as stopped, also if it is killed on its way out", { timeout: LONG }, async (t) => {
+test("On a Mac: one that is ended without a call counts as stopped, also if it is killed on its way out", { timeout: LONG }, async (t) => {
   const p = place(t); await p.team("setup"); const slow = join(p.home, "waking"); await p.command({ SLOW: slow }, "up"); await p.team("goal", "g"); await p.until("it is in the middle of something", () => existsSync(slow));
   await hangs(p); const ended = end(p.dir); await p.until("it was told", () => !isOn(p.dir)); assert.ok(existsSync(join(p.dir, "port"))); await kills(p, "SIGKILL"); await ended; assert.equal(await runs(p.dir), "stopped");
 });

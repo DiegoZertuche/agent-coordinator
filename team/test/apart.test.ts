@@ -17,7 +17,7 @@ test("a test that tries to reach what is real gets nowhere, and the run fails an
   assert.deepEqual(run(""), { code: 0, said: "" });
   for (const [body, says] of [
     ["await fetch('http://127.0.0.1:3773/').catch(() => {});", /reach port 3773/], ["await new Promise((ok) => net.connect({ port: 4747 }).on('error', ok));", /reach port 4747/], ["try { execFileSync('t3', ['project', 'list'], { stdio: 'ignore' }); } catch {}", /reach t3 project list/],
-    ["execFileSync('sh', ['-c', 'mkdir ~/.agent-team']);", /put something at ~\/\.agent-team/],
+    ["execFileSync('sh', ['-c', 'mkdir ~/.agent-team']);", /put something at ~\/\.agent-team/], ["execFileSync('sh', ['-c', 'mkdir -p ~/.local/bin/team']);", /put something at ~\/\.local/],
   ] as const) { const r = run(body); assert.equal(r.code, 1, body); assert.match(r.said, says); }
 });
 test("the ports of the real ones are taken for a test, whether they run or not", async () => {
@@ -30,7 +30,7 @@ test("a test that stands still for seconds, as on a busy computer, still gets th
   // Node ends a connection that has had nothing to do for 5 seconds, and one more for a request on its way.
   assert.equal(await ask(), "here"); await new Promise((ok) => setTimeout(ok, 50)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000); assert.equal(await ask(), "here");
 });
-test("a program that a test puts somewhere is one that the Mac knows already, and does what its text says", (t) => {
+test("On a Mac: a program that a test puts somewhere is one that the Mac knows already, and does what its text says", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "team-program-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const a = program(join(dir, "a"), `#!/bin/sh\necho "$0|$1|$#"; cat; exit 3\n`), b = program(join(dir, "b"), `#!${process.execPath}\nconsole.log(process.argv.slice(2).join()); process.exit(4);\n`);
   const run = (file: string, ...args: string[]) => { const r = spawnSync(file, args, { encoding: "utf8", input: "typed", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } }); return [r.status, r.stdout, r.stderr]; };
@@ -50,6 +50,6 @@ test("a program whose types were taken out before does and says just what Node m
   mkdirSync(join(dir, "node_modules/p"), { recursive: true }); writeFileSync(join(dir, "node_modules/p/package.json"), '{ "type": "module", "exports": "./p.ts" }'); writeFileSync(join(dir, "node_modules/p/p.ts"), "const a: string = ''; console.log(a);"); writeFileSync(file, 'import "p";');
   for (const one of [run(""), run()]) { assert.equal(one[0], 1); assert.match(one[2] as string, /ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING/); }
 });
-test("git is the one that /usr/bin/git starts, only quicker", () => {
+test("On a Mac: git is the one that /usr/bin/git starts, only quicker", () => {
   const say = (bin: string, ...a: string[]) => { const r = spawnSync(bin, a, { encoding: "utf8" }); assert.equal(r.status, 0); return r.stdout; }; for (const a of ["--version", "--exec-path"]) assert.equal(say(GIT, a), say("/usr/bin/git", a));
 });

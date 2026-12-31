@@ -8,13 +8,14 @@ import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { needs } from "../team/test/on-a-mac.ts";
 import { program } from "../team/test/program.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
 import { until, untilSteps } from "./until.ts";
 
-export const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
+export const missing = needs((() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })(), "openboard");
 /** How long a tap waits for Undo. Far longer than a test takes, so that only `pass` makes it go by. */
 const HOLD = 3_600_000;
 const TEAM = join(import.meta.dirname, "../team/bin/team");

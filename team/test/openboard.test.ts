@@ -1,15 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import openboard, { split } from "../src/connectors/messages/openboard.ts";
+import { needs } from "./on-a-mac.ts";
 import { signInAsPerson } from "./person.ts";
 import { program } from "./program.ts";
 
-const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
+const missing = needs((() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })(), "openboard");
 
 test("the real Openboard: names, threads, mentions, bookmarks, a person, and a restart", { skip: missing }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "team-ob-"));
@@ -112,21 +113,35 @@ const hold = (port: number, host = "127.0.0.1") => new Promise<Server & { drop: 
 });
 const until = async <T>(f: () => T | undefined | false) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) { const v = f(); if (v) return v; } throw new Error("gave up waiting"); };
 
-for (const host of ["127.0.0.1", "0.0.0.0"])
-  test(`a new board never takes a program that got its port first for itself (${host})`, { skip: missing }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "team-ob-")), asked = join(dir, "asked"), go = join(dir, "go"), bin = join(dir, "openboard");
-    // The real board, except that its first start waits until the other program is there.
-    program(bin, `#!/bin/sh\nif [ "$1" = serve ] && [ ! -e '${asked}' ]; then\n  echo "$*" > '${asked}.new'; mv '${asked}.new' '${asked}'\n  while [ ! -e '${go}' ]; do sleep 0.05; done\n  sleep 0.5\nfi\nexec openboard "$@"\n`);
-    const b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }); let other: Awaited<ReturnType<typeof hold>> | undefined;
-    try {
-      const ready = b.setup(["runner", "ada"]); ready.catch(() => {});
-      const port = Number((await until(() => existsSync(asked) && readFileSync(asked, "utf8"))).match(/--port (\d+)/)![1]);
-      other = await hold(port, host); writeFileSync(go, "");
-      await ready;
-      const start = (await b.since(null)).bookmark; await b.post("ada", "here"); assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["here"]);
-      if (host === "127.0.0.1") assert.notEqual(Number(readFileSync(join(dir, "board-port"), "utf8")), port);
-    } finally { await b.close!(); await other?.drop(); rmSync(dir, { recursive: true, force: true }); }
-  });
+/** Another program has the port that a new board was to get. */
+const portTaken = (host: string) => async () => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), asked = join(dir, "asked"), go = join(dir, "go"), bin = join(dir, "openboard");
+  // The real board, except that its first start waits until the other program is there.
+  program(bin, `#!/bin/sh\nif [ "$1" = serve ] && [ ! -e '${asked}' ]; then\n  echo "$*" > '${asked}.new'; mv '${asked}.new' '${asked}'\n  while [ ! -e '${go}' ]; do sleep 0.05; done\n  sleep 0.5\nfi\nexec openboard "$@"\n`);
+  const b = openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: { bin } }); let other: Awaited<ReturnType<typeof hold>> | undefined;
+  try {
+    const ready = b.setup(["runner", "ada"]); ready.catch(() => {});
+    const port = Number((await until(() => existsSync(asked) && readFileSync(asked, "utf8"))).match(/--port (\d+)/)![1]);
+    other = await hold(port, host); writeFileSync(go, "");
+    await ready;
+    const start = (await b.since(null)).bookmark; await b.post("ada", "here"); assert.deepEqual((await b.since(start)).posts.map((x) => x.text), ["here"]);
+    if (host === "127.0.0.1") assert.notEqual(Number(readFileSync(join(dir, "board-port"), "utf8")), port);
+  } finally { await b.close!(); await other?.drop(); rmSync(dir, { recursive: true, force: true }); }
+};
+test("a new board never takes a program that got its port first for itself", { skip: missing }, portTaken("127.0.0.1"));
+// There the board starts beside such a program. Elsewhere it ends at once, as in the test above.
+test("On a Mac: a new board never takes a program that got its port at all addresses first for itself", { skip: missing }, portTaken("0.0.0.0"));
+
+// `ps` says whose the process ID is that a team's program noted before it was killed.
+test("On a Mac: a board that a killed team left behind is ended by the next start, and another program with its number is not", { skip: missing }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "team-ob-")), make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} }), note = join(dir, "board.pid"), first = make(), next = make();
+  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); t.after(() => other.kill("SIGKILL"));
+  try {
+    await first.setup(["runner", "ada"]); const left = Number(readFileSync(note, "utf8")); process.kill(left, 0);
+    await next.setup(["runner", "ada"]); assert.throws(() => process.kill(left, 0), { code: "ESRCH" }); assert.notEqual(Number(readFileSync(note, "utf8")), left);
+    await next.close!(); writeFileSync(note, String(other.pid)); await next.setup(["runner", "ada"]); assert.deepEqual([other.exitCode, other.signalCode], [null, null]); process.kill(other.pid!, 0);
+  } finally { await first.close!(); await next.close!(); rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("a board that already has its logins keeps its port, and says so when another program has it", { skip: missing }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "team-ob-")), make = () => openboard({ project: "demo", repo: "/repo", dir, shared: dir, options: {} });

@@ -193,7 +193,7 @@ test("a team that stopped by itself, once each time, and none for one that was t
   assert.equal(texts().length, 2);
 });
 
-test("a team that's only slow has not stopped by itself, and one whose port another program has by now has", async (t) => {
+test("On a Mac: a team that's only slow has not stopped by itself, and one whose port another program has by now has", async (t) => {
   const { made, stand, pass, texts, teams, id } = await setup(t);
   stand.silent = true;
   await pass(MINUTE, 20 * SECOND);

@@ -83,7 +83,7 @@ test("what was meant for a team that was started over in the same folder does no
   for (const q of [...all("0123456789abcdef"), ...all(""), ...all(5)]) assert.equal((await c.act(q)).no, "over", q.do);
   assert.deepEqual([await c.pids(), readFileSync(file, "utf8")], [[pid], was]); assert.equal((await c.act({ do: "limit", repo: c.at, name: "max_working", value: 9, of: self })).ok, true); assert.ok(existsSync(dir));
 });
-test("a program from before it said which team it is is stopped without getting a key", { timeout: LONG }, async (t) => {
+test("On a Mac: a program from before it said which team it is is stopped without getting a key", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); const { place } = await c.act({ do: "setup", folder: c.at }), dir = join(c.home, "state/projects", place); await c.act({ do: "start", repo: c.at }); await c.act({ do: "stop", repo: c.at });
   assert.deepEqual([await c.pids(), (await c.shown({ ask: "where", place })).run], [[], "stopped"], "one from now can be stopped like this too"); assert.equal((await c.act({ do: "stop", repo: c.at })).ok, true, "there is nothing to stop");
   // It keeps the team's own file open, answers as it always did, and writes down whatever it gets.
@@ -152,7 +152,7 @@ test("the account that pull requests would come from is the active one, for the 
 /** The command itself, as a person or in an agent's session. */
 const team = (c: ReturnType<typeof computer>, more: NodeJS.ProcessEnv, ...a: string[]) => { try { return execFileSync(join(import.meta.dirname, "../bin/team"), a, { cwd: c.at, env: { ...c.env, TEAM_NODE: process.execPath, ...more }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { return `no: ${(e as { stderr: string }).stderr}`; } };
 const head = (c: ReturnType<typeof computer>, branch = "HEAD") => c.git(c.at, "rev-parse", branch).trim();
-test("no agent starts a team that its person stopped, also not on a branch without the rules", { timeout: LONG }, async (t) => {
+test("On a Mac: no agent starts a team that its person stopped, also not on a branch without the rules", { timeout: LONG }, async (t) => {
   const c = computer(t); c.repo(); c.recorded(); c.git(c.at, "branch", "before"); await c.act({ do: "setup", folder: c.at }); await c.act({ do: "start", repo: c.at }); assert.equal((await c.pids()).length, 1); await c.act({ do: "stop", repo: c.at });
   c.git(c.at, "checkout", "-q", "before"); const was = head(c);
   for (const env of [{ CLAUDECODE: "1" }, { TEAM_KEY: "k" }]) for (const a of [[], ["--check", "true"]]) { assert.match(team(c, env, "up", ...a), /^no: [\s\S]*person/); assert.deepEqual([await c.pids(), head(c), c.git(c.at, "status", "--porcelain")], [[], was, ""]); }

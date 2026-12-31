@@ -100,7 +100,7 @@ test("the first commit needs no name set in git, and takes the user's if there i
   assert.equal(existsSync(at("elsewhere")), false);
 });
 
-test("what can't work is refused before anything is made", async (t) => {
+test("On a Mac: what can't work is refused before anything is made", async (t) => {
   const { start, standin, make, at, user, homes } = computer(t), app = start();
   app.setups.begin(given());
   await done(app);

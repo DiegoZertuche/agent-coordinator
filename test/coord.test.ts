@@ -306,7 +306,7 @@ test("a thread's ID can come as an ID or any of T3's links", () => {
 const exec = (file: string, args: string[], env: Record<string, string>, cwd: string) => new Promise<{ code: number; out: string; err: string }>((resolve) =>
   execFile(file, args, { env, cwd }, (error, out, err) => resolve({ code: error ? Number(error.code) : 0, out, err })));
 
-test("the starter works from any folder, with no server and almost no environment", async (t) => {
+test("On a Mac: the starter works from any folder, with no server and almost no environment", async (t) => {
   const base = realpathSync(temp(t)), dir = join(base, "it's my data"), store = new Store(dir);
   t.after(() => store.close());
   store.addProject({ id: "one", name: "One", t3ProjectId: "p", threadId: "t", threadProjectId: "p" });

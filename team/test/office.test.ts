@@ -31,7 +31,7 @@ test("a room for each team that runs or has died, and none for a team that was s
   writeFileSync(join(dir, "starting"), String(process.pid)); assert.equal((await ids()).length, 2);
   rmSync(join(o.home, "projects/dead-00000000/team.db")); await o.post("/state"); assert.equal(existsSync(join(o.home, "projects/dead-00000000/team.db")), false); // looking leaves nothing behind
 });
-test("a team that died is not said to run because another program has its port now", async (t) => {
+test("On a Mac: a team that died is not said to run because another program has its port now", async (t) => {
   const o = await open(t), port = join(o.home, "projects/dead-00000000/port"), dead = async () => (await o.post("/state")).rooms[0]; const other = createServer((_, r) => { r.end("hello"); }), mute = netServer((c) => { c.on("error", () => {}); });
   for (const s of [other, mute]) { await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); t.after(() => { s.close(); other.closeAllConnections(); }); writeFileSync(port, String((s.address() as AddressInfo).port)); let up = true; for (let i = 0; i < 20 && up; i++) up = (await dead()).up; assert.equal(up, false); } // a busy system may not say at once whose port that is
 });

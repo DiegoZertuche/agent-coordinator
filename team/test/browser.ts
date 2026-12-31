@@ -2,8 +2,11 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { needs } from "./on-a-mac.ts";
 
-export const CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"].find((f) => existsSync(f));
+export const CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/opt/google/chrome/chrome"].find((f) => existsSync(f));
+/** For `skip`. */
+export const noChrome = needs(CHROME, "Chrome");
 /** A hidden browser with one page. `problems` has every error that the page ran into. With `phone` it is as small as one, is touched instead of clicked, and finds that name on this computer. */
 export async function browser({ phone, lasts = 50_000 }: { phone?: string; lasts?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "team-browser-")), p = spawn(CHROME!, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", "--no-first-run", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${dir}`, "--window-size=1440,1300", ...(phone ? [`--host-resolver-rules=MAP ${phone} 127.0.0.1`] : []), "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });

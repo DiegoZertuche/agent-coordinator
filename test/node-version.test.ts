@@ -39,7 +39,7 @@ test("npm install leaves the lock file as it is, so a later git pull isn't block
   assert.equal(JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages[""].hasInstallScript, true);
 });
 
-test("each npm script, and npm install, stops there with an old Node, and goes on with a good one", async (t) => {
+test("On a Mac: each npm script, and npm install, stops there with an old Node, and goes on with a good one", async (t) => {
   const bad = dirname(nodeOf(t, "20.19.5")), good = dirname(nodeOf(t, "24.7.0"));
   assert.ok(scripts.preinstall);
   for (const [name, script] of Object.entries(scripts)) {
@@ -56,7 +56,7 @@ test("what an npm script starts takes the shell's place, so a signal to npm stil
   for (const [name, script] of Object.entries(scripts)) if (name !== "preinstall") assert.match(script, /&& exec node /, name);
 });
 
-test("coord: with an old Node it says so in one line, and takes a good one if there is one", async (t) => {
+test("On a Mac: coord: with an old Node it says so in one line, and takes a good one if there is one", async (t) => {
   const base = realpathSync(temp(t)), dir = join(base, "data"), store = new Store(dir), coord = writeStarter(dir), bad = nodeOf(t, "22.18.0");
   store.close();
   writeFileSync(coord, readFileSync(coord, "utf8").replaceAll(process.execPath, bad));
@@ -69,7 +69,7 @@ test("coord: with an old Node it says so in one line, and takes a good one if th
   assert.equal((await run(coord, ["help"], { PATH: `${join(base, "bin")}:/usr/bin:/bin` })).code, 0);
 });
 
-test("with the Mac: an old Node is one line in the log, and macOS doesn't try again and again", async (t) => {
+test("On a Mac: started with it, an old Node is one line in the log, and macOS doesn't try again and again", async (t) => {
   const dir = realpathSync(temp(t)), script = join(dir, "app"), main = join(ROOT, "src", "main.ts");
   // This Mac may have a good one in the usual places.
   writeFileSync(script, appStarter({ main, node: nodeOf(t, "20.19.5"), env: {} }).replaceAll("/opt/homebrew/bin/node /usr/local/bin/node", "/nowhere/node"), { mode: 0o700 });
@@ -78,14 +78,14 @@ test("with the Mac: an old Node is one line in the log, and macOS doesn't try ag
   assert.equal(log.replace(/^\S+Z /, ""), `${NEEDS} You have Node 20.19.5. Install a newer one from https://nodejs.org, then run npm run autostart -- on in ${ROOT}.\n`);
 });
 
-test("with the Mac: a start script from before the check gets the same line from the app itself", async (t) => {
+test("On a Mac: started with it, a start script from before the check gets the same line from the app itself", async (t) => {
   const dir = realpathSync(temp(t)), as = join(dirname(nodeOf(t, "22.18.0")), "version.cjs");
   const env = { COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(dir, "homes"), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_HOME: join(dir, "t3-home"), COORDINATOR_LAUNCH_AGENTS: join(dir, "agents"), COORDINATOR_NO_BROWSER: "1" };
   assert.deepEqual(await run(process.execPath, ["-r", as, "--disable-warning=ExperimentalWarning", join(ROOT, "src", "main.ts"), "start", "--background"], env), { code: 0, out: "", err: "" });
   assert.equal(readFileSync(join(dir, "app.log"), "utf8").replace(/^\S+Z /, ""), `${NEEDS} You have Node 22.18.0. Install a newer one from https://nodejs.org, then run npm run autostart -- on in ${ROOT}.\n`);
 });
 
-test("a start script goes on with an older version of the app, which has no check, and passes over a node that can't run it", async (t) => {
+test("On a Mac: a start script goes on with an older version of the app, which has no check, and passes over a node that can't run it", async (t) => {
   const base = realpathSync(temp(t)), script = join(base, "app"), main = join(base, "older", "src", "main.ts"), old = join(base, "node");
   mkdirSync(dirname(main), { recursive: true });
   writeFileSync(main, `console.log("runs");\n`);

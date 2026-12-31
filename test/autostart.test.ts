@@ -40,7 +40,7 @@ async function setup(t: TestContext, { paired = true, runs = false, name = "coor
   return { base, dir, bin, env, config, io, printed, opened, plist, script, stand, log, run, turn: (what: string, more = {}) => autostart(config, [what], io, { env, patience: runs ? LIMIT : 300, ...more }), socket: join(dir, "app.sock") };
 }
 
-describe("starting with the Mac", { concurrency: 4 }, () => {
+describe("On a Mac: starting with the Mac", { concurrency: 4 }, () => {
   test("on, on, off, off: each says what it did, and the second changes nothing", async (t) => {
     const { turn, printed, stand, plist, script, dir, socket } = await setup(t, { runs: true });
     assert.equal(await turn("on"), true);

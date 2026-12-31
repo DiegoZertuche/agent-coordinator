@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/core/store.ts";
 import { office } from "../src/office/server.ts";
-import { browser, CHROME } from "./browser.ts";
+import { browser, noChrome } from "./browser.ts";
 
 /** The office with one team, whose coordinator has done and said so much that its panel is several screens long. */
 async function open(phone?: string) {
@@ -28,7 +28,7 @@ async function open(phone?: string) {
     async end() { await p.close(); for (const x of [o, team]) { x.close(); x.closeAllConnections(); } s.close(); if (was === undefined) delete process.env.AGENT_TEAM_HOME; else process.env.AGENT_TEAM_HOME = was; rmSync(home, { recursive: true, force: true }); },
   };
 }
-const SKIP = { skip: !CHROME && "Chrome is not installed", timeout: 60_000 };
+const SKIP = { skip: noChrome, timeout: 60_000 };
 
 test("the field to write to an agent is in view as soon as it is chosen, and stays there", SKIP, async () => {
   const x = await open(), { p, s } = x; try {

@@ -36,7 +36,7 @@ const contextOf = async (page: Page, size: keyof typeof SIZES = "phone") => {
 };
 
 describe("adding a phone, and the devices", { concurrency: 4 }, () => {
-  test("the whole way: the code on the Mac, Safari's steps, the app on the home screen, and the list on the Mac", async (t) => {
+  test("On a Mac: the whole way: the code on the Mac, Safari's steps, the app on the home screen, and the list on the Mac", async (t) => {
     const { page, web, between } = await open(t, chat(), { reach: on });
     await choose(page, "Add a phone");
     await page.locator(".qr").waitFor();

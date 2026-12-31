@@ -6,10 +6,11 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { needs } from "./on-a-mac.ts";
 import { signInAsPerson } from "./person.ts";
 import { program } from "./program.ts";
 
-const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
+const missing = needs((() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })(), "openboard");
 const TEAM = join(import.meta.dirname, "../bin/team");
 
 /** The real command line, daemon, board, git and hooks. Only the agents are scripted. */

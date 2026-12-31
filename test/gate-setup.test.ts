@@ -37,7 +37,7 @@ test("a T3 project is made once for each folder, with the setup's own IDs", asyn
   ]);
 });
 
-test("the project T3 already has for a folder is used, however its path is written", async (t) => {
+test("On a Mac: the project T3 already has for a folder is used, however its path is written", async (t) => {
   const { gate, calls, projects, one, base } = setup();
   symlinkSync(one.folder, join(base, "way-in"));
   for (const path of [join(base, "way-in"), join(base, "CAFÉ"), one.folder.normalize("NFD")]) {

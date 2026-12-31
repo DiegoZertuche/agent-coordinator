@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { apart } from "../team/test/apart.ts";
+import { here } from "../team/test/on-a-mac.ts";
 import { turn } from "./turn.ts";
 
 await turn(process.argv.slice(2));
@@ -14,7 +15,7 @@ const folder = mkdtempSync(join(tmpdir(), "coord-")), remove = () => rmSync(fold
 const { env, end } = apart(), given = process.argv.slice(2), isOption = (word: string) => word.startsWith("-");
 /** Each file of page tests opens four pages at a time. With as many files at once as Node starts, the pages would only take turns, which takes more of the computer and no less time. */
 const atOnce = given.some((word) => /browser[^/]*\*/.test(word)) && !given.some((word) => word.startsWith("--test-concurrency")) ? [`--test-concurrency=${Math.max(2, Math.round(availableParallelism() * 0.4))}`] : [];
-const child = spawn(process.execPath, [...process.execArgv, "--test", ...atOnce, ...given.filter(isOption), ...given.filter((word) => !isOption(word))], { stdio: "inherit", env: { ...env, TMPDIR: folder, TEST_RUN: "1" } });
+const child = spawn(process.execPath, [...process.execArgv, "--test", ...here(), ...atOnce, ...given.filter(isOption), ...given.filter((word) => !isOption(word))], { stdio: "inherit", env: { ...env, TMPDIR: folder, TEST_RUN: "1" } });
 let stopped = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; child.kill(signal); });
 

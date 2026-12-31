@@ -217,7 +217,7 @@ describe("writing", { concurrency: 4 }, () => {
     assert.equal(now().body, "New\n");
   });
 
-  test("⌘Z and ⇧⌘Z go through typing, headings, lists and paste", async (t) => {
+  test("On a Mac: ⌘Z and ⇧⌘Z go through typing, headings, lists and paste", async (t) => {
     const { page, edit, caret, keys, lines, editor, saved, now } = await start(t, { ways: "One.\n\nTwo.\n" }), seen: string[][] = [];
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const step = async (work: () => Promise<unknown>) => { await work(); seen.push(await lines()); };

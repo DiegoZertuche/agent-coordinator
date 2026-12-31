@@ -10,13 +10,14 @@ import { Store } from "../src/store.ts";
 import { acts, type Acted } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { needs } from "../team/test/on-a-mac.ts";
 import { program } from "../team/test/program.ts";
 import { Standin } from "./standin.ts";
 import { temp } from "./temp.ts";
 import { stepsOf, WHOLE } from "./real-team-world.ts";
 import { pause, until, untilSteps } from "./until.ts";
 
-const missing = (() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return false; } catch { return "openboard is not installed"; } })();
+const missing = needs((() => { try { execFileSync("openboard", ["--version"], { stdio: "ignore" }); return true; } catch { return false; } })(), "openboard");
 const LONG = 180_000;
 
 /** The app as it is, with a home folder of its own. The tests act as the person on made-up data, in the way agent-team has for that. */

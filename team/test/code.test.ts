@@ -31,7 +31,7 @@ test("someone who has the branch open sees the new work too, and their own chang
     assert.throws(() => r.code.land(b, apart, one)); assert.equal(r.code.at(b), one); // no merge is made in their folder either
   } finally { r.end(); }
 });
-test("what a commit changes counts both names of a moved file, and names with spaces or accents", () => {
+test("On a Mac: what a commit changes counts both names of a moved file, and names with spaces or accents", () => {
   const r = repo("a"); try {
     const from = r.code.at("HEAD", r.at("a")); r.put(r.at("a"), "un café.txt", "x"); r.g(r.at("a"), "mv", "shared.txt", "moved.txt"); r.g(r.at("a"), "commit", "-qm", "move");
     assert.deepEqual(r.code.changed(from, r.code.at("HEAD", r.at("a"))).sort(), ["moved.txt", "shared.txt", "un café.txt"]);

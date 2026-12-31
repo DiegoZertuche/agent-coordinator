@@ -25,6 +25,7 @@
     "pair": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning src/main.ts pair",
     "test": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/all.ts",
     "test:app": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts 'test/*.test.ts'",
+    "test:mac": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/mac.ts",
     "demo": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/demo.ts",
     "test:browser": "node src/node-version.cjs && exec node --disable-warning=ExperimentalWarning test/run.ts 'test/browser*.ts'"
   },

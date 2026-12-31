@@ -136,7 +136,7 @@ test("what's missing on the computer, a bad name and an empty goal are said befo
   assert.deepEqual([store.teamSetups(), existsSync(at("weather"))], [[], false]);
 });
 
-test("two taps, two windows and two names for one folder make one team", async (t) => {
+test("On a Mac: two taps, two windows and two names for one folder make one team", async (t) => {
   const { stand, store, app, make } = await setup(t), { setups } = app(), { mark } = await setups.look("~/Projects/weather"), id = randomUUID();
   const one = { id, name: "Weather Desk", goal: "Show the week.", folder: "~/Projects/weather", mark };
   await Promise.all([setups.begin(one), setups.begin(one), setups.begin(one)]);
