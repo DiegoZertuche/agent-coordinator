@@ -63,7 +63,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/models.ts`, `src/model-picks.ts`, `page/model.js` | Which models T3 offers, a choice on its way to T3, and the button, the list and the screen for it |
 | `src/context.ts`, `page/context.js` | How full the coordinator's session is, and the ring in the message box that shows it |
-| `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
+| `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts`, `src/road.ts`, `page/road.js` | The two doors, sign-in, the way out of a dead connection, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts`, `src/left.ts`, `src/written.ts` | Projects, tasks and questions, `coord`, answers on their way, which questions have left the chat, and what the user wrote to threads |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
 | `src/teams.ts`, `src/team-view.ts`, with `team/src/show.ts` | The way to teams: the check of the list, reading them, the user's calls, and from a team to what the page shows |
@@ -487,7 +487,7 @@ If a push service doesn't answer, the app tries again after 5 seconds, 30 second
 
 **The live data to a phone is packed** (gzip), which makes the first line about a fifth as long. Each line is packed by itself, without a look at the ones before, and sent at once. So its length never tells anyone who sees only sizes how much a new line is like an earlier one, and what the page sends, such as its sign-in, is in no answer.
 
-**How quick it is** goes in the app's log, one line for each time a phone comes back to the page: for how long it was away, how long the news took, and whether it was put away before that without any. Only these times, and only on this Mac.
+**How quick it is** goes in the app's log, one line for each time a phone comes back to the page: for how long it was away, how long the news took, whether they came on [the second road](#the-second-road), and whether it was put away before that without any. Only these times, and only on this Mac.
 
 **Once it's answered,** the alert goes from the phone when the app is opened there, because iOS allows no silent removal. On the Mac an open page clears it within a minute.
 
@@ -625,9 +625,30 @@ The server listens on this Mac only. A phone comes in through [Tailscale Serve](
 | A device that isn't signed in | It gets the empty page, its icon and fonts. Everything else needs a token, and tokens come only from a code shown on the Mac |
 | Someone guessing the 8 digits | 5 wrong tries end the digits and the QR code. Without an open "Add a phone" there's nothing to guess |
 | A photo of the QR code | It works once and for 10 minutes. If someone else was faster, the phone isn't let in, and the Mac shows a device the user doesn't know, with "Sign out" next to it |
-| Another web page on the phone | The token is in this address's own storage and sent as a header, which another page can't read or add. The page can't be put in a frame |
+| Someone who opens [the second road](#the-second-road) | It's the same as for any other request, and without a sign-in it ends after 5 seconds |
+| Another web page on the phone | The token is in this address's own storage and sent as a header, which another page can't read or add. The second road refuses another page's origin. The page can't be put in a frame |
 | A lost phone | "Sign out" on the Mac cuts the open connection at once and deletes the phone's push address |
 | Someone on the internet | Serve is reachable only in the tailnet. If the entry is public after all, the phone's door refuses everything, and the Mac's page says why |
+
+### The second road
+
+A phone that slept can be left with a connection that's dead and doesn't say so. The browser sends everything over it until it finds out by itself, which takes [up to half a minute](findings.md#from-a-tap-on-an-alert-to-the-right-screen), and only a WebSocket gets a new connection. So the page has a second road (`page/road.js`, `src/road.ts`):
+
+```text
+ page: asks for the news ──► the usual way ─────────────────────────► app
+          │ no answer after 0.6 s                                      ▲
+          └──────────► a WebSocket ──► src/road.ts ── same request ───┘
+```
+
+- **The first answer counts,** and the other request ends. Until then what the user taps waits, also over several tries, and then goes out once, on the way that answered. After 20 seconds it says that it didn't work.
+- **It's only the way out.** The page keeps asking on the usual way, and goes back to it as soon as an answer comes through there. If the news then don't, it stays on the second road for longer each time, from 5 seconds up to 5 minutes. Each time the page comes to the front, the usual way has its 0.6 seconds first.
+- **Files on their way to T3 don't use it.** Their upload waits until the usual way works.
+- **The files of a newer version don't either,** because the browser gets those itself. After a dead connection they're there [about a minute later](findings.md#from-a-tap-on-an-alert-to-the-right-screen), and they're loaded only when the page next comes to the front.
+- **It carries requests and nothing else.** Each one goes to the phone's own port on this Mac, like one from Tailscale, and through the same checks: address, sign-in, the list, sizes. `src/road.ts` knows nothing about projects.
+- **It opens only at the phone's door,** for the exact address and origin, and never for what came from the public internet. Those are the same checks as for each other request. A browser always says which page opens a WebSocket, so one that doesn't say it is refused.
+- **First comes the sign-in,** as its first message and never in an address. Until it's there, nothing is answered. It's one text of 1,000 bytes at most, and anything else before it ends the road, also a ping. Without it the road ends after 5 seconds. Later a message can have 4 MB, also in pieces. 10 can wait for their sign-in at once, and a device can have 10 open. One more, and the oldest makes room, so nobody is kept out by what was left behind. Of those that wait, it's one of whoever has the most, by the address that Tailscale gives for them, so opening many only pushes out one's own.
+- **A phone that's signed out hears so there too.** Its road ends with a word why (the code 4401), and so does a new one with a sign-in that's no good. The page takes it as the 401 of the usual way, so it shows nothing of a chat any more, also while the usual way is dead. It has to come at that moment, because with the last phone the app gives up the address too. As on the usual way, a no counts only for the sign-in it was asked with.
+- **It ends at once** when the device is signed out, when phones are shut out, at anything that isn't a request, when more than 8 MB wait for a page that doesn't read, and after 5 seconds with nothing under way.
 
 ### The entry in Tailscale
 

@@ -10,6 +10,7 @@ import { context } from './context.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
 import { agent as small, cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
+import { roads } from './road.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
 import { aboveOf, canStart, t3Line, t3Tells, teamSettings } from './team-set.js';
@@ -162,8 +163,11 @@ function fit() {
 }
 
 // ---------- signing in and the live data ----------
-async function call(path, body, signal = AbortSignal.timeout(20_000)) {
-  const { token } = S, response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': token, 'x-page': ID }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
+const road = roads({ has: FAR, who: () => [S.token, ID], ping: (signal) => call('/api/alerts', undefined, signal, fetch), back: () => listen(true), refused: (token) => { if (token === S.token) signedOut(); } });
+/** Asks the app. While the page looks for a way there, it waits until one answers, for as long as `signal` lets it, unless it's told which (`ask`). What it says while it's being hidden can't wait. */
+async function call(path, body, signal = AbortSignal.timeout(20_000), ask = path === '/api/signin' || !visible() ? fetch : null) {
+  if (!ask) await road.found(signal);
+  const { token } = S, response = await (ask ?? road.ask)(path, { method: body ? 'POST' : 'GET', headers: { 'x-page-token': token, 'x-page': ID }, body: body && JSON.stringify(body), signal, keepalive: path === '/api/here' }); // also while the page is being hidden
   if (response.status === 401 && path !== '/api/signin') {
     if (token !== S.token) throw new Error(path); // it's about the sign-in that this was asked with, and the page has another one by now, so it's as if no answer came
     if (!BROWSER) signedOut();
@@ -275,12 +279,11 @@ async function listen(quietly = false) {
   stream.abort();
   S.past = true;
   S.late = false;
-  if (!visible() || BROWSER) return;
+  if (!visible() || BROWSER) return road.rest();
   const mine = (stream = new AbortController());
   begunAt = Date.now();
   const late = () => { if (S.past && S.live && stream === mine) { S.late = true; draw(); } };
   if (wanted && !quietly) late();
-  if (FAR && S.live) call('/api/alerts', undefined, AbortSignal.timeout(60_000)).catch(() => {}); // Safari finds out that a connection is dead only while a request stays open there
   for (let tries = 0; !mine.signal.aborted; tries++) {
     const one = new AbortController();
     let silence, slow, reads = false;
@@ -292,7 +295,7 @@ async function listen(quietly = false) {
       if (codes.length && !(FAR && S.token)) await enter(one.signal);
       if (!S.token) return signedOut();
       slow = setTimeout(late, SLOW);
-      const response = await call('/api/live', undefined, one.signal);
+      const response = await road.find((ask, signal) => call('/api/live', undefined, signal, ask), one.signal);
       // It may have started again since, or have forgotten this page.
       feeds++;
       if (told !== null) told = undefined;
@@ -362,7 +365,7 @@ let backAt = null, gone = null, vain = null;
 function timed(news = false) {
   const now = Date.now();
   if (news && backAt !== null) {
-    call('/api/back', { away: backAt - gone, took: now - backAt, vain }).catch(() => {});
+    call('/api/back', { away: backAt - gone, took: now - backAt, vain, second: road.second }).catch(() => {});
     backAt = vain = null;
   } else if (!news && visible()) backAt ??= gone && now;
   else if (!news) {
@@ -1271,7 +1274,7 @@ function delivered(pid, draft) {
   if (text.dataset.p === pid) text.value = '';
 }
 const attach = attachments({
-  drafts: { of: draftOf, keep }, projects: () => S.projects.keys(), here: () => (toCoordinator() ? here().id : undefined), sending: (pid) => S.sending.has(pid), token: () => S.token, signedOut, edited, hold,
+  drafts: { of: draftOf, keep }, projects: () => S.projects.keys(), here: () => (toCoordinator() ? here().id : undefined), sending: (pid) => S.sending.has(pid), token: () => S.token, ask: (path, signal) => road.found(signal).then(() => road.ask(path, { signal, headers: { 'x-page-token': S.token } })), signedOut, edited, hold,
   online: () => Boolean(S.token) && !S.cut && S.live?.status === 'connected',
   drop: (pid, file) => act(pid, 'drop', { file }).catch(() => {}), // T3 clears it away by itself after a day
   halt: (pid) => S.due.delete(pid),

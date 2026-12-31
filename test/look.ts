@@ -17,7 +17,7 @@ export const windowOf = (size: Size) => ({
 export function problemsOf(page: Page, base: string): string[] {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(String(error)));
-  page.on("console", (message) => { if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) problems.push(message.text()); });
+  page.on("console", (message) => { if (message.type() === "error" && !/^(Failed to load resource|WebSocket connection to )/.test(message.text())) problems.push(message.text()); });
   page.on("request", (request) => { if (!request.url().startsWith(`${base}/`) && !request.url().startsWith(`blob:${base}/`)) problems.push(`asked for ${request.url()}`); });
   return problems;
 }

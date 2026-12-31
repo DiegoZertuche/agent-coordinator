@@ -23,6 +23,7 @@ const now = (page: Page) => page.evaluate(() => ({ where: document.querySelector
 async function start(t: TestContext, options: Parameters<typeof open>[2] = {}, more: Record<string, Thread> = {}) {
   const { threads, board } = team(), app = await open(t, { ...threads, ...more }, { size: "phone", away: true, board, before: (page) => page.clock.install(), ...options }), { page } = app;
   let held: Route[] | null = null, asked: string[] = [];
+  await page.routeWebSocket(/\/api\/road$/, () => {}); // the second road opens and says nothing: test/browser-road.ts is about that one
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (!route.request().postData()?.includes('"active":false')) asked.push(path); // what it says as it's put away can still be on its way

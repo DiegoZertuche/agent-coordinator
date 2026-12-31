@@ -49,6 +49,13 @@ export async function slowLine(to: Address, folder: string, line: Line) {
     req.pipe(on);
   });
   serve.on("sessionError", () => {});
+  serve.on("upgrade", (req, phone, head) => {
+    const mac = connect(Number(new URL(to.origin).port), "127.0.0.1"), end = () => { mac.destroy(); phone.destroy(); };
+    mac.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries({ ...req.headers, host: to.host, ...(req.headers.origin === origin && { origin: to.origin }) }).map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n`);
+    mac.write(head);
+    for (const one of [mac, phone]) one.on("error", end).on("close", end);
+    mac.pipe(phone).pipe(mac);
+  });
   const listen = (server: { listen: Function; address(): unknown }) => new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
   const inner = await listen(serve), open = new Set<{ dead: boolean; end(): void }>();
   /** How many bytes came to the phone, and how many connections it made. */

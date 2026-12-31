@@ -88,7 +88,8 @@ test("how fast", { timeout: 300_000 }, async (t) => {
       if (what.includes("version")) {
         const next = it.web.build = `another-${round}`;
         it.link.emit("change");
-        await until("the phone has the new files", () => page.evaluate(async (next) => (await caches.keys()).join() === `page-${next}`, next));
+        // After the dead connection that takes more than a minute, because the browser gets them on the usual way only.
+        await until("the phone has the new files", () => page.evaluate(async (next) => (await caches.keys()).join() === `page-${next}`, next), 150_000);
       }
       await pause(600);
       await page.evaluate(() => { (window as any).away = true; document.dispatchEvent(new Event("visibilitychange")); });

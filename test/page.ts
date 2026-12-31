@@ -118,10 +118,12 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
   settleEvery?: number;
   /** Gets what the app would write in its log. */
   log?: (line: string) => void;
+  /** How long a phone's second road stays without a sign-in or a request. Long enough for the slowest computer. */
+  patience?: number;
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, log, teams, agentSession, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, log, patience = HOUR, teams, agentSession, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -154,7 +156,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   const make = (port: number) => parts({
     phone: between ? { port: 0, address: () => between.address, reach: () => reach ?? { state: "on" }, publish: async () => reach ?? { state: "on" } } : undefined, beat,
     store, connect: standin.connect, port, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, act: (what) => stand.act(what), t3Home: stand.t3Home, teamEvery: 100, talkEvery: 50, agentSession,
-    delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, log, now: () => Date.now() + time.shift,
+    delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, log, patience, now: () => Date.now() + time.shift,
   });
   let app = make(await ownPort()); // `restart` opens it again
   ends.app = () => app.stop();

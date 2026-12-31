@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import { constants, createGzip } from "node:zlib";
 import type { Alerts } from "./alerts.ts";
 import type { Answers } from "./answers.ts";
@@ -25,6 +26,7 @@ import { Screen } from "./screen.ts";
 import { Refusal, type Setups } from "./setup.ts";
 import type { Project, Store } from "./store.ts";
 import { BUILT_FOR, Declined } from "./t3.ts";
+import { road } from "./road.ts";
 import type { Reach } from "./tailscale.ts";
 import type { Talks } from "./talks.ts";
 import { askOf, type TeamAnswers } from "./team-answers.ts";
@@ -56,6 +58,7 @@ const FILES: Record<string, string> = {
   "/wall.js": "text/javascript; charset=utf-8",
   "/office.js": "text/javascript; charset=utf-8",
   "/order.js": "text/javascript; charset=utf-8",
+  "/road.js": "text/javascript; charset=utf-8",
   "/archive.js": "text/javascript; charset=utf-8",
   "/model.js": "text/javascript; charset=utf-8",
   "/context.js": "text/javascript; charset=utf-8",
@@ -97,6 +100,8 @@ const BEAT = 15_000;
 const PAGES = 200, KEEP = 10 * 60_000;
 /** How many taps it remembers. */
 const TAPS = 500;
+/** How many second roads may wait for their sign-in at once, how many a device can have open, and how long one stays without a sign-in or a request. */
+const STRANGERS = 10, OPEN = 10, PATIENCE = 5000;
 
 /** An answer other than success. The text is for the page's log and says nothing private. */
 class Failure extends Error {
@@ -154,19 +159,22 @@ export class Web {
   /** The number of the latest tap on each card, by page. */
   #latest = new Map<string, number>();
   #feeds = new Map<ServerResponse, { id: string; page: string | null; changed: () => void }>();
+  /** The second roads that are open, with the device each belongs to, or null before its sign-in, and the address that Tailscale gives for whoever opened it. */
+  #roads = new Map<Duplex, { device: string | null; sender: string; refuse(): void }>();
   /** The linked thread each page has open, by its device and its own ID, the latest last. */
   #threads = new Map<string, { projectId: string; linkId: number }>();
   /** The pages that have lost their connection. Each keeps its thread for a while. */
   #lost = new Map<string, NodeJS.Timeout>();
   #keep: number;
   #log: (line: string) => void;
+  #patience: number;
   /** Goes up when the list of devices changes, so a page that shows it asks again. */
   #devicesAt = 0;
   #beat: number;
   /** Which version of the files this app runs. */
   build = build();
 
-  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT, keep = KEEP, log = () => {} }: { log?: (line: string) => void; keep?: number; link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
+  constructor({ link, store, answers, picks, instructions, setups, teamSetups, teams, teamCare, teamView, teamBoard, teamAnswers, talks, push, alerts, view, unheard, coord, port, phone, now = Date.now, beat = BEAT, keep = KEEP, patience = PATIENCE, log = () => {} }: { patience?: number; log?: (line: string) => void; keep?: number; link: Link; store: Store; answers: Answers; picks: ModelPicks; instructions: Instructions; setups: Setups; teamSetups: TeamSetups; teams: Teams; teamCare: TeamCare; teamView: TeamView; teamBoard: TeamBoard; teamAnswers: TeamAnswers; talks: Talks; push: Push; alerts: Alerts; view: View; unheard: (page: Page, projectId: string | null) => string[]; coord: string; port: number; phone?: PhoneDoor; now?: () => number; beat?: number }) {
     this.#link = link;
     this.#store = store;
     this.#answers = answers;
@@ -189,11 +197,13 @@ export class Web {
     this.#beat = beat;
     this.#keep = keep;
     this.#log = log;
+    this.#patience = patience;
     this.#link.setMaxListeners(100);
     this.#phone = phone;
     this.#server = this.#serve("mac");
     store.devices.on("change", () => this.onDevices());
     store.devices.on("out", (id) => { for (const [feed, device] of this.#feeds) if (device.id === id) feed.destroy(); });
+    store.devices.on("out", (id) => { for (const { device, refuse } of [...this.#roads.values()]) if (device === id) refuse(); });
   }
 
   /** The list of devices changed, or how phones get here, or a code ended. A page that shows it asks again. */
@@ -217,7 +227,7 @@ export class Web {
   /** Opens the port that Tailscale leads phones to. False if another program has it. */
   async openPhone(): Promise<boolean> {
     if (this.phonePort !== null) return true;
-    const server = this.#serve("phone"), { port } = this.#phone!;
+    const server = this.#serve("phone").on("upgrade", (req, socket, head) => this.#road(req, socket, head)), { port } = this.#phone!;
     if (!(await new Promise((resolve) => server.once("error", () => resolve(false)).listen(port, "127.0.0.1", () => resolve(true))))) return false;
     this.#phoneServer = server;
     this.phonePort = (server.address() as AddressInfo).port;
@@ -226,6 +236,7 @@ export class Web {
   async closePhone() {
     const server = this.#phoneServer;
     this.#phoneServer = this.phonePort = null;
+    for (const socket of this.#roads.keys()) socket.destroy();
     if (server) await shut(server);
   }
 
@@ -246,20 +257,68 @@ export class Web {
     await Promise.all([this.closePhone(), ...(this.#server.listening ? [shut(this.#server)] : [])]);
   }
 
-  async #answer(door: Door, req: IncomingMessage, res: ServerResponse) {
-    for (const [name, value] of Object.entries(HEADERS)) res.setHeader(name, value);
+  /** The address that was asked, if it's the right one. */
+  #checked(door: Door, { headers }: IncomingMessage): Address {
     // The exact address, so a website that points its own name at this Mac gets nothing.
     const address = door === "mac" ? { host: this.#address, origin: `http://${this.#address}` } : this.#phone!.address();
-    if (address === null || req.headers.host !== address.host) throw new Failure(403, "wrong address");
-    if (req.headers.origin !== undefined && req.headers.origin !== address.origin) throw new Failure(403, "wrong origin");
+    if (address === null || headers.host !== address.host) throw new Failure(403, "wrong address");
+    if (headers.origin !== undefined && headers.origin !== address.origin) throw new Failure(403, "wrong origin");
     // Tailscale marks what comes from the public internet, and nothing may.
-    if (req.headers["tailscale-funnel-request"] !== undefined) throw new Failure(403, "not from the internet");
+    if (headers["tailscale-funnel-request"] !== undefined) throw new Failure(403, "not from the internet");
+    return address;
+  }
+  /** The signed-in device that a key belongs to. */
+  #deviceOf(door: Door, token: unknown, agent: string) {
+    return typeof token === "string" ? this.#store.devices.use(hash(token), door, agent, this.#now()) : null;
+  }
+
+  /** Opens the second road for a phone's page. What comes on it goes through `#answer` like everything else. */
+  #road(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    socket.on("error", () => {});
+    const { host, origin, upgrade, "x-forwarded-for": sender = "", "user-agent": agent = "", "sec-websocket-key": key, "sec-websocket-version": version } = req.headers;
+    try {
+      this.#checked("phone", req);
+      if (origin === undefined) throw new Failure(403, "wrong origin"); // a browser always says it here, also for another website, and lets that one connect
+      if (req.url !== "/api/road") throw new Failure(404, "not found");
+      if (req.method !== "GET" || upgrade?.toLowerCase() !== "websocket" || version !== "13" || !/^[\w+/]{22}==$/.test(key ?? "")) throw new Failure(400, "bad request");
+    } catch (error) {
+      const [status, message] = error instanceof Failure ? [error.status, error.message] : [500, "failed"];
+      return void socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy()); // Node no longer looks after it
+    }
+    /** The oldest makes room, so nobody is kept out by those that were left behind or say nothing. Of those without a sign-in it's one of whoever has the most, so nobody pushes out anyone else by opening many. */
+    const roomFor = (device: string | null, most: number) => {
+      const same = [...this.#roads].filter(([, one]) => one.device === device);
+      if (same.length < most) return;
+      const bySender = [...Map.groupBy(same, ([, one]) => one.sender).values()], [[oldest]] = device === null ? bySender.reduce((most, one) => (one.length > most.length ? one : most)) : same;
+      this.#roads.delete(oldest);
+      oldest.destroy();
+    };
+    roomFor(null, STRANGERS);
+    const mine = { device: null as string | null, sender, refuse() {} };
+    this.#roads.set(socket, mine);
+    socket.on("close", () => this.#roads.delete(socket));
+    mine.refuse = road(socket, head, {
+      key: key!, port: this.phonePort!, headers: { host, origin, "user-agent": agent }, patience: this.#patience,
+      enter: (token) => {
+        const device = this.#deviceOf("phone", token, agent);
+        if (device === null) return false;
+        roomFor(device.id, OPEN);
+        this.#roads.delete(socket); // so that the latest stands last
+        mine.device = device.id;
+        this.#roads.set(socket, mine);
+        return true;
+      },
+    }).refuse;
+  }
+
+  async #answer(door: Door, req: IncomingMessage, res: ServerResponse) {
+    for (const [name, value] of Object.entries(HEADERS)) res.setHeader(name, value);
+    const address = this.#checked(door, req);
 
     const [path, query = ""] = req.url!.split("?");
     if (!path.startsWith("/api/")) return this.#file(door, req, res, path);
     if (path === "/api/signin" && req.method === "POST") return this.#signIn(door, req, res);
-    const token = req.headers["x-page-token"], agent = req.headers["user-agent"] ?? "";
-    const device = typeof token === "string" ? this.#store.devices.use(hash(token), door, agent, this.#now()) : null;
+    const token = req.headers["x-page-token"], agent = req.headers["user-agent"] ?? "", device = this.#deviceOf(door, token, agent);
     if (device === null) throw new Failure(401, "not signed in");
     const asker: Asker = { door, token: token as string, id: device.id }, page = isId(req.headers["x-page"]) ? `${device.id} ${req.headers["x-page"]}` : null;
     if (path === "/api/live" && req.method === "GET") return this.#live(res, asker, agent, page, door === "phone" && /\bgzip\b/.test(String(req.headers["accept-encoding"])));
@@ -274,10 +333,10 @@ export class Web {
     }
     // A phone was back in someone's hand and has the news. Only how long that took goes in the log, to know whether the way there is quick enough.
     if (path === "/api/back" && req.method === "POST" && door === "phone") {
-      const { away, took, vain = null } = await readBody(req), isTime = (ms: unknown): ms is number => Number.isFinite(ms) && (ms as number) >= 0 && (ms as number) < 1e10;
+      const { away, took, vain = null, second } = await readBody(req), isTime = (ms: unknown): ms is number => Number.isFinite(ms) && (ms as number) >= 0 && (ms as number) < 1e10;
       if (!isTime(away) || !isTime(took) || (vain !== null && !isTime(vain))) throw new Failure(400, "bad request");
       const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-      this.#log(`A phone was back after ${Math.round(away / 1000)} s, and had the news after ${s(took)}.${vain === null ? "" : ` Before that it was put away again after ${s(vain)} without them.`}`);
+      this.#log(`A phone was back after ${Math.round(away / 1000)} s, and had the news after ${s(took)}${second === true ? " on the second way" : ""}.${vain === null ? "" : ` Before that it was put away again after ${s(vain)} without them.`}`);
       return void res.writeHead(204).end();
     }
     // The page shows no linked thread any more. That's for no project, so it can also leave one that was archived or taken off the list.

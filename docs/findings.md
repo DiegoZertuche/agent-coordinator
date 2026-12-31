@@ -234,12 +234,14 @@ Seen on 2026-12-31 with `test/speed/how-fast.ts`, in Chrome and in WebKit, the e
 | was open, with a newer version waiting | 0.75 s | 0.03 s | 0.34 s |
 | was open, about a thread | 0.74 s | 0.03 s | 0.35 s |
 | wasn't open | 1.5 s | 1.1 s | 1.1 s |
-| was open, and its connection had died | 14 s in WebKit, 31 s in Chrome | 0.03 s | 14 s in WebKit, 31 s in Chrome |
+| was open, and its connection had died | 14 s in WebKit, 31 s in Chrome | 0.03 s | 1.9 s in both, 8 of 8 tries |
 
 - **Before, the page waited for all of its data** until it went anywhere, and that was 494 KB. Packed it's 92 KB.
 - **A connection that died without a word** is the long wait. The browser sends each new request over it too, until it finds out by itself. WebKit takes about 13 seconds for that, and only while a request stays open there: with each one ended after a second, it hadn't found out after 45 seconds. Chrome takes 11 to 31 seconds.
-- **A request without credentials is no way around it.** Browsers keep such requests on a connection of their own, so with only the usual one open before the sleep, one got through in 0.8 s in both. But they also open that other connection by themselves when the page starts, WebKit for the manifest and Chrome as a spare, and then it's just as dead. In WebKit it helped every second time, in Chrome never. No other kind of request got a new connection either: other modes, `keepalive`, `XMLHttpRequest`, a picture or an `EventSource`. Only a WebSocket did, in 0.7 s.
-- **Not known:** whether an iPhone leaves the page with a dead connection at all. iOS may close it when the phone sleeps, and the wait may then come from somewhere else, such as Tailscale waking up. The app's log says how long it really takes: "A phone was back after 340 s, and had the news after 1.2 s."
+- **A request without credentials is no way around it.** Browsers keep such requests on a connection of their own, so with only the usual one open before the sleep, one got through in 0.8 s in both. But they also open that other connection by themselves when the page starts, WebKit for the manifest and Chrome as a spare, and then it's just as dead. In WebKit it helped every second time, in Chrome never. No other kind of request got a new connection either: other modes, `keepalive`, `XMLHttpRequest`, a picture or an `EventSource`. Only a WebSocket did, in 0.7 s, so that's [the way out](how-it-works.md#the-second-road). Without it the news took 14 s in WebKit and 31 s in Chrome as before.
+- **On Safari a WebSocket [can stay stuck after a sleep](https://bugs.webkit.org/show_bug.cgi?id=308073),** reported for addresses that are only numbers. So the usual way always goes on beside it.
+- **A newer version's files came 73 s after a dead connection** in Chrome. The browser asked for them over the dead one, noticed after about half a minute, and the page tried again half a minute later.
+- **Not known:** whether an iPhone leaves the page with a dead connection at all. iOS may close it when the phone sleeps, and the wait may then come from somewhere else, such as Tailscale waking up. The app's log says how long it really takes: "A phone was back after 340 s, and had the news after 1.2 s." If it never says "on the second way" there, that road isn't needed.
 
 ## Coordinators that ask each other
 

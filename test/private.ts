@@ -19,12 +19,15 @@ const LICENSES = /^(vendor\/t3-client\/LICENSE|page\/fonts\/OFL-[a-z]+\.txt)$/;
 const PLAIN = new Set([".ts", ".js", ".mjs", ".cjs", ".md", ".json", ".html", ".css", ".svg", ".sh", ".yml", ".Dockerfile", ".txt", ".webmanifest", ""]);
 const NEVER = /(^|\/)(\.env[^/]*|\.DS_Store|\.npmrc|t3-device\.json|[^/]*\.(db|db-\w+|log|pem|key|p12|sqlite\w*))$/;
 
+/** Everyone's: each WebSocket in the world is opened with it (RFC 6455, 1.3). */
+export const WEBSOCKET = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
 const KINDS: [what: string, form: RegExp, fine?: (found: RegExpExecArray) => boolean][] = [
   ["a home folder", /\/(?:Users|home)\/([\w.-]+)/g, ([, name]) => MADE_UP.includes(name)],
   ["a folder of a real project", /~\/(?:Developer|\.t3\/worktrees)\/([\w.-]+)|\/Volumes\/([\w.-]+)|\/var\/folders\/(\w+)/g],
   ["an ID", /\bmcp:launch:[0-9a-f]{8,}/g],
   // Made-up ones are nearly all zeros.
-  ["an ID", /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, ([id]) => /^0{8}-0{4}-[04]0{3}-[08]0{3}-0{11}\d$/.test(id)],
+  ["an ID", /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, ([id]) => /^0{8}-0{4}-[04]0{3}-[08]0{3}-0{11}\d$/.test(id) || id === WEBSOCKET],
   // Not `https://name@place`, and not a line that loads a page, like `@project.md`.
   ["an email address", /(?<!:\/\/[^\s/]*)[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/gi, ([address]) => /@(example\.(com|org)|users\.noreply\.github\.com)$|\.md$|^(git@github\.com|noreply@anthropic\.com)$/i.test(address)],
   ["a computer's name", /(?<![\w.-])[\w-]+\.local\b(?![.\w-])|\b\w+-(?:MacBook|iMac|Mac-(?:mini|Studio|Pro))\b/gi],

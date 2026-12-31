@@ -115,7 +115,7 @@ async function tidy(wanted) {
  * different, `ready` when all files of a project are there, and `say` shows a line, with `true` if it's about files that weren't added. `edited` means that it's another message now,
  * and `halt` that it no longer goes out by itself.
  */
-export function attachments({ drafts, projects, here, online, sending, token, signedOut, drop, changed, edited, halt, ready, say, hold }) {
+export function attachments({ drafts, projects, here, online, sending, token, ask, signedOut, drop, changed, edited, halt, ready, say, hold }) {
   const adding = new Map(), going = new Map(), tries = new Map(), later = new Map(), smalls = new Map();
   const button = $('#add'), input = $('#pick'), box = $('#box'), list = $('#added'), status = $('#going');
   const filesOf = (pid) => drafts.of(pid).files ?? [];
@@ -328,7 +328,7 @@ export function attachments({ drafts, projects, here, online, sending, token, si
     for (const img of el.querySelectorAll('img[data-sent]:not([src])')) if (!seen.has(img)) { seen.add(img); near.observe(img); }
   }
   async function load(key) {
-    const [pid, message, n] = JSON.parse(key), response = await fetch(`/api/projects/${encodeURIComponent(pid)}/sent?${new URLSearchParams({ message, n })}`, { headers: { 'x-page-token': token() }, signal: AbortSignal.timeout(60_000) });
+    const [pid, message, n] = JSON.parse(key), response = await ask(`/api/projects/${encodeURIComponent(pid)}/sent?${new URLSearchParams({ message, n })}`, AbortSignal.timeout(60_000));
     if (!response.ok) throw Object.assign(new Error('no picture'), { status: response.status });
     return response.blob();
   }
