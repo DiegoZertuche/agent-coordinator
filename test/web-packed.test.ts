@@ -52,17 +52,18 @@ test("a phone gets each line at once, whole and packed by itself", async (t) => 
   open.on("data", (part) => { text += part; });
   answer.on("data", (part) => { packed.push(part); open.write(part); });
   const lines = () => text.split("\n").slice(0, -1);
-  await until("the first line is there, with the answer still going on", () => lines().length === 1);
-  const first = JSON.parse(lines()[0]);
-  assert.equal(first.projects[0].id, "mine");
-  assert.ok(size() < lines()[0].length / 4, `${size()} of ${lines()[0].length}`);
-  const before = size();
-  store.board.addTask("mine", { title: "Part 7 works now. I tried it on a new and an old phone." });
-  await until("the next one is too", () => lines().length === 2);
-  assert.equal(JSON.parse(lines()[1]).projects[0].tasks[0].title, "Part 7 works now. I tried it on a new and an old phone.");
+  /** What has come ends where a line was packed. The last bytes of that can come after the line itself can be read. */
+  const whole = () => Buffer.concat(packed).subarray(-4).equals(Buffer.from([0, 0, 0xff, 0xff]));
+  await until("the first line is there, with the answer still going on", () => lines().length > 0 && whole());
+  const before = size(), first = lines();
+  assert.equal(JSON.parse(first[0]).projects[0].id, "mine");
+  assert.ok(before < first.join().length / 4, `${before} of ${first.join().length}`);
+  const title = "Part 7 works now. I tried it on a new and an old phone.", more = () => lines().slice(first.length);
+  store.board.addTask("mine", { title });
+  await until("the next one is too", () => more().some((line) => JSON.parse(line).projects?.[0]?.tasks[0]?.title === title) && whole());
   // It can be read without the one before, so it was packed without a look at that.
   const alone = inflateRawSync(Buffer.concat(packed).subarray(before), { finishFlush: constants.Z_SYNC_FLUSH }).toString();
-  assert.equal(alone, `${lines()[1]}\n`);
+  assert.equal(alone, more().map((line) => `${line}\n`).join(""));
 });
 
 test("without a word from the phone that it can unpack, and on the Mac itself, it goes as it is", async (t) => {

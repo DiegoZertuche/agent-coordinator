@@ -21,7 +21,7 @@ const now = (page: Page) => page.evaluate(() => ({ where: document.querySelector
 
 /** The page on a phone. `hold` keeps each new request for the live data back until `go`. */
 async function start(t: TestContext, options: Parameters<typeof open>[2] = {}, more: Record<string, Thread> = {}) {
-  const { threads, board } = team(), app = await open(t, { ...threads, ...more }, { size: "phone", away: true, board, ...options }), { page } = app;
+  const { threads, board } = team(), app = await open(t, { ...threads, ...more }, { size: "phone", away: true, board, before: (page) => page.clock.install(), ...options }), { page } = app;
   let held: Route[] | null = null, asked: string[] = [];
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -37,7 +37,7 @@ async function start(t: TestContext, options: Parameters<typeof open>[2] = {}, m
     async go() { const all = held ?? []; held = null; for (const route of all) await route.continue().catch(() => {}); },
   };
 }
-/** Playwright's clock goes on by itself until it's stopped. */
+/** Playwright's clock goes on by itself until it's stopped. After 6 seconds without news the page says something else and asks again, so whoever looks at what comes before that stops it. */
 const stopClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 const project = async (page: Page, id: string) => { await page.locator("[data-project=" + id + "]").first().click(); };
 const card = (page: Page, text = BODY) => page.locator("#view .ask", { hasText: text });
@@ -48,6 +48,7 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     await project(page, "postcard");
     await says("So much better already.").waitFor();
     await away(page);
+    await stopClock(page);
     hold();
     const id = asks(store);
     await alert(page, `juniper.${id}`);
@@ -57,10 +58,10 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     assert.equal(await says("The email is written.").first().isVisible(), true);
     await go();
     await card(page).waitFor();
-    assert.equal(await line.textContent(), "");
+    await until("it says nothing about the connection any more", async () => (await line.textContent()) === "");
     assert.equal(await where(page), "Juniper");
     await page.goBack();
-    assert.equal(await where(page), "Postcard", "one step back, to where the user was");
+    await until("one step back is where the user was", async () => (await where(page)) === "Postcard");
   });
 
   test("a card that's already here shows at once too, under its task or in the chat", async (t) => {
@@ -147,6 +148,7 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
   test("a project that this page doesn't know yet opens with the news, and until then it says that it isn't connected", async (t) => {
     const { page, store, standin, hold, go } = await start(t);
     await away(page);
+    await stopClock(page);
     hold();
     store.addProject(standin.add("fresh", new Thread().ask("One").says("Brand new.").end()));
     await alert(page, "fresh");
@@ -165,7 +167,7 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     assert.equal(await where(page), "Juniper");
     await go();
     await page.locator("#note").getByText("Juniper is archived.").waitFor();
-    assert.equal((await now(page)).view, "home");
+    await until("the list is there", async () => (await now(page)).view === "home");
   });
 
   test("a page of instructions that was changed outside opens with the news", async (t) => {
@@ -272,7 +274,7 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
     await go();
     await card(page).waitFor();
     await away(page);
-    await Promise.all([page.waitForEvent("load"), away(page, false)]);
+    await Promise.all([page.waitForEvent("load"), away(page, false).catch(() => {})]); // the page can be gone before it has answered
     await until("the new page is there", async () => (await build().catch(() => null)) === "another");
   });
 
@@ -374,11 +376,13 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
 
   test("a tap makes one connection, not two", async (t) => {
     const { page, store, hold, go, asked } = await start(t);
+    await stopClock(page);
     for (const order of ["told first", "in front first"]) {
       await away(page);
       hold();
       const id = asks(store, `${BODY} ${order}`);
       if (order === "in front first") { await away(page, false); await alert(page, `juniper.${id}`, false); } else await alert(page, `juniper.${id}`);
+      await until("it asks for the news", () => asked("/api/live").length > 0);
       await pause(200);
       assert.equal(asked("/api/live").length, 1, order);
       await go();
@@ -391,7 +395,7 @@ describe("a tap on an alert with the page open", { concurrency: 4 }, () => {
 describe("a connection that says nothing", { concurrency: 4 }, () => {
   /** With a clock that only the test moves. */
   const begin = async (t: TestContext) => {
-    const app = await start(t, { before: (page) => page.clock.install() });
+    const app = await start(t);
     await project(app.page, "postcard");
     await away(app.page);
     await stopClock(app.page);
@@ -423,8 +427,7 @@ describe("a connection that says nothing", { concurrency: 4 }, () => {
     await page.clock.runFor(1000);
     await line.getByText(NOT_YET).waitFor();
     // Nothing more comes, so after 10 seconds it tries again.
-    await page.clock.runFor(10_000);
-    await line.getByText("Can’t reach your Mac. Trying again.").waitFor();
+    await until("it says so", async () => { await page.clock.runFor(1000); return (await line.textContent()) === "Can’t reach your Mac. Trying again."; });
     assert.equal(asked("/api/live").length, 0);
   });
 
@@ -445,7 +448,7 @@ describe("a connection that says nothing", { concurrency: 4 }, () => {
 
 describe("how long the news took goes in the app's log", { concurrency: 4 }, () => {
   const setup = async (t: TestContext) => {
-    const said: string[] = [], app = await start(t, { before: (page) => page.clock.install(), log: (line) => said.push(line) }), { page } = app;
+    const said: string[] = [], app = await start(t, { log: (line) => said.push(line) }), { page } = app;
     await until("it's there", async () => (await page.locator("[data-project]").count()) > 0);
     await stopClock(page);
     return { ...app, said };
