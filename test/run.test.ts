@@ -122,7 +122,9 @@ test("GitHub runs the tests that don't need a Mac on Linux, and those that do on
   const mac = files.find(([name]) => name === "mac.yml")![1];
   assert.deepEqual([mac.match(/^on:\n(?: .*\n)+/m)![0].match(/^  \w+/gm)!.map((name) => name.trim()), /^      - run: npm run test:mac$/m.test(mac)], [["workflow_dispatch"], true]);
   // No second try of a test and nothing that hides a failure: a run that failed means that something is broken, and one that passed that nothing is.
-  for (const [name, text] of files) assert.doesNotMatch(text, /continue-on-error|\|\| true|rerun|retry-action/, name);
+  for (const [name, text] of files) assert.doesNotMatch(text, /continue-on-error|\|\||rerun|retry-action/, name);
+  // Each starts them once, with nothing around it.
+  assert.deepEqual(files.flatMap(([, text]) => text.split("\n")).filter((line) => /^[^#]*\bnpm (?!ci$)/.test(line)).map((line) => line.trim().replace(/^- /, "")).sort(), ["run: npm run test:browser -- --test-shard=${{ matrix.page }}/8", "run: npm run test:mac", "run: npm test -- --test-shard=${{ matrix.part }}/8"]);
 });
 
 test("GitHub runs all of it for each change with the version of Node that the app names first, and once a day with the other one", () => {

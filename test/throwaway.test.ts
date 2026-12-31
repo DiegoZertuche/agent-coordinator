@@ -7,9 +7,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { names } from "../src/copy.ts";
+import { ownPort } from "../team/test/port.ts";
 import { program } from "../team/test/program.ts";
 import { SAVING, onceSaved, portOf, throwaway } from "./live/throwaway.ts";
-import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { LIMIT, until } from "./until.ts";
 
@@ -73,7 +73,7 @@ async function listening(host: string) {
 }
 
 test("a T3 that never answers is stopped before the check gives up, and nothing else is", { timeout: 2 * LIMIT }, async (t) => {
-  const { base, command, started } = silent(t), port = await freePort();
+  const { base, command, started } = silent(t), port = await ownPort();
   const other = spawn(command, ["serve", "--port", "0"], { stdio: "ignore" });
   t.after(() => other.kill("SIGKILL"));
   const running = () => (existsSync(started) ? Number(readFileSync(started, "utf8")) : 0);
@@ -93,7 +93,7 @@ test("a T3 that never answers is stopped before the check gives up, and nothing 
 });
 
 test("a T3 that crashes while it starts is noticed at once", { timeout: 2 * LIMIT }, async (t) => {
-  const { base, command } = silent(t), port = await freePort();
+  const { base, command } = silent(t), port = await ownPort();
   program(command, "#!/bin/sh\nkill -9 $$\n");
   const t3 = await throwaway(join(base, "server"), port, undefined, LIMIT);
   await assert.rejects(t3.start(command), /T3 ended at once/);

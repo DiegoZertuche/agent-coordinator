@@ -10,11 +10,12 @@ import { writeStarter } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { Unreachable } from "../src/t3.ts";
 import { SignedOut } from "../src/device.ts";
+import { heard } from "../team/test/heard.ts";
+import { ownPort } from "../team/test/port.ts";
 import { program } from "../team/test/program.ts";
 import { FakeT3 } from "./fake-signin.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
-import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { LIMIT, pause, until } from "./until.ts";
 
@@ -237,7 +238,7 @@ test("each start writes coord again", async (t) => {
 
 /** A phone that is signed in, and the app's entry for it in a stand-in for Tailscale. */
 async function withPhone(t: TestContext) {
-  const all = await setup(t), dir = temp(t), stand = standTailscale(dir), store = new Store(all.config.dir), port = await freePort();
+  const all = await setup(t), dir = temp(t), stand = standTailscale(dir), store = new Store(all.config.dir), port = await ownPort();
   store.devices.add("phone", "phone", "iPhone", Date.now());
   store.devices.add("mac", "mac", "", Date.now());
   store.set("httpsPort", "8444");
@@ -291,10 +292,9 @@ for (const later of [false, true]) test(later ? "Ctrl+C a moment after the first
   const app = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", ...clock, join(import.meta.dirname, "../src/main.ts"), "start"], { env, stdio: ["pipe", "pipe", "inherit"] });
   t.after(() => { writeFileSync(go, ""); app.kill("SIGKILL"); });
   const ended = new Promise<number | null>((resolve) => app.once("exit", resolve));
-  let out = "";
-  app.stdout.on("data", (chunk) => { out += chunk; });
+  const it = heard(app);
   app.stdin.end("yes\n");
-  await until("it runs, and so does the command", () => out.includes("Press Ctrl+C") && existsSync(asked));
+  await it.until("it runs, and so does the command", () => it.said().includes("Press Ctrl+C") && existsSync(asked));
   app.kill("SIGINT");
   if (later) {
     await until("it's stopping", () => !existsSync(join(config.dir, "app.sock")));

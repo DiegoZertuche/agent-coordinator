@@ -10,6 +10,7 @@ import { Store } from "../src/core/store.ts";
 import { git, project } from "../src/project.ts";
 import { alive, isStarting, isOn, runs, stateOf } from "../src/runs.ts";
 import { end } from "../src/start.ts";
+import { whatFailed } from "./heard.ts";
 import { e1, lead, running, team, wakes, you } from "./helpers.ts";
 import { pidsOf } from "./pids.ts";
 import { until } from "./until.ts";
@@ -93,7 +94,7 @@ function place(t: TestContext) {
   const command = (more: object, ...a: string[]) => new Promise<string>((ok, bad) => execFile(join(import.meta.dirname, "../bin/team"), a, { cwd: repo, env: { ...env, ...more }, encoding: "utf8" }, (e, o, r) => (e ? bad(new Error(r || o)) : ok(o.trim()))).stdin!.end());
   process.env.AGENT_TEAM_HOME = state; git(repo, "init", "-q"); const { dir } = project(repo); delete process.env.AGENT_TEAM_HOME;
   const pids = () => pidsOf(`daemon.ts ${repo}`);
-  t.after(async () => { for (const pid of await pids()) process.kill(Number(pid), "SIGKILL"); await until("they are gone", async () => !(await pids()).length); rmSync(home, { recursive: true, force: true }); });
+  t.after(async () => { whatFailed(t, state); for (const pid of await pids()) process.kill(Number(pid), "SIGKILL"); await until("they are gone", async () => !(await pids()).length); rmSync(home, { recursive: true, force: true }); });
   return { home, repo, dir, env, command, team: (...a: string[]) => command({}, ...a), pids, until, kept: () => new Store(join(dir, "team.db"), true) };
 }
 

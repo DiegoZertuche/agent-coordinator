@@ -1,6 +1,6 @@
 // Stands in for the `tailscale` command, so no test can touch the real one. It keeps its entries in a file, does what
 // cmd/tailscale/cli/serve_v2.go of 1.102.3 does for the few commands the app uses, refuses all others, and writes down each call.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { program } from "../team/test/program.ts";
 
@@ -16,7 +16,7 @@ export const OTHERS = {
 
 export function standTailscale(dir: string, first: Partial<State> = {}) {
   const file = join(dir, "tailscale.json"), log = join(dir, "tailscale.log"), command = join(dir, "tailscale");
-  const read = (): State => JSON.parse(readFileSync(file, "utf8")), write = (state: State) => writeFileSync(file, JSON.stringify(state));
+  const read = (): State => JSON.parse(readFileSync(file, "utf8")), write = (state: State) => keep(file, state);
   write({ name: NAME, backend: "Running", certs: true, config: structuredClone(OTHERS), ...first });
   program(command, `#!/bin/sh\nexec '${process.execPath}' --disable-warning=ExperimentalWarning '${import.meta.filename}' '${dir}' "$@"\n`);
   return {
@@ -27,6 +27,13 @@ export function standTailscale(dir: string, first: Partial<State> = {}) {
     /** Without the ones that only read. */
     changes(): string[] { return this.calls().filter((call) => !/^(serve )?status /.test(call)); },
   };
+}
+
+/** In one step, because the command reads it in a program of its own while a test changes it. */
+function keep(file: string, state: State) {
+  const next = `${file}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(state));
+  renameSync(next, file);
 }
 
 /** One call: what it prints, or an error. Null is a command that doesn't answer. */
@@ -51,7 +58,7 @@ function act(dir: string, args: string[]): { out: string } | { problem: string }
     if (Object.keys(handlers).length === 0) { delete config.Web[`${name}:${off}`]; delete config.TCP[off]; if (config.AllowFunnel) delete config.AllowFunnel[`${name}:${off}`]; }
   } else return { problem: `The app must never run: tailscale ${line}` };
   if (state.meanwhile) Object.assign(config.Web, state.meanwhile);
-  writeFileSync(file, JSON.stringify(state));
+  keep(file, state);
   return state.late ? { problem: "error: timed out" } : { out: "" };
 }
 

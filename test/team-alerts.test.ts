@@ -23,6 +23,7 @@ import { standPush } from "./stand-push.ts";
 import { temp } from "./temp.ts";
 import { Refused } from "../team/src/core/team.ts";
 import { pause, until } from "./until.ts";
+import { heard } from "../team/test/heard.ts";
 import { silent } from "../team/test/silent.ts";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WAIT = 5 * SECOND;
@@ -206,7 +207,9 @@ test("On a Mac: a team that's only slow has not stopped by itself, and one whose
   // It takes calls and never answers, as a slow team does. But it isn't the team.
   const other = spawn(process.execPath, ["-e", 'const s = require("node:http").createServer(() => {}).listen(0, "127.0.0.1", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => other.kill());
-  const [port] = await once(other.stdout, "data");
+  const its = heard(other);
+  await its.says(/\d+\n/);
+  const port = its.said();
   silent(Number(port));
   t.after(() => silent(Number(port), false));
   made.crash();

@@ -20,9 +20,10 @@ const B = (title: string, f = {}) => ({ to: "engineer", title, body: "The words 
 function shown(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "team-show-"))); process.env.AGENT_TEAM_HOME = home;
   const child = spawn(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/show.ts")], { env: { ...process.env, AGENT_TEAM_HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
-  const ended = new Promise<number | null>((ok) => child.once("exit", ok)), open = new Map<number, (v: any) => void>(); let n = 0;
-  createInterface({ input: child.stdout }).on("line", (l) => { const { id, ...rest } = JSON.parse(l); if (rest.now) return; open.get(id)!(rest); open.delete(id); });
-  const ask = (q: object) => new Promise<any>((ok) => { open.set(++n, ok); child.stdin.write(JSON.stringify({ id: n, ...q }) + "\n"); });
+  const ended = new Promise<number | null>((ok) => child.once("exit", ok)), open = new Map<number, { ok(v: any): void; bad(e: Error): void }>(); let n = 0;
+  createInterface({ input: child.stdout }).on("line", (l) => { const { id, ...rest } = JSON.parse(l); if (rest.now) return; open.get(id)!.ok(rest); open.delete(id); });
+  child.once("close", (code, signal) => { for (const { bad } of open.values()) bad(new Error(`it ended with ${code ?? signal} before it answered`)); });
+  const ask = (q: object) => new Promise<any>((ok, bad) => { open.set(++n, { ok, bad }); child.stdin.write(JSON.stringify({ id: n, ...q }) + "\n"); });
   t.after(async () => { child.stdin.end(); await ended; rmSync(home, { recursive: true, force: true }); delete process.env.AGENT_TEAM_HOME; });
   /** Keeps what this store has as the team of a place. */
   const keep = (place: string, store: Store) => { const dir = join(home, "projects", place); mkdirSync(dir, { recursive: true }); store.run("vacuum into ?", join(dir, "team.db")); new Store(join(dir, "team.db")).close(); return dir; };

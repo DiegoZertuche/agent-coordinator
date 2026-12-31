@@ -8,8 +8,9 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { names } from "../src/copy.ts";
 import { squares } from "../src/qr.ts";
+import { heard } from "../team/test/heard.ts";
+import { ownPort } from "../team/test/port.ts";
 import { DEMO, inTerminal } from "./demo-phone.ts";
-import { freePort } from "./port.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { temp } from "./temp.ts";
 import { until } from "./until.ts";
@@ -18,19 +19,14 @@ const HERE = import.meta.dirname, HOST = "my-mac.example.ts.net", STOPS = "Ctrl+
 const on = (port: number, at: number) => `serve --bg --yes --https=${at} http://127.0.0.1:${port}`, off = (at: number) => `serve --yes --https=${at} --set-path=/ off`;
 
 async function setup(t: TestContext, first: Parameters<typeof standTailscale>[1] = {}) {
-  const dir = temp(t), base = temp(t), stand = standTailscale(dir, first), port = await freePort();
+  const dir = temp(t), base = temp(t), stand = standTailscale(dir, first), port = await ownPort();
   // These run as the user. Whatever says that an agent is at work here is left out, and with it the way to the real Tailscale.
   const { CLAUDECODE: _, TEAM_KEY: _k, T3CODE_THREAD_ID: _t, ...env } = process.env;
   const demo = (args: string[], more: NodeJS.ProcessEnv = {}) => {
     const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(HERE, "demo.ts"), ...args], { env: { ...env, TMPDIR: base, COORDINATOR_TAILSCALE: stand.command, DEMO_PHONE_PORT: String(port), ...more }, stdio: ["pipe", "pipe", "pipe"] });
     t.after(() => { child.kill("SIGKILL"); });
-    let said = "";
-    for (const out of [child.stdout, child.stderr]) out.on("data", (part) => { said += part; });
-    let over = false; // and all it said has come
-    child.once("close", () => { over = true; });
-    const ended = () => over;
-    return { child, said: () => said, says: (what: string | RegExp) => until(`it says ${what}`, () => (typeof what === "string" ? said.includes(what) : what.test(said))), end: () => until("it has ended", ended),
-      stop: async (signal: NodeJS.Signals = "SIGINT") => { child.kill(signal); await until("it has ended", ended); return child.exitCode; } };
+    const { said, says, until, ended } = heard(child);
+    return { child, said, says, until, end: ended, stop: (signal: NodeJS.Signals = "SIGINT") => { child.kill(signal); return ended(); } };
   };
   /** Asks at the port that Tailscale leads to, as it does for a phone. */
   const ask = (path: string, { host = `${HOST}:${DEMO.httpsPort}`, body, token }: { host?: string; body?: object; token?: string } = {}) => new Promise<{ status: number; text: string }>((resolve, reject) => {
@@ -94,7 +90,7 @@ test("one entry, a code for one phone, a new one with Enter, and after Ctrl+C ev
   assert.equal((await ask("/api/signin", { body: { digits, token: "b".repeat(64) } })).status, 401);
 
   run.child.stdin.write("\n");
-  await until("there's a new code", () => linksIn(run.said()).length === 2 && digitsIn(run.said()).length === 2);
+  await run.until("there's a new code", () => linksIn(run.said()).length === 2 && digitsIn(run.said()).length === 2);
   assert.equal((await ask("/api/signin", { body: { digits: digitsIn(run.said())[1], token: "b".repeat(64) } })).status, 200);
   assert.equal(stand.changes().length, 1, "it's the same entry");
 
@@ -190,7 +186,7 @@ for (const [what, first, says] of [
   assert.equal(await new Promise((resolve, reject) => { request({ host: "127.0.0.1", port, path: "/api/signin", method: "POST", headers: { host: `phone.localhost:${port}`, "content-type": "application/json" } }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject).end(JSON.stringify({ code, token: "a".repeat(64) })); }), 200);
   stand.change((state) => { state.backend = "Running"; state.certs = true; delete state.refuse; });
   run.child.stdin.write("\n");
-  await until("there's a code", () => linksIn(run.said()).length === 1);
+  await run.until("there's a code", () => linksIn(run.said()).length === 1);
   assert.equal(await run.stop(), 0);
   assert.deepEqual(stand.config(), OTHERS);
 });

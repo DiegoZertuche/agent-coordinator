@@ -10,6 +10,7 @@ import { Store } from "../src/store.ts";
 import { acts, type Acted } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
+import { whatFailed } from "../team/test/heard.ts";
 import { needs } from "../team/test/on-a-mac.ts";
 import { pidsOf } from "../team/test/pids.ts";
 import { program } from "../team/test/program.ts";
@@ -80,6 +81,7 @@ async function world(t: TestContext) {
   };
   let app = await begin();
   t.after(async () => {
+    whatFailed(t, home);
     if (store.teams().length) { app.teamCare.turn(store.teams()[0].id, "down", app.shown().self); await until("nothing of the team runs", async () => (await daemons(store.teams()[0].repo)).length === 0).catch(() => {}); }
     await app.close();
     store.close();
@@ -123,7 +125,7 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     }, start = async () => {
       await Promise.all([app.post(`${path}/start`, { of: app.shown().self }), app.post(`${path}/start`, { of: app.shown().self })]);
       try { await until("it runs", () => app.shown().power.is === "up", LONG); }
-      catch (error) { throw new Error(`${(error as Error).message}. ${JSON.stringify(app.shown().power)}, ${app.teams.of(id).run}, programs: ${await daemons(repo)}\n${readFileSync(join(home, "state/projects", store.teams()[0].place, "daemon.log"), "utf8").slice(-1500)}`); }
+      catch (error) { throw new Error(`${(error as Error).message}. ${JSON.stringify(app.shown().power)}, ${app.teams.of(id).run}, programs: ${await daemons(repo)}`); }
       assert.equal((await daemons(repo)).length, 1);
     };
     assert.equal(w.keeps((s) => s.all("select 1 from log where kind='goal'").length), 1);

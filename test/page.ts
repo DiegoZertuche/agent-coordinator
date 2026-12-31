@@ -8,6 +8,7 @@ import type { Board } from "../src/board.ts";
 import { parts } from "../src/parts.ts";
 import type { Reach } from "../src/tailscale.ts";
 import { Store } from "../src/store.ts";
+import { ownPort } from "../team/test/port.ts";
 import { problemsOf, windowOf, type Size } from "./look.ts";
 import { proxy } from "./proxy.ts";
 import { NAMES } from "./samples.ts";
@@ -153,7 +154,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
     store, connect: standin.connect, port, dir: join(dir, "data"), homes: join(user, "Coordinators"), user, coord: "coord", teamHome: stand.home, act: (what) => stand.act(what), t3Home: stand.t3Home, teamEvery: 100, talkEvery: 50, agentSession,
     delay: () => new Promise((resolve) => setTimeout(resolve, 30)), tendEvery: 20, hold, every: 20, noteWait, noteAgain, post, alertWait, settleEvery, now: () => Date.now() + time.shift,
   });
-  let app = make(0);
+  let app = make(await ownPort()); // `restart` opens it again
   ends.app = () => app.stop();
   const { link, web } = app;
   const mac = await web.listen(), base = away ? between!.address.origin : mac;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { lineOf, Problem } from "../src/board.ts";
 import { Store } from "../src/store.ts";
+import { heard } from "../team/test/heard.ts";
 import { temp } from "./temp.ts";
 import { pause } from "./until.ts";
 
@@ -382,7 +383,7 @@ test("a change by another program is noticed within a second", async (t) => {
   board.on("change", () => changes++);
   // Opening the data writes too, and that can be noticed by itself. So it's open first, and counts only from then on.
   const outside = elsewhere(dir, `console.log("open"); await new Promise((resolve) => process.stdin.once("data", resolve)); process.stdin.destroy(); board.addTask("a", { title: "From outside" })`, "pipe");
-  await once(outside.child.stdout!, "data");
+  await heard(outside.child).says("open");
   // Two waits in one program end in their order, however slow it is: this one, and the one between two looks.
   await pause(600);
   changes = 0;

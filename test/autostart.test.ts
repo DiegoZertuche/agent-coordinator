@@ -12,9 +12,9 @@ import { config as readConfig } from "../src/config.ts";
 import { Log } from "../src/log.ts";
 import { start } from "../src/main.ts";
 import { askRunning } from "../src/running.ts";
+import { ownPort } from "../team/test/port.ts";
 import { program } from "../team/test/program.ts";
 import { standLaunchctl } from "./stand-launchctl.ts";
-import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { LIMIT, until } from "./until.ts";
 
@@ -29,7 +29,7 @@ async function setup(t: TestContext, { paired = true, runs = false, name = "coor
   mkdirSync(bin);
   program(join(bin, "t3"), "#!/bin/sh\nexit 1\n");
   // Nothing answers there, so the app waits for T3, as it does before T3 is up.
-  const env = { PATH: `${bin}:/usr/bin:/bin`, COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: String(await freePort()), COORDINATOR_PHONE_PORT: String(await freePort()), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_HOME: join(base, "t3-home"),
+  const env = { PATH: `${bin}:/usr/bin:/bin`, COORDINATOR_DIR: dir, COORDINATOR_HOMES: join(base, "homes"), COORDINATOR_PORT: String(await ownPort()), COORDINATOR_PHONE_PORT: String(await ownPort()), COORDINATOR_T3_URL: "http://127.0.0.1:9", COORDINATOR_T3_HOME: join(base, "t3-home"),
     COORDINATOR_TAILSCALE: "/nowhere/tailscale", COORDINATOR_PUSHES: "off", COORDINATOR_LAUNCHCTL: stand.command, COORDINATOR_LAUNCH_AGENTS: join(base, "LaunchAgents") };
   if (paired) writeFileSync(join(dir, "t3-device.json"), DEVICE, { mode: 0o600 });
   const printed: string[] = [], opened: string[] = [], io = { print: (text: string) => { printed.push(text); }, open: (url: string) => { opened.push(url); }, ask: async () => "no" };

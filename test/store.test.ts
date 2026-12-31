@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Store } from "../src/store.ts";
+import { heard } from "../team/test/heard.ts";
 import { temp } from "./temp.ts";
 
 const folder = () => join(temp(), "data");
@@ -52,7 +53,7 @@ test("reading waits while another command writes", async () => {
   const writer = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "-e", `
     const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(join(dir, "coordinator.db"))});
     db.exec("BEGIN EXCLUSIVE"); console.log("locked"); setTimeout(() => db.exec("COMMIT"), 300);`]), ended = once(writer, "exit"); // it can end before the next line goes on
-  await once(writer.stdout, "data");
+  await heard(writer).says("locked");
   assert.deepEqual(store.projects(), []);
   store.close();
   await ended;

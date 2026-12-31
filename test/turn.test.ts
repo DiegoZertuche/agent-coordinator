@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { heard } from "../team/test/heard.ts";
 import { temp } from "./temp.ts";
 import { until } from "./until.ts";
 
@@ -17,10 +18,9 @@ function runs(t: TestContext) {
   const { TEST_TURN: _, CI: _c, ...env } = process.env;
   const run = (root: string, given = ["test/*.test.ts"], more: NodeJS.ProcessEnv = {}, name = "run") => {
     const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(at, `${name}.ts`), root, dir, ...given], { env: { ...env, ...more }, stdio: "pipe" }), ended = new Promise((resolve) => child.once("exit", resolve));
-    let said = "";
-    for (const out of [child.stdout, child.stderr]) out.on("data", (part) => { said += part; });
+    const { said, says } = heard(child);
     t.after(async () => { child.kill("SIGKILL"); await ended; });
-    return { child, began: () => said.includes("begins"), begins: () => until(`${root} begins`, () => said.includes("begins")), waits: () => until(`${root} waits`, () => /waits/.test(said)), end: async (signal?: NodeJS.Signals) => { if (signal) child.kill(signal); else child.stdin.write("go"); await ended; } };
+    return { child, began: () => said().includes("begins"), begins: () => says("begins"), waits: () => says("waits"), end: async (signal?: NodeJS.Signals) => { if (signal) child.kill(signal); else child.stdin.write("go"); await ended; } };
   };
   return { dir, run };
 }

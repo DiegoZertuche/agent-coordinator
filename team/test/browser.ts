@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { heard } from "./heard.ts";
 import { needs } from "./on-a-mac.ts";
 import { LIMIT } from "./until.ts";
 
@@ -11,7 +12,7 @@ export const noChrome = needs(CHROME, "Chrome");
 /** A hidden browser with one page. `problems` has every error that the page ran into. With `phone` it is as small as one, is touched instead of clicked, and finds that name on this computer. */
 export async function browser({ phone, lasts = 4 * LIMIT }: { phone?: string; lasts?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "team-browser-")), p = spawn(CHROME!, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", "--no-first-run", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${dir}`, "--window-size=1440,1300", ...(phone ? [`--host-resolver-rules=MAP ${phone} 127.0.0.1`] : []), "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const at = await new Promise<string>((ok, bad) => { let s = ""; p.stderr.on("data", (d) => { s += d; const m = s.match(/ws:\/\/(\S+?)\//); if (m) ok(m[1]); }); p.once("exit", () => bad(new Error(`the browser did not start: ${s}`))); });
+  const its = heard(p), where = /ws:\/\/(\S+?)\//; await its.says(where); const at = its.said().match(where)![1];
   const late = setTimeout(() => p.kill("SIGKILL"), lasts); // one that got stuck would keep the tests from ever ending
   const tab = (await (await fetch(`http://${at}/json`)).json() as any[]).find((t) => t.type === "page"), ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((ok) => (ws.onopen = ok));
   const waits = new Map<number, (r: any) => void>(), problems: string[] = []; let n = 0;

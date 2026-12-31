@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { COPY } from "../src/copy.ts";
+import { whatFailed } from "./heard.ts";
 import { program, SHORT_PATH } from "./program.ts";
 import { pidsOf } from "./pids.ts";
 import { until } from "./until.ts";
@@ -34,9 +35,9 @@ function computer(t: TestContext) {
     put(join(dir, ".team/config.json"), { messages: fake("messages", "FakeMessages"), engine: fake("engine", "FakeEngine"), alerts: false, tick_ms: 50, ...more }); if (existsSync(join(dir, ".git"))) { git(dir, "add", "--", ".team"); git(dir, "commit", "-qm", "recorded", "--allow-empty", "--", ".team"); } return dir; // a settings file of the person's own has to be committed before a team is made
   };
   /** What the program that only reads says about the team of a repo. */
-  const shown = (q: object) => new Promise<any>((ok) => { const c = spawn(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/show.ts")], { env, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: c.stdout }).on("line", (l) => { const a = JSON.parse(l); if (a.now) return; c.stdin.end(); ok(a); }); c.stdin.write(JSON.stringify({ id: 1, ...q }) + "\n"); });
+  const shown = (q: object) => new Promise<any>((ok, bad) => { const c = spawn(process.execPath, ["--no-warnings", join(import.meta.dirname, "../src/show.ts")], { env, stdio: ["pipe", "pipe", "inherit"] }); createInterface({ input: c.stdout }).on("line", (l) => { const a = JSON.parse(l); if (a.now) return; c.stdin.end(); ok(a); }); c.once("close", (code, signal) => bad(new Error(`it ended with ${code ?? signal} before it answered`))); c.stdin.write(JSON.stringify({ id: 1, ...q }) + "\n"); });
   const pids = (dir = at) => pidsOf(`daemon.ts ${dir}$`);
-  t.after(async () => { for (const pid of await pids(home + ".*")) process.kill(Number(pid), "SIGKILL"); await until("they are gone", async () => !(await pids(home + ".*")).length); rmSync(home, { recursive: true, force: true }); });
+  t.after(async () => { whatFailed(t, home); for (const pid of await pids(home + ".*")) process.kill(Number(pid), "SIGKILL"); await until("they are gone", async () => !(await pids(home + ".*")).length); rmSync(home, { recursive: true, force: true }); });
   return { home, at, put, env, act, git, repo, recorded, shown, pids, bin, calls: () => (existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8") : "") };
 }
 

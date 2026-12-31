@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { parts } from "../src/parts.ts";
 import { Store } from "../src/store.ts";
 import type { Address } from "../src/web.ts";
+import { ownPort } from "../team/test/port.ts";
 import { OTHERS, standTailscale } from "./stand-tailscale.ts";
 import { Standin } from "./standin.ts";
-import { freePort } from "./port.ts";
 import { temp } from "./temp.ts";
 import { Thread } from "./threads.ts";
 import { until } from "./until.ts";
@@ -248,7 +248,7 @@ test("a sign-in unused for 30 days ends, and no answer about devices holds a tok
 });
 
 test("the last phone signed out on the Mac takes the address away, and the phone's port closes", async (t) => {
-  const dir = temp(t), stand = standTailscale(dir), store = new Store(join(dir, "data")), standin = new Standin(), port = await freePort();
+  const dir = temp(t), stand = standTailscale(dir), store = new Store(join(dir, "data")), standin = new Standin(), port = await ownPort();
   const { web, tailscale, ...app } = parts({ store, connect: standin.connect, port: 0, phone: { port, tailscale: stand.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
   await web.listen();
   app.start();
@@ -329,7 +329,7 @@ test("the Mac's page hears when a code ended because of wrong guesses", async (t
 });
 
 test("a tap on Add a phone makes the entry in Tailscale, or says why it can't", async (t) => {
-  const dir = temp(t), tail = standTailscale(dir), standin = new Standin(), store = new Store(join(dir, "data")), port = await freePort();
+  const dir = temp(t), tail = standTailscale(dir), standin = new Standin(), store = new Store(join(dir, "data")), port = await ownPort();
   store.addProject(standin.add("mine", new Thread().ask("One").end()));
   const app = parts({ store, connect: standin.connect, port: 0, phone: { port, tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
   const base = await app.web.listen();
@@ -350,7 +350,7 @@ test("a tap on Add a phone makes the entry in Tailscale, or says why it can't", 
 
 test("at another address the other phones have to be added again, and the Mac's page is told", async (t) => {
   const dir = temp(t), tail = standTailscale(dir), standin = new Standin(), store = new Store(join(dir, "data"));
-  const app = parts({ store, connect: standin.connect, port: 0, phone: { port: await freePort(), tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
+  const app = parts({ store, connect: standin.connect, port: 0, phone: { port: await ownPort(), tailscale: tail.command }, dir: join(dir, "data"), homes: join(dir, "homes"), user: dir, coord: "coord" });
   const base = await app.web.listen();
   t.after(async () => { await app.stop(); store.close(); });
   app.start();
