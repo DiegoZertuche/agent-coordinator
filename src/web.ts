@@ -57,6 +57,7 @@ const FILES: Record<string, string> = {
   "/order.js": "text/javascript; charset=utf-8",
   "/archive.js": "text/javascript; charset=utf-8",
   "/model.js": "text/javascript; charset=utf-8",
+  "/context.js": "text/javascript; charset=utf-8",
   "/rules.js": "text/javascript; charset=utf-8",
   "/files.js": "text/javascript; charset=utf-8",
   "/editor.js": "text/javascript; charset=utf-8",
@@ -808,7 +809,7 @@ export class Web {
 /** A team that nothing is known of. */
 const UNREAD: Known = { run: null, problem: null, team: null, old: false, since: null, shares: false };
 /** A project whose data makes no sense. The others go on, and it's tried again with each change. */
-const unread = ({ id, name }: Project) => ({ model: null, models: [], id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
+const unread = ({ id, name }: Project) => ({ model: null, models: [], context: null, id, name, t3: null, mood: "unsure" as const, loaded: false, refused: "unread" as const, runId: null, hasOlder: false, seenAt: null, replying: false, cards: [], settled: [], tasks: [], threads: [], items: [] });
 /** How an archived one is, in the words of the group. Nothing there stands out, but whoever opens it sees who's held up. */
 const UNSEEN = { needs: "Waits for you", working: "Still working", resting: "Resting", unsure: "Can’t be read" };
 const restOf = ({ mood, state, off, asks, power }: ShownTeam) => (mood === "unsure" ? state : `${off ? state : power.sure ? "Running" : "Doesn’t answer"}${asks.length > 0 ? ", waits for you" : ""}`);

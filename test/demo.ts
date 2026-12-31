@@ -30,6 +30,10 @@ for (const [id, thread] of Object.entries({ ...threads, "long history": months(j
 store.addProject({ ...standin.add("harbor", new Thread().ask("The market is over. Thank you!").says("Glad it went well. The page says so now, and nothing else is planned.").end()), name: "Harbor Market" });
 store.archive("harbor");
 board(store.board, standin);
+/** How full each coordinator's session is. Harbor Market's hasn't said it. */
+for (const [id, used] of Object.entries({ juniper: 142_000, postcard: 386_000, lantern: 61_500, "coordinator-ui": 8_400, "long history": 912_000 })) standin.threads.get(`thread-${id}`)?.uses(used);
+/** A reply fills it a little further. Codex has less room than Claude. */
+const fuller = (thread: Thread, by: number) => { const isCodex = thread.model.instanceId === "codex", last = thread.usages.at(-1)?.tokenUsage.usedTokens ?? 14_000; thread.uses(Math.min(last + by, isCodex ? 258_000 : 1_000_000), isCodex ? 258_400 : 1_000_000); };
 for (const name of ["layout", "old"]) standin.threads.get(`thread-${name}`)!.recent();
 homes(store, places);
 tell(store, "long history", { stuck: "1" });
@@ -103,6 +107,7 @@ standin.onCommand = (command) => {
   if (word === "allow") {
     return void later(1000, () => change(() => thread.wants({ input: `npm install \\\n  --save-exact \\\n  ${"a-package-with-a-long-name ".repeat(8)}\nnpm test` }, { reason: "This command requires approval" })));
   }
+  if (word === "compact") return void later(3000, () => change(() => thread.compacts(12_000).uses(12_000, thread.usages.at(-1)?.tokenUsage.maxTokens).end()));
   if (word === "fail") return void later(1500, () => change(() => thread.says("I got this far.").end("failed")));
   const other = store.projects().find((project) => project.id === (id === "juniper" ? "lantern" : "juniper")); // Postcard is always at work here, so what it's told waits
   if (word === "talk" && other) {
@@ -111,7 +116,7 @@ standin.onCommand = (command) => {
   const steps = word === "long" ? 20 : 6;
   // Its own row, because a message sent meanwhile comes after it.
   let reply: any;
-  for (let i = 1; i <= steps; i++) later(1000 + i * 500, () => change(() => { reply ??= thread.says("", { streaming: true }).items.at(-1)!.item; reply.text = words(i); }));
+  for (let i = 1; i <= steps; i++) later(1000 + i * 500, () => change(() => { reply ??= thread.says("", { streaming: true }).items.at(-1)!.item; reply.text = words(i); if (i % 2 === 1) fuller(thread, 9_000); }));
   later(1500 + steps * 500, () => change(() => { reply.streaming = false; thread.end(); }));
 };
 
@@ -164,7 +169,8 @@ ${web.phoneCode()!.link}
 "Add a phone" in the "…" menu makes another. Its QR code leads to this Mac only, so a real phone can't use it.`}
 Alerts can be turned on, but none is ever sent from here.
 Send "long" for a long answer, "ask" for a question in T3, "allow" for a permission request, "fail" for a turn that ends
-with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have the coordinator ask another project.
+with an error, "cut" to lose T3 for 6 seconds during the answer, "talk" to have the coordinator ask another project, "compact" to
+have it compact its chat.
 A new project with "fail" in its name fails once. One coordinator suggests a change, and one file was changed outside the app.
 The teams answer with made-up words. Trail Map has a plan to approve or change, Recipe Box a question, and Choir Site met its goal, so it takes the
 next one. Weather Desk is at work, so what it shows changes every few seconds, and whoever is busy there reads a message after 5 seconds.

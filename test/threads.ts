@@ -29,6 +29,11 @@ export class Thread {
   subagents: any[] = [];
   /** What runs on in the background, for each of Claude's own threads behind this one. */
   behind: any[] = [];
+  /** What each turn said last about how full the provider's session is, and that session. */
+  usages: any[] = [];
+  session = "behind-1";
+  /** The attempts that T3 ended to begin the same reply again. */
+  restarted = new Set<string>();
   projectId = "p-home";
   /** What T3 runs it with. Each run keeps what it began with. */
   model: Selection = { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] };
@@ -140,6 +145,16 @@ export class Thread {
     this.behind = [{ id: "behind-1", pendingBackgroundTasks: tasks }];
     return this;
   }
+  /** T3 says how full the session is, as the model reports it during the running or the latest turn. Without `max` it's not known how much fits. */
+  uses(used: number, max: number | null = 1_000_000) {
+    const { id } = this.#run ?? this.runs.at(-1), turn = { id: `turn-${id}`, providerThreadId: this.session, runAttemptId: `attempt-${id}`, tokenUsage: { usedTokens: used, maxTokens: max, updatedAt: new Date(this.now).toISOString() } };
+    this.usages = [...this.usages.filter((one) => one.id !== turn.id), turn];
+    return this;
+  }
+  /** The chat was compacted. `after` is how much is left, if the provider says it. */
+  compacts(after?: number) {
+    return this.#item({ type: "compaction", providerThreadId: this.session, ...(after !== undefined && { afterTokenCount: after }) });
+  }
   /** The oldest request that still waits is answered or withdrawn. */
   resolve() {
     this.requests.find((request) => request.status === "pending").status = "resolved";
@@ -155,8 +170,8 @@ export class Thread {
     const old = new Set(this.items.slice(0, this.from).map(({ item }) => item.type === "user_message" && item.messageId));
     return {
       projection: {
-        thread: { id: "t-mine", title: this.title, projectId: this.projectId, modelSelection: this.model, lastVisitedAt: this.seen === null ? null : date(this.seen), snoozedUntil: this.snoozed && date(this.snoozed.until), snoozedAt: this.snoozed && date(this.snoozed.at) },
-        runs: this.runs.filter(({ id, status }) => this.from === 0 || status === "queued" || this.items.slice(this.from).some(({ item }) => item.runId === id)).map((run) => ({ ...run })), attempts: [], messages: this.messages.filter(({ id }) => !old.has(id)), runtimeRequests: this.requests.map((request) => ({ ...request })),
+        thread: { id: "t-mine", title: this.title, projectId: this.projectId, modelSelection: this.model, lastVisitedAt: this.seen === null ? null : date(this.seen), snoozedUntil: this.snoozed && date(this.snoozed.until), snoozedAt: this.snoozed && date(this.snoozed.at), ...(this.usages.length > 0 && { activeProviderThreadId: this.session }) },
+        runs: this.runs.filter(({ id, status }) => this.from === 0 || status === "queued" || this.items.slice(this.from).some(({ item }) => item.runId === id)).map((run) => ({ ...run })), attempts: this.usages.filter((one) => one.runAttemptId !== null).map(({ runAttemptId }) => ({ id: runAttemptId, runId: runAttemptId.slice("attempt-".length), status: this.restarted.has(runAttemptId) ? "superseded" : "completed" })), providerTurns: [...this.usages], messages: this.messages.filter(({ id }) => !old.has(id)), runtimeRequests: this.requests.map((request) => ({ ...request })),
         plans: this.plans, visibleTurnItems: this.items.slice(this.from), turnItems: [], subagents: this.subagents, providerThreads: this.behind,
       },
       sequence: 1, partial: null, historyCursor: this.from > 0 ? String(this.from) : null,

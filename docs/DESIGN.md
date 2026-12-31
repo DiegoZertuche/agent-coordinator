@@ -1,6 +1,6 @@
 # Look and feel
 
-*Agreed with the user on 2026-12-24, with the paperclip and teams added on 2026-12-26, archiving a project on 2026-12-27, and the model at the message box on 2026-12-30. Changing it needs their OK.*
+*Agreed with the user on 2026-12-24, with the paperclip and teams added on 2026-12-26, archiving a project on 2026-12-27, the model at the message box on 2026-12-30, and how full its session is on 2026-12-31. Changing it needs their OK.*
 
 The approved look is `look/index.html`. It's a sibling of `agent-team`: same characters, fonts and colors, but calmer.
 
@@ -14,7 +14,7 @@ The approved mockup for the two tabs, the office and teams is [`mockup/index.htm
 - **Two fonts:** Bricolage Grotesque for names, titles and questions, IBM Plex Mono for the rest.
 - **Light only,** on warm cream with navy text.
 - **Nothing jumps.** New messages and updates never move what's being read.
-- **One paperclip and the coordinator's model at the message box,** quietly below the text. Nothing else shows until something is added.
+- **One paperclip and the coordinator's model at the message box, and how full its session is,** quietly below the text. Nothing else shows until something is added.
 - **Two tabs, Projects and Office:** at the top of the list on a computer, at the bottom of the screen on a phone.
 - **One robot is a coordinator, three are a team.**
 - **Whoever needs you comes first everywhere:** at the top of the list at both sizes, and at your desk in the office. The list never moves while you're pointing at it.

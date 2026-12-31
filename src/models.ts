@@ -133,6 +133,15 @@ export function isSame(a: Selection, b: Selection): boolean {
   return a.instanceId === b.instanceId && a.model === b.model && options(a) === options(b);
 }
 
+/** Whether as much fits into the context with both. Only the effort never changes that. A setting that's off is the same as one that isn't there. */
+export function fitsTheSame(catalog: Catalog | null, a: Selection, b: Selection): boolean {
+  const bare = ({ instanceId, model: name, options = [] }: Selection): Selection => {
+    const model = modelIn(catalog?.find(({ id }) => id === instanceId), name);
+    return { instanceId, model: model?.slug ?? name, options: options.filter(({ id, value }) => value !== false && !isEffort(model, id)) };
+  };
+  return isSame(bare(a), bare(b));
+}
+
 /**
  * What a new coordinator runs with if the user picks nothing else: the first Claude model under "Default model" in Ways of working. If Claude can't be used or none is
  * named, it's the first one there that another provider offers. Before T3 has said what it offers, a Claude model needs its effort beside it.

@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import * as client from "../vendor/t3-client/client.js";
 import type { Due, Linked } from "./board.ts";
 import { WORKING, answeredOf, chatOf, endedOf, handledOf, pictureOf, writtenOf, type Chat, type Ended, type From, type Item } from "./chat.ts";
+import { contextOf, type Context } from "./context.ts";
 import { SignedOut } from "./device.ts";
 import { Gate, NotAllowed, workSince, type Crew, type Member, type T3, type Verdict } from "./gate.ts";
 import type { Catalog, Selection } from "./models.ts";
@@ -206,6 +207,10 @@ export class Link extends EventEmitter {
   selection(projectId: string): Selection | null {
     const now = this.#entry(projectId).state.projection?.thread.modelSelection;
     return now ? { instanceId: now.instanceId, model: now.model, options: now.options ?? [] } : null;
+  }
+  /** How full its session is, for the model it gets next, as T3 said it last. Null if T3 hasn't. */
+  context(projectId: string, next: Selection): Context | null {
+    return contextOf(this.#entry(projectId).state, this.catalog, next);
   }
   /** Whose model its latest turn ran on, as far as it's known. */
   ranOn(projectId: string): string | null {

@@ -321,8 +321,13 @@ article.doc { gap: 0; } .doc > .hint { margin-top: 8px; } .doc > .under { color:
 .flat .rooms { display: grid; grid-template-columns: 1fr 1fr; align-items: start; } .flat #app[data-view=office] #groups { display: block; }
 ::view-transition-group(*) { animation-duration: .28s; } ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s; }
 
+/* how full its session is. The ring has its place also while there's none, so nothing moves when it comes */
+#box.plain #full { display: none; } #full { grid-area: full; position: relative; margin-right: 4px; } #context { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 36px; padding: 0 6px; border-radius: 6px; font-size: 13px; line-height: 20px; color: var(--muted); } #context[aria-expanded=true] { background: var(--soft); color: var(--ink); }
+#context svg { flex: none; width: 15px; height: 15px; transform: rotate(-90deg); } #context circle { fill: none; stroke: var(--line); stroke-width: 3.6; } #context circle:last-child { stroke: currentColor; }
+#contextsays { position: absolute; z-index: 8; right: 0; bottom: calc(100% + 8px); padding: 6px 12px; border: 2px solid var(--edge); border-radius: 10px; background: var(--surface); font-size: 13px; line-height: 20px; white-space: nowrap; } #contextsays:empty { visibility: hidden; }
+
 /* the model a coordinator runs on: in the box, its list on a computer, its own page, and in New project */
-#box:not(.plain) > div { display: grid; grid-template: "text text text" auto "add model send" 40px / auto minmax(0, 1fr) auto; align-items: center; } #box:not(.plain) { #text { grid-area: text; padding: 8px 10px; } #add { grid-area: add; } #send { grid-area: send; } } #box.plain #model { display: none; }
+#box:not(.plain) > div { display: grid; grid-template: "text text text text" auto "add model full send" 40px / auto minmax(0, 1fr) 68px auto; align-items: center; } #box:not(.plain) { #text { grid-area: text; padding: 8px 10px; } #add { grid-area: add; } #send { grid-area: send; } } #box.plain #model { display: none; }
 #model { grid-area: model; justify-self: start; max-width: 100%; display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 9px; border-radius: 6px; font-size: 13px; line-height: 20px; color: var(--muted); } #model > span { display: flex; } #model > span > span { flex: none; white-space: pre; } #model > span > .t { flex: 0 1 auto; white-space: nowrap; } #model svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; } #model[aria-expanded=true] { background: var(--soft); color: var(--ink); }
 #models { position: absolute; z-index: 8; display: flex; flex-direction: column; width: 320px; border: 2px solid var(--edge); border-radius: 10px; background: var(--surface); font-size: 14px; line-height: 1.4;
   > * { flex: none; } > .choices { flex: 0 1 auto; min-height: 0; padding: 10px 6px 12px; overflow: hidden auto; overscroll-behavior: contain; } :is(.wrong, .hint) { margin: 0; padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -332,5 +337,5 @@ article.doc { gap: 0; } .doc > .hint { margin-top: 8px; } .doc > .under { color:
 .set.models .chips button { flex: 1 1 28%; }
 .says-below { display: flex; flex-direction: column; gap: 10px; } .says-below.told { position: sticky; bottom: -30px; padding: 14px 0 30px; margin: -14px 0 -30px; border-top: 1px solid var(--line); background: var(--surface); }
 .runs .opens { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 14px; border: 1.5px solid var(--c-desk); border-radius: 8px; background: var(--surface); font-size: 16px; } .runs .opens .arrow { width: 18px; height: 18px; color: inherit; } .runs .unset .t { color: var(--muted); }
-.phone { #box:not(.plain) #text { padding: 8px 10px; } #model { min-height: 40px; } #menu { width: min(310px, 100vw - 24px); } }
-@media (hover: hover) { #model:hover, #models .chips button:not([aria-checked=true]):hover, .runs .opens:hover { background: var(--soft); } }
+.phone { #box:not(.plain) #text { padding: 8px 10px; } :is(#model, #context) { min-height: 40px; } #menu { width: min(310px, 100vw - 24px); } }
+@media (hover: hover) { :is(#model, #context):hover, #models .chips button:not([aria-checked=true]):hover, .runs .opens:hover { background: var(--soft); } }

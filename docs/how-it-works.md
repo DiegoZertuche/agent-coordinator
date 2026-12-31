@@ -62,6 +62,7 @@ Someone runs several projects in T3 Code, with one coordinator per project: the 
 | `src/chat.ts`, `src/whole.ts`, `src/view.ts`, `src/worker.ts`, `src/screen.ts`, `src/markdown.ts`, `src/pictures.ts` | From T3's thread to what the page shows |
 | `src/uploads.ts`, `page/files.js` | Pictures and files on their way to T3, and at the message box |
 | `src/models.ts`, `src/model-picks.ts`, `page/model.js` | Which models T3 offers, a choice on its way to T3, and the button, the list and the screen for it |
+| `src/context.ts`, `page/context.js` | How full the coordinator's session is, and the ring in the message box that shows it |
 | `src/web.ts`, `src/codes.ts`, `src/devices.ts`, `src/tailscale.ts`, `src/qr.ts` | The two doors, sign-in, and the phone's address with its QR code |
 | `src/store.ts`, `src/board.ts`, `src/coord.ts`, `src/answers.ts`, `src/requests.ts`, `src/left.ts`, `src/written.ts` | Projects, tasks and questions, `coord`, answers on their way, which questions have left the chat, and what the user wrote to threads |
 | `src/pages.ts`, `src/instructions.ts`, `src/files.ts`, `src/home.ts`, `src/render.ts`, `src/suggest.ts`, `src/patch.ts`, `src/setup.ts`, `src/adopt.ts` | The instructions, a coordinator's files, suggestions, New project, and coordinators that were there before |
@@ -146,6 +147,15 @@ The button in the message box shows what T3 has for the thread, such as "Opus 5.
 - **From one provider to another** T3 gives the new one the chat itself, as text in front of the next message, and not a summary. It leaves out the oldest parts of a long one. Back again, it gives only what came in between. The page says so before the next reply. The coordinator keeps its folder, its files and its thread, so its tasks and links stay.
 - **Only a tap on a signed-in page does it,** for a coordinator on the list. Threads and a team's agents have no button, and `coord` has no command for it.
 - **Codex as a coordinator** was [tried](findings.md#codex-as-a-coordinator). It loads only `AGENTS.md` by itself, which tells it to read the other files in full at the start and after a compaction.
+
+### How full the session is
+
+The ring beside Send shows how much of the model's context the coordinator's session uses, and a tap on it shows the numbers. The percentage means what it means on T3's own page: what's in use of all that fits, not of what's left until a compaction. [findings.md](findings.md#how-full-a-session-is) has what T3 sends, and when.
+
+- **It's what T3 said last** for the session that the thread has now. A subagent's own numbers aren't part of that. After a compaction it's what T3 says is left.
+- **What T3 hasn't said isn't there.** There's no ring before the first reply, after a switch to another provider, and for a provider that doesn't say both numbers.
+- **After a change of model there's none until the new one has said its own.** T3's page goes on showing the old numbers meanwhile. Another effort changes nothing about it.
+- **Its place in the box is always kept,** so nothing moves when it comes, changes or goes.
 
 ## Tasks, questions and `coord`
 
@@ -666,6 +676,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
   - the paperclip in the message box, what was added above the text, and pictures and files in a message
   - "Archive" in the "…" menu, and "Archived" at the end of the list
   - "You and the coordinator" on a thread's page
+  - the ring beside Send that shows how full the session is, and its numbers
 - **A thread as a whole,** from [its own mockup](look/thread.png), with pictures in [`look/screens/`](look/screens/) too:
   - The present step stands there only if the thread keeps a to-do list in T3. Without one there are the dots.
   - The line of a turn has an arrow if remarks stand behind it.

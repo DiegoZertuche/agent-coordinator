@@ -11,7 +11,8 @@ export type Asked = { last: string; all: string };
 /** `says` is a remark before the tool. */
 type Answer = string | { tool: string; input: object; says?: string } | { error: string };
 
-export async function model(base: string, answer: (asked: Asked) => Answer | Promise<Answer>) {
+/** `reads` is how many tokens the model says it was sent. */
+export async function model(base: string, answer: (asked: Asked) => Answer | Promise<Answer>, reads: (asked: Asked) => number = () => 1) {
   const asked: Asked[] = [];
   const server = createServer((req, res) => {
     let text = "";
@@ -23,7 +24,7 @@ export async function model(base: string, answer: (asked: Asked) => Answer | Pro
       asked.push(one);
       if (typeof said === "object" && "error" in said) return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: said.error } }));
       const parts: Part[] = typeof said === "string" ? [{ type: "text", text: said }] : [...(said.says ? [{ type: "text" as const, text: said.says }] : []), { type: "tool_use", name: said.tool, input: said.input }];
-      const about = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: body.model, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+      const about = { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: body.model, stop_sequence: null, usage: { input_tokens: reads(one), output_tokens: 1 } };
       const stop_reason = typeof said === "string" ? "end_turn" : "tool_use", content = parts.map((part) => (part.type === "text" ? part : { ...part, id: `toolu_${randomUUID().replaceAll("-", "")}` }));
       if (!body.stream) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...about, content, stop_reason }));
       res.writeHead(200, { "content-type": "text/event-stream" });

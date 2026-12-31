@@ -6,6 +6,7 @@ import { DOTS, arrow, baseOf, firstOf, homeHTML, inChat, inT3, mark, options, pa
 import { devices, showDigits, showSteps } from './devices.js';
 import { attachments } from './files.js';
 import { models } from './model.js';
+import { context } from './context.js';
 import { hallHTML, insideHTML, office, officeHTML } from './office.js';
 import { agent as small, cast, paint, solo, still as calmly } from './robots.js';
 import { listOrder } from './order.js';
@@ -636,6 +637,7 @@ function draw(changed = new Set()) {
   if (S.goTop !== null) (view === 'list' ? $('#lists') : ['home', 'office'].includes(view) ? $('#list') : ['chat', 'agent', 'topic', 'thread'].includes(view) ? {} : middle).scrollTop = S.goTop;
   S.goTop = null;
   runsOn.draw();
+  fullness.draw();
   keepFocus(focused);
   paint();
   see();
@@ -1592,6 +1594,7 @@ const wall = onWall({ call, draw: (changed) => draw(changed), settle: (one) => s
 const order = listOrder({ list: $('#list'), groups: $('#groups'), draw: () => draw(), on: () => !isPhone() });
 const away = archive({ S, call, draw: () => draw(), note, offer, isPhone, isBare: () => isBare(viewNow()), open: (pid) => openProject(pid), focus: (pid) => (byKey(`p-${pid}`) ?? visibly('#groups button'))?.focus({ preventScroll: true }) });
 const runsOn = models({ S, act, call, draw: () => draw(), note, here, writes: toCoordinator, isPhone, isPage: () => viewNow() === 'model', openPage: openModel });
+const fullness = context({ here, writes: toCoordinator });
 const maker = newProject({ call, starts: () => S.folder, offers: () => S.live?.offers ?? null, made: openSetup, note });
 /** What an alert would be about is on the screen. Nothing is known without a connection. */
 /** The questions that aren't in their chat but can be read on the screen now: under their task, or where a project shows one or all. */
@@ -1704,6 +1707,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button, a');
   if (!$('#menu').hidden && (b?.closest('#menu') || !e.target.closest('#menu, .dots'))) menu();
   runsOn.beside(e.target);
+  fullness.beside(e.target);
   if (S.over && document.contains(e.target) && !e.target.closest('#side, #toggle')) {
     S.over = false;
     draw();
@@ -1714,7 +1718,7 @@ document.addEventListener('click', (e) => {
   if (b.matches(CAREFUL) && e.detail > 0 && b !== pressed) return;
   pressed = null;
   if (b.matches('.dots')) menu(b);
-  else if (rules.click(b) || gear.click(b) || away.click(b) || runsOn.click(b)) return;
+  else if (rules.click(b) || gear.click(b) || away.click(b) || runsOn.click(b) || fullness.click(b)) return;
   else if (d.go) openPage(d.go);
   else if (b.id === 'back') back();
   else if (b.id === 'tochat' && viewNow() === 'topic') openItem('board', S.pid, 'board');
@@ -1786,7 +1790,7 @@ document.addEventListener('keydown', (e) => {
       const button = $('#menu').previousElementSibling;
       menu();
       button.focus();
-    } else if (runsOn.shut()) return;
+    } else if (runsOn.shut() || fullness.shut()) return;
     else if (S.over) panel(false);
     else if (S.words) closeWords();
     else if (S.open !== null || (inRules(S.view) && !rules.editing()) || PAGES.includes(S.view) || S.view === 'model') back();

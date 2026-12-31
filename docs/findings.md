@@ -2,6 +2,21 @@
 
 What T3 Code and Claude Code really did when the app was tried on them, newest first. The scripts are in `test/live/`, and each ran on throwaway servers with data of their own. "Stage 1" to "stage 4" are the steps in which the app was built: the chat, tasks and answers, New project and instructions, the phone and alerts. [how-it-works.md](how-it-works.md) is the design that came out of it.
 
+## How full a session is
+
+Seen on 2026-12-30 with T3 Code 0.1.18 on a throwaway server (`test/live/context.ts`), with the real Claude Code and the real Codex, each with a stand-in for its model. The stand-in says how many tokens it was sent, so the numbers are made up, and everything else about them is real.
+
+- **T3 has it with each turn:** `tokenUsage` in `providerTurns` says how much is in use and how much fits, such as 142,001 of 1,000,000. There's nothing before the model's first answer in a thread.
+- **With Claude it follows during a turn,** with each answer of the model, also between two tools. With Codex it was only seen once a turn was over, because these turns had one answer each.
+- **T3's own page divides the two and rounds** (source). Where it compacts by itself is only a mark there, and doesn't change the percentage. The numbers of a turn that was taken back don't count.
+- **A compaction says how much was there and how much is left,** such as 330,001 and 3,699, and its turn gets the new number too. That was the same with Claude and with Codex.
+- **How much fits comes from the provider:** 1,000,000 for Opus 5.6 and 200,000 for Haiku 4.5 with Claude, 258,400 for GPT-6.3-Astra with Codex.
+- **A subagent of Claude doesn't change it.** One that said 900,000 while it worked left the coordinator's number as it was. A subagent of Codex has a session of its own in T3 (source).
+- **After a change of model the old numbers stay in T3** until the new model has answered, and T3's page goes on showing them (source). `contextUsage`, which T3 keeps for the whole session, was one turn behind then when we looked at it by hand, and doesn't say which model it's about. So the app uses the turns, where it knows the model.
+- **Back from Codex, Claude got a new session,** which had said nothing yet. A running reply that was begun again with another model became a new turn. In the source T3 can also go on with an earlier session, and note another model in the same turn, so the app shows nothing in those cases either.
+- **Providers that T3 reaches through ACP** give only `contextUsage` (source), so they have no ring.
+- **It's still there after a restart** of the app and of T3.
+
 ## Codex as a coordinator
 
 Seen on 2026-12-30 with T3 Code 0.1.18 on throwaway servers (`test/live/codex.ts`), with GPT-6.3-Astra at low effort, and Opus 5.6 for the switch. The full run was done once, so this says what can happen, not how often.

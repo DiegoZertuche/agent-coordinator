@@ -1,6 +1,7 @@
 import { NOTE } from "./answers.ts";
 import { lineOf, type Board, type Question } from "./board.ts";
 import { type Item } from "./chat.ts";
+import type { Context } from "./context.ts";
 import type { Instructions } from "./instructions.ts";
 import type { Link } from "./link.ts";
 import type { ModelPicks } from "./model-picks.ts";
@@ -125,12 +126,12 @@ export class View {
     };
   }
 
-  /** What T3 has, or what the user has chosen since and T3 gets next. */
-  #modelOf(projectId: string, replying: boolean): { model: ShownModel | null; models: ReturnType<typeof groupsOf> } {
+  /** What T3 has, or what the user has chosen since and T3 gets next, and how full the session is for that. */
+  #modelOf(projectId: string, replying: boolean): { model: ShownModel | null; models: ReturnType<typeof groupsOf>; context: Context | null } {
     const link = this.#link, now = link.selection(projectId), pick = this.#picks?.of(projectId) ?? null, next = pick && pick.state !== "refused" ? pick.want : now;
-    if (next === null) return { model: null, models: [] };
+    if (next === null) return { model: null, models: [], context: null };
     const ran = link.ranOn(projectId), shown = shownOf(link.catalog, next);
-    return { model: { ...shown, waits: next !== now && replying, handoff: ran !== null && ran !== next.instanceId ? shown.name || next.instanceId : null, problem: pick?.state === "refused" ? pick.why : null }, models: groupsOf(link.catalog, next) };
+    return { model: { ...shown, waits: next !== now && replying, handoff: ran !== null && ran !== next.instanceId ? shown.name || next.instanceId : null, problem: pick?.state === "refused" ? pick.why : null }, models: groupsOf(link.catalog, next), context: link.context(projectId, next) };
   }
 
   /** What was written in a linked thread that someone has opened, as far as it's loaded. Null for one that nobody has, or that T3 doesn't confirm. */

@@ -35,7 +35,7 @@ export function portOf(port: number) {
 const run = promisify(execFile);
 
 /** Replaces the agent's command. `config` is the folder where that keeps its settings and chats. */
-export type Claude = { command: string; config?: string };
+export type Claude = { command: string; config?: string; codex?: { command: string; config: string } };
 /** `base` holds T3's data, the agents' working folder and the log. `patience` is how long T3 may take to answer after its start. */
 export async function throwaway(base: string, port = 3799, claude?: Claude, patience = 30_000) {
   port = portOf(port);
@@ -46,7 +46,7 @@ export async function throwaway(base: string, port = 3799, claude?: Claude, pati
   for (const folder of [data, work]) mkdirSync(folder, { recursive: true });
   if (claude) {
     mkdirSync(join(data, "userdata"), { recursive: true });
-    writeFileSync(join(data, "userdata", "settings.json"), JSON.stringify({ providers: { claudeAgent: { binaryPath: claude.command, homePath: claude.config } } }));
+    writeFileSync(join(data, "userdata", "settings.json"), JSON.stringify({ providers: { claudeAgent: { binaryPath: claude.command, homePath: claude.config }, ...(claude.codex && { codex: { binaryPath: claude.codex.command, homePath: claude.codex.config } }) } }));
   }
   // Whatever a check doesn't say itself is in its own folder too, and never where the user's things are. The home folder stays, because Claude's sign-in is there.
   Object.assign(process.env, { COORDINATOR_DIR: join(base, "app"), COORDINATOR_HOMES: join(base, "Coordinators"), COORDINATOR_PHONE_PORT: "0", COORDINATOR_LAUNCHCTL: "/usr/bin/false", COORDINATOR_LAUNCH_AGENTS: join(base, "LaunchAgents"),
