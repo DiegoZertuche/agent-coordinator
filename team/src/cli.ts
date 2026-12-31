@@ -2,6 +2,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { isatty } from "node:tty";
 import { call } from "./client.ts";
 import { t3Home } from "./connectors/engine/t3-home.ts";
 import { hookReply, readHook } from "./guardrails/claude-code.ts";
@@ -117,8 +118,8 @@ async function onPhone() {
   return lines(process.stdout.isTTY ? `Point your phone's camera at this:\n\n${qr(there) ?? ""}\n` : undefined, `${there}\n`, `This link works once, for five minutes. After that, your phone stays signed in at https://${host}`,
     net.phones ? "Tailscale has to be on, here and on your phone" : "There is no phone in your Tailscale network yet. Install the Tailscale app on it, sign in with the account you use here, and turn it on", "`team office --phone off` takes this address away");
 }
-/** Asks for a remote, but only when there is a person at the keyboard. */
-const ask = process.stdin.isTTY && process.stdout.isTTY ? async (why?: string) => {
+/** Asks for a remote, but only when there is a person at the keyboard. `process.stdin` would also say so, but once it was asked, what is read from the input fails if it comes a moment late. */
+const ask = isatty(0) && isatty(1) ? async (why?: string) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout }); rl.on("SIGINT", () => { console.log(); process.exit(130); });
   try { return (await Promise.race([rl.question(`${why ? `${why}\n\n` : ""}Should this repo track one that is online, for example on GitHub?\nPaste its address, or press Enter for none: `), new Promise<string>((ok) => rl.once("close", () => ok("")))])).trim(); }
   finally { rl.close(); }
