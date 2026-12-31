@@ -93,12 +93,7 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
       await until("it's stopped", () => app.shown().power.is === "stopped");
       await until("nothing of it runs", () => daemons(repo).length === 0);
     }, start = async () => {
-      // Whose port a team had, the system has to say within 3 seconds. A computer that's busier than that takes the team for one that runs, and then it takes another tap.
-      for (let tries = 0, from = performance.now(); tries < 5 && (tries === 0 || (daemons(repo).length === 0 && app.teamCare.of(id).problem === null && performance.now() - from > 3_000)); tries++) {
-        from = performance.now();
-        await Promise.all([app.post(`${path}/start`, { of: app.shown().self }), app.post(`${path}/start`, { of: app.shown().self })]);
-        await until("the start is through", () => app.teamCare.of(id).doing === null, LONG);
-      }
+      await Promise.all([app.post(`${path}/start`, { of: app.shown().self }), app.post(`${path}/start`, { of: app.shown().self })]);
       try { await until("it runs", () => app.shown().power.is === "up", LONG); }
       catch (error) { throw new Error(`${(error as Error).message}. ${JSON.stringify(app.shown().power)}, ${app.teams.of(id).run}, programs: ${daemons(repo)}\n${readFileSync(join(home, "state/projects", store.teams()[0].place, "daemon.log"), "utf8").slice(-1500)}`); }
       assert.equal(daemons(repo).length, 1);

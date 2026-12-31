@@ -186,7 +186,8 @@ test("a team that crashed starts again, also when a program that says nothing ha
   const real = readFileSync(join(dir, "port"), "utf8"); writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port)); assert.equal(await run(), "quiet"); assert.deepEqual(await c.act({ do: "start", repo: c.at }), { ok: true, already: true });
   writeFileSync(join(dir, "port"), real); process.kill(Number(pid), "SIGKILL"); for (let i = 0; i < 200 && (await c.pids()).length; i++) await new Promise((r) => setTimeout(r, 25));
   writeFileSync(join(dir, "port"), String((mute.address() as { port: number }).port));
-  // Whose port that is, the system has to say within 3 seconds. Until it does, the team counts as a busy one, so on a computer that takes longer it is asked again.
+  // Whose port that is, the system has to say within 3 seconds. Where it takes longer, a team that crashed counts as a busy one, and a start says that it runs already and starts nothing.
+  // That is a known mistake of `stateOf` in runs.ts. This asks again only then, so once that is mended, `said` can go.
   const said = async <T>(ask: () => Promise<T>, busy: (a: T) => boolean) => { for (;;) { const from = Date.now(), a = await ask(); if (!busy(a) || Date.now() - from < 3000) return a; } };
   assert.equal(await said(run, (a) => a === "quiet"), "crashed"); assert.deepEqual(await said(() => c.act({ do: "start", repo: c.at }), (a) => a.already), { ok: true, already: false }); assert.equal(await run(), "up"); assert.equal((await c.pids()).length, 1);
 });

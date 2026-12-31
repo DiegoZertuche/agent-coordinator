@@ -180,7 +180,12 @@ test("a team that's only slow has not stopped by itself, and one whose port anot
   made.crash();
   writeFileSync(join(made.dir, "running.db"), ""); // its program held this, and the system let go of it
   writeFileSync(join(made.dir, "port"), String(port).trim());
-  for (const from = performance.now(); texts().length === 0 && performance.now() - from < 3 * MINUTE;) await pass(10 * SECOND, 10 * SECOND); // a busy computer may take a while to say whose port it is, and until then the team counts as slow
+  // The system has 3 seconds to say whose port it is. Only where it takes longer may the team still count as slow, which is a known mistake of `stateOf` in team/src/runs.ts.
+  for (const from = performance.now(); texts().length === 0 && performance.now() - from < 3 * MINUTE;) {
+    const asked = performance.now();
+    await pass(10 * SECOND, 10 * SECOND);
+    if (performance.now() - asked < 3 * SECOND) assert.equal(teams.of(id).run, "crashed");
+  }
   assert.deepEqual([teams.of(id).run, texts()], ["crashed", [["phone", "Trail Map", "The team stopped by itself. Nothing is lost."]]]);
 });
 

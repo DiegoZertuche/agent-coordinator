@@ -73,12 +73,12 @@ test("what the user writes is on the team's board once, as theirs, in the thread
 });
 test("it's there once, also when the answer to it got lost", async (t) => {
   const { write: tap, mine, stand, made } = await setup(t);
-  /** On a busy computer the app may not hear in time how the team is, and then it doesn't ask it. So this taps again until the team was reached. */
+  /** The app gives a team 1 second to say how it is, and doesn't ask it if that takes longer. Only then this taps again, until the team was reached. */
   const write = async (...given: Parameters<typeof tap>) => {
     for (let tries = 0; ; tries++) {
-      const calls = stand.calls.length, cuts = stand.cut.length, answer = await tap(...given);
+      const calls = stand.calls.length, cuts = stand.cut.length, from = performance.now(), answer = await tap(...given);
       if (stand.calls.length > calls || stand.cut.length < cuts || tries === 20) return answer;
-      assert.equal(answer[0], 502);
+      assert.ok(answer[0] === 502 && performance.now() - from >= 1_000, `${answer[0]}, and the team wasn't asked`);
     }
   };
   stand.cut = ["after"];
