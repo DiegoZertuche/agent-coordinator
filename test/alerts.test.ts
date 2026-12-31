@@ -5,6 +5,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Alerts } from "../src/alerts.ts";
+import { HOLD } from "../src/answers.ts";
 import { Instructions } from "../src/instructions.ts";
 import { Link } from "../src/link.ts";
 import { Push } from "../src/push.ts";
@@ -659,6 +660,46 @@ test("a reply is dealt with once the user writes again", async (t) => {
   standin.push("one");
   await pass(SECOND);
   assert.deepEqual(alerts.open(devices.phone), []);
+});
+
+for (const [where, says] of [["the chat", "The emails are ready."], ["a thread", "A thread: The emails are ready."]] as const) test(`a reply in ${where} that came while the user's next message there was on its way still alerts`, async (t) => {
+  const { chat, worker, turn, pass, texts, standin, store: { board } } = await setup(t), inChat = where === "the chat", thread = inChat ? chat : worker, id = inChat ? "one" : "worker", from = `coordinator-ui:one:message:${inChat ? "" : "h1:"}`;
+  /** The latest message is one that the user wrote in the app. */
+  const by = (name: string) => { const id = `${from}${name}`; thread.messages.at(-1)!.id = thread.runs.at(-1)!.userMessageId = thread.items.at(-1)!.item.messageId = id; };
+  await turn((thread) => { by("first"); thread.says("The emails are ready."); }, { thread, id, minutes: 2 });
+  board.sending(inChat ? "one" : "one:h1", "late", Date.now() - 2 * MINUTE);
+  await pass(2 * SECOND);
+  thread.now = Date.now();
+  thread.ask("Go on");
+  by("late");
+  standin.push(id);
+  await pause(50);
+  await pass(WAIT);
+  assert.deepEqual(texts(), [["phone", "Juniper", says]]);
+});
+
+test("a reply that came while the user's answer to a question waited for Undo still alerts, and one from before their tap doesn't", async (t) => {
+  for (const [when, given] of [["before it", []], ["after the tap", ["The emails are ready."]], ["while the tap was on its way", ["The emails are ready."]]] as const) await t.test(when, async (t) => {
+    const late = when === "after the tap", saw = when === "before it" ? undefined : START;
+    const { chat, ask, turn, pass, texts, standin, store: { board } } = await setup(t), question = ask();
+    await pass();
+    await pass(WAIT);
+    const reply = () => turn((thread) => { thread.says("The emails are ready."); thread.now = Date.now(); }), tap = () => board.hold({ id: "tapped", projectId: "one", target: `q${question.id}`, what: { text: "x" }, label: "The day before", due: Date.now() + HOLD }, saw);
+    if (late) tap();
+    await reply();
+    await pass(SECOND);
+    if (!late) tap();
+    await pass(2 * SECOND);
+    board.move("tapped", "held", "sending");
+    board.move("tapped", "sending", "sent");
+    chat.now = Date.now();
+    chat.ask("Reminder emails: The day before");
+    chat.messages.at(-1)!.id = chat.runs.at(-1)!.userMessageId = chat.items.at(-1)!.item.messageId = "coordinator-ui:one:message:tapped";
+    standin.push("one");
+    await pause(50);
+    await pass(WAIT);
+    assert.deepEqual(texts().slice(1).map(([, , body]) => body), given);
+  });
 });
 
 test("old ones are deleted after 30 days, but one that's still open stays, so it doesn't come again", async (t) => {

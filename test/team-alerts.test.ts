@@ -134,6 +134,35 @@ test("a goal that's met gives one alert, as an answer does, and none if the user
   assert.deepEqual([texts().length, said], [1, []]);
 });
 
+test("a goal that's met while the user's message was on its way to the team still gives its alert", async (t) => {
+  const { made, pass, texts, teams, id, store } = await setup(t), tapped = Date.now();
+  await pass(SECOND);
+  await made.team.report(LEAD, "It works.");
+  await pass(SECOND);
+  store.board.sending(id, "late", tapped);
+  assert.equal((await teams.call(id, "tell", { agent: "coordinator", text: "How is it going?", of: made.self, reads: true, once: "late" })).is, "done");
+  await pass(MINUTE);
+  assert.deepEqual([texts().length, texts()[0]?.[2].startsWith("The goal is met. It works.")], [1, true]);
+});
+
+for (const how of ["waited for Undo", "was on its way"]) test(`a goal that's met while the user's answer to the team ${how} still gives its alert`, async (t) => {
+  const { made, asks, pass, texts, answers, teams, id } = await setup(t);
+  await asks("Which color?", ["Red", "Blue"]);
+  await pass();
+  const saw = Date.now(), tap = () => assert.equal(answers.tap(id, cardOf(teams.of(id).team!.asks[0]), 0, saw), "held"), report = () => made.team.report(LEAD, "It works.");
+  if (how === "waited for Undo") tap();
+  await pass(2 * SECOND);
+  await report();
+  await pass(SECOND);
+  if (how === "was on its way") tap();
+  await pass(5 * SECOND);
+  answers.start();
+  t.after(() => answers.stop());
+  await settles("it's sent", () => teams.of(id).team!.said.some(({ kind }) => kind === "answer"));
+  await pass(MINUTE);
+  assert.deepEqual([texts().length, texts()[0]?.[2].startsWith("The goal is met. It works.")], [1, true]);
+});
+
 test("nothing for an agent that's done, for progress, a note, a post, or what the user wrote", async (t) => {
   const { made, pass, texts, said } = await setup(t);
   made.brief({ title: "Draw it", who: "engineer-1", state: "done", done: "it's drawn", evidence: "Drawn." });

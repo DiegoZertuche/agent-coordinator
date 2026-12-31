@@ -68,15 +68,20 @@ export const CHECK_TABLES = `
  * Why questions have left the chat: `words` that the user wrote, a newer `question`, or the ID of their answer to another one,
  * which counts only while that answer does. `shownAgain` has since when one is in the chat (`at`), if that's later than when it
  * was asked, and when it was last brought back from outside the chat (`back`). `lastWrote` has when the user last wrote, and
- * `lastSent` when they pressed Send for the latest message from the app, by its ID there.
+ * `sendings` when they pressed Send for each of the latest messages from the app, or tapped an answer, by its ID there: to a coordinator, a
+ * linked thread ("<project>:h1") or a team. `lastSent` has the latest one from before that. It stays, because an app from then may still run.
  */
 export const CHAT_TABLES = `
   CREATE TABLE IF NOT EXISTS passed (questionId INTEGER NOT NULL, cause TEXT NOT NULL, PRIMARY KEY (questionId, cause)) STRICT;
   CREATE TABLE IF NOT EXISTS shownAgain (questionId INTEGER PRIMARY KEY, at INTEGER NOT NULL, back INTEGER) STRICT;
   CREATE TABLE IF NOT EXISTS lastWrote (projectId TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS lastSent (projectId TEXT PRIMARY KEY, id TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS sendings (toId TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (toId, id)) STRICT;
+  INSERT OR IGNORE INTO sendings SELECT projectId, id, at FROM lastSent;
   INSERT OR IGNORE INTO passed SELECT id, 'question' FROM questions AS one WHERE state = 'open'
     AND EXISTS (SELECT 1 FROM questions WHERE projectId = one.projectId AND id > one.id AND askedAt > coalesce((SELECT at FROM shownAgain WHERE questionId = one.id), 0));`;
+/** So many of `sendings` stay for each. Whoever has written that often since has gone on from what came before. */
+const SENDINGS = 50;
 /** An answer to the question `one` is on its way. */
 const ANSWERING = "EXISTS (SELECT 1 FROM answers WHERE target = 'q' || one.id AND state IN ('held', 'sending'))";
 
@@ -282,9 +287,10 @@ export class Board extends EventEmitter {
   #lastWrote = (projectId: string): number => this.#get("SELECT at FROM lastWrote WHERE projectId = ?", projectId)?.at ?? 0;
   /** Now, but not before what the user last wrote, even if the clock was set back since. Or what's shown now would leave at once. */
   #fromNow = (projectId: string) => Math.max(Date.now(), this.#lastWrote(projectId));
-  /** Takes the other open questions out of the chat. One that the user is just answering goes only for a newer question. */
-  #pass(projectId: string, cause: string, except: number) {
-    this.#run(`INSERT OR IGNORE INTO passed SELECT id, ? FROM questions AS one WHERE projectId = ? AND state = 'open' AND id != ? AND (? = 'question' OR NOT ${ANSWERING})`, cause, projectId, except, cause);
+  /** Takes the other open questions out of the chat. One that the user is just answering goes only for a newer question, and one that came after `saw` stays. */
+  #pass(projectId: string, cause: string, except: number, saw = Infinity) {
+    for (const one of this.questions(projectId)) if (one.state === "open" && one.id !== except && this.since(projectId, one) < saw)
+      this.#run(`INSERT OR IGNORE INTO passed SELECT id, ? FROM questions AS one WHERE id = ? AND (? = 'question' OR NOT ${ANSWERING})`, cause, one.id, cause);
   }
 
   close(projectId: string, id: number, answer?: string): Question {
@@ -330,7 +336,7 @@ export class Board extends EventEmitter {
   }
 
   /** Takes a tap. A question has to be open, and the first answer wins. */
-  hold(answer: Pick<Answer, "id" | "projectId" | "target" | "what" | "label" | "due">): "held" | "same" | "other" {
+  hold(answer: Pick<Answer, "id" | "projectId" | "target" | "what" | "label" | "due">, saw = Infinity): "held" | "same" | "other" {
     return this.#write(() => {
       const before = this.#get("SELECT label FROM answers WHERE target = ? AND state IN ('held', 'sending', 'sent')", answer.target);
       if (before) return before.label === answer.label && this.#open(answer.target) ? "same" : "other";
@@ -339,7 +345,8 @@ export class Board extends EventEmitter {
       this.#run("INSERT INTO answers (id, projectId, target, what, label, state, due) VALUES (?, ?, ?, ?, ?, 'held', ?)",
         answer.id, answer.projectId, answer.target, JSON.stringify(answer.what), answer.label, answer.due);
       const question = questionIn(answer.target);
-      if (question !== null) this.#pass(answer.projectId, answer.id, question);
+      if (question !== null) this.#pass(answer.projectId, answer.id, question, saw);
+      if (saw < Infinity) this.#sent(answer.projectId, answer.id, saw);
       return "held";
     });
   }
@@ -369,17 +376,27 @@ export class Board extends EventEmitter {
     return this.#get("SELECT 1 FROM answers WHERE projectId = ? AND id = ?", projectId, id.split(":").at(-1)!) !== undefined;
   }
 
-  /** The user pressed Send in the app at this time. Noted before the message goes to T3. */
-  sending(projectId: string, id: string, at: number) {
-    this.#write(() => this.#run("INSERT OR REPLACE INTO lastSent VALUES (?, ?, ?)", projectId, id, at));
+  /** When an answer goes out, or undefined if the message isn't one. */
+  dueAt = (projectId: string, id: string): number | undefined => this.#get("SELECT due FROM answers WHERE projectId = ? AND id = ?", projectId, id.split(":").at(-1)!)?.due;
+
+  /** The user pressed Send in the app at this time. Noted before the message goes out. `to` is the project, "<project>:h1" for a linked thread, or the team. */
+  sending(to: string, id: string, at: number) {
+    this.#write(() => this.#sent(to, id, at));
+  }
+  #sent(to: string, id: string, at: number) {
+    this.#run("INSERT OR REPLACE INTO sendings VALUES (?, ?, ?)", to, id, at);
+    this.#run("DELETE FROM sendings WHERE toId = ? AND rowid NOT IN (SELECT rowid FROM sendings WHERE toId = ? ORDER BY rowid DESC LIMIT ?)", to, to, SENDINGS);
+  }
+  /** When they pressed Send for a message or tapped an answer, as far as the app knows, or `at`. */
+  sentWhen(to: string, { id, at }: { id: string; at: number }): number {
+    return Math.min(at, this.#get("SELECT at FROM sendings WHERE toId = ? AND id = ?", to, id.split(":").at(-1)!)?.at ?? at);
   }
   /**
-   * When the user wrote a message that T3 shows, or 0 for one of these answers. T3 only knows when it got there, and what was
-   * asked while it was on its way would count as asked before. The latest one is enough: whatever came before it is past anyway.
+   * When the user wrote a message that T3 or a team shows, or 0 for one of these answers. T3 and the team only know when it got
+   * there, and what was asked while it was on its way would count as asked before.
    */
-  wroteWhen(projectId: string, { id, at }: { id: string; at: number }): number {
-    if (this.isAnswer(projectId, id)) return 0;
-    return Math.min(at, this.#get("SELECT at FROM lastSent WHERE projectId = ? AND id = ?", projectId, id.split(":").at(-1)!)?.at ?? at);
+  wroteWhen(to: string, { id, at }: { id: string; at: number }): number {
+    return this.isAnswer(to, id) ? 0 : this.sentWhen(to, { id, at });
   }
 
   /** T3 refused Start for good. The next try has to look like another one to T3. */

@@ -41,9 +41,9 @@ export class Answers {
     clearInterval(this.#timer);
   }
 
-  /** `changed` means that the card on the screen isn't there any more. */
-  tap(projectId: string, cardId: string, pick: number): "held" | "same" | "other" | "changed" {
-    const hold = (label: string, what: What) => this.#board.hold({ id: randomUUID(), projectId, target: cardId, what, label, due: Date.now() + this.#hold });
+  /** `changed` means that the card on the screen isn't there any more. The page had shown what was there until `saw`. */
+  tap(projectId: string, cardId: string, pick: number, saw = Infinity): "held" | "same" | "other" | "changed" {
+    const hold = (label: string, what: What) => this.#board.hold({ id: randomUUID(), projectId, target: cardId, what, label, due: Date.now() + this.#hold }, saw);
     if (/^q\d+$/.test(cardId)) {
       const question = this.#board.questions(projectId).find((entry) => `q${entry.id}` === cardId), label = question?.answers[pick];
       if (!question || label === undefined || question.state === "closed") return "changed";

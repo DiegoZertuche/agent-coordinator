@@ -58,16 +58,18 @@ async function setup(t: TestContext) {
 const say = (text: string, more: object = {}) => ({ id: "a-message-of-mine", agent: "coordinator", text, about: null, ...more });
 
 test("a message goes to the agent once, waits until it's read, and the answer comes live from T3", async (t) => {
-  const { post, says, made, lead, standin, stand } = await setup(t);
+  const { post, says, made, lead, standin, stand, store, id } = await setup(t);
   assert.deepEqual(await post("say", say("How far are you?")), [204, ""]);
   assert.deepEqual(await post("say", say("How far are you?")), [204, ""], "the same one again");
   await until("it waits", () => says("coordinator").at(-1) === "How far are you? (unread)");
   assert.equal(made.hears("coordinator").length, 1);
+  assert.deepEqual(await post("say", say("And now?", { id: "another-of-mine", saw: 1000 })), [204, ""]);
+  assert.equal(store.board.wroteWhen(id, { id: "another-of-mine", at: Date.now() }), 1000, "by the last news the page had");
   lead.now = Date.now();
   lead.ask("[team runner] From your person: How far are you?", { from: "note" }).says("Half of it.").end();
   standin.push("session-coordinator");
-  await until("it's answered", () => says("coordinator").slice(-2).join(" | ") === "How far are you? | Half of it.");
-  assert.deepEqual([standin.taken, standin.notes, stand.calls.length], [[], [], 2]);
+  await until("it's answered", () => says("coordinator").includes("Half of it."));
+  assert.deepEqual([standin.taken, standin.notes, stand.calls.length], [[], [], 3]);
 });
 
 test("only the button approves a plan, whatever is typed", async (t) => {

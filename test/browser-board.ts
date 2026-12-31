@@ -193,10 +193,12 @@ describe("cards", { concurrency: 4 }, () => {
 
   test("a T3 question with a few answers is a card with what T3 says about each", async (t) => {
     const thread = new Thread().ask("Pick one.").wonders("Which colour?", [{ label: "Amber", description: "Warm and calm" }, { label: "Blue" }]);
-    const { view, standin } = await open(t, { juniper: thread }, { hold: 100 });
+    const { page, view, standin } = await open(t, { juniper: thread }, { hold: 100 });
     assert.equal(await view.locator(".q").textContent(), "Which colour?");
     assert.match((await view.locator(".ask").textContent())!, /Amber: Warm and calm/);
+    const tapped = page.waitForRequest("**/answer");
     await tap(button(view, "Blue"));
+    assert.ok((await tapped).postDataJSON().saw > 0, "the last news that the page had");
     await until("T3 has it", () => standin.took("runtime-request.respond").length === 1);
     assert.deepEqual(Object.values(standin.took("runtime-request.respond")[0].answers), ["Blue"]);
   });

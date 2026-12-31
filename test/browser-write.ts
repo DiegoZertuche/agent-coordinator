@@ -45,13 +45,17 @@ async function start(t: TestContext, { size = "wide" as Size, asking = false, ..
 
 describe("writing to a thread", { concurrency: 4 }, () => {
   for (const size of SIZE) test(`${size}: to a resting, a working and a settled one, its answers, and then to the coordinator about it`, async (t) => {
-    const { page, view, box, about, go, write, say, log, to, worker, standin, threads, end, line, who } = await start(t, { size });
+    const { page, view, box, about, go, write, say, log, to, worker, standin, store, threads, end, line, who } = await start(t, { size });
     worker("layout").recent();
     standin.push("layout");
     await go("Fit checkout on a phone");
     assert.deepEqual([await box.getAttribute("placeholder"), await about.locator("button").textContent()], ["Message this thread", "Write to the coordinator"]);
     await picture(page, `${size}-thread-before`);
+    const sent = page.waitForRequest("**/write");
     await write(ASK);
+    const { id, thread, saw } = (await sent).postDataJSON();
+    assert.ok(saw > 0 && saw <= Date.now());
+    await until("the app has noted it, by the last news the page had", async () => store.board.wroteWhen(`juniper:${thread}`, { id, at: Infinity }) === saw);
     await view.locator(":scope > .log").getByText(ASK).waitFor();
     assert.equal(await view.locator(":scope > .log .tail").getByText("Running the tests").count(), 1);
     say("layout", "Yes. It stays at the bottom now, above the pay button.");

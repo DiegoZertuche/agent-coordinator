@@ -277,31 +277,68 @@ describe("files", { concurrency: 4 }, () => {
   });
 
   test("a question asked while the files of a sent message are still going stays in the chat", async (t) => {
-    const { page, box, add, send, stuck, says, store, going } = await start(t), go = stuck(), asks = page.locator("#view .ask .q");
-    const { sending } = store.board, sent = page.waitForRequest((request) => request.url().endsWith("/send"));
-    let came = 0;
-    await page.evaluate(() => addEventListener("click", () => { (window as any).tapped = Date.now(); }, { capture: true, once: true }));
-    store.board.sending = (...given) => { came = Date.now(); sending.apply(store.board, given); };
+    const { page, box, add, send, stuck, says, store, going, holdSend } = await start(t), go = stuck(), it = await holdSend(), asks = page.locator("#view .ask .q");
     store.board.addTask("mine", { title: "Logo", state: "working" });
     await add(photo());
     await box.fill("Look here");
     await send.click();
     await going.waitFor();
     await pause(100);
-    const asked = Date.now();
     store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
     await asks.waitFor();
-    await pause(100);
     go();
+    // The message itself is on its way for longer than the question took to come after the tap.
+    await it.isHeld;
+    await pause(300);
+    it.go();
     await says("Look here").waitFor();
     await pause(300);
-    // The app reckons back to the tap from when the message gets to it, but leaves out how long it was on its way. That's a known mistake of `send` in src/web.ts:
-    // a question asked within that time after the tap leaves the chat. Only for a message that took that long, this can't tell whether it should be there.
-    const request = await sent, tapped = await page.evaluate(() => (window as any).tapped);
-    await (await request.response())!.finished();
-    const way = came - request.timing().startTime;
-    if (way >= asked - tapped) return t.diagnostic(`on its way for ${Math.round(way)} ms, asked after ${asked - tapped} ms`);
     assert.deepEqual([await asks.allTextContents(), [...store.board.away("mine")]], [["Blue or green?"], []]);
+  });
+
+  for (const size of ["wide", "phone"] as const) test(`a question asked while a message is on its way stays in the chat, and leaves once the user writes after it (${size})`, async (t) => {
+    const { page, box, send, says, store, holdSend } = await start(t, { size }), asks = page.locator("#view .ask .q"), left = () => [...store.board.away("mine")];
+    if (size === "phone") await page.locator("[data-project=mine]").first().tap();
+    store.board.addTask("mine", { title: "Logo", state: "working" });
+    const it = await holdSend();
+    await box.fill("Go on");
+    await send.click();
+    await it.isHeld;
+    store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
+    await asks.waitFor();
+    it.go();
+    await says("Go on").waitFor();
+    await pause(300);
+    assert.deepEqual([await asks.allTextContents(), left()], [["Blue or green?"], []]);
+    // The next one gets lost on its way. Sent again it counts from that tap, with the question on the screen.
+    await page.unroute("**/send");
+    await page.route("**/send", (route) => route.abort(), { times: 1 });
+    await box.fill("Take the usual one");
+    await send.click();
+    await page.getByText("Not sent").filter({ visible: true }).first().waitFor();
+    assert.deepEqual(left(), []);
+    await send.click();
+    await says("Take the usual one").waitFor();
+    await until("it has left the chat", async () => left().join() === "1" && (await asks.count()) === 0);
+  });
+
+  test("a question that hasn't got to the page yet stays, also if it was asked before the user tapped", async (t) => {
+    const { app, page, box, send, says, store } = await start(t), heard = () => page.evaluate(() => (window as any).heard as number), was = await heard();
+    // The page's connection has gone silent, and it hasn't noticed yet. What it was waiting for still comes.
+    await page.evaluate(() => { ReadableStreamDefaultReader.prototype.read = () => new Promise(() => {}); });
+    app.web.onDevices();
+    await until("the last that it hears", async () => (await heard()) > was);
+    store.board.addTask("mine", { title: "Logo", state: "working" });
+    store.board.ask("mine", 1, { text: "Blue or green?", why: "Both fit.", answers: ["Blue", "Green"] });
+    await pause(50);
+    await box.fill("Go on");
+    await send.click();
+    await until("it's sent", async () => (await box.inputValue()) === "");
+    await pause(300);
+    assert.deepEqual([...store.board.away("mine")], []);
+    await page.reload();
+    await says("Go on").waitFor();
+    assert.deepEqual(await page.locator("#view .ask .q").allTextContents(), ["Blue or green?"]);
   });
 
   test("a page closed in the middle still has the words and the files, and they go on", async (t) => {

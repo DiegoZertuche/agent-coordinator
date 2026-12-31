@@ -339,6 +339,11 @@ export class Web {
     if ([...this.#store.pages.setups(), ...this.#store.teamSetups()].some((setup) => setup.id === id)) throw new Failure(409, "still being made");
   }
 
+  /** Notes when the user pressed Send for a message. */
+  #sending(to: string, id: string, at: number) {
+    try { this.#store.board.sending(to, id, at); } catch {} // a locked database mustn't keep the message here
+  }
+
   #actions: Record<string, (projectId: string, body: any, page: string | null) => Promise<void>> = {
     /** Its threads go on by themselves. The app has no way to stop them, and starts nothing there until it's back. */
     archive: async (projectId) => {
@@ -346,16 +351,16 @@ export class Web {
       this.#store.archive(projectId);
     },
     back: async (projectId, { undone }) => this.#store.bringBack(projectId, { undone: undone === true }),
-    /** `waited` is how long ago the user pressed Send, in milliseconds. Their files go first, and that can take a while. */
-    send: async (projectId, { id, text, about = null, files = [], waited = 0 }) => {
+    /** `waited` is how long ago the user pressed Send, in milliseconds. Their files go first, and that can take a while. `saw` is the last news their page had then. */
+    send: async (projectId, { id, text, about = null, files = [], waited = 0, saw }) => {
       if (!Array.isArray(files) || !files.every(isId) || new Set(files).size < files.length) throw new Failure(400, "bad files");
       if (files.length > MOST) throw new Failure(413, "too many files");
       if (!isId(id) || typeof text !== "string" || (text.trim() === "" && files.length === 0) || (about !== null && typeof about !== "string") || !Number.isSafeInteger(waited) || waited < 0) throw new Failure(400, "bad message");
-      const pressed = Date.now() - waited, title = about === null ? null : this.#view.titleOf(this.#project(projectId), about);
+      const pressed = tapped(saw, Date.now() - waited), title = about === null ? null : this.#view.titleOf(this.#project(projectId), about);
       if (title === undefined) throw new Failure(410, "not there any more");
       const said = text.trim() === "" ? "" : text, all = title === null ? said || ONLY_FILES : `About ${title}:${said && ` ${said}`}`;
       if (all.length > TEXT_LIMIT) throw new Failure(413, "too long");
-      try { this.#store.board.sending(projectId, id, pressed); } catch {} // a locked database mustn't keep the message here
+      this.#sending(projectId, id, pressed);
       await this.#picks.settled(projectId);
       await this.#link.send(projectId, { id, text: all, files });
     },
@@ -371,9 +376,9 @@ export class Web {
       if (!isId(file)) throw new Failure(400, "bad file");
       await this.#link.gate.takeOff(projectId, file);
     },
-    answer: async (projectId, { card, pick }) => {
+    answer: async (projectId, { card, pick, saw }) => {
       if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
-      const result = card.startsWith("s") ? this.#instructions.tap(projectId, card, pick) : this.#answers.tap(projectId, card, pick);
+      const result = card.startsWith("s") ? this.#instructions.tap(projectId, card, pick) : this.#answers.tap(projectId, card, pick, tapped(saw, Infinity));
       if (result === "other") throw new Failure(409, "already answered");
       if (result === "changed") throw new Failure(410, "not there any more");
     },
@@ -411,10 +416,11 @@ export class Web {
       for (const { changed } of this.#feeds.values()) changed();
     },
     /** What the user wrote on a thread's page. It goes there as theirs, and an answer to what the thread asks goes only through its card. */
-    write: async (projectId, { id, thread, text }) => {
+    write: async (projectId, { id, thread, text, saw }) => {
       if (!isId(id) || typeof text !== "string" || text.trim() === "") throw new Failure(400, "bad message");
       if (text.length > TEXT_LIMIT) throw new Failure(413, "too long");
       const linkId = linkOf(thread), { written } = this.#store, link = this.#link, messageId = writtenId(projectId, linkId, id), isNew = written.begin({ id: messageId, projectId, linkId, text });
+      this.#sending(`${projectId}:h${linkId}`, id, tapped(saw, Date.now()));
       try {
         // T3 may have it already, whatever the thread has asked since.
         if (!link.has(projectId, linkId, messageId)) await link.write(projectId, linkId, { id, text });
@@ -459,19 +465,20 @@ export class Web {
 
   #teamActions: Record<string, (teamId: string, body: any) => Promise<void>> = {
     /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after and the team that has it. It never approves anything, whatever it says. */
-    say: async (teamId, { id, agent, text, about = null }) => {
+    say: async (teamId, { id, agent, text, about = null, saw }) => {
       const ask = askOf(String(about)), [, goal, self] = /^goal:(\d{1,15})-([0-9a-f]{16})$/.exec(String(about)) ?? [], of = this.#teams.of(teamId).team?.self;
       if (!isId(id) || !isShort(agent) || typeof text !== "string" || text.trim() === "" || (about !== null && !ask && goal === undefined)) throw new Failure(400, "bad message");
       if (text.length > TEAM_LIMIT) throw new Failure(413, "too long");
       if (ask && this.#teamAnswers.taken(teamId).includes(about)) throw new Failure(410, "dealt with elsewhere");
+      this.#sending(teamId, id, tapped(saw, Date.now()));
       const reply = await (ask ? this.#teams.call(teamId, "answer", { ...ask, text, yes: false, of, reads: true, once: id })
         : goal !== undefined ? this.#teams.call(teamId, "goal", { text, after: Number(goal), of: self, reads: true, once: id })
         : this.#teams.call(teamId, "tell", { agent, text, of, reads: true, once: id }));
       taken(reply);
     },
-    answer: async (teamId, { card, pick }) => {
+    answer: async (teamId, { card, pick, saw }) => {
       if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
-      const result = this.#teamAnswers.tap(teamId, card, pick);
+      const result = this.#teamAnswers.tap(teamId, card, pick, tapped(saw, Infinity));
       if (result === "other") throw new Failure(409, "already answered");
       if (result === "down") throw new Failure(409, "stopped");
       if (result === "old") throw new Failure(409, "old");
@@ -707,6 +714,8 @@ export class Web {
       try { write(); } catch (error) { this.#odd("", "the page what's new", error); res.destroy(); }
     };
     const write = () => {
+      // From before anything is read, so whatever came by then is in this line or in one before it.
+      const at = Date.now();
       const { status, versionNote } = this.#link, away = this.#store.archived(), order = this.#store.projects();
       const everyone = order.flatMap((project) => {
         try {
@@ -734,7 +743,7 @@ export class Web {
       if (top === before.top && projects.length === 0 && newTeams.length === 0 && talks.length === 0) return;
       before.top = top;
       this.#oddOnes.delete("");
-      res.write(`${top.slice(0, -1)},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}],"talks":[${talks.join()}]}\n`);
+      res.write(`${top.slice(0, -1)},"at":${at},"teams":${JSON.stringify(newTeams)},"projects":[${projects.join()}],"talks":[${talks.join()}]}\n`);
       if (res.writableLength > BACKLOG_LIMIT) res.destroy();
     };
     const changed = () => {
@@ -861,6 +870,12 @@ async function readBody(req: IncomingMessage): Promise<any> {
   throw new Failure(400, "bad request");
 }
 
+/**
+ * When the user tapped, for what else came around then: they can't have known of anything later than the last news their page had. `saw` is
+ * that news' own `at`, a time of this Mac, so neither the way here nor a phone's clock counts. It never makes a tap later than `came`,
+ * and a page that doesn't say it, or says nonsense, gets `came`.
+ */
+const tapped = (saw: unknown, came: number): number => (Number.isSafeInteger(saw) && (saw as number) > 0 ? Math.min(saw as number, came) : came);
 const json = (res: ServerResponse, body: unknown) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
 
 function fail(res: ServerResponse, error: unknown) {

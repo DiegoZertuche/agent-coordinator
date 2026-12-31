@@ -2,6 +2,7 @@
 // While alerts from here get to some device, each team hears that every minute or two, and its own notifications wait. The app names what the user knows by now.
 // What it doesn't name in time, agent-team says after all. So if this app is closed, crashes or reaches nobody, nothing is lost and nobody has to notice.
 import { names } from "./copy.ts";
+import { HOLD } from "./answers.ts";
 import { plain, type Reason, type Subject } from "./alerts.ts";
 import { NotAllowed } from "./gate.ts";
 import type { Push } from "./push.ts";
@@ -9,7 +10,7 @@ import type { Store, TeamEntry, TeamSetup } from "./store.ts";
 import { cardOf } from "./team-answers.ts";
 import type { TeamCare } from "./team-care.ts";
 import type { TeamView } from "./team-view.ts";
-import type { TeamState, Teams } from "./teams.ts";
+import type { Said, TeamState, Teams } from "./teams.ts";
 
 /** Whether a goal that's met sends an alert. Without it nobody says so, agent-team neither. */
 const GOAL_MET = true;
@@ -76,8 +77,12 @@ export class TeamAlerts {
     return {
       id, name, ready: isRead || broke, again: isFailed, isGone: (key) => isFailed(key) || (isRead && !(run === "quiet" && isCrash(key))), // quiet can also be a program that has its port since it ended
       shows: (kind, page) => page.project === id && (kind === "card" ? IN_TEAM.has(page.view) : page.view === "chat"),
-      // Whoever has gone on with the team since then has read it.
-      isSeen: (_row, { kind, since }) => kind !== "card" && Boolean(team?.said.some((one) => ["goal", "tell", "answer", "changes"].includes(one.kind) && one.at > since)),
+      // Whoever has gone on with the team since then has read it. What was on its way to the team by then doesn't count.
+      isSeen: (_row, { kind, since }) => {
+        if (kind === "card") return false;
+        const taps = store.teamTaps(id), when = ({ once, at }: Said) => Math.min(store.board.sentWhen(id, { id: once ?? "", at }), (taps.find((tap) => tap.id === once)?.due ?? Infinity) - HOLD);
+        return Boolean(team?.said.some((one) => ["goal", "tell", "answer", "changes"].includes(one.kind) && one.at > since && when(one) > since));
+      },
       reasons: () => {
         const all = new Map<string, Reason>();
         if (broke) all.set(...failed(setup?.step ?? (run === "up" || (run === "quiet" && care.failed === "stop") ? "stop" : "coordinator")));

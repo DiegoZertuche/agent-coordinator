@@ -84,8 +84,8 @@ export class TeamAnswers {
     clearInterval(this.#timer);
   }
 
-  /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it, and `old` that it can't before it's started again. */
-  tap(teamId: string, card: string, pick: number): "held" | "same" | "other" | "changed" | "down" | "old" {
+  /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it, and `old` that it can't before it's started again. The page had shown what was there until `saw`. */
+  tap(teamId: string, card: string, pick: number, saw = Infinity): "held" | "same" | "other" | "changed" | "down" | "old" {
     const { run, team, old } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
     if (before) return before.pick === pick ? "same" : "other";
     const ask = team?.asks.find((one) => cardOf(one) === card), stuck = card.startsWith("r-") && team ? stuckOf(team).find((name) => `r-${name}` === card) : undefined;
@@ -93,7 +93,9 @@ export class TeamAnswers {
     if (!choice) return "changed";
     if (run === "stopped" || run === "crashed") return "down";
     if (old) return "old";
-    this.#store.holdTeamTap({ id: randomUUID(), teamId, target: card, pick, call: { cmd: choice.cmd, args: { ...choice.args, of: team!.self } }, label: choice.said, due: Date.now() + this.#hold });
+    const id = randomUUID();
+    this.#store.holdTeamTap({ id, teamId, target: card, pick, call: { cmd: choice.cmd, args: { ...choice.args, of: team!.self } }, label: choice.said, due: Date.now() + this.#hold });
+    if (saw < Infinity) try { this.#store.board.sending(teamId, id, saw); } catch {} // the tap itself is stored
     return "held";
   }
 

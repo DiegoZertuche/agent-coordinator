@@ -28,7 +28,9 @@ for (const size of SIZES) test(`a message goes to the coordinator, waits to be r
   assert.equal(await app.box.getAttribute("placeholder"), "Message Weather Desk");
   await says("Good. How far are we?").waitFor();
   assert.equal((await app.view.textContent())!.includes("team runner"), false);
+  const sent = page.waitForRequest("**/say");
   await write(app, "Is snow easy to tell from rain?");
+  assert.ok((await sent).postDataJSON().saw > 0, "the last news that the page had");
   await msg(app, "Is snow easy").getByText("Waiting to be read").waitFor();
   await until("the box is empty", async () => (await app.box.inputValue()) === "");
   await picture(page, `team-unread-${size}`);

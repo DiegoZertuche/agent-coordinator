@@ -59,6 +59,12 @@ type Options = {
   checkEvery?: number;
 };
 
+/** The latest of these by `when`, or 0. They come with the latest first, by T3's time. */
+const lastOf = (written: { id: string; at: number }[], when: (message: { id: string; at: number }) => number): number => {
+  let last = 0;
+  for (const one of written) { if (one.at <= last) break; last = Math.max(last, when(one)); }
+  return last;
+};
 const statusOf = (error: unknown): Status =>
   error instanceof Unreachable ? "offline"
   : error instanceof SignedOut ? "signed-out"
@@ -233,9 +239,7 @@ export class Link extends EventEmitter {
     const entry = this.#followed.get(projectId);
     if (!entry) return 0;
     if (entry.written?.of !== entry.state) entry.written = { of: entry.state, is: writtenOf(entry.state) };
-    let last = 0;
-    for (const one of entry.written!.is) { if (one.at <= last) break; last = Math.max(last, when(one)); }
-    return last;
+    return lastOf(entry.written!.is, when);
   }
   /** When someone last had the coordinator's or a linked thread open in T3. */
   seenAt(projectId: string, linkId: number | null): number {
@@ -268,10 +272,10 @@ export class Link extends EventEmitter {
     if (entry.answered?.of !== entry.state) entry.answered = { of: entry.state, is: answeredOf(entry.state).map((one) => ({ ...one, text: textOf(one.reply) })) };
     return entry.answered!.is;
   }
-  /** When the user last wrote to a linked thread, here or in T3, or 0. */
-  wroteTo(projectId: string, linkId: number): number {
+  /** When the user last wrote to a linked thread, here or in T3, or 0. `when` is as in `wroteAt`. */
+  wroteTo(projectId: string, linkId: number, when: (message: { id: string; at: number }) => number): number {
     const entry = this.#linked(projectId, linkId);
-    return entry ? writtenOf(entry.state)[0]?.at ?? 0 : 0;
+    return entry ? lastOf(writtenOf(entry.state), when) : 0;
   }
   /** Whether T3 shows a message in a linked thread. */
   has(projectId: string, linkId: number, messageId: string): boolean {

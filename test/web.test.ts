@@ -101,6 +101,70 @@ test("a question asked while the user's message is on its way to T3 stays in the
   assert.deepEqual([...board.away("mine")], [1, 2]);
 });
 
+test("what counts is the last news the page had at the tap, by this Mac's own clock, for a message and for an answer. What makes no sense changes nothing", async (t) => {
+  const { store, post, app, live } = await setup(t), { board } = store, { next } = await live(), names = ["Emails", "Logo", "Phones", "Prices", "Fonts"], quiet = () => new Promise((resolve) => setTimeout(resolve, 5));
+  for (const title of names) board.addTask("mine", { title, state: "working" });
+  const ask = (task: number) => board.ask("mine", task, { text: `Question ${task}?`, why: "w", answers: ["Yes", "No"] }), away = () => [...board.away("mine")];
+  const send = async (id: string, more: object) => {
+    assert.equal((await post("/api/projects/mine/send", { id, text: `Words ${id}`, ...more })).status, 204);
+    await until("it has arrived", () => app.link.chat("mine").items.some((item: any) => item.text === `Words ${id}`));
+    await calm();
+  };
+  const before = Date.now(), { at } = await next(1);
+  assert.ok(Number.isSafeInteger(at) && at <= Date.now() && at > before - 60_000);
+  await quiet();
+  ask(1);
+  await quiet();
+  await send("message-one", { waited: 0, saw: at });
+  assert.deepEqual(away(), [], "the page didn't have it yet");
+  await send("message-two", { waited: 0, saw: Date.now() });
+  assert.deepEqual(away(), [1]);
+  // As before for a page that doesn't say it yet, and for one that says nonsense.
+  for (const saw of [undefined, null, "5", -1, 0, 1.5, Date.now() + 3_600_000]) {
+    const one = ask(2);
+    await quiet();
+    await send(`message-${String(saw).replace(/\W/g, "")}`, { waited: 0, saw });
+    assert.ok(away().includes(one.id), String(saw));
+    board.close("mine", one.id);
+  }
+  // The answer to a question under its task, with a newer one that the page doesn't show yet.
+  board.close("mine", 1);
+  const old = ask(3);
+  await quiet();
+  const saw = Date.now();
+  await quiet();
+  const newer = ask(4);
+  assert.equal((await post("/api/projects/mine/answer", { card: `q${old.id}`, pick: 0, saw })).status, 204);
+  assert.deepEqual(away(), []);
+});
+
+test("a question that came while a message was on its way stays when the next one goes out before the page has it, or never gets to T3", async (t) => {
+  const { store, post, app, standin } = await setup(t), { board } = store, away = () => [...board.away("mine")], wait = () => new Promise((resolve) => setTimeout(resolve, 5)), saw = Date.now();
+  board.addTask("mine", { title: "Emails", state: "working" });
+  const send = (id: string, saw: number) => post("/api/projects/mine/send", { id, text: `Words ${id}`, waited: 0, saw }), arrived = (id: string) => until("it has arrived", () => app.link.chat("mine").items.some((item: any) => item.text === `Words ${id}`));
+  standin.onTheWay = async () => { await wait(); board.ask("mine", 1, { text: "Which?", why: "w", answers: ["Yes", "No"] }); await wait(); };
+  assert.equal((await send("message-one", saw)).status, 204);
+  await arrived("message-one");
+  standin.onTheWay = null;
+  await calm();
+  assert.deepEqual(away(), []);
+  // Its feed hangs, or it's another phone that has just woken up.
+  assert.equal((await send("message-two", saw)).status, 204);
+  await arrived("message-two");
+  await calm();
+  assert.deepEqual(away(), []);
+  // The user has seen it now, but T3 says no, so they haven't written anything.
+  standin.refuse = "always";
+  assert.equal((await send("message-three", Date.now())).status, 502);
+  standin.refuse = null;
+  standin.push("mine");
+  await calm();
+  assert.deepEqual(away(), []);
+  assert.equal((await send("message-four", Date.now())).status, 204);
+  await arrived("message-four");
+  await until("it has left", () => away().join() === "1");
+});
+
 test("without a sign-in, nothing under /api answers", async (t) => {
   const { ask } = await setup(t);
   for (const [method, path] of [["GET", "/api/live"], ["GET", "/api/projects/mine/picture?path=/a.png"], ["GET", "/api/projects/mine/sent?message=x&n=0"], ["GET", "/api/nothing"],

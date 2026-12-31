@@ -1,4 +1,5 @@
 // Decides what's worth an alert, and sends it once to each device that has alerts on. Each reason has a key that's used once.
+import { HOLD } from "./answers.ts";
 import type { DeviceRow } from "./devices.ts";
 import type { Link } from "./link.ts";
 import { topicOf, type Push } from "./push.ts";
@@ -249,15 +250,17 @@ export class Alerts {
 
   /** A project with just a coordinator. */
   #project(project: Project): Subject {
-    const { link, view } = this.#o, { id, name } = project;
+    const { link, view, store: { board } } = this.#o, { id, name } = project;
     return {
       id, name, ready: link.ready(id, null), reasons: () => this.#reasons(project), aside: () => new Set([...view.aside(id)].map((one) => `q${one}`)), isGone: (key) => this.#isGone(id, key),
       shows: (kind, page, { thread, open }) => page.project === id && (kind === "card" ? IN_PROJECT.has(page.view) : thread === null ? page.view === "chat" : page.view === "thread" && page.open === open),
       isSeen: (row, { kind, since, thread }) => {
         const seenAt = link.seenAt(id, thread), after = kind === "card" && thread !== null ? row.at : Math.min(row.at, since);
         if (seenAt >= after && !(thread === null && this.#isOwn(id, seenAt))) return true;
-        if (kind !== "card" && thread !== null) return link.wroteTo(id, thread) > since;
-        return kind !== "card" && link.chat(id).items.some((item) => item.who === "me" && Date.parse(item.at) > since);
+        if (kind !== "card" && thread !== null) return link.wroteTo(id, thread, (message) => board.wroteWhen(`${id}:h${thread}`, message)) > since;
+        // Both can only be earlier than what T3 says. An answer goes out some seconds after the tap.
+        const wrote = (message: { id: string; at: number }) => Math.min(board.sentWhen(id, message), (board.dueAt(id, message.id) ?? Infinity) - HOLD);
+        return kind !== "card" && link.chat(id).items.some((item) => { const at = Date.parse(item.at); return item.who === "me" && at > since && wrote({ id: item.id, at }) > since; });
       },
     };
   }

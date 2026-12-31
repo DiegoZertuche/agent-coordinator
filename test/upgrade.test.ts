@@ -263,7 +263,7 @@ test("an earlier version opens data with archived projects and shows them as bef
 });
 
 /** What each of four changes added. They were built side by side, so any of these may be missing in someone's data. */
-const ADDED = { checked: ["checked"], chat: ["passed", "shownAgain", "lastWrote", "lastSent"], archived: ["archived"], written: ["written"] };
+const ADDED = { checked: ["checked"], chat: ["passed", "shownAgain", "lastWrote", "lastSent", "sendings"], archived: ["archived"], written: ["written"] };
 for (const has of [null, "checked", "chat", "archived", "written"] as const) test(`data ${has === null ? "from before checks, one question in the chat, archiving and writing to threads" : `that only knows "${has}"`} opens with all four, and what it knew stays`, async () => {
   const dir = join(temp(), "data"), before = new Store(dir), { board } = before;
   for (const project of projects) before.addProject(project);

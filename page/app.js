@@ -54,7 +54,7 @@ const S = {
   goTop: null, // where to scroll once the next screen is drawn
   sending: new Set(),
   lost: new Set(), // the messages whose files went a second time, because T3 had them no more
-  pressed: new Map(), // when the user pressed Send for the message of a project
+  pressed: new Map(), // when the user pressed Send for the message of a project, and the last news that was here then
   due: new Map(), // the message of a project that goes out as soon as its files are there
   failed: new Map(), // why the last message of a project wasn't sent, or a file not added
   strayed: null, // the thread that went away while words for it were in the box
@@ -1313,8 +1313,8 @@ async function say(key) {
     if (onBoard) {
       made = (await (await act(pid, 'post', { id: draft.id, thread: topic, text: draft.text.trim() })).json()).thread;
       await wall.now(wall.of(S.teams.get(pid), topic)).catch(() => {});
-    } else if (thread) await act(pid, 'write', { id: draft.id, thread, text: draft.text.trim() });
-    else await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about });
+    } else if (thread) await act(pid, 'write', { id: draft.id, thread, text: draft.text.trim(), saw: S.live?.at });
+    else await act(pid, 'say', { id: draft.id, agent, text: draft.text.trim(), about, saw: S.live?.at });
     S.sending.delete(key);
     wrote(key, draft);
   } catch ({ status, says }) {
@@ -1345,7 +1345,7 @@ function send() {
   if (draftOf(p.id).posted) edited(p.id);
   const { files, tried } = draftOf(p.id), id = crypto.randomUUID();
   keep(p.id, { text: text.value, files, about: S.open, id, tried });
-  S.pressed.set(p.id, Date.now());
+  S.pressed.set(p.id, { on: Date.now(), saw: S.live?.at });
   failed(p.id, null);
   if (attach.settled(p.id)) return void post(p.id);
   S.due.set(p.id, id);
@@ -1363,8 +1363,9 @@ async function post(pid) {
   if (S.pid === pid) S.toEnd = draft.id;
   draw();
   let gone = false, again = false;
+  const { on, saw } = S.pressed.get(pid);
   try {
-    await act(pid, 'send', { id: draft.id, text: draft.text.trim(), about: draft.about, files: files.map((file) => file.id), waited: Math.max(0, Date.now() - S.pressed.get(pid)) });
+    await act(pid, 'send', { id: draft.id, text: draft.text.trim(), about: draft.about, files: files.map((file) => file.id), waited: Math.max(0, Date.now() - on), saw });
     delivered(pid, draft);
   } catch (error) {
     gone = error.status === 409 && draftOf(pid).id === draft.id;
@@ -1656,7 +1657,7 @@ async function press(button, action, body, pid = S.pid) {
 /** Two buttons that take the place of each other: a card's answers and Undo. */
 function swap(button, action, body) {
   refocus = { slot: button.closest('[data-slot]').dataset.slot, settled: action === 'answer' };
-  press(button, action, body, button.dataset.of);
+  press(button, action, { ...body, saw: S.live?.at }, button.dataset.of);
 }
 
 // A tap counts only for the button that was under the finger. A reply that grows above a card pushes its buttons along.

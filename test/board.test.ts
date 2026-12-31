@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { lineOf, Problem } from "../src/board.ts";
 import { Store } from "../src/store.ts";
 import { temp } from "./temp.ts";
@@ -137,6 +138,38 @@ test("what the user wrote takes out what was asked before it, but not one they'r
   assert.deepEqual(away(), [1], "it waits again from then on");
   board.wrote("a", 2500);
   assert.deepEqual(away(), [1, 2]);
+});
+
+test("an answer takes out only what the user had on their screen", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { board } = two(t), away = () => [...board.away("a")];
+  board.addTask("a", { title: "Three" });
+  t.mock.timers.tick(1000);
+  board.ask("a", 3, ask);
+  board.hold(tap(1), 1500);
+  assert.deepEqual(away(), [2], "that one left for the third");
+  board.hold(tap(2));
+  assert.deepEqual(away(), [3], "a page that doesn't say it has seen all of them");
+});
+
+test("when the user sent something is kept for each of the last 50 messages to each, also from before", (t) => {
+  const dir = join(temp(t), "data"), at = (board: Store["board"], to: string, id: string) => board.sentWhen(to, { id: `coordinator-ui:${to}:message:${id}`, at: 9999 }), first = new Store(dir);
+  first.close();
+  const db = new DatabaseSync(join(dir, "coordinator.db"));
+  db.exec("DROP TABLE sendings; INSERT INTO lastSent VALUES ('a', 'old', 5)");
+  db.close();
+  const { board, close } = (() => { const store = new Store(dir); return { board: store.board, close: () => store.close() }; })();
+  t.after(close);
+  const still = new DatabaseSync(join(dir, "coordinator.db"), { readOnly: true });
+  assert.equal(still.prepare("SELECT at FROM lastSent").get()!.at, 5, "an app from before that still runs needs it");
+  still.close();
+  assert.deepEqual([at(board, "a", "old"), at(board, "b", "old")], [5, 9999]);
+  for (let n = 1; n <= 50; n++) board.sending("a", `m${n}`, n);
+  board.sending("b", "m1", 77);
+  assert.deepEqual([at(board, "a", "old"), at(board, "a", "m1"), at(board, "a", "m50"), at(board, "b", "m1")], [9999, 1, 50, 77]);
+  board.sending("a", "m1", 60);
+  board.sending("a", "m51", 51);
+  assert.deepEqual([at(board, "a", "m1"), at(board, "a", "m2")], [60, 9999], "sent again, it's a new one");
 });
 
 test("with the clock set back, a new question and one that's brought back still stand in the chat", (t) => {
