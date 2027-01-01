@@ -95,6 +95,16 @@ export function briefHTML(t, b) {
 }
 
 // ---------- the panel ----------
+/** The first lines of its goal, and the rest behind a button. Each goal has a key of its own, so the next one begins folded. */
+function goalHTML(t, unfold) {
+  const key = `goal-${t.goalId}`, open = unfold.has(key);
+  return `<section data-k="goal"><h2>Goal</h2><p class="goal${open ? '' : ' short'}">${esc(t.goal)}</p><button class="fold" data-fold="${esc(key)}" data-k="f-${esc(key)}" aria-expanded="${open}">All of it</button></section>`;
+}
+/** Only once it's on the page it's known whether anything of it is cut off. */
+export function foldGoal(lists) {
+  const goal = lists.querySelector('[data-k=goal] > .goal');
+  if (goal) goal.nextElementSibling.hidden = goal.matches('.short') && goal.scrollHeight <= goal.clientHeight + 1;
+}
 export const TABS = [['briefs', 'Briefs'], ['agents', 'Agents']];
 export function teamPanelHTML(t, { tab, open, unfold }) {
   const current = (id) => (open === id ? 'aria-current="true"' : '');
@@ -106,7 +116,7 @@ export function teamPanelHTML(t, { tab, open, unfold }) {
   const waits = cardsOf(t, t.asks.filter(({ away }) => away), t.settled.filter(({ away }) => away), `${t.id} briefs`);
   const of = (...states) => t.briefs.filter((brief) => states.includes(brief.state)), row = (b) => `<li data-k="row-${b.id}"><button class="row" data-brief="${b.id}" ${current(b.id)}>${mark(b.state)}<span class="t">${esc(b.title)}</span></button></li>`;
   const group = (key, title, all) => (all.length ? `<section data-k="${key}"><h2>${title}</h2><ul>${all.map(row).join('')}</ul></section>` : ''), done = of('done');
-  return `${waits.length ? `<section data-k="needs"><h2>Needs you</h2>${cardsHTML(t, waits, unfold)}</section>` : ''}${t.goal ? `<section data-k="goal"><h2>Goal</h2><p class="goal">${esc(t.goal)}</p></section>` : ''}${t.briefs.length
+  return `${waits.length ? `<section data-k="needs"><h2>Needs you</h2>${cardsHTML(t, waits, unfold)}</section>` : ''}${t.goal ? goalHTML(t, unfold) : ''}${t.briefs.length
     ? `${group('working', 'Working', of('working', 'asks'))}${group('review', 'Being checked', of('review'))}${group('next', 'Waiting', of('next'))}${done.length ? `<section data-k="done"><button class="fold" data-fold="briefs" data-k="f-briefs" aria-expanded="${unfold.has('briefs')}">Done</button>${unfold.has('briefs') ? `<ul>${done.map(row).join('')}</ul>` : ''}</section>` : ''}`
     : t.mood === 'unsure' ? '' : '<p class="none">The work shows up here once you approve a plan.</p>'}`;
 }

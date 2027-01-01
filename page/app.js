@@ -14,7 +14,7 @@ import { roads } from './road.js';
 import { inRules, instructions } from './rules.js';
 import { atDesk, newProject, showAway, showSetup } from './setup.js';
 import { aboveOf, canStart, t3Line, t3Tells, teamSettings } from './team-set.js';
-import { TABS, agentHTML, agentOf, briefHTML, briefOf, deaf, endHTML, endsIn, firstAsk, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing, worksHTML } from './teams.js';
+import { TABS, agentHTML, agentOf, briefHTML, briefOf, deaf, endHTML, endsIn, firstAsk, foldGoal, metHTML, needHTML, needy, stateHTML, teamPanelHTML, typing, worksHTML } from './teams.js';
 import { BOARD, boardHTML, isWall, tooOld, topicHTML, waitsHTML, wall as onWall } from './wall.js';
 
 /** This page was opened on a phone, through Tailscale. */
@@ -158,6 +158,7 @@ function fit() {
     }
     draw();
   }
+  foldGoal($('#lists'));
   size();
   paint();
 }
@@ -697,7 +698,8 @@ function draw(changed = new Set()) {
     const crew = isPhone() ? 'briefs' : S.crew;
     morph($('#sidetabs'), t ? tabsHTML({ cards: needy(t) ? t.asks : [] }, TABS, crew, true) : tabsHTML(p, [['tasks', 'Tasks'], ['threads', 'Threads']], S.tab, false));
     const lists = $('#lists'), box = $('#addbox');
-    still(lists, 'h2, li, .fold', () => morph(lists, t ? teamPanelHTML(t, { tab: crew, open: S.open, unfold: S.unfold }) : panelHTML(p, S)));
+    // A goal unfolds downwards, and folds up to its button.
+    still(lists, 'h2, .goal.short, li, .fold', () => { morph(lists, t ? teamPanelHTML(t, { tab: crew, open: S.open, unfold: S.unfold }) : panelHTML(p, S)); foldGoal(lists); });
     if (p && $('#addbox') && $('#addbox') !== box) $('#addbox').value = adding.get(p.id) ?? '';
   }
 
@@ -1936,6 +1938,7 @@ document.addEventListener('focusin', fit);
 document.addEventListener('focusout', () => setTimeout(fit, 100));
 window.visualViewport?.addEventListener('resize', fit);
 window.visualViewport?.addEventListener('scroll', measure);
+document.fonts.addEventListener('loadingdone', () => foldGoal($('#lists'))); // the lines of a goal are others then
 
 measure();
 if (isPhone() && history.state?.view) Object.assign(S, history.state);

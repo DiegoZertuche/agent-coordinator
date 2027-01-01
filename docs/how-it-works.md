@@ -747,6 +747,7 @@ From [the mockup with teams](../mockup/index.html), with pictures in [`look/scre
 - **A team whose files are gone** can be taken off the list on its page.
 - **An answer in one's own words** goes at once, as every message does. In the mockup it has Undo.
 - **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan".
+- **A long goal** is cut with "…": in the phone's room after as many lines as fit above the coordinator's desk, and under Briefs after four, with "All of it" below. In the office on a computer a long team name ends at the board.
 - **One line at the end of the chat** says how far the team is.
 - **Reports of earlier goals** stay in the chat. "Set the next goal" is there only for a team with an earlier program, and once: in the report if that's the last thing in the chat, and otherwise at its end.
 - **On a plan's card** the goal stands above the plan, and one more sentence below it if the last result isn't merged. Its button is "Start", as in the approved picture.

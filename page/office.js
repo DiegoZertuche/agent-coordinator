@@ -10,13 +10,13 @@ export function officeHTML({ desks, teams, phone }) {
   const callers = [...desks.filter((d) => d.says).map((d) => ({ ...d, picture: cast('list', d.seat, 'needs') })), ...teams.filter(needy).map((t) => ({ id: t.id, name: t.name, says: firstAsk(t).short, picture: cast('list', t.seat, 'needs') }))];
   const caller = (c) => `<button class="caller" data-project="${esc(c.id)}" data-k="c-${esc(c.id)}">${c.picture}<span class="bubble"><span class="name">${esc(c.name)}</span><span class="words">${esc(c.says)}</span></span></button>`;
   const seat = (d) => `<button class="seat" data-project="${esc(d.id)}" data-k="s-${esc(d.id)}">${d.says ? cast('deskonly', d.seat) : d.picture}<span class="name">${esc(d.name)}</span>${d.says ? '<span class="st">With you</span>' : `<span class="st ${d.mood}">${['working', 'needs', 'unsure'].includes(d.mood) ? mark(d.mood) : ''}<span class="t">${esc(d.state)}</span></span>`}</button>`;
-  const room = (t) => `<button class="room ${t.off ? 'off' : ''}" data-room-of="${esc(t.id)}" data-k="r-${esc(t.id)}" data-live><canvas class="floor" data-room="${esc(t.id)}" data-plan="${phone ? 'floor' : 'wide'}" data-live aria-hidden="true"></canvas><span class="sign"><span class="name">${esc(t.name)}</span>${stateHTML(t)}${worksHTML(t)}</span>${phone ? arrow() : ''}</button>`;
+  const room = (t) => `<button class="room ${t.off ? 'off' : ''}" data-room-of="${esc(t.id)}" data-k="r-${esc(t.id)}" data-live><canvas class="floor" data-room="${esc(t.id)}" data-plan="${phone ? 'floor' : 'wide'}" data-live aria-hidden="true"></canvas><span class="sign"><span class="name" data-live>${esc(t.name)}</span>${stateHTML(t)}${worksHTML(t)}</span>${phone ? arrow() : ''}</button>`;
   return `<div class="building"><section class="front" aria-label="Front office" data-k="front">${phone ? '' : `<span class="youdesk" data-k="you">${cast('you')}</span>`}${
     callers.length ? `<div class="queue" data-k="queue">${callers.map(caller).join('')}</div>` : '<p class="nobody" data-k="nobody">Nobody needs you</p>'}${desks.length ? `<div class="desks" data-k="desks">${desks.map(seat).join('')}</div>` : ''}</section>
     <div class="rooms" data-k="rooms">${teams.map(room).join('')}<button class="room free" data-new data-k="new-room">${mark('add')}<span>New project</span></button></div></div>`;
 }
 /** Inside a room. The board on its wall opens. `on` is whoever's page is open beside it. */
-export const hallHTML = (t, plan, on) => `<div class="hall ${t.off ? 'off' : ''}" data-k="hall" data-live>${plan === 'tall' ? `<div class="hallsign" data-k="sign">${stateHTML(t)}${worksHTML(t)}${t.goal ? `<p>${esc(t.goal)}</p>` : ''}</div>` : ''}<canvas class="floor" data-room="${esc(t.id)}" data-plan="${plan}" data-inside="1" data-chosen="${esc(on ?? '')}" data-live data-k="floor" aria-hidden="true"></canvas><button class="spot" data-board data-k="w-board" data-live aria-label="The board"></button>${
+export const hallHTML = (t, plan, on) => `<div class="hall ${t.off ? 'off' : ''}" data-k="hall" data-live>${plan === 'tall' ? `<div class="hallsign" data-k="sign">${stateHTML(t)}${worksHTML(t)}${t.goal ? `<p data-live>${esc(t.goal)}</p>` : ''}</div>` : ''}<canvas class="floor" data-room="${esc(t.id)}" data-plan="${plan}" data-inside="1" data-chosen="${esc(on ?? '')}" data-live data-k="floor" aria-hidden="true"></canvas><button class="spot" data-board data-k="w-board" data-live aria-label="The board"></button>${
   t.agents.map((a) => `<button class="who" data-agent="${esc(a.id)}" data-k="w-${esc(a.id)}" data-live ${on === a.id ? 'aria-current="true"' : ''}><b>${esc(a.name)}</b><small class="quiet">${esc(a.words)}</small></button>`).join('')}</div>`;
 export const insideHTML = (t, on) => `<div class="inside" data-k="inside" data-live><header><button class="icon" data-leave data-k="leave" aria-label="Back to the office"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg></button><div><span class="name">${esc(t.name)}</span><span class="st ${t.mood}">${t.mood === 'resting' ? '' : mark(t.mood)}<span class="t">${esc(t.state)}${t.goal ? `<span class="quiet">. ${esc(t.goal)}</span>` : ''}</span></span>${worksHTML(t)}</div><button class="flat-btn" data-set="settings" data-k="settings">Team settings</button></header>${hallHTML(t, 'wide', on)}</div>`;
 
@@ -32,13 +32,13 @@ function crewDesk(on, now, { seat, role, job }) {
   if (job === 'Researcher') for (const [n, c] of [C.t2, C.t1, C.paper].entries()) box(-37 + n, 13 - n * 3.4, 15, 3.4, .6, c, C.k, 1);
   else { box(-35, 7, 8, 9, 2, C.paper, C.k, 1.2); if (on && !still()) { ctx.strokeStyle = C.grey; ctx.lineWidth = 1.1; ctx.beginPath(); for (let q = 0; q <= 8; q += 1.5) ctx.lineTo(-31 + Math.sin(now / 200 + q / 2) * 1.8, 5 - q); ctx.stroke(); } }
 }
-/** Where things are in a room. `least` is how high it is with two rows of desks, and it grows with more. */
+/** Where things are in a room. `least` is how high it is with two rows of desks, and it grows with more. Above `sign` there's nothing but what the sign says, not even a mark over the coordinator's head. */
 const PLANS = {
   // As the office shows it on a computer.
   wide: { w: 585, least: 384, gap: 122, you: [503, 46], lead: [72, 128], table: [491, 206], door: [363, 380], board: [216, 8, 176], coffee: [552, 268], lounge: [404, 250, 164, 126], across: 2, desk: (s) => [72 + (s % 3) * 122, 228 + Math.floor(s / 3) * 82],
     seat: (n) => [n % 2 ? 522 : 448, 290 + Math.floor(n / 2) * 70], met: [420, 72], asks: [[186, 146], [296, 146]], checks: [[552, 193], [474, 132]], checked: [[426, 193], [396, 140]] },
   // The same room for a phone: narrow, with the lounge below the desks.
-  tall: { w: 390, gap: 130, you: [330, 50], lead: [66, 152], table: [195, 296], door: [196, 0], board: [16, 212, 358], coffee: [364, 0], lounge: null, across: 4, desk: (s) => [66 + (s % 3) * 130, 406 + Math.floor(s / 3) * 92],
+  tall: { w: 390, sign: 106, gap: 130, you: [330, 50], lead: [66, 152], table: [195, 296], door: [196, 0], board: [16, 212, 358], coffee: [364, 0], lounge: null, across: 4, desk: (s) => [66 + (s % 3) * 130, 406 + Math.floor(s / 3) * 92],
     seat: (n, rows) => [58 + (n % 4) * 92, 420 + rows * 92 + Math.floor(n / 4) * 76], met: [330, 158], asks: [[196, 156]], checks: [[290, 292], [354, 292]], checked: [[100, 292], [36, 292]] },
   // One floor of the building, for the phone's office: the coordinator and the lounge above, whoever is busy below.
   floor: { w: 366, gap: 122, lead: [58, 88], door: [360, 100], lounge: [130, 58, 226, 58], across: 5, desk: (s) => [58 + (s % 3) * 122, 172 + Math.floor(s / 3) * 82], seat: (n) => [156 + (n % 5) * 44, 88 + Math.floor(n / 5) * 46] },
@@ -96,6 +96,14 @@ function actor(t, a, seat, x, y, now, moving, chosen) {
   });
 }
 
+/** Gives the goal on the sign as many lines as end above `most`, or none if not even one does. How high a line is depends on the browser's text size, so it's measured, and only after something about it changed. */
+function trim(p, most) {
+  const state = p.previousElementSibling, is = [state.offsetTop + state.offsetHeight, p.parentElement.clientWidth, most, p.textContent].join(' '); if (p.is === is) return;
+  p.is = is;
+  Object.assign(p.style, { display: '', webkitLineClamp: 1 });
+  const { top, height } = p.getBoundingClientRect(), lines = Math.floor((most - top + p.closest('.hall').getBoundingClientRect().top) / height);
+  Object.assign(p.style, lines > 0 ? { webkitLineClamp: lines } : { display: 'none' });
+}
 /** Those off the screen only get their height, so nothing moves under a finger once they come into view. */
 function room(c, now, shown) {
   const t = teams(c.dataset.room); if (!t || (!shown && c.of === t && c.wide === c.clientWidth)) return;
@@ -121,6 +129,9 @@ function room(c, now, shown) {
   }
   const spot = inside && c.parentElement.querySelector('.spot');
   if (spot) { const [x, y, w] = P.board; Object.assign(spot.style, { width: `${(w + 8) * k}px`, height: `${Math.max(44, 44 * k)}px`, transform: `translate(${ox + (x - 4) * k}px, ${oy + (y - 4) * k}px)` }); }
+  const goal = plan === 'tall' && c.parentElement.querySelector('.hallsign p'); if (goal) trim(goal, P.sign * k);
+  // On a computer the board hangs beside the name of its room.
+  if (wide && !inside) { const name = c.parentElement.querySelector('.sign .name'); name.style.maxWidth = `${ox + (P.board[0] - 1) * k - name.parentElement.offsetLeft}px`; }
   // everyone, and their desks. Who stands further back is drawn first
   const dt = Math.min(.06, (now - lastDraw) / 1000), things = [], lead = t.agents.find((a) => a.role === 'coordinator'), seats = [...(lead ? [{ a: lead, at: P.lead }] : []), ...desks], key = `${plan} ${inside} ${t.id}`;
   const was = walks.get(key), here = was && now - was.at < 2000 ? was.who : null, who = new Map();
