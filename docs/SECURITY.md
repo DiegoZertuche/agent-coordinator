@@ -31,7 +31,7 @@ With phones, alerts and coordinators that talk to each other, these must never h
 - A worker, or a project that isn't on the list, writes to a coordinator through the app.
 
 With teams, these must never happen either:
-- An agent approves a plan, raises a limit, allows pull requests, starts or stops a team, or archives a project or brings one back. Only the user's own tap does.
+- An agent sets a goal, approves a plan, raises a limit, allows pull requests, starts or stops a team, or archives a project or brings one back. Only the user's own tap does.
 - A chat message counts as the user's approval.
 - The app touches a team that wasn't made or added in it.
 - The key that lets the app speak as the user to a team reaches the page, a log or a repo.
