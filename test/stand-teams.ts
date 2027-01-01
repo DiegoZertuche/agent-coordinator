@@ -9,7 +9,7 @@ import { FakeMessages } from "../team/src/connectors/messages/fake.ts";
 import type { Code } from "../team/src/core/code.ts";
 import { command, TAKES } from "../team/src/core/commands.ts";
 import { Store as Keeps } from "../team/src/core/store.ts";
-import { Refused, Stays, Team } from "../team/src/core/team.ts";
+import { quote, Refused, SETS, Stays, Team, type Start } from "../team/src/core/team.ts";
 import { DEFAULT_LIMITS, type Model } from "../team/src/core/types.ts";
 import { asking, greeting } from "../team/src/greeting.ts";
 import { setLimit } from "../team/src/limits.ts";
@@ -22,7 +22,7 @@ import type { Act, Acted, Looked } from "../src/teams.ts";
 
 export type Brief = { title: string; role?: string; who?: string; state?: "ready" | "working" | "blocked" | "review" | "done"; done: string; body?: string; reviewer?: string; verify?: boolean; needs?: number[]; files?: string[]; note?: string; evidence?: string };
 export type Agent = { name: string; busy?: boolean; state?: string; steps?: string[]; watches?: string; note?: string };
-export type Plan = { roles?: { name: string; text: string }[]; briefs: { key: string; role: string; title: string; done: string; body?: string; files: string[]; needs?: string[]; verify?: boolean; reviewer?: "you"; branch?: string }[] };
+export type Plan = { /** A goal that it brings, and where the work for that would begin. */ goal?: string; builds_on_last?: boolean; start?: Start; roles?: { name: string; text: string }[]; briefs: { key: string; role: string; title: string; done: string; body?: string; files: string[]; needs?: string[]; verify?: boolean; reviewer?: "you"; branch?: string }[] };
 /** A thread on its board: its first post, and what was said to that. Only words are a thread that Engineer 1 began. */
 export type Topic = string | { by: string; text: string; replies?: [by: string, text: string][] };
 export type Made = { goal?: string | null; state?: "none" | "active" | "finished"; report?: string; briefs?: Brief[]; agents?: Agent[]; topics?: Topic[]; plan?: Plan; question?: string; answers?: string[];
@@ -39,15 +39,15 @@ const MODELS: Model[] = [
   { name: "claude-haiku-5-5", label: "Haiku 5.5", aka: ["haiku"], efforts: [] },
 ];
 /** The words agent-team itself puts around a plan. */
-export function planText({ roles = [], briefs }: Plan, models = "") {
-  const after = (needs: string[]) => needs.map((key) => briefs.findIndex((brief) => brief.key === key) + 1).join(" and ");
+export function planText({ goal, roles = [], briefs }: Plan, models = "") {
+  const after = (needs: string[]) => needs.map((key) => briefs.findIndex((brief) => brief.key === key) + 1).join(" and "), first = briefs.filter((brief) => !brief.needs?.length).length;
   return [`here is the plan. Reply "approve" in this thread, or say what to change.`, "", ...roles.flatMap((role) => [`New role: **${role.name}**`, role.text.split("\n").map((line) => `> ${line}`).join("\n"), ""]), ...(models ? [`Models: ${models}.`, ""] : []),
     ...briefs.map((brief, i) => `${i + 1}. **${brief.role}**: ${brief.title}${brief.needs?.length ? `, after ${after(brief.needs)}` : ""}. Done when: ${brief.done}${brief.files.length ? ` _(${brief.files.join(", ")})_` : ""}${brief.reviewer ? " **You check this one.**" : brief.verify ? " **A verifier checks this one.**" : ""}`), "",
-    "Everything goes into one branch, `team/result`.", "", `It starts with ${briefs.filter((brief) => !brief.needs?.length).length} agents.`].join("\n");
+    "Everything goes into one branch, `team/result`.", "", `It starts with ${first === 1 ? "1 agent" : `${first} agents`}.`, ...(goal ? ["", SETS, "", quote(goal)] : [])].join("\n");
 }
 
 /** Stands in for git, where a made-up team's results would go. */
-const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], drop() {}, land() {}, back() {}, before() {} };
+const noCode = { free: (name: string) => name, begin: () => "team/result", make() {}, fine: () => true, names: () => [], clash: () => [], exists: () => true, at: () => "c0ffee1234567890", dirty: () => false, has: () => true, holds: () => true, changed: () => [], own: () => [], join: (a: string) => a, since: () => [], drop() {}, land() {}, back() {}, before() {} };
 
 /** One made-up team. `keeps` is its database, for whatever else a test wants to change. */
 export class StandTeam {
@@ -78,13 +78,22 @@ export class StandTeam {
     this.keeps.set("engine-models", JSON.stringify(MODELS));
     for (const name of ["runner", "coordinator"]) this.board.members.add(name);
     this.keeps.set("bookmark", "0");
-    this.team = new Team(this.keeps, this.board, DEFAULT_LIMITS, noCode as unknown as Code);
+    this.team = new Team(this.keeps, this.board, DEFAULT_LIMITS, { ...noCode, has: () => this.merged, holds: () => this.merged, heads: () => String(this.merged) } as unknown as Code);
     this.team.setPersonKey(this.key);
     this.#port = port;
   }
   up() { rmSync(onFile(this.dir), { force: true }); writeFileSync(join(this.dir, "port"), String(this.#port())); this.runs = true; return this; }
   stop() { rmSync(join(this.dir, "port"), { force: true }); this.runs = false; return this; }
   runs = false;
+  /** Whether the user has the last result in what they have. A plan that waits says so as soon as the team looks again. */
+  merged = true;
+  merge(is: boolean) { this.merged = is; if (!this.keeps.get("branch")) this.keeps.set("branch", "team/result"); this.#looked++; this.keeps.set("plan", JSON.stringify(this.#begins(JSON.parse(this.keeps.get("plan") ?? "null")))); return this; }
+  #looked = 0;
+  #begins(plan: Plan | null) {
+    if (!plan?.goal) return plan;
+    const start: Start = plan.start && this.#looked === 0 ? plan.start : this.merged ? { is: "yours", last: [] } : { is: plan.builds_on_last ? "on" : "without", last: [this.keeps.get("branch")!] };
+    return { ...plan, start, said: start };
+  }
   /** Its program is gone, and what it wrote down about itself is still there. `off`: and what the user said about it. */
   crash({ off = false } = {}) { if (!off) rmSync(onFile(this.dir), { force: true }); writeFileSync(join(this.dir, "port"), "1"); this.runs = false; return this; }
 
@@ -144,7 +153,7 @@ export class StandTeam {
   /** What the user writes on the board's own page, which isn't this app's. */
   async signedIn(text: string, thread?: string) { this.board.person(text, thread); await this.team.readBoard(); }
   ask(text: string, kind = "question", agent = "coordinator", answers: string[] = [], thread = "t1"): number { return Number(this.keeps.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, thread, kind, Date.now(), JSON.stringify(answers)).lastInsertRowid); }
-  plan(plan: Plan, models?: string) { this.keeps.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null"); this.keeps.set("plan", JSON.stringify(plan)); return this.ask(planText(plan, models), "plan"); }
+  plan(plan: Plan, models?: string) { this.keeps.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null"); this.keeps.set("plan", JSON.stringify(this.#begins(plan))); this.keeps.set("planning", null); return this.ask(planText(plan, models), "plan"); }
   /** It gets everything that waits for it, as at its next step. Gives what that was. */
   hears(name: string): string[] {
     const waits = this.keeps.all("select id, text from wakes where agent=? and delivered is null order by id", name);
@@ -250,7 +259,7 @@ export class StandTeams {
       }
       if (what.do === "stop") {
         of(what.repo)!.stop();
-        this.old = false; // whatever starts next is this version's
+        [this.old, this.forgets] = [false, null]; // whatever starts next is this version's
       }
       if (what.do === "off") turnOff(of(what.repo)!.dir);
       if (what.do === "limit") setLimit(what.repo, what.name, String(what.value));

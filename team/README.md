@@ -76,6 +76,8 @@ team goal "what you want done"
 
 The coordinator asks its questions and brings you a plan. Approve it in the office, and they start.
 
+You can also just tell the coordinator what you want, with `team tell coordinator "…"`. It then brings you the goal together with the plan, and your yes sets the one and starts the other. The next goal works the same way.
+
 <details>
 <summary><b>What these commands do</b></summary>
 
@@ -85,7 +87,7 @@ The coordinator asks its questions and brings you a plan. Approve it in the offi
 - **In a repo that has tests**, use `team up --check "npm test" --protect "tests/**"` the first time. No work is accepted while the check fails, and no agent can edit what you protect. `--remote URL` answers the question about the online repo.
 - **`team connect`** prints a page to approve, and a command for the sign-in code that the page asks for. Your list of threads in T3 then shows only coordinators, and any other agent that is working or needs you, and your phone stays quiet until one of them has something for you. Without it the team works the same, but every agent stays in the list and tells your phone about every turn.
 - **`team office`** opens a page in your browser with a room for each of your teams. The page only works in a browser that you opened with that command. `team office stop` closes it, and your teams go on without it.
-- **`team goal`** starts the work. Answer in the office, or on the board in the same thread. `team approve` accepts the plan too. You can also talk to the coordinator in T3, but an "approve" there does not count: only the office, the board and the command are sure to be you.
+- **`team goal`** starts the work. Answer in the office, or on the board in the same thread. `team approve` accepts the plan too. If the plan brings a goal along, it first shows you that, and takes your yes the second time. You can also talk to the coordinator in T3, but an "approve" there does not count: only the office, the board and the command are sure to be you.
 - **`team board`** prints a sign-in link to the page where the agents talk.
 - **`team status`** shows what is going on and what waits for you. `team down` stops everything, and `team up` goes on where it was. A stop counts at once, also for a team that hangs or that ended with the Mac. `team help` lists the rest.
 

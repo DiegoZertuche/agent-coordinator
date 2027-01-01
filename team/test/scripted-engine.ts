@@ -6,8 +6,10 @@ import type { Context } from "../src/connectors/index.ts";
 import { STAMP } from "../src/core/runner.ts";
 
 /** Agents that follow a fixed script instead of a model. They run in real worktrees, fire the repo's
- *  real hooks and act only through the `team` command they are given, exactly as a real agent must. */
-export default function scripted(ctx: Context): Engine {
+ *  real hooks and act only through the `team` command they are given, exactly as a real agent must.
+ *  `own` is another script that comes first. What it returns true for, this one leaves alone. */
+export type Own = (at: { agent: string; /** The brief it was woken for. */ id?: string; /** A `team` command as this agent. */ run: (args: string, input?: string) => Promise<string>; /** Anything else in its checkout. */ sh: (cmd: string) => Promise<string> }, text: string) => Promise<boolean>;
+export default function scripted(ctx: Context, own?: Own): Engine {
   const file = join(ctx.dir, "scripted.json");
   const all: Record<string, { agent: string; dir: string; status: SessionStatus }> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const save = () => writeFileSync(file, JSON.stringify(all));
@@ -28,13 +30,14 @@ export default function scripted(ctx: Context): Engine {
     const team = join(ctx.dir, "agents", s.agent, "team");
     const run = async (args: string, input?: string) => { await hook(s.dir, "PreToolUse", { tool_name: "Bash", tool_input: { command: `team ${args}` } }); did(s.dir, { type: "tool_use", name: "Bash", input: { command: `team ${args}` } }); return sh(s.dir, `'${team}' ${args}`, input); };
     const id = text.match(/^(\d+)  working  /m)?.[1];
+    if (await own?.({ agent: s.agent, id, run, sh: (cmd) => sh(s.dir, cmd) }, text)) return;
     if (s.agent === "coordinator") {
       if (/approved the plan/.test(text)) { await run("edit 3 --add - --needs 1", "Keep it short."); await run("role scout -", "You look for what nobody asked about."); await run("model scout small --effort low"); await run('brief scout "look around" --done "anything odd" --files none'); }
       if (/Every brief is done/.test(text)) {
         await sh(s.dir, text.match(/`(git switch [^`]+)`/)![1]);
         await run('brief verifier "the whole result" --done "both files say what they should" --files none --body -', "open both\nand read them");
       } else if (/task \d+, the whole result/.test(text)) await run("report -", "both files are there");
-      else if (/add two files/.test(text) && !/approved/.test(text)) await run("plan -", JSON.stringify({ briefs: [{ key: "q", role: "researcher", title: "which names", done: "two names", files: [] },
+      else if (/add two files/.test(text) && !/approved/.test(text)) await run("plan -", JSON.stringify({ ...(/No goal is set now/.test(text) && { goal: "add two files" }), briefs: [{ key: "q", role: "researcher", title: "which names", done: "two names", files: [] },
         ...["one", "two"].map((n) => ({ key: n, role: "engineer", title: n, done: `${n}.txt says ${n}`, files: [`${n}.txt`, "list.txt"], needs: ["q"], verify: n === "one" }))] }));
     } else if (s.agent.endsWith("-checker")) {
       if (/DOES: Bash .*team done/.test(text) && /engineer/.test(s.agent)) await run('note "you handed that in without trying an empty file"');

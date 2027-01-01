@@ -1,11 +1,11 @@
 // What the user taps on a team's cards: held for some seconds, so that Undo can take it back, and then given to the team once.
 // If the team is stopped before it got it, it waits here until the team runs again.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { HOLD, NOTE } from "./answers.ts";
 import { NotAllowed } from "./gate.ts";
 import type { Store, TeamTap } from "./store.ts";
 import { OVER } from "./team-words.ts";
-import type { Cmd, Planned, Said, TeamState, Teams } from "./teams.ts";
+import type { Cmd, Planned, Start, Said, TeamState, Teams } from "./teams.ts";
 
 type Ask = TeamState["asks"][number];
 /** The name of a question's card. With the moment it was asked, so that a team that's started over never has the same one again. */
@@ -26,17 +26,23 @@ const isText = (value: unknown): value is string => typeof value === "string", i
 const orNone = (is: (value: unknown) => boolean) => (value: unknown) => value === undefined || value === null || is(value), listOf = (is: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(is);
 const isPiece = (one: unknown) => isObject(one) && [one.key, one.role, one.title, one.done].every(isText) && [one.body, one.branch, one.reviewer].every(orNone(isText)) && [one.files, one.needs].every(orNone(listOf(isText)));
 /** What waits for the user's yes, if all of it can be shown. An agent wrote it, so it can be anything: agent-team refuses an odd one, and an earlier version of it kept some. */
-export function planOf({ plan }: TeamState): { roles: { name: string; text: string }[]; briefs: Planned[] } | null {
+export function planOf({ plan }: TeamState): { goal: string | null; start: Start | null; roles: { name: string; text: string }[]; briefs: Planned[] } | null {
   if (!isObject(plan) || !listOf(isPiece)(plan.briefs) || plan.briefs.length === 0 || !orNone(listOf((role) => isObject(role) && isText(role.name) && isText(role.text)))(plan.roles)) return null;
-  return { roles: plan.roles ?? [], briefs: plan.briefs };
+  if (!orNone(isText)(plan.goal) || !orNone((start) => isObject(start) && isText(start.is))(plan.start)) return null;
+  return { goal: plan.goal ?? null, start: plan.goal ? plan.start ?? null : null, roles: plan.roles ?? [], briefs: plan.briefs };
 }
+/**
+ * What a card says besides its question, for the page to send back with a tap. While a plan waits, the place where its work would begin can change: the user
+ * merges the last result, or takes that back. The card stays, and says so. A tap on what it said before does nothing.
+ */
+export const saysOf = ({ kind }: Pick<Ask, "kind">, team: TeamState): string | null => { const start = kind === "plan" ? planOf(team)?.start : null; return start ? createHash("sha256").update(JSON.stringify(start)).digest("hex").slice(0, 12) : null; };
 /** Whether a card is about a plan that can't be shown. Nobody approves what they can't see, but they can still say what to change. */
 export const isHidden = ({ kind }: Pick<Ask, "kind">, team: TeamState) => kind === "plan" && team.plan !== null && planOf(team) === null;
 
 /** What can be tapped on a card. Whether a yes is one is said here, and never read out of a text. */
-export function choicesOf({ id, at, kind, about, answers }: Ask): Choice[] {
+export function choicesOf({ id, at, kind, about, answers }: Ask, start: Start | null = null): Choice[] {
   const yes = (label: string, said: string): Choice[] => [{ label, said, cmd: "answer", args: { id, at, yes: true } }];
-  if (kind === "plan") return yes("Approve the plan", "You approved the plan");
+  if (kind === "plan") return [{ label: "Start", said: "You approved the plan", cmd: "answer", args: { id, at, yes: true, ...(start && { start }) } }]; // the team says no if it isn't like that any more
   if (kind === "review") return yes("Approve it", "You approved it");
   if (kind === "restart") return yes("Start it again", "It starts again");
   if (kind === "resume") return yes("Let the team go on", "The team goes on");
@@ -107,15 +113,15 @@ export class TeamAnswers {
     clearInterval(this.#timer);
   }
 
-  /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it, and `old` that it can't before it's started again. The page had shown what was there until `saw`. */
-  tap(teamId: string, card: string, pick: number, saw = Infinity): "held" | "same" | "other" | "changed" | "down" | "old" {
-    const { run, team, old } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
+  /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it, and `old` that it can't before it's started again. The page had shown what was there until `saw`, and `says` is what the card said then. */
+  tap(teamId: string, card: string, pick: number, saw = Infinity, says: string | null = null): "held" | "same" | "other" | "changed" | "down" | "old" {
+    const { run, team, old, brings } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
     if (before) return before.pick === pick ? "same" : "other";
     const ask = team?.asks.find((one) => cardOf(one) === card), stuck = card.startsWith("r-") && team ? stuckOf(team).find((name) => `r-${name}` === card) : undefined;
-    const choice = (ask ? (isHidden(ask, team!) ? [] : choicesOf(ask)) : stuck === undefined ? [] : again(stuck))[pick];
-    if (!choice) return "changed";
+    const choice = (ask ? (isHidden(ask, team!) ? [] : choicesOf(ask, planOf(team!)?.start)) : stuck === undefined ? [] : again(stuck))[pick];
+    if (!choice || (ask && saysOf(ask, team!) !== says)) return "changed";
     if (run === "stopped" || run === "crashed") return "down";
-    if (old) return "old";
+    if (old || (choice.args.start && brings === false)) return "old";
     const id = randomUUID();
     this.#store.holdTeamTap({ id, teamId, target: card, pick, call: { cmd: choice.cmd, args: { ...choice.args, of: team!.self } }, label: choice.said, due: Date.now() + this.#hold });
     if (saw < Infinity) try { this.#store.board.sending(teamId, id, saw); } catch {} // the tap itself is stored

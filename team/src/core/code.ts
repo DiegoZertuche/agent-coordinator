@@ -6,8 +6,8 @@ export class Code {
   repo: string; git: Git;
   constructor(repo: string, git: Git) { this.repo = repo; this.git = git; }
 
-  /** A branch for a new goal. It starts at what the person has now. */
-  begin(): string { const b = this.free("team/result"); this.git(this.repo, "branch", "--no-track", b, "HEAD"); return b; }
+  /** A branch for a new goal. It starts at what the person has now, or at this commit. */
+  begin(at = "HEAD"): string { const b = this.free("team/result"); this.make(b, at); return b; }
   make(branch: string, at: string) { this.git(this.repo, "branch", "--no-track", branch, at); }
   /** Take back a branch that was made at this commit a moment ago. Throws when there is work in it by now, or someone has it open. */
   drop(branch: string, at: string) { this.closed(branch); this.git(this.repo, "update-ref", "-d", `refs/heads/${branch}`, at); }
@@ -25,6 +25,10 @@ export class Code {
   dirty(dir: string) { return this.git(dir, "status", "--porcelain").trim() !== ""; }
   /** Is the older commit part of this one? */
   has(commit: string, older: string) { return this.git(this.repo, "rev-list", "--count", `${commit}..${older}`).trim() === "0"; }
+  /** The same, or as good as that: taking it in would change nothing, as when someone took it over as one commit of their own. */
+  holds(commit: string, older: string) { try { return this.has(commit, older) || this.git(this.repo, "merge-tree", "--write-tree", "--no-messages", commit, older).trim() === this.git(this.repo, "rev-parse", `${commit}^{tree}`).trim(); } catch { return false; } }
+  /** Where every branch here is, as one text, to see whether anything moved. */
+  heads() { return this.git(this.repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"); }
   /** Every file that differs between two commits. A file that moved counts under both names. */
   changed(from: string, to: string) { return this.git(this.repo, "diff", "--name-only", "--no-renames", "-z", from, to).split("\0").filter(Boolean); }
   /** The files in commits that are in none of the known ones. */
@@ -34,6 +38,14 @@ export class Code {
     try { this.git(this.repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", a, b); return []; }
     catch (e) { const { status, stdout } = e as { status?: number; stdout?: string }; return status === 1 && stdout ? [...new Set(stdout.trim().split("\n").slice(1))] : undefined; }
   }
+  /** Two commits put together, as a commit that is in no branch yet. Undefined when git cannot do that by itself. No branch and no file changes. */
+  join(a: string, b: string): string | undefined {
+    if (this.has(a, b)) return a; if (this.has(b, a)) return b;
+    let tree: string; try { tree = this.git(this.repo, "merge-tree", "--write-tree", "--no-messages", a, b).trim(); } catch { return undefined; }
+    return this.git(this.repo, "-c", "user.name=agent-team", "-c", "user.email=agent-team@localhost", "commit-tree", tree, "-p", a, "-p", b, "-m", "team: the last result and what came after it").trim();
+  }
+  /** The files that changed on the way to `b` since the two parted. */
+  since(a: string, b: string) { return this.git(this.repo, "diff", "--name-only", "--no-renames", "-z", `${a}...${b}`).split("\0").filter(Boolean); }
   /** Move the branch forward to a commit that contains it. Throws when the branch is not where the caller saw it,
    *  or when someone has it open with changes that are in the way. */
   land(branch: string, commit: string, from: string) {

@@ -162,7 +162,7 @@ for (const size of SIZES) test(`"approve" on the board approves nothing, and the
   assert.deepEqual([lab.keeps.all("select 1 from tasks").length, lab.keeps.one("select answer from asks where id=?", ask)!.answer], [0, null]);
   if (isPhone(size)) { await back(app); await back(app); await page.getByRole("tab", { name: "Chat" }).click(); }
   else { await button(page, "All threads").click(); await button(page, "Back to the coordinator").click(); }
-  await tap(button(page, "Approve the plan"));
+  await tap(button(page, "Start"));
   await button(page, "Undo").waitFor();
   await app.pass();
   await until("only the button does", () => lab.keeps.all("select 1 from tasks").length === 3);

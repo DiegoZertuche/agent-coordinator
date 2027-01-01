@@ -103,8 +103,62 @@ test("approving works while T3 is away", async (t) => {
   assert.ok(says("coordinator").includes("coordinator is ready."), "what was known stays");
 });
 
-test("a goal follows the one on the screen, and no other", async (t) => {
-  const { post, teams, id, made } = await setup(t);
+test("Start sets the goal that the card showed and sends the work out, once, and words never do", async (t) => {
+  const { post, teams, id, made, pass, stand } = await setup(t), goals = () => made.keeps.all("select 1 from log where kind='goal'").length, tasks = () => made.keeps.tasks().length;
+  made.keeps.set("goal_state", "finished");
+  const ask = made.plan({ ...PLAN, goal: "Show it offline." }), card = made.card(ask);
+  await until("the card", () => teams.get(id).asks[0]?.plan?.goal === "Show it offline.");
+  for (const text of ["ok", "Start", "yes"]) assert.equal((await post("say", say(text, { id: `words-${text}` })))[0], 204);
+  assert.deepEqual([made.keeps.get("goal"), made.keeps.get("goal_state"), tasks(), teams.get(id).asks.length], ["Work without signal.", "finished", 0, 1]);
+  const { says } = teams.get(id).asks[0], tap = () => post("answer", { card, pick: 0, says });
+  assert.deepEqual(await Promise.all([tap(), tap()]), [[204, ""], [204, ""]]);
+  assert.equal(goals(), 0, "it waits for Undo");
+  pass();
+  await until("it's set", () => made.keeps.get("goal") === "Show it offline.");
+  await until("the page has it", () => teams.get(id).goal === "Show it offline." && teams.get(id).asks.length === 0);
+  assert.deepEqual([made.keeps.get("goal_state"), goals(), tasks(), stand.calls.filter(({ cmd }) => cmd === "answer").length], ["active", 1, PLAN.briefs.length, 1]);
+});
+test("a tap counts only for what the card said about where the work begins", async (t) => {
+  const { post, teams, id, made, pass } = await setup(t);
+  made.keeps.set("goal_state", "finished"); made.merge(false);
+  const ask = made.plan({ ...PLAN, goal: "Show it offline." }), card = made.card(ask), shown = () => teams.get(id).asks[0];
+  await until("the card", () => /isn’t merged/.test(shown()?.plan?.start));
+  const old = shown().says;
+  made.merge(true);
+  await until("it says something else", () => shown().plan.start === null);
+  assert.equal(shown().id, card, "it's the same card");
+  for (const says of [old, null, "x"]) assert.deepEqual(await post("answer", { card, pick: 0, says }), [410, "not there any more"]);
+  assert.equal((await post("answer", { card, pick: 0, says: shown().says }))[0], 204);
+  // It changes back while the tap waits for Undo. The team says no, and the card is there again with why.
+  made.merge(false); pass();
+  await until("it says why", () => /last result is not merged, so this starts without it/.test(shown()?.note));
+  assert.deepEqual([made.keeps.get("goal_state"), made.keeps.tasks().length], ["finished", 0]);
+  const now = shown(); assert.match(now.plan.start, /isn’t merged/);
+});
+test("a card that was replaced while a tap waits starts nothing", async (t) => {
+  const { post, teams, id, made, pass } = await setup(t), card = (goal: string) => until(goal, () => teams.get(id).asks.find((ask: any) => ask.plan?.goal === goal)).then(() => teams.get(id).asks[0]);
+  made.keeps.set("goal_state", "finished"); made.plan({ ...PLAN, goal: "One." }); const one = await card("One.");
+  assert.equal((await post("answer", { card: one.id, pick: 0, says: one.says }))[0], 204);
+  made.plan({ ...PLAN, goal: "Two." }); await card("Two."); pass();
+  // While that tap is still on its way, the same one again is only the same.
+  await until("the tap is over", async () => (await post("answer", { card: one.id, pick: 0, says: one.says }))[0] === 410);
+  assert.deepEqual([made.keeps.get("goal_state"), made.keeps.get("goal"), made.keeps.tasks().length, teams.get(id).asks.length], ["finished", "Work without signal.", 0, 1]);
+});
+test("a program that takes no goal with a plan gets no yes to one", async (t) => {
+  const { post, teams, id, made, pass, stand, app } = await setup(t); made.keeps.set("goal_state", "finished"); made.plan({ ...PLAN, goal: "One." });
+  await until("the card", () => teams.get(id).asks.length === 1); stand.forgets = "goal"; await until("the app knows", () => app.teams.of(id).brings === false);
+  const { id: card, says } = teams.get(id).asks[0]; assert.deepEqual(await post("answer", { card, pick: 0, says }), [409, "old"]);
+  pass(); assert.deepEqual(stand.calls.filter(({ cmd }) => cmd === "answer"), []); assert.equal(made.keeps.get("goal_state"), "finished");
+});
+test("words for a goal are a wish where a plan can bring one, and set nothing", async (t) => {
+  const { post, teams, id, made, stand } = await setup(t), goal = made.keeps.get("goal");
+  assert.equal((await post("say", say("ok", { about: `goal:${teams.get(id).goalId}` })))[0], 204, "from a page that still offers it");
+  assert.deepEqual([stand.calls.map(({ cmd }) => cmd), made.keeps.get("goal")], [["tell"], goal]);
+});
+test("where the program takes no goal with a plan, a goal follows the one on the screen, and no other", async (t) => {
+  const { post, teams, id, made, stand, app } = await setup(t);
+  stand.forgets = "goal";
+  await until("the app knows", () => app.teams.of(id).brings === false);
   const about = `goal:${teams.get(id).goalId}`;
   assert.equal(about, `goal:0-${made.self}`);
   assert.equal((await post("say", say("Show it offline.", { about })))[0], 204);
@@ -181,7 +235,7 @@ test("each call says which team it's for, and that the user reads the session it
   assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args]), [
     ["tell", { agent: "coordinator", text: "Hello", of, reads, once: "message-1" }],
     ["answer", { id: ask, at, text: "Small", yes: false, of, reads, once: "message-2" }],
-    ["goal", { text: "More.", after: 0, of, reads, once: "message-3" }]]);
+    ["tell", { agent: "coordinator", text: "More.", of, reads, once: "message-3" }]]);
   for (const text of made.hears("coordinator")) assert.match(text, /They read this session/);
 });
 

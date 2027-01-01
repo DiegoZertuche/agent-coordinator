@@ -66,9 +66,11 @@ test("what the user writes reaches the agent of a real team, its answer shows, a
   standin.threads.set("coordinator", thread);
   const answers = (text: string, answer: string) => { thread.now = Date.now(); thread.ask(got(text)[0].text, { from: "note" }).says(answer).end(); standin.push("coordinator"); };
 
-  assert.equal(await say("goal", "add two files", `goal:${app.shown().goalId}`), 204);
+  // What they want is a message, and the plan brings the goal along. Nothing is set yet.
+  assert.equal(await say("wish", "Please add two files."), 204);
   const one = await plan();
-  assert.equal((await status()).goal, "add two files");
+  assert.equal(app.shown().asks.find((ask) => ask.id === one)!.plan!.goal, "add two files");
+  assert.equal((await status()).goal, null);
 
   // A message: once, also when it's sent again, in the session of the agent it's for, and with its answer in the app.
   assert.deepEqual([await say("how", "ok, how long will it take?"), await say("how", "ok, how long will it take?")], [204, 204]);
@@ -83,21 +85,23 @@ test("what the user writes reaches the agent of a real team, its answer shows, a
   await until("the plan is gone", () => !planned());
   assert.equal((await status()).tasks.length, 0);
   assert.equal(await post("answer", { card: one, pick: 0 }), 410);
-  // Its script does nothing about that. So the team wakes it once more and then asks the user, and from then on nobody is in the middle of anything.
-  await until("the team has gone quiet", () => app.shown().asks.some((ask) => ask.q.startsWith("The team has gone quiet")));
+  // Its script does nothing about that. Without a goal nothing is left undone, so the team asks nobody about it either.
+  await until("the coordinator has it", () => got("No goal is set now").some((one) => /asked for changes|answering "here is the plan/.test(one.text)));
+  assert.deepEqual([app.shown().asks, (await status()).goal], [[], null]);
   assert.equal(await say("again", "Then add two files, as before."), 204);
 
   // The tap: two of them are one, and the work begins.
-  const two = await plan();
+  const two = await plan(), { says } = app.shown().asks.find((ask) => ask.id === two)!;
   assert.notEqual(two, one);
-  assert.deepEqual([await post("answer", { card: two, pick: 0 }), await post("answer", { card: two, pick: 0 })], [204, 204]);
+  assert.deepEqual([await post("answer", { card: two, pick: 0, says }), await post("answer", { card: two, pick: 0, says })], [204, 204]);
   assert.equal((await status()).tasks.length, 0, "it waits for Undo");
   pass();
   await until("the work begins", async () => (await status()).tasks.length > 0);
+  assert.equal((await status()).goal, "add two files");
   await until("the coordinator knows", () => got("approved the plan").length > 0);
   await pause(1000);
   assert.equal(got("approved the plan").length, 1);
-  assert.equal(await post("answer", { card: two, pick: 0 }), 204, "the same tap again changes nothing");
+  assert.equal(await post("answer", { card: two, pick: 0, says }), 204, "the same tap again changes nothing");
 
   // Nothing is swallowed by a team that's stopped.
   await run("down");

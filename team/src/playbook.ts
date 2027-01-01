@@ -12,7 +12,7 @@ export const playbook = (team: Team, repo: string, command: (agent: string) => s
   const page = (p: string) => { const own = join(repo, ".team/playbook", p); return readFileSync(existsSync(own) ? own : join(PAGES, p), "utf8"); };
   const made = team.job(a.role), roles = team.anyMade() ? `\n\nThese roles were made for this project. A brief can go to one of them as well, and \`team role NAME\` shows all of what one does:\n\n${team.roles()}` : "";
   const fill: Record<string, string> = {
-    name: a.name, role: a.role, team: command(a.name), watches: a.watches ?? "nobody", home: homeFrom("~"), goal: team.store.get("goal") ?? "none yet", memory: team.memory(a.name), branch: team.branch(),
+    name: a.name, role: a.role, team: command(a.name), watches: a.watches ?? "nobody", home: homeFrom("~"), goal: team.store.get("goal") ?? "none yet", memory: team.memory(a.name), branch: team.branch() || "team/result",
     check: team.check || "not set, so use whatever this project tests itself with", max_working: String(team.most), roles, job: quote(made?.text ?? ""), maker: made?.by === "you" ? "Your person" : "The coordinator",
   };
   // In one go, so that nothing in what an agent or the person wrote is taken for a gap to fill.

@@ -564,21 +564,23 @@ export class Web {
   }
 
   #teamActions: Record<string, (teamId: string, body: any) => Promise<void>> = {
-    /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after and the team that has it. It never approves anything, whatever it says. */
+    /** What the user wrote. `about` is the card it's for, or `goal:` with the goal it comes after and the team that has it, for a team whose program takes no goal with a plan. It never approves anything, whatever it says. */
     say: async (teamId, { id, agent, text, about = null, saw }) => {
       const ask = askOf(String(about)), [, goal, self] = /^goal:(\d{1,15})-([0-9a-f]{16})$/.exec(String(about)) ?? [], of = this.#teams.of(teamId).team?.self;
       if (!isId(id) || !isShort(agent) || typeof text !== "string" || text.trim() === "" || (about !== null && !ask && goal === undefined)) throw new Failure(400, "bad message");
       if (text.length > TEAM_LIMIT) throw new Failure(413, "too long");
       if (ask && this.#teamAnswers.taken(teamId).includes(about)) throw new Failure(410, "dealt with elsewhere");
       this.#sending(teamId, id, tapped(saw, Date.now()));
+      // A page from before a plan could bring its goal still offers to set one. The team takes the same words as a wish.
+      const sets = goal !== undefined && this.#teams.of(teamId).brings === false;
       const reply = await (ask ? this.#teams.call(teamId, "answer", { ...ask, text, yes: false, of, reads: true, once: id })
-        : goal !== undefined ? this.#teams.call(teamId, "goal", { text, after: Number(goal), of: self, reads: true, once: id })
-        : this.#teams.call(teamId, "tell", { agent, text, of, reads: true, once: id }));
+        : sets ? this.#teams.call(teamId, "goal", { text, after: Number(goal), of: self, reads: true, once: id })
+        : this.#teams.call(teamId, "tell", { agent, text, of: self ?? of, reads: true, once: id }));
       taken(reply);
     },
-    answer: async (teamId, { card, pick, saw }) => {
-      if (typeof card !== "string" || !Number.isInteger(pick)) throw new Failure(400, "bad answer");
-      const result = this.#teamAnswers.tap(teamId, card, pick, tapped(saw, Infinity));
+    answer: async (teamId, { card, pick, saw, says = null }) => {
+      if (typeof card !== "string" || !Number.isInteger(pick) || (says !== null && typeof says !== "string")) throw new Failure(400, "bad answer");
+      const result = this.#teamAnswers.tap(teamId, card, pick, tapped(saw, Infinity), says);
       if (result === "other") throw new Failure(409, "already answered");
       if (result === "down") throw new Failure(409, "stopped");
       if (result === "old") throw new Failure(409, "old");

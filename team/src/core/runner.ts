@@ -34,6 +34,7 @@ export class Runner {
     this.busy = true;
     try {
       await this.guard("board", () => { this.team.endRests(); return this.team.readBoard(); });
+      await this.guard("start", async () => this.team.lookAgain());
       const st = new Map<string, SessionStatus>();
       if (!this.over && !this.team.store.get("paused") && this.broken().length < 2) await this.guard("dispatch", async () => { const joined = this.team.dispatch(); if (joined.length) this.team.onJoined(joined); });
       if (!this.broken().length) this.team.store.set("broke-told", null);
@@ -69,10 +70,15 @@ export class Runner {
     if (f.state) this.team.store.log("runner", "agent." + f.state, { name: a.name });
   }
 
+  /** Without a goal only the coordinator starts, with its checker, and only once the person wrote to it. */
+  private wanted(a: Agent): boolean {
+    const t = this.team, c = t.store.agents().find((o) => o.role === "coordinator"); if (t.store.get("goal_state") === "active") return true;
+    return a.name === c?.name ? t.waiting(a.name).some((w) => w.kind === "you") : !!c && a.watches === c.name && c.state !== "new";
+  }
   private async tend(a: Agent, all: Map<string, SessionStatus>) {
     const s = this.team.store; if (this.over) return;
     if (a.state === "new" && !a.session) {
-      if (s.get("goal_state") !== "active" || s.get("paused")) return;
+      if (!this.wanted(a) || s.get("paused")) return;
       await this.team.messages.setup([a.name]); // so that it can post under its own name
       if (!this.opts.autostart) { s.set("activity:" + a.name, "needs a session: start one and run `team adopt`"); return; }
       if (this.over) return;
@@ -246,6 +252,7 @@ export class Runner {
     if (!a) { const all = this.folders(); if (ev.event === "Stop") { await all; a = find(); } }
     if (!a) return "";
     if (ev.event === "Stop" && !ev.inner && !this.team.rings(a.name)) await this.guard("hush " + a.name, async () => this.engine.hush?.(a.session!));
+    if (ev.event === "Stop" && !ev.inner && a.role === "coordinator") s.set("planning", null); // it asked something first, or needed no plan
     if (ev.transcript && !ev.inner) s.set("transcript:" + a.name, ev.transcript);
     if (ev.forgot && a.state === "active" && !ev.inner) return this.team.again(a, this.opts.briefing(a));
     if (ev.event.startsWith("PostToolUse")) return a.state === "active" && !ev.inner ? this.team.notes(a) : "";
@@ -253,6 +260,7 @@ export class Runner {
     if (ev.event === "UserPromptSubmit" && ev.prompt && !ev.prompt.includes(STAMP) && this.engine.typed?.(ev.prompt) !== false && a.state === "active") {
       s.log("you", "direct", { to: a.name, text: ev.prompt }); this.team.calls(a.name, "talk");
       await this.team.say("runner", `your person told ${a.name} directly: ${ev.prompt}`, [a.name]);
+      return this.team.unset(a.name).trim();
     }
     return "";
   }

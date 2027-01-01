@@ -23,8 +23,15 @@ export type Actor = { name: string; role: Role };
 export type CheckRun = { commit: string; ok: boolean; output: string };
 /** What one agent asks another for. `to` is a role, or the name of an agent that is already here. `branch` is where the finished work goes, when that is not the goal's own branch. */
 export type Brief = { to: string; title: string; body?: string; done: string; files: string[]; needs?: number[]; verify?: boolean; reviewer?: string; branch?: string };
-/** The first briefs for a goal, which the person approves together, with the roles that have to be made for them and the models that roles should run on. `needs` names the keys of earlier ones. */
-export type Plan = { roles?: { name: string; text: string }[]; models?: Record<Role, string | Choice | null>; briefs: (Omit<Brief, "to" | "needs"> & { key: string; role: string; needs?: string[] })[] };
+/** The first briefs for a goal, which the person approves together, with the roles that have to be made for them and the models that roles should run on. `needs` names the keys of earlier ones.
+ *  `goal`: these words become the goal with the same yes. `builds_on_last`: the work for it needs the last result. The rest is only for such a plan, and never comes from an agent.
+ *  `start`: where the work would begin, kept up to date while the plan waits. `said`: what the board says about that. `from`: what the person had when it was written. */
+export type Plan = { goal?: string; builds_on_last?: boolean; start?: Start; said?: Start; tips?: Record<string, string>; from?: string; roles?: { name: string; text: string }[]; models?: Record<Role, string | Choice | null>; briefs: (Omit<Brief, "to" | "needs"> & { key: string; role: string; needs?: string[] })[] };
+/** Where the work for a new goal begins. yours: at what the person has, with the last result in it if there is one. without: the same, but the last result is not merged. on: at the last result, together with what the person has.
+ *  clash: git cannot put these together, so a first brief does. `with` says what it adds to the last result: the person's newest version, other parts of that result, or both. `files` are those it may change. `look`: the person approved one of them once, so they look at it again. `last`: the branches that are not merged. */
+export type Start = { is: "yours" | "without" | "on" | "clash"; last: string[]; with?: "yours" | "parts" | "both"; files?: string[]; look?: true };
+/** The same with its commits. `rest` is what the first brief still has to take in. */
+type Outset = { start: Start; at: string; mine: string; rest: string[]; /** Where the branches of the last result are. */ tips: Record<string, string> };
 /** What one brief can have changed. What is left out stays as it is, and `add` goes below the body. */
 export type Change = { title?: string; body?: string; add?: string; done?: string; files?: string[]; needs?: number[]; verify?: boolean };
 /** you: the person. pass: from the team's own program for the person, who hears of it through the coordinator. change: its brief reads differently now. note: from its checker. talk: another agent that mentioned it. news: something happened.
@@ -45,6 +52,12 @@ const works = (role: Role) => !["person", "coordinator", "verifier", "checker"].
 const ROLE = /^[a-z][a-z0-9-]{0,17}$/;
 const FROM_YOU = "From your person", FROM_CHECKER = "From your checker";
 const MEMORY = ".team/memory.md", DONE = "Done when: ";
+/** A goal is read as a whole before someone says yes to it. */
+const GOAL = 2000;
+/** What stands above a goal that a plan brings. The goal and where its work begins are the last things that the plan says. */
+export const SETS = "A yes also sets this goal:";
+/** The brief that the program itself puts first. */
+const TOGETHER = "team:together";
 /** What stands beside a tool's result gets cut off when it is much longer than this. */
 const BESIDE = 9000;
 /** The latest new posts that an agent hears of at once. */
@@ -194,6 +207,12 @@ export class Team {
     return [...rest.map((w) => w.text), ...(posts.length ? [headlines(posts)] : [])].join(between);
   }
 
+  /** What the person said to an agent since then, through the team or in its own session: the last ten, each no longer than it needs. `but` are those that it need not hear again. */
+  private heard(name: string, since: number, but: string[] = []): { ids: string[]; texts: string[] } {
+    const l = [...this.store.all("select 'w'||id id, at, text from wakes where agent=? and kind='you' and delivered is not null and at>=?", name, since),
+      ...this.store.all("select 'l'||id id, at, json_extract(data,'$.text') text from log where kind='direct' and json_extract(data,'$.to')=? and at>=?", name, since).map((d) => ({ ...d, text: `${FROM_YOU}:\n${d.text}` }) as typeof d)].filter((m) => !but.includes(m.id)).sort((x, y) => x.at - y.at);
+    return { ids: l.map((m) => m.id), texts: l.slice(-10).map((m) => shorter(m.text, 1500)) };
+  }
   /** Everything an agent has to know, once more, because its context was summarised and nobody can tell what the summary left out.
    *  Returns what fits now. The rest comes along with its next steps. */
   again(a: Agent, instructions: string): string {
@@ -203,13 +222,12 @@ export class Team {
       : !t ? `${who === a.name ? "You have" : `${who} has`} no task at the moment.`
       : `${who === a.name ? "You have" : `${who} has`} this now:\n\n${t.state === "review" ? this.checkText(t) : this.show(t.id)}${t.branch ? `\n\nIts branch is \`${t.branch}\`.` : ""}`;
     const asked = works(a.role) ? this.asked(a.name) : [];
-    const said = a.role === "checker" ? [] : [...this.store.all("select at, text from wakes where agent=? and kind='you' and delivered is not null and at>=?", a.name, goal),
-      ...this.store.all("select at, json_extract(data,'$.text') text from log where kind='direct' and json_extract(data,'$.to')=? and at>=?", a.name, goal).map((l) => ({ at: l.at, text: `${FROM_YOU}:\n${l.text}` }))].sort((x, y) => x.at - y.at);
+    const said = a.role === "checker" ? [] : this.heard(a.name, goal).texts;
     const all = [`Your context was full and has been summarised. So that nothing is lost, here is what you have now and what you were told at the start, word for word. Go on where you were.`, now,
       asked.length && `The briefs you wrote that are still open. Each result comes to you:\n${asked.map((o) => this.describe(o)).join("\n")}`,
       ...asks.map((q) => `You asked your person this, and there is no answer yet:\n${quote(short(withAnswers(q.text, answersOf(q)), 1500))}`),
-      said.length && `What your person told you since the goal was set:\n\n${said.slice(-10).map((s) => shorter(s.text, 1500)).join("\n\n")}`,
-      `The goal:\n${this.store.get("goal") ?? "none"}`, instructions].filter(Boolean).join("\n\n");
+      said.length && `What your person told you since the goal was set:\n\n${said.join("\n\n")}`,
+      `The goal${this.store.get("goal_state") === "finished" ? ", which is met" : ""}:\n${this.store.get("goal") ?? "none"}${this.unset(a.name) && `\n\n${this.unset(a.name).trim()}`}`, instructions].filter(Boolean).join("\n\n");
     const [first, ...more] = pages(all, BESIDE - 500), of = more.length + 1;
     this.store.run("delete from wakes where agent=? and kind='rules' and delivered is null", a.name); // from an earlier time
     more.forEach((p, i) => this.wake(a.name, `What you were told at the start, part ${i + 2} of ${of}:\n\n${p}`, "rules"));
@@ -262,10 +280,10 @@ export class Team {
   }
   /** How the person does what only they can. */
   private how(onPage: string, otherwise: string): string { return this.onPage() ? onPage : otherwise; }
-  /** For a coordinator that hears from the person while no goal is set. Nobody can plan or start anything then, whatever they ask for. */
-  private unset(agent: string): string {
+  /** What the coordinator has to know with each message while no goal is active. Its session can be from before a plan could bring one. */
+  unset(agent: string): string {
     if (this.store.agent(agent)?.role !== "coordinator" || this.store.get("goal_state") === "active") return "";
-    return ` No goal is set now. If they want something done, make no plan yet, because the team would refuse it. Say in one or two sentences that you are ready and that they set it as the next goal ${this.how(this.store.get("goal") ? `with the button "${BUTTONS.goal}" at the end of this chat` : "by writing it in this chat", "with `team goal \"…\"`")}, and give them its text in a block of its own, ready to copy.`;
+    return ` No goal is set now. If they want something done, run \`team plan --begin\`, and then send a plan that brings the goal along: {"goal": "…", "briefs": […]}. Their yes to it sets the goal and starts the work, so do not ask them to set one first. A question, a thank-you or a small remark only gets an answer.`;
   }
 
   // ---- alerts ----
@@ -449,20 +467,20 @@ export class Team {
   }
   openAsks() { return this.store.all("select * from asks where answer is null order by id"); }
   /** `yes` says what the person meant, for a program that knows. True: do what is asked, whatever it is. False: these are changes, even when they read like a yes. Without it, the text says it.
-   *  `at`: when it was asked, for whoever wants exactly that question and no other with the same number. `reads` is as for `tell`. */
-  async answer(by: Actor, id: number, text: string, yes?: boolean, at?: unknown, reads = false) {
+   *  `at`: when it was asked, for whoever wants exactly that question and no other with the same number. `reads` is as for `tell`. `start`: where the plan said that its work begins, when they read it. */
+  async answer(by: Actor, id: number, text: string, yes?: boolean, at?: unknown, reads = false, start?: unknown) {
     if (!text.trim() && !yes) refuse("the answer is empty");
     if (by.role !== "person") refuse("only your person can answer this");
     const a = this.store.one("select * from asks where id=? and answer is null", id);
     if (!a || (at !== undefined && at !== a.at)) return gone(`there is no open question ${id}`);
-    return (await this.settleAsk(a, text, yes, reads)) ?? `answered question ${id}`;
+    return (await this.settleAsk(a, text, yes, reads, start)) ?? `answered question ${id}`;
   }
   /** Refuses what was meant for another team. One that was started over in the same repo is another one. */
   isMe(of: unknown) { if (of !== undefined && of !== this.store.get("self")) gone("that was for a team that is not here any more"); }
-  private async settleAsk(a: Record<string, any>, text: string, yes?: boolean, reads = false): Promise<string | void> {
+  private async settleAsk(a: Record<string, any>, text: string, yes?: boolean, reads = false, start?: unknown): Promise<string | void> {
     const you: Actor = { name: "you", role: "person" }, [kind, about] = a.kind.split(":") as [string, string?];
     if (kind === "review") return yes ?? YES.test(text) ? this.pass(you, Number(about), "approved by your person") : this.fail(you, Number(about), text);
-    if (kind === "plan" && (yes ?? YES.test(text))) return this.approve(you);
+    if (kind === "plan" && (yes ?? YES.test(text))) return this.approve(you, { start });
     return this.oneStep(() => {
       if (kind === "plan") this.store.set("plan", null); // changed plans must be proposed again
       else if (yes) {
@@ -486,6 +504,7 @@ export class Team {
     if (!this.store.agent(agent)) refuse(`there is no agent called ${agent}`);
     if (this.stopped(agent)) refuse(`${agent} has stopped. Tell the coordinator instead, or write in its session${this.how("", ` (\`team open ${agent}\`)`)}`);
     const news = `your person told ${agent}: ${text}`, leave = (how: string) => this.oneStep(() => this.store.log("you", "tell", { to: agent, text, wake: this.wake(agent, `${FROM_YOU}:\n${text}${how}`, "you") }));
+    if (agent === this.store.agents().find((a) => a.role === "coordinator")?.name && this.store.get("activity:" + agent) !== "busy") this.store.set("planning", null); // what it planned before is not what this is about
     if (reads) {
       const plan = this.store.agent(agent)!.role === "coordinator" && YES.test(text) && !!this.store.get("plan"); // it reads like one, and is none
       leave(where(true, null, plan ? " This does not approve your plan. It still waits for them, so if that is what they meant, tell them that nobody has started, and that they approve it with the button \"" + BUTTONS.approve + "\" on its card." : this.unset(agent)));
@@ -545,7 +564,7 @@ export class Team {
         this.store.log("core", "error", { what: "answer", message: (e as Error).message });
       }
       const to = known.length ? known : asks.length ? [] : [this.coordinator().name];
-      for (const m of to) this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}${this.onPage() ? `\n\n(${ON_PAGE.trim()})` : ""}`, "you");
+      for (const m of to) { const also = `${this.how(ON_PAGE, "")}${this.unset(m)}`.trim(); this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}${also && `\n\n(${also})`}`, "you"); }
       return this.headline(p, [...to, ...asks.map((a) => (this.store.agent(a.agent) ? a.agent : this.coordinator().name))]);
     }
     if (p.author === "runner") return p.mentions.includes("you") ? undefined : this.headline(p, told); // the core already queued any wake that goes with its own posts
@@ -651,7 +670,7 @@ export class Team {
   private tip(t?: Task) {
     const b = t ? this.into(t) : this.branch();
     if (t && !this.code.exists(b)) refuse(`\`${b}\` is not here any more, so someone may have merged and deleted it. \`team branch ${t.id} NAME\` puts this work into another one, or makes that one anew`);
-    return this.code.at(b);
+    return this.code.at(b || "HEAD"); // before the first goal there is none
   }
   /** Every branch for finished work that this team ever made. */
   private ours(): string[] { return [...new Set([this.branch(), ...JSON.parse(this.store.get("branches") ?? "[]") as string[]])]; }
@@ -761,6 +780,7 @@ export class Team {
   /** Ask for work. It becomes a task at once; `dispatch` decides which agent of that role gets it. */
   brief(by: Actor, b: Brief): Task {
     if (!leads(by) && !works(by.role)) refuse("checkers and verifiers do not give work to others");
+    if (by.role !== "person" && this.store.get("goal_state") !== "active") refuse('there is no goal right now, so no work goes out. New work needs a plan that brings its goal: `team plan -` with "goal" beside "briefs"');
     b = given(b); fits(b, "the brief");
     const named = this.store.agent(b.to), role = named?.role ?? b.to, kinds = this.kinds();
     if (!named && /-\d+$/.test(b.to)) refuse(`there is no agent called ${b.to}`);
@@ -1116,21 +1136,82 @@ export class Team {
 
   /** `after` is the number of the goal that the person had in front of them, 0 for none. */
   setGoal(by: Actor, text: string, after?: number, reads = false) {
-    if (by.role !== "person") refuse(`only your person sets the goal${this.how(`, with the button "${BUTTONS.goal}" in the chat with the coordinator`, "")}`);
+    if (by.role !== "person") refuse(`only your person sets the goal${this.how(`, with the button "${BUTTONS.approve}" on a plan that brings it along`, "")}`);
     if (!text.trim()) refuse("say what you want done");
     if (after !== undefined && after !== goalOf(this.store)) gone("another goal was set in the meantime");
-    this.recall();
-    const before = this.branch(), begun = this.store.tasks().some((t) => t.id > Number(this.store.get("goal_from")));
-    const more = this.store.get("goal_state") === "active" && !!before && (begun || this.tip() === this.code.at("HEAD")); // the same work with a new aim goes on where it is
-    const unmerged = more || !before ? [] : this.filled().filter((b) => !this.code.has(this.code.at("HEAD"), b.tip)).map((b) => `\`${b.name}\``);
-    const last = String(this.store.tasks().at(-1)?.id ?? 0);
-    if (!more) { const at = this.code.at("HEAD"), b = this.code.begin(); this.fresh.push({ name: b, at }); this.ourOwn(b); this.store.set("branch", b); this.store.set("start", at); this.store.set("branch_from", last); }
-    this.store.set("goal_from", last);
-    this.store.set("goal", text); this.store.set("goal_state", "active"); this.store.set("started", String(Date.now()));
+    const more = this.sameWork(), { start } = this.begin(text, more ? undefined : this.outset()), unmerged = start.last.map((b) => `\`${b}\``);
+    // A plan that waits was made for what was there before, so a yes to it does not count any more.
+    this.store.set("plan", null); this.store.run("update asks set answer='another goal was set' where kind='plan' and answer is null");
     const c = this.store.agents().find((a) => a.role === "coordinator");
     const wake = c?.state !== "active" ? undefined : this.wake(c.name, `New goal from your person:\n${text}${more ? "" : `\n\nFinished work for it goes into \`${this.branch()}\`, which starts from what your person has now, unless a brief names another branch. Go there with: git switch --detach ${this.branch()}`}${this.news(c.name)}${where(reads)}`, "you");
-    this.store.log("you", "goal", { text, wake, unmerged: unmerged.map((b) => b.slice(1, -1)) });
+    this.store.log("you", "goal", { text, wake, unmerged: start.last });
     return `goal set. Finished work goes into \`${this.branch()}\`${more ? "" : ", which starts from what you have now"}.${unmerged.length ? ` The last result, ${and(unmerged)}, is not merged into it. If this goal builds on that, merge it now and set the goal again.` : ""}`;
+  }
+  /** Work for the goal has been given out. */
+  private begun() { return this.store.tasks().some((t) => t.id > Number(this.store.get("goal_from"))); }
+  /** Its branch has work on its way there, or work that the person has not merged, also when they have put the goal in other words since. */
+  private holdsWork() {
+    if (this.begun()) return true; if (!this.code.exists(this.branch())) return false;
+    const l = this.store.tasks().filter((t) => t.id > Number(this.store.get("branch_from")) && t.files.length && t.state !== "canceled");
+    return l.some((t) => t.state !== "done") || (l.length > 0 && !this.code.holds(this.code.at("HEAD"), this.tip()));
+  }
+  /** The same work with a new aim goes on where it is. */
+  private sameWork() { return this.store.get("goal_state") === "active" && !!this.branch() && (this.holdsWork() || (this.code.exists(this.branch()) && this.tip() === this.code.at("HEAD"))); }
+  /** From here on this is the goal. Without `out` its work goes on in the branch that is there. */
+  private begin(text: string, out?: Outset): { start: Start } {
+    const last = String(this.store.tasks().at(-1)?.id ?? 0), set = (k: string, v: string | null) => this.store.set(k, v);
+    this.recall();
+    if (out) {
+      const b = this.code.begin(out.at); this.fresh.push({ name: b, at: out.at }); this.ourOwn(b); set("branch", b); set("start", out.at); set("branch_from", last);
+      set("last", out.start.last.length ? JSON.stringify(out.start.last) : null); set("builds", ["on", "clash"].includes(out.start.is) ? "1" : null);
+    }
+    set("goal_from", last); set("goal", text); set("goal_state", "active"); set("started", String(Date.now())); set("planning", null);
+    return { start: out?.start ?? { is: "yours", last: [] } };
+  }
+  /** The branches of the last result that are not in this commit. While nothing is finished for a goal, or if it changed no file, that is still the result before it. */
+  private unmerged(mine: string): { name: string; tip: string }[] {
+    const done = this.spread().filter((b) => b.has.length).sort((a, b) => a.also.length - b.also.length), before = JSON.parse(this.store.get("last") ?? "[]") as string[];
+    const named = () => [...new Set([this.branch(), ...before])].filter((n) => n && this.code.exists(n)).map((name) => ({ name, tip: this.code.at(name) })).filter((b) => before.includes(b.name) || !!this.store.get("builds") || b.tip !== this.store.get("start"));
+    return (done.length ? done.filter((b) => b.tip) : named()).filter((b) => !this.code.holds(mine, b.tip));
+  }
+  /** Where the work for a new goal would begin right now. Nothing of this touches a branch or a file of the person's. */
+  private outset(on = false): Outset {
+    const mine = this.code.at("HEAD"), all = this.unmerged(mine), last = all.map((b) => b.name), tips = Object.fromEntries(all.map((b) => [b.name, b.tip]));
+    if (!all.length || !on) return { start: { is: all.length ? "without" : "yours", last }, at: mine, mine, rest: [], tips };
+    let at = all[0].tip; const rest: string[] = [];
+    for (const c of [...all.slice(1).map((b) => b.tip), mine]) { const both = this.code.join(at, c); if (both) at = both; else rest.push(c); }
+    if (!rest.length) return { start: { is: "on", last }, at, mine, rest, tips };
+    const files = [...new Set(rest.flatMap((c) => this.code.since(at, c)))].sort();
+    return { start: { is: "clash", last, with: !rest.includes(mine) ? "parts" : rest.length > 1 ? "both" : "yours", files, ...(this.settled(files) && { look: true as const }) }, at, mine, rest, tips };
+  }
+  /** The same for a plan that brings its goal. Without `out` its work goes on in the branch that is there. */
+  private starts(on = false): { start: Start; out?: Outset; tips: Record<string, string> } {
+    const same = this.sameWork(); if (same && this.holdsWork()) return { start: { is: "yours", last: [] }, tips: {} };
+    const out = this.outset(on), { start, tips } = out; return { start, tips, ...(!(same && (!on || !start.last.length)) && { out }) };
+  }
+  /** The same for a plan that waits. If a branch of the last result is gone since and nobody merged it, the work starts without that, and the card has to say so. */
+  private startsNow(p: Plan): ReturnType<Team["starts"]> {
+    const now = this.starts(p.builds_on_last); if (now.start.is !== "yours" || !now.out) return now;
+    const lost = Object.entries(p.tips ?? {}).filter(([, tip]) => !this.code.holds(now.out!.mine, tip)).map(([b]) => b), start: Start = { is: "without", last: lost };
+    return lost.length ? { ...now, start, out: { ...now.out, start } } : now;
+  }
+  private seen = "";
+  /** The person may change what they have while a plan with a goal waits. Then what it says about where the work begins changes too. */
+  lookAgain() {
+    const p = planOf(this.store); if (!p?.goal) return;
+    const key = `${this.code.at("HEAD")} ${this.openAsks().findLast((a) => a.kind === "plan")?.id} ${this.code.heads()}`; if (key === this.seen) return;
+    const { start, tips: now } = this.startsNow(p), tips = { ...p.tips, ...now }; if (!alike(start, p.start) || JSON.stringify(tips) !== JSON.stringify(p.tips)) this.store.set("plan", JSON.stringify({ ...p, start, tips }));
+    this.seen = key;
+  }
+  /** The coordinator begins to plan. The person sees that, and it learns what the work would start from. */
+  plans(by: Actor): string {
+    if (by.role !== "coordinator") refuse("only the coordinator proposes a plan");
+    this.store.set("planning", String(Date.now())); const sees = "Your person sees now that you are writing a plan.";
+    const active = this.store.get("goal_state") === "active", { start, mine } = active && this.holdsWork() ? { start: null, mine: "" } : this.outset(true), last = and(start?.last.map((b) => `\`${b}\``) ?? []);
+    if (!start || active) return `${sees} The goal is set already, so the plan needs none, and finished work goes into \`${this.branch()}\`.${last ? ` The last result, in ${last}, is not in there, because your person has not merged it. If the goal builds on it, put "goal" into the plan all the same, with "builds_on_last": true: their yes then starts the work from both.` : ""}`;
+    return [`${sees} It has to bring the goal along, as "goal".`, `The work starts from what they have when they say yes. Now that is this: \`git switch --detach ${mine.slice(0, 10)}\``,
+      last && `The last result, in ${last}, is not merged into that. If the new work builds on it, put "builds_on_last": true into the plan: then the work starts from it, together with what your person has. Without that it starts without the last result. The plan tells your person which of the two it is.`,
+      start.is === "clash" && `${clashing(start)} So with "builds_on_last" I put a brief first that brings these together, and all others wait for it. You need not write one for that.`].filter(Boolean).join("\n\n");
   }
   // ---- your stop buttons ----
 
@@ -1179,6 +1260,14 @@ export class Team {
     if (!["failed", "unguarded"].includes(a.state)) refuse(`${name} is ${a.state}, so there is nothing to restart`);
     if (a.workdir) this.store.run("delete from guards where workdir=?", a.workdir);
     this.store.run("update agents set state='new', session=null, workdir=null where name=?", name);
+    if (a.role === "coordinator") this.store.set("planning", null);
+    // Without a goal there is nothing else that tells the new session what the person wanted. What it did not get yet comes by itself.
+    if (a.role === "coordinator" && this.store.get("goal_state") !== "active") {
+      // What an earlier fresh start passed on is in the message from then.
+      const passed = this.store.all("select data from log where kind='retry' and json_extract(data,'$.name')=?", name).flatMap((l) => JSON.parse(l.data).said as string[]);
+      const { ids, texts } = this.heard(name, this.store.one("select coalesce(max(at),0) at from log where kind in ('goal','report')")!.at, passed); this.store.log("you", "retry", { name, said: ids });
+      if (texts.length) this.wake(name, `Your session before this one failed. This is what your person told it. Some of it may be answered already:\n\n${texts.join("\n\n")}`, "you");
+    }
     this.store.run("update asks set answer='restarted' where kind=? and answer is null", "agent:" + name);
     return `${name} will be started again`;
   }
@@ -1188,16 +1277,20 @@ export class Team {
   async plan(by: Actor, p: Plan) { this.planning++; try { return await this.propose(by, p); } finally { this.planning--; } }
   private async propose(by: Actor, p: Plan) {
     if (by.role !== "coordinator") refuse("only the coordinator proposes a plan");
-    if (this.store.get("goal_state") !== "active") refuse(`there is no goal to plan for.${this.unset(by.name)}`);
     const wrong = oddIn(p); if (wrong.length) refuse(`the plan cannot be shown like this. Correct it and send all of it again:\n${wrong.map((why) => `- ${why}`).join("\n")}`);
+    const active = this.store.get("goal_state") === "active", on = p.builds_on_last === true, goal = p.goal?.trim() && (!active || p.goal.trim() !== this.store.get("goal") || (on && !!this.starts(on).out)) ? p.goal.trim() : undefined, number = goalOf(this.store);
+    if (!active && !goal) refuse('there is no goal right now, so the plan has to bring it: put "goal" beside "briefs", with what your person wants in a few sentences. Their yes sets it and starts the work');
+    if (goal && goal.length > GOAL) refuse(`the goal has ${goal.length} characters, and ${GOAL} is the limit, because your person reads all of it before they say yes. What one piece of work needs belongs in its brief`);
+    if (goal && active && this.begun()) refuse("the work for this goal has begun, so a plan cannot change it. Leave \"goal\" out. If it should be another one, only your person can set that");
     const briefs = (p.briefs ?? []).map(given), roles = p.roles ?? [], seen = new Set<string>();
     if (!briefs.length) refuse("the plan has no briefs");
     const models: Record<Role, Choice | null> = {}, wanted = p.models ?? {};
     if (typeof wanted !== "object" || Array.isArray(wanted)) refuse('"models" names a model for each role, such as { "researcher": "…" }, or { "researcher": { "model": "…", "effort": "…" } }');
-    p = { ...p, briefs, roles: roles.map(usable), models };
+    p = { briefs, roles: roles.map(usable), models };
     for (const [role, c] of Object.entries(wanted)) models[role] = (await (c && typeof c === "object" ? this.choice(by, role, c.model, c.effort, roles.map((r) => r.name)) : this.choice(by, role, c, undefined, roles.map((r) => r.name)))) ?? null;
     const kinds = [...new Set([...this.kinds(), ...roles.map((r) => r.name)])].filter(works), named: string[] = [];
     for (const b of briefs) {
+      if (b.key?.startsWith("team:")) refuse(`brief ${b.key}: a key cannot begin with "team:"`);
       if (!b.key || seen.has(b.key)) refuse(`brief keys must be present and unique ("${b.key}")`);
       if (!kinds.includes(b.role)) refuse(`brief ${b.key} must be for one of these roles: ${kinds.join(", ")}. ${works(b.role) ? 'A new one goes into "roles" first' : "Verifiers and checkers come by themselves"}`);
       wellFormed(b, `brief ${b.key}`);
@@ -1206,20 +1299,26 @@ export class Team {
       if (b.branch !== undefined) try { named.push(this.usable(b.branch, named)); } catch (e) { refuse(`brief ${b.key}: ${(e as Error).message}`); }
       seen.add(b.key);
     }
+    const { out, start, tips } = goal ? this.starts(on) : { out: undefined, start: { is: "yours", last: [] } as Start, tips: {} };
+    if (goal) p = { goal, ...(on && { builds_on_last: on }), start, said: start, tips, from: this.code.at("HEAD"), ...p };
+    const all = briefsOf(p);
     const text = [`here is the plan. Reply "approve" in this thread, or say what to change.`, "",
       ...roles.flatMap((r) => [`${this.job(r.name) ? "Changed" : "New"} role: **${r.name}**`, quote(r.text.trim()), ""]),
       ...(Object.keys(models).length ? [`Models: ${(await Promise.all(Object.entries(models).map(async ([r, c]) => `**${r}** on ${says(c ?? undefined, await this.models())}`))).join("; ")}.`, ""] : []),
-      ...briefs.map((b, i) => `${i + 1}. **${b.role}**: ${b.title}${b.needs?.length ? `, after ${b.needs.map((n) => briefs.findIndex((x) => x.key === n) + 1).join(" and ")}` : ""}. Done when: ${b.done}${b.files.length ? ` _(${b.files.join(", ")})_` : ""}${b.reviewer === "you" ? " **You check this one.**" : b.verify ? " **A verifier checks this one.**" : ""}`), "", this.endsIn(briefs), "", this.startsWith(briefs, kinds)].filter((l, i, all) => l || all[i - 1]).join("\n");
+      ...all.map((b, i) => `${i + 1}. **${b.role}**: ${b.title}${b.needs?.length ? `, after ${b.needs.map((n) => all.findIndex((x) => x.key === n) + 1).join(" and ")}` : ""}. Done when: ${b.done}${b.files.length ? ` _(${b.files.join(", ")})_` : ""}${b.reviewer === "you" ? " **You check this one.**" : b.verify ? " **A verifier checks this one.**" : ""}`), "", this.endsIn(all, !!out), "", this.startsWith(all, kinds), "", ...(goal ? [setting(goal), "", beginning(start)] : [])].filter((l, i, all) => l || all[i - 1]).join("\n");
     await this.askPerson(by.name, text, "plan", undefined, [], () => {
-      this.store.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null");
+      if (goalOf(this.store) !== number) refuse("another goal was set while this plan was on its way, so it does not count. Look at the new one, and plan for that");
+      if (!goal && this.store.get("goal_state") !== "active") refuse("the goal was reported while this plan was on its way, so it does not count");
+      this.store.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null"); this.store.set("planning", null);
       this.store.set("plan", JSON.stringify(p));
     });
-    return `the plan is with your person. ${this.onPage() ? `It has the buttons "${BUTTONS.approve}" and "${BUTTONS.changes}" there, so name no command. ` : ""}End your turn; nothing starts until they approve.`;
+    return `the plan is with your person. ${this.onPage() ? `It has the buttons "${BUTTONS.approve}" and "${BUTTONS.changes}" there, so name no command. ` : ""}${out && on && !start.last.length ? "There is nothing left to build on: what they have has the last result in it, or there is none. So the work starts from what they have. " : ""}End your turn; nothing starts until they approve.`;
   }
   /** The branches that these briefs lead to, because that is how the person gets the work. */
-  private endsIn(briefs: Plan["briefs"]): string {
-    const at = new Map<string, number[]>(); briefs.forEach((b, i) => { if (b.files.length) at.set(b.branch ?? this.branch(), [...(at.get(b.branch ?? this.branch()) ?? []), i + 1]); });
-    return !at.size ? "" : at.size === 1 ? `Everything goes into one branch, \`${[...at.keys()][0]}\`.` : `You get ${at.size} branches: ${and([...at].map(([b, l]) => `\`${b}\` (${and(l.map(String))})`))}.`;
+  private endsIn(briefs: Plan["briefs"], fresh = false): string {
+    const at = new Map<string, number[]>(), main = fresh ? "" : this.branch(); briefs.forEach((b, i) => { if (b.files.length) at.set(b.branch ?? main, [...(at.get(b.branch ?? main) ?? []), i + 1]); });
+    const one = [...at.keys()][0]; // one that comes with the goal has no name yet
+    return !at.size ? "" : at.size === 1 ? (one ? `Everything goes into one branch, \`${one}\`.` : "Everything goes into one new branch.") : `You get ${at.size} branches: ${and([...at].map(([b, l]) => `${b ? `\`${b}\`` : "a new one"} (${and(l.map(String))})`))}.`;
   }
   /** How many agents these briefs start with, so the person knows what a yes sets off. */
   private startsWith(briefs: Plan["briefs"], kinds: Role[]): string {
@@ -1228,25 +1327,46 @@ export class Team {
     const count = (r: string) => { const n = now.filter((b) => b.role === r).length; return n && `${n} ${r}${n > 1 ? "s" : ""}`; };
     return `It starts with ${and(kinds.map(count).filter((c) => c !== 0)) || "nobody new"}.${wait ? ` The other ${wait === 1 ? "brief waits" : `${wait} briefs wait`} for that work or for a free place.` : ""}`;
   }
-  async approve(by: Actor) {
+  /** `card`: they answer where all of it is shown, and `start` is what that said about where the work begins. */
+  async approve(by: Actor, card?: { start?: unknown }) {
     if (by.role !== "person") refuse(`only your person can approve a plan${this.how(`, with the button "${BUTTONS.approve}" on its card`, "")}`);
     if (this.planning) refuse("a new plan is on its way to you, so this one does not count now");
-    const p = JSON.parse(this.store.get("plan") ?? refuse("there is no plan waiting for you")) as Plan;
+    const p = planOf(this.store) ?? refuse("there is no plan waiting for you");
     // One from before each part was checked.
     if (oddIn(p).length || !p.briefs?.length || p.briefs.some((b) => !b.title || !b.done || !b.files)) refuse("this plan cannot start as it is, because parts of it are missing or cannot be read. Say what to change, and the coordinator writes it again");
-    const c = this.coordinator(), roles = (p.roles ?? []).map((r) => ({ ...r, was: !!this.job(r.name) }));
+    if (!p.goal && this.store.get("goal_state") !== "active") refuse("the goal that this plan was for is not active any more, so nothing was started. Say what you want, and the coordinator writes a new plan");
+    const { out, start } = p.goal ? this.startsNow(p) : { out: undefined, start: undefined }; if (p.goal) this.agrees(p, start!, card);
+    const c = this.coordinator(), briefs = briefsOf({ ...p, start }, out), roles = (p.roles ?? []).map((r) => ({ ...r, was: !!this.job(r.name) }));
     this.oneStep(() => {
+      if (p.goal) this.begin(p.goal, out);
       for (const r of roles) this.keep(c.name, r);
       for (const [role, on] of Object.entries(p.models ?? {})) this.pickFor(c.name, role, on as Choice | null);
       const ids = new Map<string, number>();
-      for (const b of p.briefs) ids.set(b.key, this.brief({ name: c.name, role: "coordinator" }, { ...b, to: b.role, needs: (b.needs ?? []).map((n) => ids.get(n)!) }).id);
+      for (const b of briefs) ids.set(b.key, this.brief({ name: c.name, role: "coordinator" }, { ...b, to: b.role, needs: (b.needs ?? []).map((n) => ids.get(n)!) }).id);
       this.store.set("plan", null);
       this.store.run("update asks set answer='approved' where kind='plan' and answer is null");
-      this.store.log("you", "plan.approved", { briefs: p.briefs.length });
-      this.wake(c.name, `Your person approved the plan, and the ${p.briefs.length === 1 ? "brief goes" : `${p.briefs.length} briefs go`} out now. End your turn: you are woken with each result, and when someone needs you.`);
+      this.store.log("you", "plan.approved", { briefs: briefs.length });
+      this.wake(c.name, `Your person approved the plan, and the ${briefs.length === 1 ? "brief goes" : `${briefs.length} briefs go`} out now. End your turn: you are woken with each result, and when someone needs you.${p.goal ? this.withGoal(p, out) + this.news(c.name) : ""}`);
+      if (p.goal) this.store.log("you", "goal", { text: p.goal, plan: true, unmerged: start!.is === "without" ? start!.last : [] });
     });
     for (const r of roles) await this.introduceRole(c.name, r, r.was);
-    return `approved: ${p.briefs.length} briefs`;
+    return `${p.goal ? "goal set, and " : ""}approved: ${briefs.length} briefs`;
+  }
+  /** The last plan that was read out to someone who has no card, with where its work begins. */
+  private readOut = "";
+  /** A yes counts for the goal that was read, and for where its work begins. When that has changed since, it does nothing but say so. */
+  private agrees(p: Plan, now: Start, card?: { start?: unknown }) {
+    if (this.store.get("goal_state") === "active" && this.begun()) refuse("work for the goal that is set has begun since, so this plan cannot change it. Say what to change, and the coordinator writes it again");
+    const key = JSON.stringify([this.openAsks().findLast((a) => a.kind === "plan")?.id, now]), told = this.readOut === key;
+    if (!card) { if (told) return; this.readOut = key; refuse(`this plan brings its goal along, so read that first:\n${quote(p.goal!)}\n\n${[beginning(now), "To start it, run the same command again."].filter(Boolean).join(" ")}`); }
+    if (now.is === "yours" || alike(now, card!.start ?? p.said) || (card!.start === undefined && told)) return; // yours: it is all merged by now
+    this.readOut = key; this.seen = ""; refuse(`what this plan starts from has changed since it was shown, so nothing was started. ${beginning(now)} If that is fine, say yes again`);
+  }
+  /** What the coordinator has to know about the goal that its plan brought. */
+  private withGoal(p: Plan, out?: Outset): string {
+    const moved = out && p.from && p.from !== out.mine ? `What your person has is not what it was when you planned. \`git diff ${p.from.slice(0, 10)} ${out.mine.slice(0, 10)}\` shows the difference. If a brief needs something else now, edit it.` : "";
+    const from = { yours: "what your person has now", without: "what your person has now, without the last result", on: "the last result together with what your person has now", clash: "the last result" }[out?.start.is ?? "yours"];
+    return `\n\n${[`The goal they set with it:\n${p.goal}`, `Finished work for it goes into \`${this.branch()}\`${out ? `, which starts from ${from}` : ""}, unless a brief names another branch.${out?.start.is === "clash" ? " The first brief is from me: it puts the two together, and the others wait for it." : ""}`, moved].filter(Boolean).join("\n\n")}`;
   }
   /** The coordinator can report when nothing is open and it has the finished work in front of it: one of the branches, or all of them put together.
    *  It adds nothing to a branch but the team's notes. */
@@ -1273,7 +1393,9 @@ export class Team {
       const models = this.picked().map((r) => `${r.role} on ${says(r.on, all)}`);
       const full = [text.trim(), this.result(!!together), this.checks(), models.length && `Models that the coordinator chose: ${models.join("; ")}`, added.length && `Files added to a brief after it was written:\n${added.join("\n")}`, noted.length && `What the team wrote down${on || !commit ? "" : " (not in a branch yet, it goes into the next goal's)"}:\n${noted.join("\n")}`].filter(Boolean).join("\n\n");
       this.store.set("memory_due", on || !commit ? null : this.memoryToSave() && "1"); this.store.set("memory_changes", null);
-      this.store.set("goal_state", "finished"); this.store.log(by.name, "report", { text: full }); this.calls(by.name, "alert");
+      this.store.set("goal_state", "finished"); this.store.set("planning", null);
+      this.store.set("plan", null); this.store.run("update asks set answer='the goal was reported' where kind='plan' and answer is null"); // it was for this goal
+      this.store.log(by.name, "report", { text: full }); this.calls(by.name, "alert");
       this.raise(`report:${this.store.one("select max(id) id from log")!.id}`, `The goal is finished. ${short(headline, 180)}`);
       return full;
     });
@@ -1413,6 +1535,7 @@ const written = (body = "", done: string) => [body.trim(), DONE + done.trim()].f
 function parts(text: string) { const at = text.lastIndexOf("\n\n" + DONE); return at < 0 ? { body: "", done: text.slice(DONE.length) } : { body: text.slice(0, at), done: text.slice(at + 2 + DONE.length) }; }
 /** What each part of a brief, a plan or a role has to be. Whoever shows one later relies on it. */
 const BRIEF = { to: "text", title: "text", body: "text", add: "text", done: "text", reviewer: "text", branch: "text", verify: "yes", files: "paths", needs: "numbers" }, PLANNED = { ...BRIEF, key: "text", role: "text", needs: "keys" }, MADE = { name: "text", text: "text" };
+const WHOLE = { goal: "text", builds_on_last: "yes" };
 const LISTS: Record<string, [string, string]> = { paths: ['a list of paths, such as ["src/a.ts"]', "string"], keys: ['a list of keys of earlier briefs, such as ["a"]', "string"], numbers: ["a list of numbers of tasks, such as [1]", "number"] };
 const isObject = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 const kindOf = (v: unknown) => (v === null ? "nothing" : Array.isArray(v) ? "a list" : isObject(v) ? "an object" : typeof v === "string" ? "text" : typeof v === "number" ? "a number" : String(v));
@@ -1424,11 +1547,18 @@ function odd(o: Record<string, any>, parts: Record<string, string>): string[] {
     return typeof v === (kind === "yes" ? "boolean" : "string") ? [] : [`"${name}" has to be ${kind === "yes" ? "true or false" : "text"}, and this is ${kindOf(v)}`];
   });
 }
+/** What the person could not see or would take for something else, because their yes counts for all of it. Joined letters and emoji need some of these characters, so those may stay. */
+const unseen = (o: Record<string, any>, names: string[]) => names.filter((name) => typeof o[name] === "string").flatMap((name) => {
+  const text = (o[name] as string).replaceAll("\r\n", "\n"), odd = text.match(/(?![\n\t\u061c\u06dd\u200c-\u200f])[\p{Cc}\p{Cf}]|[\u{e0100}-\u{e01ef}]/u)?.[0];
+  return odd ? [`"${name}" has a character that your person cannot see (U+${odd.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}). Leave it out`] : text.trim() && !/[^\s\p{Cf}\u115f\u1160\u2800\u3164\uffa0]/u.test(text) ? [`"${name}" has nothing that your person can see`]
+    : name === "title" && /\n/.test(text.trim()) ? [`"title" has to be one line`]
+    : name !== "goal" && text.includes(SETS) ? [`"${name}" says "${SETS}", and only I write that`] : [];
+});
 /** The same for a whole plan, all of it at once, so that it can be corrected in one go. */
 function oddIn(p: unknown): string[] {
   if (!isObject(p)) return ['a plan is an object with "briefs", and with "roles" and "models" if it needs them'];
-  const all = (list: any[], what: string, name: string, parts: Record<string, string>) => list.flatMap((o, i) => (isObject(o) ? odd(o, parts).map((why) => `${what} ${typeof o[name] === "string" && o[name] ? o[name] : i + 1}: ${why}`) : [`${what} ${i + 1} has to be an object, and this is ${kindOf(o)}`]));
-  return [...(p.briefs == null || Array.isArray(p.briefs) ? all(p.briefs ?? [], "brief", "key", PLANNED) : ['"briefs" has to be a list']), ...(p.roles == null || Array.isArray(p.roles) ? all(p.roles ?? [], "role", "name", MADE) : ['"roles" is a list, and each one has a "name" and a "text"'])];
+  const all = (list: any[], what: string, name: string, parts: Record<string, string>) => list.flatMap((o, i) => (isObject(o) ? [...odd(o, parts), ...unseen(o, ["title", "done", "body", "text"]), ...(Array.isArray(o.files) && o.files.some((f) => /[\p{Cc}\p{Cf}]/u.test(String(f))) ? [`"files" has a path with a character that your person cannot see`] : [])].map((why) => `${what} ${typeof o[name] === "string" && o[name] ? o[name] : i + 1}: ${why}`) : [`${what} ${i + 1} has to be an object, and this is ${kindOf(o)}`]));
+  return [...odd(p, WHOLE), ...unseen(p, ["goal"]), ...(p.briefs == null || Array.isArray(p.briefs) ? all(p.briefs ?? [], "brief", "key", PLANNED) : ['"briefs" has to be a list']), ...(p.roles == null || Array.isArray(p.roles) ? all(p.roles ?? [], "role", "name", MADE) : ['"roles" is a list, and each one has a "name" and a "text"'])];
 }
 const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null)) as T;
 const fits = (o: object, what: string) => { const bad = odd(o, BRIEF); if (bad.length) refuse(`${what} has a part of the wrong kind: ${bad.join(". ")}`); };
@@ -1475,4 +1605,27 @@ export const answersOf = (ask: Record<string, any>): string[] => (ask.answers ? 
 export const withAnswers = (text: string, answers: string[]) => (answers.length ? `${text} (${answers.join(" / ")})` : text);
 /** The number of the goal that was set last, 0 for none. */
 export const goalOf = (s: Store) => (s.one("select max(id) id from log where kind='goal'")?.id ?? 0) as number;
+const alike = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b && typeof b === "object" ? Object.fromEntries(["is", "last", "with", "files", "look"].flatMap((k) => ((b as any)[k] === undefined ? [] : [[k, (b as any)[k]]]))) : b);
+/** What git cannot put together, in plain words. */
+const clashing = (s: Start) => (s.with === "yours" ? "The last result and your own newest version change the same lines." : s.with === "parts" ? "The parts of the last result change the same lines." : "The parts of the last result and your own newest version change the same lines.");
+/** Where the work begins, for the person to read before they say yes. Nothing when it begins with all they have. */
+const beginning = (s: Start) => ({ yours: "", without: "The last result is not merged, so this starts without it.", on: "This builds on the last result, which is not merged yet.",
+  clash: `This builds on the last result, which is not merged yet. ${clashing(s)} So the first piece of work puts them together. Your own branch stays as it is.` })[s.is];
+/** A goal as the board shows it with its plan. */
+const setting = (goal: string) => `${SETS}\n\n${quote(goal)}`;
+/** The plan that waits. Only a goal that stands in what was shown belongs to it: an earlier version of this program kept whatever an agent sent, and showed none. */
+export function planOf(s: Store): Plan | null {
+  const p = JSON.parse(s.get("plan") ?? "null") as Plan | null; if (!isObject(p) || p.goal === undefined) return p;
+  const shown = s.one("select text from asks where kind='plan' and answer is null order by id desc")?.text as string | undefined;
+  if (p.said && p.start && typeof p.goal === "string" && shown?.includes(setting(p.goal))) return p;
+  const { goal: _, builds_on_last: _b, start: _s, said: _w, tips: _t, from: _f, ...rest } = p; return rest;
+}
+/** All briefs that a yes to this plan sends out. When the work has to begin with putting something together, that is the first one, and all others wait for it. `out` has the commits, once it begins. */
+export function briefsOf(p: Plan, out?: Outset): Plan["briefs"] {
+  const start = out?.start ?? p.start; if (!p.goal || start?.is !== "clash") return p.briefs;
+  const what = start.with === "yours" ? "the last result and your own newest version" : start.with === "parts" ? "the parts of the last result" : "the parts of the last result and your own newest version";
+  const first = { key: TOGETHER, role: "engineer", title: `Put together ${what}`, files: start.files ?? [], verify: true, ...(start.look && { reviewer: "you" }), done: "both are in the branch, and what each of them does still works",
+    body: `They change the same lines, so git could not do it. Keep what each side meant, and change nothing else. If the two want opposite things, ask.${out ? `\n\nYour branch has the last result. ${out.rest.map((c) => `Take in the rest with \`git merge ${c}\`.`).join(" ")}` : ""}` };
+  return [first, ...p.briefs.map((b) => ({ ...b, needs: [TOGETHER, ...(b.needs ?? [])] }))];
+}
 export function quote(s: string) { return s.split("\n").map((l) => "> " + l).join("\n"); }

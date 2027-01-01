@@ -106,18 +106,27 @@ export class TeamLife {
       this.#later(wait + says, () => { this.says(team, agent, text); more(); });
     };
     if (cmd === "tell" && agent !== lead) return then(busy ? "Got it. I’ll take that in before I hand in my work." : "Got it. I’m free right now, so I’ll look at it straight away.");
-    if (cmd === "tell") return then(plan && /\b(approve|approved|yes|go ahead|start|ok|okay)\b/i.test(args.text) ? "A message doesn’t count as your yes, so nobody has started. Tap “Approve the plan” below, and we begin."
-      : asks ? `Got it. My ${plan ? "plan still waits for you below" : "question still waits for you under Briefs"}.` : keeps.get("goal_state") === "finished" ? "Glad to hear from you. Set the next goal whenever you like, and I’ll make a plan for it." : "Got it. I’ll pass it on to whoever it’s about, and tell you here when there’s news.");
+    if (cmd === "tell" && !asks && keeps.get("goal_state") !== "active" && !/\?\s*$|^(thanks|thank you|nice|great|good)\b/i.test(args.text)) return this.#plans(team, args.text, planFor(args.text));
+    if (cmd === "tell") return then(plan && /\b(approve|approved|yes|go ahead|start|ok|okay)\b/i.test(args.text) ? "A message doesn’t count as your yes, so nobody has started. Tap “Start” below, and we begin."
+      : asks ? `Got it. My ${plan ? "plan still waits for you below" : "question still waits for you under Briefs"}.` : keeps.get("goal_state") !== "active" ? "Glad to hear from you. Tell me what you want next whenever you like, and I’ll make a plan for it." : "Got it. I’ll pass it on to whoever it’s about, and tell you here when there’s news.");
     if (cmd === "goal") return then("Good. I’ve read what’s there, and this is how I’d do it.", () => { team.plan(planFor(args.text)); });
     if (cmd === "retry" || answered?.kind.startsWith("agent:")) {
       const name = cmd === "retry" ? agent : answered!.kind.split(":")[1];
       return this.#later(wait, () => { team.agent({ name, busy: true, steps: ["Reading where it was"] }); });
     }
     if (answered?.kind === "plan" && args.yes) return this.#starts(team, then);
-    if (answered?.kind === "plan") return then("That makes sense. I’ve changed the plan.", () => { const { briefs } = planFor(""); team.plan({ briefs: [{ ...briefs[0], title: "What you asked for", done: args.text, body: undefined }, ...briefs.slice(1).map((brief) => ({ ...brief, needs: brief.needs?.filter((key) => key !== "build") }))] }); });
+    if (answered?.kind === "plan") return then("That makes sense. I’ve changed the plan.", () => { const { briefs } = planFor(""), goal = keeps.get("goal_state") === "active" ? undefined : `${this.#goals.get(team) ?? "What you asked for."} ${args.text}`; team.plan({ goal, briefs: [{ ...briefs[0], title: "What you asked for", done: args.text, body: undefined }, ...briefs.slice(1).map((brief) => ({ ...brief, needs: brief.needs?.filter((key) => key !== "build") }))] }); });
     if (answered?.kind === "question") return then(`Good, thanks. I’ve told everyone at work: “${args.text}”.`);
   }
 
+  /** What the user wrote is a wish, so the coordinator plans, and brings its goal along. */
+  #plans(team: StandTeam, text: string, plan: Plan) {
+    const { reads, says } = this.#pace, goal = /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+    this.#goals.set(team, goal);
+    this.#later(reads, () => { this.reads(team, "coordinator"); team.agent({ name: "coordinator", busy: true }); team.keeps.set("planning", String(Date.now())); });
+    this.#later(reads + says * 2, () => { team.agent({ name: "coordinator" }); this.says(team, "coordinator", "I’ve read what’s there, and this is how I’d do it."); team.plan({ ...plan, goal }); });
+  }
+  #goals = new Map<StandTeam, string>();
   /** The plan is approved: its first briefs get someone, and those begin. */
   #starts(team: StandTeam, then: (text: string, more?: () => void) => void) {
     const { keeps } = team, first = keeps.tasks().filter((task: any) => task.state === "ready" && task.needs.length === 0), count = new Map<string, number>();

@@ -2,9 +2,9 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../team/src/connectors/index.ts";
-import scripted from "../team/test/scripted-engine.ts";
+import scripted, { type Own } from "../team/test/scripted-engine.ts";
 
-export default function talking(ctx: Context) {
-  const engine = scripted(ctx);
+export default function talking(ctx: Context, own?: Own) {
+  const engine = scripted(ctx, own);
   return { ...engine, async wake(id: string, text: string) { appendFileSync(join(ctx.dir, "woken.jsonl"), `${JSON.stringify({ id, text })}\n`); return engine.wake(id, text); } };
 }

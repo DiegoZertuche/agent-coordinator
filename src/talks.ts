@@ -78,10 +78,10 @@ export class Talks extends EventEmitter<{ change: [] }> {
 
   /** Null for an agent that the team doesn't have. */
   of(teamId: string, name: string): Talk | null {
-    const { team } = this.#teams.of(teamId);
+    const { team, brings } = this.#teams.of(teamId);
     if (!team || !team.agents.some((agent) => agent.name === name)) return null;
     const session = Object.hasOwn(team.talks, name) ? team.talks[name].session : null, entry = this.#entry(teamId, name, session);
-    return { ...this.#shown(team, name, entry), lost: entry !== null && entry.lost && (entry.was || Date.now() - entry.at >= this.#grace), t3: session === null ? null : this.#link.threadLink(session) };
+    return { ...this.#shown(team, name, entry, brings !== false), lost: entry !== null && entry.lost && (entry.was || Date.now() - entry.at >= this.#grace), t3: session === null ? null : this.#link.threadLink(session) };
   }
   /** Whose conversation the page gets. */
   shown(teamId: string): string[] {
@@ -108,11 +108,11 @@ export class Talks extends EventEmitter<{ change: [] }> {
     return entry && entry.session === session ? entry : null;
   }
 
-  #shown(team: TeamState, name: string, entry: Followed | null): Conversation {
+  #shown(team: TeamState, name: string, entry: Followed | null, brings: boolean): Conversation {
     if (entry?.filling && entry.memo) return entry.memo.is;
-    const of = [team, entry?.state];
+    const of = [team, entry?.state, brings];
     if (entry?.memo && entry.memo.of.every((value, i) => value === of[i])) return entry.memo.is;
-    const is = conversation(team, name, entry?.state ?? null);
+    const is = conversation(team, name, entry?.state ?? null, brings);
     if (entry) entry.memo = { of, is };
     return is;
   }

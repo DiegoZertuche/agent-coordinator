@@ -44,8 +44,10 @@ describe("a conversation with an agent", () => {
     ], "coordinator"), [
       "me: [Goal] Work offline.", "me: [Changes to the plan] yes", "note: You approved the plan", "me: [Answer to: Save both recipes?] Both", "me: [Answer] Yes",
       "note: You approved “The tests”", "me: [Changes to “The tests”] ok", "me: [Goal] More.",
-      "note: The last result isn’t merged, so this goal starts without it. If it builds on that, merge team/result and set the goal again.",
+      "note: The last result isn’t merged, so this goal starts without it. If it builds on that, tell the coordinator.",
     ]);
+    const set = conversation({ said: [at(8, { kind: "goal", text: "More.", unmerged: ["team/result"] })], reports: [], talks: {} } as unknown as TeamState, "coordinator", null, false);
+    assert.match(set.items[1].text, /merge team\/result and set the goal again\.$/, "a plan can't change that where the program takes no goal with one");
   });
   test("a stop and the next start are there where they happened, and end nobody's answer", () => {
     const thread = new Thread().ask("[team runner]", { from: "note" }).tool(), read = thread.now + 30_000, state = thread.tool().state();

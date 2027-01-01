@@ -78,14 +78,14 @@ for (const size of SIZES) test(`a plan is approved with its button, once, and Un
   const app = await small(t, { size }), { page, view, made, pass, stand } = app;
   made.Lab.plan(PLAN);
   await row(app, "Lab");
-  await tap(button(view, "Approve the plan"));
+  await tap(button(view, "Start"));
   await view.locator(".settled", { hasText: "You approved the plan" }).waitFor();
   assert.equal(stand.calls.length, 0, "it waits for Undo");
   await tap(button(view, "Undo"));
-  await button(view, "Approve the plan").waitFor();
+  await button(view, "Start").waitFor();
   await pass();
   assert.equal(tasks(app), 0);
-  await tap(button(view, "Approve the plan"));
+  await tap(button(view, "Start"));
   await button(view, "Undo").waitFor();
   await pass();
   await until("the work begins", () => tasks(app) === 3);
@@ -100,9 +100,9 @@ test("words never approve a plan, in the chat or under “Ask for changes”", a
   const app = await small(t), { page, view, made, life, stand } = app;
   made.Lab.plan(PLAN);
   await row(app, "Lab");
-  await button(view, "Approve the plan").waitFor();
+  await button(view, "Start").waitFor();
   for (const words of ["yes", "Approve"]) { await write(app, words); await msg(app, words).waitFor(); }
-  assert.equal(await button(view, "Approve the plan").count(), 1);
+  assert.equal(await button(view, "Start").count(), 1);
   await button(view, "Ask for changes").click();
   await page.locator("#about", { hasText: "Changes to the plan" }).waitFor();
   assert.equal(await app.box.getAttribute("placeholder"), "What should be different?");
@@ -189,7 +189,7 @@ for (const size of SIZES) test(`a plan and a limit stay in the chat below newer 
   await msg(app, "Approve").waitFor();
   begins(app);
   await view.locator(".dots3").waitFor();
-  assert.deepEqual([await button(view, "Approve the plan").count(), await button(view, "OK").count(), await page.locator("#lists .ask").count(), tasks(app)], [1, 1, 0, 0]);
+  assert.deepEqual([await button(view, "Start").count(), await button(view, "OK").count(), await page.locator("#lists .ask").count(), tasks(app)], [1, 1, 0, 0]);
   // In its own session it waits for them, so it isn't at work.
   made.Lab.ask("coordinator is waiting for you in its own session", "session:coordinator", "runner");
   await until("nothing says it's at work", async () => (await view.locator(".dots3").count()) === 0);
@@ -228,8 +228,83 @@ test("a phone’s home answers a question, and opens the chat for the user’s o
   assert.equal(made["Recipe Box"].keeps.one("select answer from asks")!.answer, "Both, but ask first.");
 });
 
-for (const size of SIZES) test(`the next goal after one that’s met, and the first one of all (${size})`, async (t) => {
-  const app = await start(t, { size, names: ["Choir Site"], extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, view, made, stand } = app;
+for (const size of SIZES) test(`a wish after a met goal becomes one card with the goal and the plan, and Start sets the one and begins the other (${size})`, async (t) => {
+  const briefs = [{ title: "Write twelve lessons", who: "engineer-1", state: "done" as const, done: "They are there." }], GOAL = "Every lesson is easy to follow on one reading. Code and numbers stay as they are.";
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Lab: stand.make("lab", { goal: "Write a course.", begun: Date.now() - 7_200_000, state: "finished", report: "The course has twelve lessons now.", briefs, agents: [{ name: "coordinator" }, { name: "engineer-1" }] }) }) }), { page, view, made, life, pass, stand } = app, { Lab } = made;
+  const card = view.locator(".ask"), goal = card.locator(".forgoal .goal"), step = (n: number, name: string) => picture(page, `goal-${n}-${name}-${size}`);
+  await row(app, "Lab");
+  await view.locator(".metcard").getByText("The goal is met").waitFor();
+  assert.equal(await app.box.getAttribute("placeholder"), "Message Lab");
+  assert.equal(await button(view, "Set the next goal").count(), 0);
+  await step(1, "met");
+  // The wish: seen at once, and then as a plan that's being written. The dots are in one place only.
+  await write(app, "Make every lesson easy to follow on one reading. Don’t touch the code or the numbers.");
+  await msg(app, "Make every lesson").waitFor();
+  await view.getByText("The coordinator is reading your message.").waitFor();
+  begins(app);
+  await view.locator(".dots3").waitFor();
+  await command(Lab.team, { name: "coordinator", role: "coordinator" }, "plan", { begin: true });
+  await view.getByText("The coordinator is writing a plan.").waitFor();
+  assert.equal(await view.locator(".dots3").count(), 1);
+  assert.deepEqual([Lab.keeps.get("goal"), await card.count()], ["Write a course.", 0]);
+  await step(2, "writing");
+  // The card. Its last result isn't merged, and that stands there before anyone taps.
+  const plans = (text: string) => { life.says(Lab, "coordinator", "I’ve read all twelve lessons, and this is how I’d do it."); Lab.agent({ name: "coordinator" }); return Lab.plan({ goal: text, briefs: [{ key: "a", role: "engineer", title: "Rewrite lessons 1 to 11", done: "Each can be followed on one reading.", files: ["lessons/**"] }, { key: "b", role: "engineer", title: "Check each one", done: "Someone else has read it.", files: [], needs: ["a"] }] }); };
+  Lab.merge(false); plans(GOAL);
+  await card.getByText("Here’s the plan. Shall we start?").waitFor();
+  assert.equal(await goal.innerText(), GOAL);
+  await card.getByText("The last result isn’t merged, so this starts without it. If it should build on that, ask for changes.").waitFor();
+  assert.deepEqual(await card.locator(".answers .btn").allTextContents(), ["Start", "Ask for changes"]);
+  assert.doesNotMatch(await card.innerText(), /also sets/);
+  assert.deepEqual(await sideways(page), []);
+  await until("nothing says any more that it writes", async () => (await view.getByText("is writing a plan").count()) === 0);
+  await step(3, "card");
+  // Words never start it. They can change it, and the new card takes its place.
+  await write(app, "ok, start");
+  await msg(app, "ok, start").waitFor();
+  assert.deepEqual([Lab.keeps.get("goal"), tasks(app), await card.count()], ["Write a course.", 1, 1]);
+  await button(card, "Ask for changes").click();
+  assert.equal(await app.box.getAttribute("placeholder"), "What should be different?");
+  await write(app, "Only the first five lessons.");
+  await msg(app, "Only the first five").getByText("Changes to the plan").waitFor();
+  await card.waitFor({ state: "detached" });
+  await step(4, "changes");
+  begins(app); Lab.merge(true); plans("The first five lessons are easy to follow on one reading.");
+  await until("the new goal is on the card", async () => (await card.count()) === 1 && (await goal.innerText()).startsWith("The first five"));
+  assert.equal(await card.getByText("isn’t merged").count(), 0);
+  await step(5, "new-card");
+  // Start: what the card showed, once, and after the time for Undo.
+  await tap(button(card, "Start"));
+  await button(view, "Undo").waitFor();
+  assert.deepEqual([Lab.keeps.get("goal"), tasks(app)], ["Write a course.", 1]);
+  await step(6, "start");
+  await pass();
+  await until("the goal is set and the work is out", () => Lab.keeps.get("goal") === "The first five lessons are easy to follow on one reading." && tasks(app) === 3);
+  Lab.agent({ name: "engineer-1", busy: true, steps: ["Reading lesson 1"] }); Lab.move(2, "working", "engineer-1");
+  await view.getByText("You approved the plan").waitFor();
+  await view.getByText("1 at work.").first().waitFor();
+  assert.deepEqual([await card.count(), stand.calls.map(({ cmd }) => cmd)], [0, ["tell", "tell", "answer", "answer"]]);
+  await step(7, "work");
+});
+
+for (const size of SIZES) test(`the first words to a team without a goal are a wish too (${size})`, async (t) => {
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, view, made, pass } = app, { Fresh } = made;
+  await row(app, "Fresh");
+  await view.getByText("The team has no goal yet.").waitFor();
+  assert.equal(await app.box.getAttribute("placeholder"), "Message Fresh");
+  await write(app, "Make a page for our choir.");
+  await view.getByText("The coordinator is reading your message.").waitFor();
+  Fresh.plan({ ...PLAN, goal: "Our choir has a page." });
+  await until("the card", async () => (await view.locator(".ask .forgoal .goal").innerText()) === "Our choir has a page.");
+  await picture(page, `goal-first-${size}`);
+  await tap(button(view, "Start"));
+  await button(view, "Undo").waitFor();
+  await pass();
+  await until("it’s set", () => Fresh.keeps.get("goal") === "Our choir has a page.");
+});
+
+for (const size of SIZES) test(`where the program takes no goal with a plan, you set the next one after one that’s met, and the first one of all (${size})`, async (t) => {
+  const app = await start(t, { size, names: ["Choir Site"], extra: (stand) => { stand.forgets = "goal"; return { Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }; } }), { page, view, made, stand } = app;
   await row(app, "Choir Site");
   await view.locator(".metcard").getByText("The goal is met").waitFor();
   await button(view, "Set the next goal").click();
@@ -248,8 +323,8 @@ for (const size of SIZES) test(`the next goal after one that’s met, and the fi
   assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["goal", "goal"]);
 });
 
-for (const size of SIZES) test(`a team with its goal met can get the next one at the end of its chat, whatever else is open there (${size})`, async (t) => {
-  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Lab: stand.make("lab", { goal: "Measure it.", state: "finished", report: "All measured.", agents: [{ name: "coordinator" }] }) }) }), { page, view, made, life } = app, next = button(view, "Set the next goal"), report = view.locator(".metcard");
+for (const size of SIZES) test(`there the button for the next one is at the end of the chat, whatever else is open there (${size})`, async (t) => {
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => { stand.forgets = "goal"; return { Lab: stand.make("lab", { goal: "Measure it.", state: "finished", report: "All measured.", agents: [{ name: "coordinator" }] }) }; } }), { page, view, made, life } = app, next = button(view, "Set the next goal"), report = view.locator(".metcard");
   const ends = () => next.evaluate((el) => { const last = [...document.querySelectorAll("#view .msg, #view .metcard, #view .ask")].at(-1)!; return last.contains(el) ? "in it" : last.getBoundingClientRect().bottom <= el.getBoundingClientRect().top + 1 ? "below it" : "above it"; });
   await row(app, "Lab");
   await report.getByRole("button", { name: "Set the next goal" }).waitFor();
@@ -291,14 +366,14 @@ for (const size of SIZES) test(`words after a met goal arrive and are worked on,
   await msg(app, "yes").getByText("Waiting to be read").waitFor();
   begins(app);
   await view.locator(".dots3").waitFor();
-  await view.getByText("The coordinator is at work.").waitFor();
+  await view.getByText("The coordinator is reading your message.").waitFor();
   assert.deepEqual([await msg(app, "yes").getByText("Waiting to be read").count(), await view.locator(".ask").count()], [0, 0], "the card holds nothing up");
-  assert.deepEqual([await next.count(), await view.locator(".metcard").count()], [1, 1]);
+  assert.deepEqual([await next.count(), await view.locator(".metcard").count()], [0, 1]);
   await picture(page, `team-met-yes-${size}`);
   // With an open brief it does hold something up. Then the card is there, and hides nothing of this.
   made.Lab.brief({ title: "Measure the roof", who: "engineer-1", state: "working", done: "it is there" });
   await view.locator(".ask", { hasText: "Engineer 1 waits for you in T3" }).waitFor();
-  assert.deepEqual([await view.locator(".dots3").count(), await next.count(), await msg(app, "yes").count()], [1, 1, 1]);
+  assert.deepEqual([await view.locator(".dots3").count(), await next.count(), await msg(app, "yes").count()], [1, 0, 1]);
   life.says(made.Lab, "coordinator", "I’m ready for it.");
   await app.says("I’m ready for it.").waitFor();
   if (isPhone(size)) await page.locator("#back").click();
@@ -312,10 +387,10 @@ test("a tap on what was dealt with elsewhere does nothing and says so, and words
   const app = await small(t), { page, view, made, pass, stand } = app;
   const first = made.Lab.plan(PLAN);
   await row(app, "Lab");
-  await tap(button(view, "Approve the plan"));
+  await tap(button(view, "Start"));
   await button(view, "Undo").waitFor();
   const second = made.Lab.plan({ briefs: PLAN.briefs.slice(0, 1) });
-  await button(view, "Approve the plan").waitFor();
+  await button(view, "Start").waitFor();
   await pass();
   await view.getByText("This was dealt with elsewhere, so nothing was sent.").waitFor();
   assert.deepEqual([tasks(app), made.Lab.keeps.one("select answer from asks where id=?", second)!.answer], [0, null]);
@@ -335,8 +410,8 @@ test("two windows and two taps are one answer", async (t) => {
   await row(app, "Lab");
   const other: Page = await context.newPage();
   await other.goto(web.signInLink());
-  await button(other.locator("#view"), "Approve the plan").waitFor();
-  const both = [page, other].map((one) => button(one.locator("#view"), "Approve the plan"));
+  await button(other.locator("#view"), "Start").waitFor();
+  const both = [page, other].map((one) => button(one.locator("#view"), "Start"));
   for (const one of both) await rest(one);
   // The other window's tap waits on its way until this one's are made. Or the first answer could take the button away before the others.
   let tapped = false, go = () => {};
@@ -407,7 +482,7 @@ for (const size of SIZES) test(`with T3 gone, answering works and the chat says 
   standin.drop();
   await page.locator("#line", { hasText: "Until then no new answers show here, but what you send still gets there." }).waitFor();
   await app.says("Here’s how I’d do it.").waitFor();
-  await tap(button(view, "Approve the plan"));
+  await tap(button(view, "Start"));
   await button(view, "Undo").waitFor();
   await pass();
   await until("it’s approved", () => tasks(app) === 3);
@@ -494,7 +569,7 @@ const GONE = "This was dealt with elsewhere, so nothing was sent. Your words are
 const you = { name: "you", role: "person" } as const;
 
 test("a first goal that’s being typed stays when another is set elsewhere", async (t) => {
-  const app = await start(t, { names: [], solo: false, extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, made } = app;
+  const app = await start(t, { names: [], solo: false, extra: (stand) => { stand.forgets = "goal"; return { Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }; } }), { page, made } = app;
   await row(app, "Fresh");
   await until("the box is for the goal", async () => (await app.box.getAttribute("placeholder")) === "What do you want done?");
   await app.box.fill("A long first goal.");
@@ -567,7 +642,7 @@ for (const size of SIZES) test(`an approval that the team can’t do never looks
   t.mock.method(console, "error", () => {});
   made.Lab.plan(PLAN);
   await row(app, "Lab");
-  await tap(button(view, "Approve the plan"));
+  await tap(button(view, "Start"));
   await view.locator(".settled", { hasText: "You approved the plan" }).waitFor();
   stand.silent = true;
   await pass();
@@ -583,7 +658,7 @@ for (const size of SIZES) test(`an approval that the team can’t do never looks
   assert.equal(await view.locator(".settled").count(), 0, "it’s said once");
   assert.equal(tasks(app), 0);
   made.Lab.keeps.tx = tx;
-  await tap(button(view, "Approve the plan"));
+  await tap(button(view, "Start"));
   await button(view, "Undo").waitFor();
   await pass();
   await until("the work begins", () => tasks(app) === 3);
@@ -615,8 +690,9 @@ for (const size of SIZES) test(`a team whose program is from an earlier version 
   // One tap stops the old program and starts this version's.
   assert.deepEqual(await sideways(page), []);
   await button(bar, "Start again").click();
-  await button(view, "Set the next goal").waitFor();
   await bar.waitFor({ state: "hidden" });
+  await app.box.waitFor();
+  assert.equal(await button(view, "Set the next goal").count(), 0, "from now on your words are enough");
   assert.deepEqual([stand.acts.map(({ do: what }) => what), stand.calls], [["stop", "start"], []]);
 });
 });

@@ -248,6 +248,7 @@ article.doc { gap: 0; } .doc > .hint { margin-top: 8px; } .doc > .under { color:
 #maintabs { flex: 1; display: flex; } #dock, #office { display: none; }
 
 /* the plan */
+.forgoal { margin-top: 14px; padding: 10px 14px 12px; border-radius: 8px; background: var(--soft); font-size: 14px; line-height: 1.6; } .forgoal p:first-child { color: var(--muted); } .forgoal .goal { white-space: pre-line; overflow-wrap: anywhere; }
 .plan { margin-top: 14px; border-top: 1px solid var(--line); counter-reset: n; } .plan li { padding: 12px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 26px minmax(0, 1fr); } .plan li::before { counter-increment: n; content: counter(n); font: 700 17px/24px var(--display); color: var(--muted); }
 .plan b { display: block; font: 700 17px/24px var(--display); letter-spacing: -.01em; } .plan span { display: block; font-size: 14px; line-height: 1.55; color: var(--muted); text-wrap: pretty; } .planfoot { margin-top: 12px; font-size: 14px; line-height: 1.6; }
 .metcard { padding: 18px 20px 20px; border: 2.5px solid var(--work); border-radius: 10px; background: var(--surface); } .metcard .rich { margin-top: 10px; }

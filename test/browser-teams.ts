@@ -82,13 +82,14 @@ for (const size of ["wide", "phone"] as const) test(`a team's page has its goal,
     assert.match((await page.locator(".need", { hasText: "Trail Map" }).textContent())!, /3 pieces of work\. Nothing starts before you say yes\./);
     await page.locator(".need", { hasText: "Trail Map" }).getByRole("button", { name: "Read the plan" }).click();
   } else await row("Trail Map").click();
-  await view.getByText("Make the map work without signal").waitFor();
+  await view.locator(".msg", { hasText: "Make the map work without signal" }).waitFor();
+  assert.equal(await view.locator(".ask .forgoal").innerText(), `The goal\n\n${MADE["Trail Map"].goal}`);
   assert.deepEqual(await view.locator(".plan li b").allTextContents(), MADE["Trail Map"].plan!.briefs.map((brief) => brief.title));
   assert.match((await view.locator(".plan li").nth(2).textContent())!, /Engineer, after the first one\. A test walks a route offline\. A verifier checks it too\./);
   assert.match((await view.locator(".planfoot").textContent())!, /team\/result.*It starts with 2 agents/s);
   await view.locator(".plan li").first().getByRole("button", { name: "All of it" }).click();
   await view.locator(".plan strong", { hasText: "how long" }).waitFor();
-  assert.deepEqual(await view.locator(".ask .answers .btn").allTextContents(), ["Approve the plan", "Ask for changes"]);
+  assert.deepEqual(await view.locator(".ask .answers .btn").allTextContents(), ["Start", "Ask for changes"]);
   assert.doesNotMatch(await view.innerText(), /team(-next)? office/);
   await page.locator("#box").waitFor();
   assert.doesNotMatch((await page.locator("#app").innerText()), NOT_YET);

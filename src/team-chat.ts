@@ -18,17 +18,17 @@ export function questionOf(text: string): { q: string | null; rest: string } {
 
 const isPower = (kind: Said["kind"]) => kind === "stopped" || kind === "started";
 const both = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
-function shownOf({ id, kind, text, about, once, at, read, unmerged }: Said): TalkItem[] {
+function shownOf({ id, kind, text, about, once, at, read, unmerged }: Said, brings: boolean): TalkItem[] {
   const base = { id: once ?? `s${id}`, at: new Date(at).toISOString() }, q = about === null ? null : questionOf(about).q;
   if (isPower(kind)) return [{ ...base, who: "note", text: kind === "stopped" ? "You stopped the team." : "You started the team again." }];
   if (kind === "approved" || kind === "passed") return [{ ...base, who: "note", text: kind === "approved" ? "You approved the plan" : `You approved “${about}”` }];
   const label = kind === "goal" ? "Goal" : kind === "changes" ? "Changes to the plan" : kind === "sent-back" ? `Changes to “${about}”` : kind === "answer" ? (q === null ? "Answer" : `Answer to: ${q}`) : undefined;
   return [{ ...base, who: "me", text, ...(label && { label }), ...(read === null && { waiting: "unread" as const }) },
-    ...(unmerged.length ? [{ ...base, id: `${base.id}-unmerged`, who: "note" as const, text: `The last result isn’t merged, so this goal starts without it. If it builds on that, merge ${both(unmerged)} and set the goal again.` }] : [])];
+    ...(unmerged.length ? [{ ...base, id: `${base.id}-unmerged`, who: "note" as const, text: `The last result isn’t merged, so this goal starts without it. If it builds on that, ${brings ? "tell the coordinator" : `merge ${both(unmerged)} and set the goal again`}.` }] : [])];
 }
 
-/** `state` is T3's copy of the agent's thread, or null without one. */
-export function conversation(team: TeamState, name: string, state: any): Conversation {
+/** `state` is T3's copy of the agent's thread, or null without one. `brings`: whether a plan of this team can bring its goal, and so change where it starts. */
+export function conversation(team: TeamState, name: string, state: any, brings = true): Conversation {
   const mine = team.said.filter((one) => one.to === name), since = team.talks[name]?.since ?? 0, loaded = Boolean(state?.projection), leads = team.agents?.some((agent) => agent.name === name && agent.role === "coordinator") ?? name === "coordinator";
   const chat = loaded ? talkOf(state, mine.flatMap(({ read }) => read ?? []), since) : null, starts = chat?.starts ?? [];
   /** Where a message stands: where it was read, and at the end until then. T3 can have the turn it began a little earlier than the team wrote that down. */
@@ -38,7 +38,7 @@ export function conversation(team: TeamState, name: string, state: any): Convers
     const start = starts.findLast((one) => one <= read + CLOSE);
     return start !== undefined && start >= read - CLOSE ? Math.min(read, start) : read;
   };
-  const told = [...mine.map((one) => ({ place: placeOf(one), items: shownOf(one), heard: isPower(one.kind) ? null : one.read !== null })),
+  const told = [...mine.map((one) => ({ place: placeOf(one), items: shownOf(one, brings), heard: isPower(one.kind) ? null : one.read !== null })),
     ...(leads ? team.reports : []).map(({ id, at, text }) => ({ place: at, items: [{ id: `report-${id}`, who: "report" as const, text, at: new Date(at).toISOString() }], heard: false }))].toSorted((a, b) => a.place - b.place);
   const first = chat?.hasOlder ? state.projection.visibleTurnItems[0]?.item : undefined, from = first === undefined ? 0 : (first.startedAt ?? first.updatedAt).epochMilliseconds;
   const items: TalkItem[] = [];

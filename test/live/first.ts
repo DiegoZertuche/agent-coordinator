@@ -160,7 +160,7 @@ const main = async () => {
   const plan = await alert(/plan/i);
   note(`the plan came after ${Math.round((Date.now() - started) / 1000)} s: "${plan.body}"`);
   await open(plan.navigate);
-  await page!.getByRole("button", { name: /Approve/ }).first().waitFor();
+  await page!.getByRole("button", { name: "Start", exact: true }).first().waitFor();
   check("the alert about the plan opens it", true);
   await picture("plan");
 
@@ -183,9 +183,9 @@ const main = async () => {
     await until2;
   };
   await page!.goto(plan.navigate);
-  await page!.getByRole("button", { name: /Approve/ }).first().waitFor();
+  await page!.getByRole("button", { name: "Start", exact: true }).first().waitFor();
   await sleep(1000);
-  await page!.getByRole("button", { name: /Approve/ }).first().click();
+  await page!.getByRole("button", { name: "Start", exact: true }).first().click();
   await sleep(800);
   await picture("approved");
   await sleep(5000);
@@ -213,7 +213,7 @@ const main = async () => {
   await away();
   const met = await alert(/goal is met/i);
   await open(met.navigate);
-  await page!.getByText("Set the next goal").first().waitFor();
+  await page!.getByText("The goal is met").first().waitFor();
   await picture("goal-met");
   await page!.getByText("Office", { exact: true }).first().click();
   await sleep(1500);

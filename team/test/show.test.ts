@@ -47,6 +47,14 @@ test("it shows a team as the office does, with what a brief says and the plan as
   assert.deepEqual(team.asks.map((a: any) => [a.kind, a.about]), [["plan", "plan"]]); assert.ok(!("posts" in team)); assert.equal(team.topics, 0);
   await x.t.ask(e1, "tabs or spaces?"); await x.runner.tick(); s.keep("more-0123abcd", x.store); assert.equal((await s.team("more-0123abcd")).team.topics, 2);
 });
+test("it shows a goal that waits with its plan, every brief that would go out, and that a plan is being written", async (t) => {
+  const x = await running(), s = shown(t); await x.t.report(lead, "It works."); await command(x.t, lead, "plan", { begin: true }); s.keep("one-0123abcd", x.store); assert.ok(Math.abs((await s.team("one-0123abcd")).team.planning - Date.now()) < 60_000);
+  const clash = { is: "clash", last: ["team/result"], with: "yours", files: ["a.ts"] }; await x.t.plan(lead, { goal: "Ship it twice.", briefs: [{ key: "a", role: "engineer", title: "Again", done: "twice", files: [] }] });
+  x.store.set("plan", JSON.stringify({ ...JSON.parse(x.store.get("plan")!), start: clash })); s.keep("two-0123abcd", x.store); const { team } = await s.team("two-0123abcd");
+  assert.equal(team.planning, null); assert.equal(team.plan.goal, "Ship it twice."); assert.deepEqual(team.plan.start, clash); assert.deepEqual(team.plan.briefs.map((b: any) => [b.title, (b.needs ?? []).length]), [["Put together the last result and your own newest version", 0], ["Again", 1]]); assert.equal(team.goal, "ship it");
+  x.store.set("plan", JSON.stringify({ ...JSON.parse(x.store.get("plan")!), start: { is: "yours", last: [] } })); await command(x.t, you, "approve").catch(() => {}); await command(x.t, you, "approve"); s.keep("three-0123abcd", x.store); const after = (await s.team("three-0123abcd")).team;
+  assert.deepEqual(after.said.map((m: any) => m.kind), ["goal", "approved"], "the goal is the coordinator's words, and not something they wrote"); assert.equal(after.goal, "Ship it twice."); assert.equal(after.goal_id, x.store.one("select max(id) id from log where kind='goal'")!.id);
+});
 test("it shows what the person has to hear of, and who told them", async (t) => {
   const x = await running(), s = shown(t); await x.t.ask(lead, "one?"); await command(x.t, you, "told", { for: 180 }); await x.t.ask(lead, "two?"); await x.t.ask(lead, "three?"); await command(x.t, you, "told", { for: 180, ids: [2] }); x.t.notice("nothing you have to do");
   s.keep("demo-0123abcd", x.store); const all = (await s.team("demo-0123abcd")).team.alerts, rows = x.store.all("select at, due, told from alerts order by id");

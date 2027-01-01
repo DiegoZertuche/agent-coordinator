@@ -7,6 +7,8 @@ import { TeamBoard } from "../src/team-board.ts";
 import type { Known, Member, Post, TeamState, Work } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
 import { BUTTONS } from "../team/src/core/page.ts";
+import { SETS } from "../team/src/core/team.ts";
+import type { Start } from "../src/teams.ts";
 import { planText } from "./stand-teams.ts";
 
 const entry = { id: "team-1", name: "Trail Map", repo: "/r", place: "trail-00000000", seat: 8 };
@@ -88,15 +90,17 @@ test("with its goal met, whoever works looks like it, and a session that holds n
   assert.deepEqual([plain.state, plain.works, plain.line, plain.agents[0].at], ["Goal met", "Working", "The coordinator is at work.", "desk"]);
   assert.deepEqual([view(met).works, view(met).line], [null, ""]);
   const rests = view({ ...met, ...waits, agents: crew(true) });
-  assert.deepEqual([rests.mood, rests.state, rests.works, rests.next, rests.asks, rests.restarts.map(({ q, agent }) => [q, agent]), rests.agents.map(({ words, at }) => [words, at])], ["met", "Goal met", "Working", true, [], [["Engineer 1 waits for you in T3", "engineer-1"]], [["working", "desk"], ["resting", "rest"]]]);
+  assert.deepEqual([rests.mood, rests.state, rests.works, rests.next, rests.asks, rests.restarts.map(({ q, agent }) => [q, agent]), rests.agents.map(({ words, at }) => [words, at])], ["met", "Goal met", "Working", false, [], [["Engineer 1 waits for you in T3", "engineer-1"]], [["working", "desk"], ["resting", "rest"]]]);
   assert.deepEqual(rests.board.waits, []);
-  for (const free of [false, undefined]) { const holds = view({ ...met, ...waits, agents: crew(free) }); assert.deepEqual([holds.state, holds.works, holds.next, holds.asks.length, holds.restarts.length], ["Needs you", "Working", true, 1, 0]); }
+  for (const free of [false, undefined]) { const holds = view({ ...met, ...waits, agents: crew(free) }); assert.deepEqual([holds.state, holds.works, holds.asks.length, holds.restarts.length], ["Needs you", "Working", 1, 0]); }
   const others = view({ ...asks("restart", "x", "agent:engineer-1"), agents: crew(true) });
   assert.deepEqual([others.state, others.asks.length], ["Needs you", 1], "only a session that waits");
 });
 
-test("a team with its goal met can take the next one, whatever else waits for you, and only while it can hear you", () => {
-  const met = { goal_state: "finished" as const, report: "Done." }, next = (team: Partial<TeamState> | null, known: Partial<Known> = {}) => view(team, known).next;
+test("a team with its goal met has the next one set by you only if its program takes none with a plan, and only while it can hear you", () => {
+  const met = { goal_state: "finished" as const, report: "Done." }, next = (team: Partial<TeamState> | null, known: Partial<Known> = {}) => view(team, { brings: false, ...known }).next;
+  for (const brings of [true, null]) assert.deepEqual([next(met, { brings }), view({ goal: null, goal_state: "none" }, { brings }).first], [false, false], "there your words are a wish");
+  assert.deepEqual([view({ goal: null, goal_state: "none" }, { brings: false }).first, view(met, { brings: false }).first], [true, false]);
   assert.deepEqual([next(met), next({ ...met, ...asks("question", "Which one?") }), next({ ...met, ...asks("limit", "x", "limit") }), next({ ...met, agents: [member("coordinator", "working")] })], [true, true, true, true]);
   assert.deepEqual([next({}), next({ goal: null, goal_state: "none" }), next({ ...met, paused: true }), next(met, { old: true }), next(met, { problem: "unreadable" }), next(null, { run: null })], [false, false, false, false, false, false]);
   for (const run of ["quiet", "stopped", "starting", "crashed"] as const) assert.equal(next(met, { run }), false, run);
@@ -271,14 +275,39 @@ test("how far it is, in one line", () => {
   assert.equal(view({ agents, briefs: [work(1, "done"), work(2, "done"), work(3, "working")] }).line, "1 at work. 2 of 3 briefs are done.");
   assert.equal(view({ briefs: [work(1, "ready")] }).line, "Nobody is at work right now. The one brief isn’t done yet.");
   assert.equal(view(asks("question", "Which one?")).line, "", "the question says it");
-  assert.equal(view({ agents: [member("coordinator", "working")] }).line, "The coordinator is making a plan.");
+  assert.equal(view({ agents: [member("coordinator", "working")] }).line, "The coordinator is writing a plan.");
   assert.deepEqual(view({ problems: ["limits: not changed. <b>"] }).trouble, ["limits: not changed. <b>"]);
+});
+
+const GOAL = { goal: "Every lesson is easy.\nThe code stays.", briefs: [{ key: "a", role: "engineer", title: "One", done: "it works" }] }, MET = { goal: "Old one.", goal_state: "finished" as const };
+/** What agent-team says with a plan that brings a goal, in the order it has it. */
+const around = (goal: string) => `here is the plan. Reply "approve" in this thread, or say what to change.\n\n1. **engineer**: One. Done when: it works\n\nEverything goes into one new branch.\n\nIt starts with 1 engineer.\n\n${SETS}\n\n${goal.split("\n").map((line) => `> ${line}`).join("\n")}\n\nThe last result is not merged, so this starts without it.`;
+test("a plan that brings a goal shows that as it is, once, and where its work begins", () => {
+  const card = (start: Start, more: Partial<TeamState> = {}) => view({ ...MET, ...asks("plan", around(GOAL.goal)), plan: { ...GOAL, start }, ...more }).asks[0], yours = card({ is: "yours", last: [] });
+  assert.deepEqual([yours.q, yours.picks, yours.plan!.goal, yours.plan!.start], ["Here’s the plan. Shall we start?", ["Start"], GOAL.goal, null]);
+  assert.match(yours.plan!.foot, /one new branch[^]*1 engineer/); assert.doesNotMatch(yours.plan!.foot, /also sets|lesson|merged/, "the card has those in their own place, and as they are now");
+  const last = ["team/result"], says = { without: /isn’t merged, so this starts without it\. If it should build on that, ask for changes\.$/, on: /^This builds on the last result, which isn’t merged yet\.$/, clash: /It and your own newest version change the same lines, so the first piece of work puts them together\. Your own branch stays as it is\.$/ };
+  for (const [is, words] of Object.entries(says)) assert.match(card({ is: is as Start["is"], last, with: "yours" }).plan!.start!, words);
+  assert.notEqual(card({ is: "without", last }).says, yours.says, "a tap says which of them was on the card"); assert.equal(card({ is: "yours", last: [] }).says, yours.says);
+});
+test("a plan for a goal that's set shows that one", () => {
+  const { goal: _, ...plan } = GOAL, card = view({ goal: "Yours.", ...asks("plan", "x"), plan }).asks[0];
+  assert.deepEqual([card.plan!.goal, card.plan!.start, card.says], ["Yours.", null, null]); assert.equal(view({ ...MET, ...asks("plan", "x"), plan }).asks[0].plan!.goal, null, "one that's met isn't what it's for");
+});
+test("a goal that can't be read hides its plan", () => { for (const goal of [5, ["x"]]) assert.equal(view({ ...MET, ...asks("plan", "x"), plan: { ...GOAL, goal } as any }).asks[0].plan, null); });
+test("with no goal set, your words are seen to be read, and then that a plan is written", () => {
+  const wish = { ...goal(200), id: 2, kind: "tell" as const, text: "Easier." }, reports = [{ id: 1, at: 100, text: "Done." }], now = (more: Partial<TeamState>) => { const { mood, state, works, line } = view({ ...MET, reports, said: [wish], ...more }); return [mood, state, works, line]; };
+  const busy = { agents: [member("coordinator", "working")] }, READS = "The coordinator is reading your message.";
+  assert.deepEqual(now({ said: [{ ...wish, read: null }] }), ["met", "Goal met", null, READS], "at once, before it has them"); assert.deepEqual(now(busy), ["met", "Goal met", "Working", READS]);
+  assert.deepEqual(now({ ...busy, planning: 300 }), ["working", "Making a plan", null, "The coordinator is writing a plan."]); assert.deepEqual(now({ planning: 300 }), ["met", "Goal met", null, ""], "its turn is over");
+  assert.deepEqual(now({}), ["met", "Goal met", null, ""], "it was a thank-you"); assert.equal(now({ ...busy, reports: [{ ...reports[0], at: 250 }] })[3], "The coordinator is at work.", "these were for the goal before");
+  const first = { goal: null, goal_state: "none", reports: [] }; assert.equal(now({ ...first, said: [{ ...wish, read: null }] })[3], READS); assert.equal(now({ ...first, said: [] })[3], "The team has no goal yet."); assert.equal(now({ ...first, ...busy, planning: 300 })[3], "The coordinator is writing a plan.");
 });
 
 const tap = (target: string, state: TeamTap["state"], more: Partial<TeamTap> = {}): TeamTap => ({ id: `tap-${target}`, teamId: "team-1", target, pick: 0, call: { cmd: "answer", args: {} }, label: "Both", state, why: null, due: 0, endedAt: null, ...more });
 test("each card says what can be tapped, and whether it takes words", () => {
   const plan = { briefs: [{ key: "a", role: "engineer", title: "One", done: "it works" }] }, of = (...given: Parameters<typeof asks>) => { const { picks, words, agent } = view({ ...asks(...given), plan }).asks[0]; return [picks, words, agent]; };
-  assert.deepEqual(of("plan", "x"), [["Approve the plan"], "changes", null]);
+  assert.deepEqual(of("plan", "x"), [["Start"], "changes", null]);
   assert.deepEqual(of("question", "Which one?", "question", ["Both", "Only the first"]), [["Both", "Only the first"], "answer", null]);
   assert.deepEqual(of("question", "Which one?"), [[], "answer", null]);
   assert.deepEqual(of("review", "x", "review:3"), [["Approve it"], "changes", null]);

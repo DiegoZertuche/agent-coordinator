@@ -87,8 +87,8 @@ function boxNow() {
   if (!talk) return;
   return S.words?.on === talk.id ? `${talk.id}#${S.words.about}` : plainBox(t, talk);
 }
-/** What it writes for when nothing else was picked: a message, or the first goal of a team that has none. */
-const plainBox = (t, { id, agent, wall }) => (!wall && t.goal === null && agentOf(t, agent)?.role !== 'worker' ? `${id}#goal:${t.goalId}` : id);
+/** What it writes for when nothing else was picked: a message, or the first goal in a team whose program takes none with a plan. */
+const plainBox = (t, { id, agent, wall }) => (!wall && t.first && agentOf(t, agent)?.role !== 'worker' ? `${id}#goal:${t.goalId}` : id);
 /** The box is for the coordinator of the open project. */
 const toCoordinator = () => Boolean(here()) && boxNow() === here().id;
 const aboutOf = (key) => key.split('#')[1] ?? null;
@@ -1827,7 +1827,7 @@ document.addEventListener('click', (e) => {
   else if (d.brief) S.open === d.brief ? toChat() : openItem(d.brief, S.pid, 'brief');
   else if (d.tab) pickTab(d.tab);
   else if (d.open) S.open === d.open ? toChat() : openItem(d.open, d.of);
-  else if (d.card) swap(b, 'answer', { card: d.card, pick: Number(d.pick) });
+  else if (d.card) swap(b, 'answer', { card: d.card, pick: Number(d.pick), says: d.says });
   else if (d.undo) swap(b, 'undo', { id: d.undo });
   else if (d.words) openWords(d.words, d.of ?? S.pid);
   else if ('unword' in d) closeWords();

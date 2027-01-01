@@ -3,7 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Store } from "./core/store.ts";
 import { pickedOf } from "./core/models.ts";
-import { answersOf, EVERY_TEAM, goalOf } from "./core/team.ts";
+import { answersOf, briefsOf, EVERY_TEAM, goalOf, planOf } from "./core/team.ts";
 import { mostOf, type Model, type Wishes } from "./core/types.ts";
 import { isPost, look } from "./office/look.ts";
 import { t3Access } from "./connectors/engine/t3-access.ts";
@@ -62,18 +62,18 @@ async function team({ place, since, repo }: { place: unknown; since?: unknown; r
     const seen = look(s), ids = new Set(seen.tasks.map((t) => t.id)), open = new Map(s.all("select * from asks where answer is null").map((a) => [a.id as number, a]));
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
     const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, { topics, board } = sizeOf(s);
-    const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
-    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, board, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), typed: typed(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
+    const plan = planOf(s), asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
+    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, board, briefs, plan: plan && { ...plan, briefs: briefsOf(plan) }, planning: Number(s.get("planning")) || null, goal_id: goalOf(s), said: said(s), typed: typed(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
-/** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. stopped, started: the whole team, and not its first start. passed, sent-back: they looked at a piece of work. */
+/** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan, which can have set a goal too. stopped, started: the whole team, and not its first start. passed, sent-back: they looked at a piece of work. */
 export type Said = { id: number; kind: "goal" | "tell" | "answer" | "changes" | "approved" | "passed" | "sent-back" | "stopped" | "started"; to: string; text: string; at: number; about: string | null; read: number | null; once: string | null; unmerged: string[] };
 const KINDS: Record<string, Said["kind"]> = { goal: "goal", tell: "tell", answer: "answer", "plan.approved": "approved", "task.passed": "passed", "task.sent_back": "sent-back", down: "stopped", up: "started" }, LATEST = 150;
 /** What the person said to the team, and not what they wrote in a session itself. `read` is when the message was handed over to the agent, or null while it waits. */
 function said(s: Store): Said[] {
   const lead = s.agents().find((a) => a.role === "coordinator"), known = new Map(calls(s) ? s.all("select log, id from once where log is not null").map((o) => [o.log as number, o.id as string]) : []);
   const started = s.one("select max(at) at from log where kind='agent.active' and json_extract(data,'$.name')=?", lead?.name ?? "")?.at ?? 0;
-  return s.all(`select * from log where actor='you' and kind in (${Object.keys(KINDS).map(() => "?").join()}) order by id desc limit ${LATEST}`, ...Object.keys(KINDS)).reverse().map((l) => {
+  return s.all(`select * from log where actor='you' and kind in (${Object.keys(KINDS).map(() => "?").join()}) and not (kind='goal' and json_extract(data,'$.plan') is not null) order by id desc limit ${LATEST}`, ...Object.keys(KINDS)).reverse().map((l) => {
     const d = JSON.parse(l.data), ask = l.kind === "answer" && s.one("select text, kind from asks where id=?", d.ask), task = l.kind.startsWith("task.") && s.task(d.id);
     const wake = d.wake && s.one("select delivered from wakes where id=?", d.wake);
     return { id: l.id, kind: ask && ask.kind === "plan" ? "changes" : KINDS[l.kind], to: d.to ?? lead?.name ?? "coordinator", text: l.kind === "task.passed" ? "" : d.text ?? d.note ?? "", at: l.at, about: task ? task.title : ask && ask.kind !== "plan" ? ask.text : null,

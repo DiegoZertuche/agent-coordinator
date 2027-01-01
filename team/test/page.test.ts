@@ -37,7 +37,7 @@ test("with an app, nothing that the team's program says names a command of the p
 test("without one, the commands are named as before", async () => {
   const x = await running(); x.store.set("started", "0"); await x.runner.tick(); dies(x, "coordinator"); x.t.resume(you); await x.runner.tick();
   assert.match(all(x).join("\n"), /`team resume`[^]*`team retry coordinator`/); x.store.set("goal_state", "finished");
-  assert.match(await why(() => x.t.plan(lead, plan as any)), /no goal to plan for[^]*`team goal "…"`/); assert.match(await why(() => x.t.pr(e1, "login", "t")), /`team prs on`/);
+  assert.match(await why(() => x.t.plan(lead, plan as any)), /there is no goal right now[^]*put "goal" beside "briefs"/); assert.match(await why(() => x.t.pr(e1, "login", "t")), /`team prs on`/);
 });
 test("one that could not start says what to do on the page", async () => {
   const x = await team(); await fromApp(x, "goal", { text: "ship it", reads: true }); await x.runner.tick(); await x.runner.tick();
@@ -70,16 +70,15 @@ test("what they write on the board says it too, from the app and on the board's 
 });
 test("an agent that tries what only the person can do hears which button does it", async () => {
   const x = await onPage(), no = async (f: () => unknown, button: string) => { const said = await why(f); assert.ok(said.includes(button), said); assert.doesNotMatch(said, COMMAND); };
-  await no(() => x.t.pr(e1, "login", "t"), BUTTONS.prs); await no(() => x.t.setGoal(lead, "more"), BUTTONS.goal); await no(() => x.t.approve(lead), BUTTONS.approve); await no(() => x.t.resume(lead), BUTTONS.goOn); await no(() => x.t.retry(lead, "engineer-1"), BUTTONS.again);
-  x.store.set("goal_state", "finished"); await no(() => x.t.plan(lead, plan as any), BUTTONS.goal);
+  await no(() => x.t.pr(e1, "login", "t"), BUTTONS.prs); await no(() => x.t.setGoal(lead, "more"), BUTTONS.approve); await no(() => x.t.approve(lead), BUTTONS.approve); await no(() => x.t.resume(lead), BUTTONS.goOn); await no(() => x.t.retry(lead, "engineer-1"), BUTTONS.again);
 });
-test("a wish without a goal: the coordinator is told to make no plan, and how the person sets one", async () => {
+test("a wish without a goal: the coordinator is told to send a plan that brings it, and never to ask for one first", async () => {
   const x = await onPage(); assert.doesNotMatch(boxes(x, "coordinator").at(-1)!, /No goal is set/); x.store.set("goal_state", "finished");
-  const last = () => wakes(x, "coordinator").at(-1)!, said = new RegExp(`No goal is set[^]*make no plan[^]*"${BUTTONS.goal}"[^]*to copy`);
+  const last = () => wakes(x, "coordinator").at(-1)!, said = /No goal is set[^]*team plan --begin[^]*"goal"[^]*do not ask them to set one first/;
   await fromApp(x, "tell", { agent: "coordinator", text: "Measure the roof too", reads: true }); assert.match(last(), said); assert.match(last(), /no terminal open/);
   await x.t.askPerson("coordinator", "Which size?", "question"); await fromApp(x, "answer", { id: 1, text: "Small", reads: true }); assert.match(last(), said);
   await fromApp(x, "tell", { agent: "engineer-1", text: "Thanks", reads: true }); assert.doesNotMatch(wakes(x, "engineer-1").at(-1)!, /No goal is set/);
-  await command(x.t, you, "tell", { agent: "coordinator", text: "And the door" }); assert.match(last(), /No goal is set[^]*`team goal "…"`/);
+  await command(x.t, you, "tell", { agent: "coordinator", text: "And the door" }); assert.match(last(), said);
 });
 test("whoever spoke last counts: an app, or the person's own command and office", async () => {
   const x = await running(); assert.equal(x.t.onPage(), false);
@@ -105,6 +104,6 @@ test("every text of the team's program that names a command of the person's has 
 test("the pages that agents begin with name such a command only beside its button", () => {
   const book = join(import.meta.dirname, "../playbook"), pages = ["PROTOCOL.md", ...readdirSync(join(book, "roles")).map((f) => `roles/${f}`)];
   for (const page of pages) for (const line of readFileSync(join(book, page), "utf8").split("\n")) if (COMMAND.test(line)) assert.match(line, /^\| /, `${page}: ${line}`);
-  const table = readFileSync(join(book, "roles/coordinator.md"), "utf8"); for (const button of [BUTTONS.goal, BUTTONS.approve, BUTTONS.changes, BUTTONS.again, BUTTONS.goOn, BUTTONS.prs, BUTTONS.limits]) assert.ok(table.includes(button), button);
+  const table = readFileSync(join(book, "roles/coordinator.md"), "utf8"); for (const button of [BUTTONS.approve, BUTTONS.changes, BUTTONS.again, BUTTONS.goOn, BUTTONS.prs, BUTTONS.limits]) assert.ok(table.includes(button), button);
   assert.match(readFileSync(join(book, "PROTOCOL.md"), "utf8"), /no terminal open/);
 });

@@ -25,12 +25,12 @@ You
   up / down                               start or stop the team. The first \`up\` in a folder does the setup too
   setup [--check CMD] [--protect GLOB,…] [--remote URL]
                                           only get this folder ready: git, the team's files, and the engine
-  goal TEXT                               say what you want done
+  goal TEXT                               say what you want done. You can also just tell the coordinator
   office [stop]                           see all your teams at work, answer them and talk to them, in your browser
   office --phone [off]                    the same on your phone, through Tailscale
   board                                   a link to sign in to the team's board
   status                                  goal, agents, tasks, and what waits for you
-  approve                                 accept the coordinator's plan
+  approve                                 accept the coordinator's plan, and the goal that it brings
   answer N TEXT · tell AGENT TEXT         answer a question, or talk to one agent
   pause / resume                          stop or restart waking agents
   open AGENT                              link to an agent's session
@@ -66,7 +66,7 @@ Everyone who does the work, and the coordinator
   role NAME TEXT                          (coordinator, or you) make a role for this project, or describe one anew
   model ROLE MODEL [--effort LEVEL]       (coordinator, or you) choose what new agents of a role run on. What you choose stays,
                                           and "default" as the model takes a choice back
-  plan JSON · report TEXT                 (coordinator)
+  plan --begin · plan JSON · report TEXT  (coordinator)
 
 Verifiers and checkers
   pass N TEXT · fail N TEXT               a verifier's verdict on finished work
@@ -76,7 +76,7 @@ TEXT can be "-" to read it from standard input.`;
 
 const argv = process.argv.slice(2), cmd = argv.some((a) => a === "--help" || a === "-h") ? "help" : argv.shift() ?? "help";
 const flags: Record<string, string | true> = {}, words: string[] = [], answers: string[] = [];
-const VALUE = ["base", "branch", "check", "effort", "protect", "remote", "thread", "title", "body", "add", "needs", "reviewer", "files", "done"], SWITCH = ["json", "verify", "phone"];
+const VALUE = ["base", "branch", "check", "effort", "protect", "remote", "thread", "title", "body", "add", "needs", "reviewer", "files", "done"], SWITCH = ["json", "verify", "phone", "begin"];
 for (let i = 0; i < argv.length; i++) {
   const m = argv[i].match(/^--([a-z]+)$/);
   if (m?.[1] === "answer") answers.push(argv[++i] ?? fail("--answer needs a value"));
@@ -214,6 +214,8 @@ async function report() {
   return handIn({ text: text(0) });
 }
 
+/** An earlier program takes `plan --begin` for a plan without any words. */
+const EARLIER = "this team still runs an earlier program, which takes no goal with a plan. If a goal is set, send the plan without one. If not, your person has to set it first: with \"Set the next goal\" at the end of the chat in their app, or with `team goal` if they use none. They can also start the team again, and it then runs the new program";
 const num = (s?: string) => (s === undefined ? undefined : Number(s));
 const list = (v: string | true | undefined) => (v === undefined ? undefined : String(v).split(",").filter((f) => f && f !== "none"));
 const long = (v: string | true | undefined) => (v === "-" ? readFileSync(0, "utf8") : v);
@@ -239,7 +241,8 @@ for (const c of ["open", "retry"]) run[c] = () => rpc(c, { agent: words[0] });
 for (const c of ["show"]) run[c] = () => rpc(c, { id: num(words[0]) });
 for (const c of ["pass", "fail", "block", "unblock", "cancel", "forget"]) run[c] = () => rpc(c, { id: num(words[0]), text: text(1) });
 run.ask = () => rpc("ask", { text: text(0), ...(answers.length && { answers }) });
-for (const c of ["goal", "plan", "note", "remember", "search"]) run[c] = () => rpc(c, { text: text(0) });
+run.plan = () => (flags.begin ? rpc("plan", { begin: true }).catch((e) => fail(/not valid JSON/.test(e.message) ? EARLIER : e.message)) : rpc("plan", { text: text(0) }));
+for (const c of ["goal", "note", "remember", "search"]) run[c] = () => rpc(c, { text: text(0) });
 for (const c of ["tasks", "branches", "memory", "roles", "models", "whoami", "approve", "pause", "resume", "board", "connect"]) run[c] = () => rpc(c);
 
 try { const out = await (run[cmd] ?? (() => fail(`there is no command "${cmd}". Try \`team help\``)))(); if (out) console.log(out); }

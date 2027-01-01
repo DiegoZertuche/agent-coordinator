@@ -17,19 +17,19 @@ export const briefOf = (t, id) => t.briefs.find((brief) => brief.id === id);
 
 // ---------- what it needs ----------
 const fold = (key, name, unfold, inner) => `<button class="fold" data-fold="${esc(key)}" data-k="f-${esc(key)}" aria-expanded="${unfold.has(key)}">${name}</button>${unfold.has(key) ? `<div class="rich" data-k="in-${esc(key)}">${inner}</div>` : ''}`;
-function planHTML(id, { briefs, roles, foot }, unfold) {
-  return `<ol class="plan">${briefs.map((brief, i) => `<li data-k="${id}-${i}"><div><b>${esc(brief.title)}</b><span>${esc(brief.line)}</span>${brief.more ? fold(`${id}-b${i}`, 'All of it', unfold, brief.more) : ''}</div></li>`).join('')}</ol>${
-    roles.map((role, i) => `<div class="newrole" data-k="${id}-r${i}"><p>New kind of agent: ${esc(role.name)}</p>${fold(`${id}-r${i}`, 'What it’s told', unfold, role.html)}</div>`).join('')}<div class="planfoot rich">${foot}</div>`;
+function planHTML(id, { goal, start, briefs, roles, foot }, unfold) {
+  return `${goal ? `<div class="forgoal" data-k="${id}-goal"><p>The goal</p><p class="goal">${esc(goal)}</p></div>` : ''}<ol class="plan">${briefs.map((brief, i) => `<li data-k="${id}-${i}"><div><b>${esc(brief.title)}</b><span>${esc(brief.line)}</span>${brief.more ? fold(`${id}-b${i}`, 'All of it', unfold, brief.more) : ''}</div></li>`).join('')}</ol>${
+    roles.map((role, i) => `<div class="newrole" data-k="${id}-r${i}"><p>New kind of agent: ${esc(role.name)}</p>${fold(`${id}-r${i}`, 'What it’s told', unfold, role.html)}</div>`).join('')}<div class="planfoot rich">${foot}${start ? `<p>${esc(start)}</p>` : ''}</div>`;
 }
 /** Whether nothing can be said to it: it isn't there, or its program is from an earlier version. */
 export const deaf = (t) => t.off || t.old;
 /** Why a tap on this card wasn't sent. */
 const noteHTML = ({ note }) => (note ? `<p class="why" role="status">${esc(note)}</p>` : '');
 /** What can be tapped, and the way to the user's own words. Only a button approves something. */
-function answersHTML(t, { id, picks, words, t3 }) {
+function answersHTML(t, { id, picks, words, t3, says }) {
   if (deaf(t)) return `<p class="waitsoff">You can answer once the team ${t.off ? 'runs' : 'was started'} again.</p>`;
   const own = (name, how) => `<button class="${how}" data-words="${esc(id)}" data-of="${esc(t.id)}" data-k="words-${esc(id)}">${name}</button>`;
-  const buttons = picks.map((pick, i) => `<button class="btn" data-card="${esc(id)}" data-pick="${i}" data-of="${esc(t.id)}" data-k="pick-${esc(id)}-${i}">${esc(pick)}</button>`).join('') + (t3 ? inT3(t3, `Open in T3${arrow('out')}`, 'class="btn"') : '')
+  const buttons = picks.map((pick, i) => `<button class="btn" data-card="${esc(id)}" data-pick="${i}"${says ? ` data-says="${esc(says)}"` : ''} data-of="${esc(t.id)}" data-k="pick-${esc(id)}-${i}">${esc(pick)}</button>`).join('') + (t3 ? inT3(t3, `Open in T3${arrow('out')}`, 'class="btn"') : '')
     + (words === 'changes' ? own('Ask for changes', 'btn second') : words === 'answer' && !picks.length ? own('Answer in your own words', 'btn') : '');
   return `${buttons ? `<div class="answers">${buttons}</div>` : ''}${words === 'answer' && picks.length ? own('Answer in your own words', 'own') : ''}`;
 }

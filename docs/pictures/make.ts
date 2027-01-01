@@ -47,7 +47,7 @@ const makes: Record<string, () => Promise<void>> = {
     const [mac, phone] = await Promise.all([stage(browser, { teams: true }), stage(browser, { teams: true, phone: true })]);
     await mac.page.getByText("Office", { exact: true }).first().click();
     await phone.page.getByText("Trail Map", { exact: true }).first().click();
-    await phone.page.getByRole("button", { name: /Approve/ }).first().waitFor();
+    await phone.page.getByRole("button", { name: "Start", exact: true }).first().waitFor();
     await pause(7000); // until everyone is where they work
     save("office", await draw(mac.page, devices(await mac.page.screenshot(), await phone.page.screenshot()), 2));
     await Promise.all([mac.close(), phone.close()]);

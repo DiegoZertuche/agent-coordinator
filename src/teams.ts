@@ -22,10 +22,13 @@ type Doing = "arriving" | "working" | "idle" | "review" | "awaiting-fix" | "aski
 export type Member = { name: string; role: string; watches: string | null; doing: Doing; /** In the middle of a turn, also while something of it waits for the user. */ busy?: boolean; /** Without an open brief. */ free?: boolean; question: string; waits: { why: string; until: number } | null; steps: { at: number; text: string }[]; task: { id: number; title: string; state: string } | null };
 export type Work = { id: number; title: string; role: string; state: string; holder: string | null; reviewer: string | null; verify: boolean; needs: number[]; files: string[]; body: string; note: string };
 export type Planned = { key: string; role: string; title: string; body?: string; done: string; files?: string[]; needs?: string[]; verify?: boolean; reviewer?: string; branch?: string };
+/** Where the work for a goal that comes with its plan would begin right now. `yours`: at what the user has. `without`: there too, but the last result isn't in that. `on`: at the last result, together with what they have.
+ * `clash`: as `on`, but git can't put them together, so the first piece of work does. `with` says what it puts together with that result. */
+export type Start = { is: "yours" | "without" | "on" | "clash"; last: string[]; with?: "yours" | "parts" | "both"; files?: string[]; look?: true };
 /** What agent-team says about a team. All text in it was written by agents. */
 export type TeamState = {
   goal: string | null; goal_state: string; paused: boolean; branch: string; asks: { id: number; /** When it was asked. Its number alone could be another one's, if the team was started over. */ at: number; /** Where it stands on the board. */ thread?: string | null; who: string; kind: string; about: string; text: string; answers: string[] }[];
-  done: number; total: number; report: string; agents: Member[]; briefs: Work[]; plan: { roles?: { name: string; text: string }[]; briefs: Planned[] } | null;
+  done: number; total: number; report: string; agents: Member[]; briefs: Work[]; plan: { /** What its yes sets too. Only one that the team’s own words showed with it. */ goal?: string; start?: Start; roles?: { name: string; text: string }[]; briefs: Planned[] } | null; /** Since when the coordinator writes a plan, or null. */ planning?: number | null;
   notes: { id: number; by: string; to: string; text: string }[]; topics: number; /** How many posts the team's board has. It goes up when there's something new to read there. */ board?: number; problems: string[];
   /** Which team it is. One that's started over in the same folder is another one. Empty if its program is from before that was said. */
   self: string;
@@ -77,14 +80,17 @@ export type Cmd = "write" | "tell" | "answer" | "goal" | "retry" | "pause" | "re
 export type Reply = { is: "done" } | { is: "down" } | { is: "old" } | { is: "refused"; why: string; gone: boolean } | { is: "failed"; why: string; stays?: true } | { is: "unknown" };
 /** What's known about a team. `run` is null before the first look, and `team` is what was last read, also when there's a problem now. `old`: its program runs from before this version, so nothing can be said to it.
  * `since` is when one that crashed was started, and `shares` whether its program can leave it to this app to tell the user.
+ * `brings`: whether a plan can bring its goal along. In a team whose program is from before that, the user sets the goal first. Null while nobody can tell.
  * `writes`: whether the user can write on its board from here. Null while nobody can tell, because its program doesn't run or hasn't answered yet. */
-export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean; writes?: boolean | null };
+export type Known = { run: Run | null; problem: Why | null; team: TeamState | null; old: boolean; since?: number | null; shares?: boolean; writes?: boolean | null; brings?: boolean | null };
 /** What a team's program has to understand in a call. One that ignores a part of it could take "ok" for a yes, or the same message twice. */
 const NEEDS = ["once", "of", "at", "yes", "after", "reads", "down"];
 /** This part is no more than a comfort, so a team without it is told everything else. */
 const shares = (takes: string[] = []) => takes.includes("told");
 /** A team from before this can be told everything else too. Its own board would take a message for an answer, so nothing goes there another way. */
 const writes = (takes: string[] = []) => takes.includes("board");
+/** Nor does this make a program too old. Without it a goal is set as before, and a plan that brings one gets no yes: it would start, and the goal would be left out without a word. */
+const brings = (takes: string[] = []) => takes.includes("goal");
 const isOld = (run: Run | undefined, takes: string[] = []) => run === "up" && !NEEDS.every((word) => takes.includes(word));
 
 const PROGRAM = fileURLToPath(new URL("../team/src/show.ts", import.meta.url));
@@ -152,8 +158,8 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** Its folder's name among what agent-team keeps. */
   placeOf(id: string): string { return this.#find(id).place; }
   of(id: string): Known {
-    const { run, problem, team, old, since, shares, writes } = this.#known.get(this.#find(id).id) ?? fresh();
-    return { run, problem, team, old, since, shares, writes };
+    const { run, problem, team, old, since, shares, writes, brings } = this.#known.get(this.#find(id).id) ?? fresh();
+    return { run, problem, team, old, since, shares, writes, brings };
   }
 
   /** Teams are read only while someone looks: a page, or the app itself for its alerts, which can take its time. Gives a way to stop looking. */
@@ -198,7 +204,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
   /** Makes a folder ready for a team, and says which team it is. It's on nobody's list by that. */
   setUp = (folder: string, told: Told): Promise<Acted> => this.#o.act({ do: "setup", folder, ...told }) as Promise<Acted>;
 
-  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. One that runs an older program is stopped first when it's started, also if all it can't do is take what's for its board. */
+  /** Starts a team on the list, changes what the user set for it, or looks whether its pull requests can work. One that runs an older program is stopped first when it's started, also if all it can't do is take what's for its board, or a goal with its plan. */
   async act(id: string, what: ForOne): Promise<Acted> {
     const { repo, place } = this.#find(id);
     let at: { place?: string };
@@ -207,7 +213,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     this.#find(id);
     if (what.do === "start") {
       await this.refresh(id);
-      const { old, writes } = this.of(id), ended = old || writes === false ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
+      const { old, writes, brings } = this.of(id), ended = old || writes === false || brings === false ? ((await this.#o.act({ do: "stop", repo, of: what.of })) as Acted) : null;
       if (ended?.no) return ended;
     }
     const done = (await this.#o.act({ ...what, repo })) as Acted;
@@ -232,7 +238,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
       await this.refresh(id);
       return { is: "down" };
     }
-    if (isOld(where.run, where.takes) || (cmd === "write" && where.run === "up" && !writes(where.takes))) return { is: "old" };
+    if (isOld(where.run, where.takes) || (cmd === "write" && where.run === "up" && !writes(where.takes)) || (args.start !== undefined && where.run === "up" && !brings(where.takes))) return { is: "old" };
     if (where.run !== "up" || !where.port || !where.dir) return { is: "unknown" };
     const reply = await this.#post(id, where.dir, where.port, JSON.stringify([cmd, args]));
     if (reply.is !== "unknown") await this.refresh(id);
@@ -358,7 +364,7 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
         entry.old = isOld(run, takes);
         entry.since = since ?? null;
         entry.shares = run === "up" && shares(takes);
-        if (run !== "quiet") entry.writes = run === "up" ? writes(takes) : null; // one that's only busy can still do what it could
+        if (run !== "quiet") [entry.writes, entry.brings] = run === "up" ? [writes(takes), brings(takes)] : [null, null]; // one that's only busy can still do what it could
         if (!same) [entry.team, entry.stamp] = [team, stamp];
       }
     } catch (error) {
@@ -368,11 +374,11 @@ export class Teams extends EventEmitter<{ change: []; asked: [place: string] }> 
     }
     entry.failed = entry.problem ? entry.failed + 1 : 0;
     entry.next = entry.problem ? performance.now() + Math.min(SELDOM, this.#o.every * 2 ** Math.min(entry.failed, 10)) : 0;
-    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp, entry.since, entry.shares, entry.writes]);
+    entry.said = JSON.stringify([entry.run, entry.old, entry.problem, entry.stamp, entry.since, entry.shares, entry.writes, entry.brings]);
     if (entry.said !== before || entry.problem !== had) this.emit("change");
   }
 }
-const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, writes: null, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
+const fresh = (): Entry => ({ run: null, problem: null, team: null, old: false, since: null, shares: false, writes: null, brings: null, stamp: undefined, said: "", asking: null, next: 0, failed: 0 });
 
 export type Homes = { home?: string; t3Home?: string | null };
 /** Where teams and their T3 are, as agent-team wants to know it. */

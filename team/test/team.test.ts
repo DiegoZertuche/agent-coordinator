@@ -476,7 +476,7 @@ test("the person is alerted when something waits for them and when the goal is m
 });
 test("every new goal gets a branch of its own, and the coordinator learns its name", async () => {
   const x = await running(); assert.equal(x.t.branch(), "team/result"); assert.match(x.t.setGoal(you, "changed my mind"), /team\/result`/); assert.equal(x.t.branch(), "team/result"); // the work goes on
-  await x.t.report(lead, "ok"); x.repo.behind = true; assert.match(x.t.setGoal(you, "next"), /team\/result-2`[\s\S]*`team\/result`, is not merged/); assert.match(wakes(x, "coordinator").at(-1)!, /next[\s\S]*git switch --detach team\/result-2/);
+  await x.t.report(lead, "ok"); x.repo.behind = true; x.store.set("start", "0123456789ab"); /* the branch has moved on since */ assert.match(x.t.setGoal(you, "next"), /team\/result-2`[\s\S]*`team\/result`, is not merged/); assert.match(wakes(x, "coordinator").at(-1)!, /next[\s\S]*git switch --detach team\/result-2/);
   x.repo.behind = false; x.t.setGoal(you, "the same, in other words"); assert.equal(x.t.branch(), "team/result-2"); x.repo.mine = "beef00112233"; x.t.setGoal(you, "I merged it now"); assert.equal(x.t.branch(), "team/result-3"); // nothing has begun, so it can still start from there
   x.t.brief(lead, B("one")); x.repo.mine = "abcd00112233"; x.t.setGoal(you, "a bit more"); assert.equal(x.t.branch(), "team/result-3"); x.t.cancel(lead, 1);
   await x.t.report(lead, "ok"); assert.doesNotMatch(x.t.setGoal(you, "fourth"), /not merged/);
