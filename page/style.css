@@ -260,6 +260,7 @@ article.doc { gap: 0; } .doc > .hint { margin-top: 8px; } .doc > .under { color:
 .seat { display: flex; flex-direction: column; align-items: center; border-radius: 10px; text-align: center; } .seat .name { font-size: 16px; line-height: 21px; max-width: 100%; } .seat .st { font-size: 13px; line-height: 19px; gap: 6px; } .seat .st .mark { width: 14px; height: 14px; }
 .room { position: relative; display: block; width: 100%; border: 2.5px solid var(--edge); border-radius: 12px; overflow: hidden; background: radial-gradient(var(--line) 1px, transparent 1.4px) 0 0 / 26px 26px #f0eee8; } .room canvas { display: block; } .sign { position: absolute; z-index: 1; left: 14px; top: 9px; display: block; } .sign .name { font-size: 20px; line-height: 26px; }
 .room.off { background: #cfd4e0; } .room.free { background: none; border: 2px dashed var(--idle); color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 12px; } .room.free .mark { color: var(--muted); }
+.states { display: flex; flex-wrap: wrap; column-gap: 14px; max-height: 1lh; overflow: hidden; font-size: 14px; line-height: 22px; } .states .st { max-width: 100%; } /* the second one goes to a line nobody sees if there's no room beside the first */
 
 /* a team's board, and the way there on the wall of its room */
 .board .link .t { white-space: normal; } .board .links .link { padding-block: 9px; } .board > header > .quiet:first-child { font-size: 14px; } .board .own { align-self: flex-start; margin: -10px 0 0; }

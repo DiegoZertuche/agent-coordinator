@@ -10,7 +10,7 @@ export function officeHTML({ desks, teams, phone }) {
   const callers = [...desks.filter((d) => d.says).map((d) => ({ ...d, picture: cast('list', d.seat, 'needs') })), ...teams.filter(needy).map((t) => ({ id: t.id, name: t.name, says: firstAsk(t).short, picture: cast('list', t.seat, 'needs') }))];
   const caller = (c) => `<button class="caller" data-project="${esc(c.id)}" data-k="c-${esc(c.id)}">${c.picture}<span class="bubble"><span class="name">${esc(c.name)}</span><span class="words">${esc(c.says)}</span></span></button>`;
   const seat = (d) => `<button class="seat" data-project="${esc(d.id)}" data-k="s-${esc(d.id)}">${d.says ? cast('deskonly', d.seat) : d.picture}<span class="name">${esc(d.name)}</span>${d.says ? '<span class="st">With you</span>' : `<span class="st ${d.mood}">${['working', 'needs', 'unsure'].includes(d.mood) ? mark(d.mood) : ''}<span class="t">${esc(d.state)}</span></span>`}</button>`;
-  const room = (t) => `<button class="room ${t.off ? 'off' : ''}" data-room-of="${esc(t.id)}" data-k="r-${esc(t.id)}" data-live><canvas class="floor" data-room="${esc(t.id)}" data-plan="${phone ? 'floor' : 'wide'}" data-live aria-hidden="true"></canvas><span class="sign"><span class="name" data-live>${esc(t.name)}</span>${stateHTML(t)}${worksHTML(t)}</span>${phone ? arrow() : ''}</button>`;
+  const room = (t) => `<button class="room ${t.off ? 'off' : ''}" data-room-of="${esc(t.id)}" data-k="r-${esc(t.id)}" data-live><canvas class="floor" data-room="${esc(t.id)}" data-plan="${phone ? 'floor' : 'wide'}" data-live aria-hidden="true"></canvas><span class="sign"><span class="name" data-live>${esc(t.name)}</span><span class="states" data-live>${stateHTML(t)}${worksHTML(t)}</span></span>${phone ? arrow() : ''}</button>`;
   return `<div class="building"><section class="front" aria-label="Front office" data-k="front">${phone ? '' : `<span class="youdesk" data-k="you">${cast('you')}</span>`}${
     callers.length ? `<div class="queue" data-k="queue">${callers.map(caller).join('')}</div>` : '<p class="nobody" data-k="nobody">Nobody needs you</p>'}${desks.length ? `<div class="desks" data-k="desks">${desks.map(seat).join('')}</div>` : ''}</section>
     <div class="rooms" data-k="rooms">${teams.map(room).join('')}<button class="room free" data-new data-k="new-room">${mark('add')}<span>New project</span></button></div></div>`;
@@ -34,14 +34,14 @@ function crewDesk(on, now, { seat, role, job }) {
 }
 /** Where things are in a room. `least` is how high it is with two rows of desks, and it grows with more. Above `sign` there's nothing but what the sign says, not even a mark over the coordinator's head. */
 const PLANS = {
-  // As the office shows it on a computer.
-  wide: { w: 585, least: 384, gap: 122, you: [503, 46], lead: [72, 128], table: [491, 206], door: [363, 380], board: [216, 8, 176], coffee: [552, 268], lounge: [404, 250, 164, 126], across: 2, desk: (s) => [72 + (s % 3) * 122, 228 + Math.floor(s / 3) * 82],
+  // As the office shows it on a computer. Its first desk begins at `top`, with whoever sits there and the mark over their head.
+  wide: { w: 585, top: 84, least: 384, gap: 122, you: [503, 46], lead: [72, 128], table: [491, 206], door: [363, 380], board: [216, 8, 176], coffee: [552, 268], lounge: [404, 250, 164, 126], across: 2, desk: (s) => [72 + (s % 3) * 122, 228 + Math.floor(s / 3) * 82],
     seat: (n) => [n % 2 ? 522 : 448, 290 + Math.floor(n / 2) * 70], met: [420, 72], asks: [[186, 146], [296, 146]], checks: [[552, 193], [474, 132]], checked: [[426, 193], [396, 140]] },
   // The same room for a phone: narrow, with the lounge below the desks.
   tall: { w: 390, sign: 106, gap: 130, you: [330, 50], lead: [66, 152], table: [195, 296], door: [196, 0], board: [16, 212, 358], coffee: [364, 0], lounge: null, across: 4, desk: (s) => [66 + (s % 3) * 130, 406 + Math.floor(s / 3) * 92],
     seat: (n, rows) => [58 + (n % 4) * 92, 420 + rows * 92 + Math.floor(n / 4) * 76], met: [330, 158], asks: [[196, 156]], checks: [[290, 292], [354, 292]], checked: [[100, 292], [36, 292]] },
   // One floor of the building, for the phone's office: the coordinator and the lounge above, whoever is busy below.
-  floor: { w: 366, gap: 122, lead: [58, 88], door: [360, 100], lounge: [130, 58, 226, 58], across: 5, desk: (s) => [58 + (s % 3) * 122, 172 + Math.floor(s / 3) * 82], seat: (n) => [156 + (n % 5) * 44, 88 + Math.floor(n / 5) * 46] },
+  floor: { w: 366, top: 44, gap: 122, lead: [58, 88], door: [360, 100], lounge: [130, 58, 226, 58], across: 5, desk: (s) => [58 + (s % 3) * 122, 172 + Math.floor(s / 3) * 82], seat: (n) => [156 + (n % 5) * 44, 88 + Math.floor(n / 5) * 46] },
 };
 /** Who is where. In the floor drawing everyone who isn't resting is at a desk. If a table has no place left, whoever comes later stays at the desk. */
 function placed(t, plan, inside) {
@@ -110,10 +110,12 @@ function room(c, now, shown) {
   [c.of, c.wide] = [t, c.clientWidth];
   const plan = c.dataset.plan, inside = c.dataset.inside === '1', wide = plan === 'wide', { P, out, desks, rows, h, more } = placed(t, plan, inside), r = devicePixelRatio || 1, cw = c.clientWidth, seatOf = (a) => (a.role === 'coordinator' ? t.seat : a.seat);
   // In the office a room fits its place. Inside, one with many people is as high as it has to be, and the hall scrolls.
-  const place = wide ? c.parentElement.clientHeight : 0, long = wide && inside && h > P.least, ch = wide ? (long ? Math.max(place, Math.round(h * Math.min(cw / P.w, 1.75))) : place) : Math.round(cw * h / P.w);
+  // What the sign says there stands above the first desk. A narrow room, or one that's small because many are in it, is drawn a little lower for that.
+  const sign = inside ? null : c.parentElement.querySelector('.sign'), low = sign ? sign.offsetTop + sign.offsetHeight : 0, under = (k) => (sign ? Math.max(0, low - P.top * k) : 0);
+  const place = wide ? c.parentElement.clientHeight : 0, long = wide && inside && h > P.least, ch = wide ? (long ? Math.max(place, Math.round(h * Math.min(cw / P.w, 1.75))) : place) : Math.round(cw * h / P.w + under(cw / P.w));
   if (c.clientHeight !== ch) { c.style.height = `${ch}px`; if (inside && !wide) c.parentElement.style.minHeight = `${ch}px`; }
   if (!shown) return;
-  const k = wide ? Math.min(cw / P.w, ch / h, 1.75) : cw / P.w, ox = wide ? (cw - P.w * k) / 2 : 0, oy = wide && inside ? Math.max(0, (ch - h * k) / 2.6) : 0;
+  const fits = wide ? Math.min(cw / P.w, ch / h, 1.75) : cw / P.w, k = wide && under(fits) ? Math.min(fits, (ch - low) / (h - P.top)) : fits, ox = wide ? (cw - P.w * k) / 2 : 0, oy = wide && inside ? Math.max(0, (ch - h * k) / 2.6) : under(k);
   if (c.width !== Math.round(cw * r) || c.height !== Math.round(ch * r)) { c.width = Math.round(cw * r); c.height = Math.round(ch * r); }
   drawOn(c); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height); ctx.setTransform(k * r, 0, 0, k * r, ox * r, oy * r);
   const label = (text, x, y, al = 'left') => { if (!inside) return; ctx.font = '10.5px "IBM Plex Mono", monospace'; ctx.fillStyle = C.grey; ctx.textAlign = al; ctx.fillText(text, x, y); ctx.textAlign = 'left'; };
@@ -130,8 +132,11 @@ function room(c, now, shown) {
   const spot = inside && c.parentElement.querySelector('.spot');
   if (spot) { const [x, y, w] = P.board; Object.assign(spot.style, { width: `${(w + 8) * k}px`, height: `${Math.max(44, 44 * k)}px`, transform: `translate(${ox + (x - 4) * k}px, ${oy + (y - 4) * k}px)` }); }
   const goal = plan === 'tall' && c.parentElement.querySelector('.hallsign p'); if (goal) trim(goal, P.sign * k);
-  // On a computer the board hangs beside the name of its room.
-  if (wide && !inside) { const name = c.parentElement.querySelector('.sign .name'); name.style.maxWidth = `${ox + (P.board[0] - 1) * k - name.parentElement.offsetLeft}px`; }
+  // On a computer the board hangs beside the name of its room, and beside the states too in a very large room or a very full one. Otherwise they end before your desk, or before whoever stands there.
+  if (wide && sign) {
+    const name = sign.querySelector('.name'), states = sign.querySelector('.states'), hangs = oy + (P.board[1] + 25) * k > sign.offsetTop + states.offsetTop + 2, met = [...out.values()].some(({ at }) => at === P.met);
+    for (const [el, end] of [[name, P.board[0] - 1], [states, hangs ? P.board[0] - 1 : met ? P.met[0] - 22 : P.you[0] - 46]]) el.style.maxWidth = `${ox + end * k - sign.offsetLeft}px`;
+  }
   // everyone, and their desks. Who stands further back is drawn first
   const dt = Math.min(.06, (now - lastDraw) / 1000), things = [], lead = t.agents.find((a) => a.role === 'coordinator'), seats = [...(lead ? [{ a: lead, at: P.lead }] : []), ...desks], key = `${plan} ${inside} ${t.id}`;
   const was = walks.get(key), here = was && now - was.at < 2000 ? was.who : null, who = new Map();

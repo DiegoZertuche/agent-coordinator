@@ -19,14 +19,16 @@ const TEAMS: Record<"Rests" | "Asks", Made> = { Rests: { agents: [{ name: "coord
 
 /** Makes the text larger, as a browser does that's set to. The page hears nothing of it. */
 const larger = (page: Page, percent: number) => page.evaluate((percent) => document.body.style.setProperty("-webkit-text-size-adjust", `${percent}%`, "important"), percent);
-/** Which of the things in a room this part of the page lies on. What's drawn is looked up in the drawing itself, in every pixel that's wholly behind it: where there's nothing, one sees through. */
-const under = (page: Page, part: string) => page.evaluate((part) => {
-  const el = document.querySelector(part)!, box = el.getBoundingClientRect(), place = el.closest(".hall, .room")!, canvas = place.querySelector<HTMLCanvasElement>("canvas.floor")!, floor = canvas.getBoundingClientRect(), k = canvas.width / floor.width;
+/** Which of the things in a room this part of the page lies on. What's drawn is looked up in the drawing itself, in every pixel that's wholly behind it: where there's nothing, one sees through. `letters` leaves out what's empty above and below them in the line of a state, where a sleeper's "z" may fade away. */
+const under = (page: Page, part: string, letters = false) => page.evaluate(({ part, letters }) => {
+  const el = document.querySelector(part)!, whole = el.getBoundingClientRect(), range = document.createRange();
+  if (letters) range.selectNodeContents(el.querySelector(".t")!.firstChild!);
+  const { top, bottom } = letters ? range.getBoundingClientRect() : whole, box = new DOMRect(whole.left, top, whole.width, bottom - top), place = el.closest(".hall, .room")!, canvas = place.querySelector<HTMLCanvasElement>("canvas.floor")!, floor = canvas.getBoundingClientRect(), k = canvas.width / floor.width;
   if (box.width === 0 || box.height === 0) return [];
   const on = [...place.querySelectorAll(".who, .spot, .arrow")].filter((other) => { const r = other.getBoundingClientRect(); return r.left < box.right && box.left < r.right && r.top < box.bottom && box.top < r.bottom; }).map((other) => other.getAttribute("data-agent") ?? other.getAttribute("class"));
   const { data } = canvas.getContext("2d")!.getImageData(Math.ceil((box.left - floor.left) * k), Math.ceil((box.top - floor.top) * k), Math.floor(box.width * k) - 1, Math.floor(box.height * k) - 1);
   return data.some((value, i) => i % 4 === 3 && value > 0) ? [...on, "the drawing"] : on;
-}, part);
+}, { part, letters });
 /** How many lines of a text show, out of how many, and whether "…" stands at the end of the last one. */
 const lines = (page: Page, part: string) => page.evaluate((part) => {
   const el = document.querySelector<HTMLElement>(part)!, box = el.getBoundingClientRect(), range = document.createRange();
@@ -162,5 +164,55 @@ for (const [where, size, width, height] of [["a large window", "wide", 1440, 900
     if (name === "Weather Desk") assert.equal(cut, false, "a short name stays whole");
   }
   await picture(page, `office-names-${width}`);
+});
+
+/** What a team's sign says about it: each state with whether it shows, and what it lies on. */
+const states = async (page: Page, id: string) => Promise.all([0, 1].map(async (n) => {
+  const looked = `looked-at-${n}`, one = page.locator(`[data-room-of="${id}"] .sign .st`).nth(n);
+  if (await one.count() === 0) return null;
+  const mark = await one.evaluate((el, looked) => { el.id = looked; const r = el.getBoundingClientRect(), p = el.parentElement!.getBoundingClientRect(), t = el.querySelector(".t")!; return { text: el.textContent!.trim(), shows: r.bottom <= p.bottom + 1, top: Math.round(r.top), cut: t.scrollWidth > t.clientWidth }; }, looked);
+  const on = mark.shows ? await under(page, `#${looked}`, true) : [];
+  await one.evaluate((el) => el.removeAttribute("id"));
+  return { ...mark, on };
+}));
+const COMPUTERS = [[1920, 1080], [1440, 900], [1280, 800], [1280, 650], [1180, 800], [1100, 768], [1024, 768], [820, 1180]], PHONES = [[390, 844], [360, 740], [320, 640], [744, 1133], [844, 390], [390, 844, 200], [320, 640, 150]];
+for (const [width, height, text = 100] of [...COMPUTERS, ...PHONES]) test(`in the office both states of a team stand on one line, and on nothing in its room (${width}×${height}, text at ${text}%)`, async (t) => {
+  const many = (n: number) => ({ goal: "Sing.", agents: [{ name: "coordinator" }, ...Array.from({ length: n }, (_, i) => ({ name: `engineer-${i + 1}`, busy: true }))] });
+  const teams: Record<string, [Made, string[]]> = {
+    Asks: [MADE["Recipe Box"], ["Asks you", "2 at work"]], Met: [{ ...MADE["Choir Site"], agents: [{ name: "coordinator" }, { name: "engineer-1", busy: true }] }, ["Goal met", "1 at work"]],
+    Works: [MADE["Weather Desk"], ["5 at work"]], Plan: [{ ...MADE["Recipe Box"], question: undefined, plan: MADE["Trail Map"].plan }, ["Has a plan for you", "2 at work"]], Many: [{ ...many(11), question: "Which day? I’d take Friday." }, ["Asks you", "11 at work"]],
+    Crowd: [{ ...many(19), question: "Which day? I’d take Friday." }, ["Asks you", "19 at work"]], ManyMet: [{ ...MADE["Choir Site"], ...many(11) }, ["Goal met", "11 at work"]],
+    Waits: [{ goal: "Sing.", agents: [{ name: "coordinator" }, { name: "engineer-1", busy: true }] }, ["1 at work"]], ManyWait: [many(11), ["11 at work"]],
+  };
+  // A coordinator whose turn broke off waits at its own desk, with a mark over its head.
+  const phone = PHONES.some(([w, h]) => w === width && h === height), { page, ids } = await start(t, { size: phone ? "phone" : "wide", still: true, solo: false, names: [], extra: (stand) => Object.fromEntries(Object.entries(teams).map(([name, [made]]) => { const team = stand.make(name, made); if (/wait/i.test(name)) team.keeps.set("broke:coordinator", "1"); return [name, team]; })) });
+  await page.setViewportSize({ width, height });
+  if (text !== 100) await larger(page, text);
+  await page.getByRole("tab", { name: "Office" }).filter({ visible: true }).click();
+  for (const [name, [, says]] of Object.entries(teams)) {
+    await page.locator(`[data-room-of="${ids[name]}"]`).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.evaluate(() => dispatchEvent(new Event("resize")));
+    await drawn(page);
+    const [first, second] = await states(page, ids[name]);
+    assert.deepEqual([first, second].filter(Boolean).map((one) => one!.text), says);
+    assert.deepEqual([first!.shows, first!.on], [true, []], `${name}: what comes first is there`);
+    if (text === 100) assert.equal(first!.cut, false, `${name}: and it's whole`); // larger text may end with "…"
+    if (second?.shows) assert.deepEqual([second.top, second.cut, second.on], [first!.top, false, []], `${name}: the other one is beside it, whole`);
+    if (second && text === 100 && !(name === "Plan" && [320, 360, 820].includes(width)) && !(name === "Crowd" && !phone)) assert.ok(second.shows, `${name}: both have room`);
+    assert.ok(await page.locator(`[data-room-of="${ids[name]}"] canvas`).evaluate((c: HTMLCanvasElement) => c.getContext("2d")!.getImageData(0, c.height - 2, c.width, 2).data.every((value) => value === 0)), `${name}: nothing is cut off below`);
+  }
+  await picture(page, `office-states-${width}x${height}-${text}`);
+});
+
+test("in the office the only room in a tall window is so large that its board hangs beside the states, and they end before it", async (t) => {
+  const { page, ids } = await start(t, { size: "wide", still: true, solo: false, names: [], extra: (stand) => ({ Plan: stand.make("Plan", { ...MADE["Recipe Box"], question: undefined, plan: MADE["Trail Map"].plan }) }) });
+  await page.setViewportSize({ width: 800, height: 1280 });
+  await page.getByRole("tab", { name: "Office" }).filter({ visible: true }).click();
+  await page.locator(".states").waitFor();
+  await drawn(page);
+  const [first, second] = await states(page, ids.Plan);
+  assert.deepEqual([first!.shows, first!.cut, first!.on], [true, false, []]);
+  assert.deepEqual(second!.on, []);
+  await picture(page, "office-states-800x1280");
 });
 });
