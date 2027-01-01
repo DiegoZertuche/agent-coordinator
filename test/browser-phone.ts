@@ -65,11 +65,16 @@ describe("the page on a phone", { concurrency: 4 }, () => {
   });
 
   test("35 silent seconds count as lost, and a connection that only has nothing new doesn't", async (t) => {
-    const { page, between, line } = await open(t, chat(), { size: "phone", away: true, beat: 200, before: (page) => page.clock.install() });
+    const { page, between, line } = await open(t, chat(), { size: "phone", away: true, beat: 200, before: async (page) => {
+      await page.clock.install();
+      await page.routeWebSocket(/\/api\/road$/, () => {}); // the second road opens and says nothing: if it brought the news first, the page would go back to the usual way with a new connection
+    } });
+    const connections = () => between.asked.filter((what) => what === "GET /api/live").length;
     /** The page has heard from the Mac again, which has nothing new, and what it does then is done: it only reads on after that. */
     const heard = () => page.evaluate(() => (window as any).heard as number), hears = async () => { const before = await heard(); await until("it hears from the Mac", async () => (await heard()) >= before + 2); };
     await page.locator(".project").click();
     await hears();
+    const before = connections(); // a slow start can take more than one
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 20_000)); // from here on its time passes only when the test says so
     for (let i = 0; i < 3; i++) {
       await hears();
@@ -77,7 +82,7 @@ describe("the page on a phone", { concurrency: 4 }, () => {
     }
     await hears();
     assert.equal(await line.isVisible(), false);
-    assert.equal(between.asked.filter((what) => what === "GET /api/live").length, 1, "still the first connection");
+    assert.equal(connections(), before, "still the same connection");
     between.set("asleep");
     // The last word from before may only just get to the page, and then the silence starts later.
     await until("36 seconds went by without a word", async () => { const before = await heard(); await page.clock.fastForward(36_000); return (await heard()) === before; });

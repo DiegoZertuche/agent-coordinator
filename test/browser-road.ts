@@ -22,10 +22,12 @@ const stopClock = async (page: Page) => page.clock.pauseAt(await page.evaluate((
 /** The page on a phone, in another project and put away, with a clock that only the test moves. */
 async function start(t: TestContext, log?: (line: string) => void) {
   const { threads, board } = team();
-  let held: Route[] | null = null, usual: string[] = [], roads = 0, gone = 0, news: Request[] = [], stuck: { opens: boolean; said: string[] } | null = null;
+  let begun = false, held: Route[] | null = null, usual: string[] = [], roads = 0, gone = 0, news: Request[] = [], stuck: { opens: boolean; said: string[] } | null = null;
   const app = await open(t, threads, { size: "phone", away: true, board, log, before: async (page) => {
     await page.clock.install();
     await page.routeWebSocket(/\/api\/road$/, (road) => {
+      // While the page starts, this one says nothing. If it brought the first news, as on a slow computer, the page would later wait for a while before it goes back to the usual way.
+      if (!begun) return;
       roads++;
       const now = stuck;
       if (!now) return void road.connectToServer();
@@ -45,6 +47,7 @@ async function start(t: TestContext, log?: (line: string) => void) {
   await away(page);
   await until("it has said that it was put away", () => usual.includes("/api/here"));
   await stopClock(page);
+  begun = true;
   return {
     ...app,
     /** From now on nothing on the usual way gets an answer, whatever it is. */
