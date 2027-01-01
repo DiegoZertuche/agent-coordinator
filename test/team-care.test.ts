@@ -382,10 +382,12 @@ function held(teams: Teams) {
 }
 
 test("a team that runs is stopped first, and archived only once it is", async (t) => {
-  const { care, teams, id, cmds, away, archive, still } = await archiving(t);
+  const { care, teams, id, cmds, away, archive, still } = await archiving(t), steps: unknown[] = [];
+  // Each step is looked at when it happens. One of the two taps can take so long that the other has done it all by then.
+  care.on("change", () => steps.push([care.of(id).doing, away()]));
   await Promise.all([archive(), archive()]);
-  assert.deepEqual([care.of(id), away()], [{ doing: "stopping", problem: null }, false]);
   await still();
+  assert.deepEqual(steps, [["stopping", false], [null, true]]);
   assert.deepEqual([teams.of(id).run, cmds(), away(), care.of(id).problem], ["stopped", ["down"], true, null]);
 });
 
