@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { Agent, Choice, Limits, Made, Messages, Model, Post, Role, Task, Wishes } from "./types.ts";
 import { pickedOf, chosen, same, says } from "./models.ts";
+import { BUTTONS } from "./page.ts";
 import { mostOf } from "./types.ts";
 import { Store } from "./store.ts";
 import type { Code } from "./code.ts";
@@ -56,8 +57,10 @@ const ASLEEP = 30_000;
 const NEVER_CAME = 5 * 60_000;
 /** A call that puts something on the board for the person, from before it goes out until the team has read all of it there. `left`: how the posts read that it has not read yet. `ids`: which ones these are, once the board has said so. */
 type Saying = { at: number; thread: string | null; left: string[]; ids?: string[] };
+/** Said to an agent of a person who uses an app. */
+export const ON_PAGE = " They use the app's page and have no terminal open. What only they can do is a button there, so name that, and never a `team` command.";
 /** Where the person reads what an agent answers them. It ends every message from them. */
-const where = (reads: boolean, thread?: string | null, more = "") => `\n\n(They ${reads ? "read this session, so an answer here reaches them." : `did not write this in your session, so they do not see what you say there. An answer reaches them with \`team post "…"${thread ? ` --thread ${thread}` : ""}\`.`}${more})`;
+const where = (reads: boolean, thread?: string | null, more = "") => `\n\n(They ${reads ? `read this session, so an answer here reaches them.${ON_PAGE}` : `did not write this in your session, so they do not see what you say there. An answer reaches them with \`team post "…"${thread ? ` --thread ${thread}` : ""}\`.`}${more})`;
 /** Cut short, but not what `where` says. */
 const shorter = (s: string, n: number) => { const at = s.length > n ? s.lastIndexOf("\n\n(They ") : -1; return at < 0 ? short(s, n) : short(s.slice(0, at), n) + s.slice(at); };
 /** Marks text from the runner, so agents and hooks can tell it from anyone else's. */
@@ -134,6 +137,7 @@ export class Team {
   }
   private running = new Map<string, Promise<string>>();
   private calling = new AsyncLocalStorage<{ id: string; kept: boolean }>();
+  private speaking = new AsyncLocalStorage<boolean>();
   /** What git did so far for the change being written: branches it made, and those it brought work into. */
   private fresh: { name: string; at: string }[] = [];
   private landed: { branch: string; commit: string; from: string }[] = [];
@@ -245,6 +249,24 @@ export class Team {
   calls(agent: string, why: "alert" | "talk") { this.store.set("calls:" + agent, why); }
   /** Whether the engine should let the person's phone ring for the turn of this agent that ends now. An alert that another program brings to the phone would ring twice. */
   rings(agent: string): boolean { const why = this.store.get("calls:" + agent), t = this.teller(); return !!why && !(why === "alert" && t?.phone); }
+
+  // ---- where the person is ----
+
+  /** Whether the person uses an app that speaks to the team for them. Whoever spoke last counts: each call of such an app has an ID or says which team it is for, and one of the person's own command or of the office has neither. An app that tells the person what the team has for them says so every few minutes, and that counts too. */
+  onPage(): boolean { return this.speaking.getStore() ?? this.store.get("page") === "1"; }
+  /** A call from the person. What it says to agents goes by it already, but it's only written down once it went through: one that's refused changes nothing. */
+  async spoke(byApp: boolean, f: () => Promise<string>): Promise<string> {
+    const reply = await this.speaking.run(byApp, f);
+    if (byApp !== this.onPage()) try { this.store.set("page", byApp ? "1" : null); } catch (e) { console.error(e); } // the call counts, and the next one writes it down
+    return reply;
+  }
+  /** How the person does what only they can. */
+  private how(onPage: string, otherwise: string): string { return this.onPage() ? onPage : otherwise; }
+  /** For a coordinator that hears from the person while no goal is set. Nobody can plan or start anything then, whatever they ask for. */
+  private unset(agent: string): string {
+    if (this.store.agent(agent)?.role !== "coordinator" || this.store.get("goal_state") === "active") return "";
+    return ` No goal is set now. If they want something done, make no plan yet, because the team would refuse it. Say in one or two sentences that you are ready and that they set it as the next goal ${this.how(this.store.get("goal") ? `with the button "${BUTTONS.goal}" at the end of this chat` : "by writing it in this chat", "with `team goal \"…\"`")}, and give them its text in a block of its own, ready to copy.`;
+  }
 
   // ---- alerts ----
 
@@ -416,8 +438,8 @@ export class Team {
       const id = this.store.run("insert into asks(agent,text,thread,kind,at,answers) values(?,?,?,?,?,?)", agent, text, p.thread, kind, at, answers.length ? JSON.stringify(answers) : "").lastInsertRowid;
       this.raise(`ask:${id}`, `${agent} needs you: ${short(text, 180)}`);
       // The program has no session, and only the end of an agent's turn rings the person's phone. When a session itself needs them, the engine says so.
-      const c = this.store.agents().find((a) => a.role === "coordinator");
-      if (agent === "runner" && !kind.startsWith("session:") && c?.state === "active") this.wake(c.name, `From the program that runs the team, for your person:\n${quote(text)}\n\nThey hear of it on their phone only when you say it. Tell them in a few words, with what you know that helps them decide, and end your turn.`, "pass", at);
+      const c = this.store.agents().find((a) => a.role === "coordinator"), button = ({ hours: BUTTONS.goOn, agent: BUTTONS.again, loop: BUTTONS.letThem } as Record<string, string>)[kind.split(":")[0]];
+      if (agent === "runner" && !kind.startsWith("session:") && c?.state === "active") this.wake(c.name, `From the program that runs the team, for your person:\n${quote(text)}\n\nThey hear of it on their phone only when you say it. Tell them in a few words, with what you know that helps them decide${this.onPage() && button ? `, and that the button "${button}" on its card does it. Name no command` : ""}, and end your turn.`, "pass", at);
       this.store.log(agent, "ask", { text, kind }); this.calls(agent, "alert");
     }); } catch (e) {
       try { await this.messages.post("runner", "this needs no answer: it did not go through. If it is asked again, that is a new question.", p.thread); } catch { /* what went wrong first counts */ }
@@ -453,7 +475,7 @@ export class Team {
       }
       this.store.run("update asks set answer=? where id=?", text, a.id);
       const to = this.store.agent(a.agent) ? a.agent : this.coordinator().name;
-      const wake = this.wake(to, `${FROM_YOU}, answering "${short(a.text, 160)}":\n${text}${where(reads, a.thread)}`, "you");
+      const wake = this.wake(to, `${FROM_YOU}, answering "${short(a.text, 160)}":\n${text}${where(reads, a.thread, this.unset(to))}`, "you");
       this.store.log("you", "answer", { ask: a.id, text, to, wake });
     });
   }
@@ -462,15 +484,15 @@ export class Team {
     if (by.role !== "person") refuse("only your person can do this. Use `team post` and mention the agent");
     if (!text.trim()) refuse("the message is empty");
     if (!this.store.agent(agent)) refuse(`there is no agent called ${agent}`);
-    if (this.stopped(agent)) refuse(`${agent} has stopped. Tell the coordinator instead, or write in its session (\`team open ${agent}\`)`);
+    if (this.stopped(agent)) refuse(`${agent} has stopped. Tell the coordinator instead, or write in its session${this.how("", ` (\`team open ${agent}\`)`)}`);
     const news = `your person told ${agent}: ${text}`, leave = (how: string) => this.oneStep(() => this.store.log("you", "tell", { to: agent, text, wake: this.wake(agent, `${FROM_YOU}:\n${text}${how}`, "you") }));
     if (reads) {
       const plan = this.store.agent(agent)!.role === "coordinator" && YES.test(text) && !!this.store.get("plan"); // it reads like one, and is none
-      leave(where(true, null, plan ? " This does not approve your plan. It still waits for them, so if that is what they meant, tell them that nobody has started, and that they can approve it where it is shown." : ""));
+      leave(where(true, null, plan ? " This does not approve your plan. It still waits for them, so if that is what they meant, tell them that nobody has started, and that they approve it with the button \"" + BUTTONS.approve + "\" on its card." : this.unset(agent)));
       await this.announce("runner", news, [agent]);
     } else {
       const p = await this.say("runner", news, [agent]);
-      leave(where(false, p.thread));
+      leave(where(false, p.thread, this.unset(agent)));
     }
     return `told ${agent}`;
   }
@@ -505,7 +527,7 @@ export class Team {
     const by = this.store.one("select author from posts where thread=? order by rowid", p.thread)!.author as string, asks = this.openAsks();
     const to = known.length ? known : [this.able(by) ? by : this.coordinator().name], unclear = asks.some((a) => a.thread === p.thread) || (YES.test(p.text) && asks.length);
     const more = unclear ? " It approves nothing and answers no question that waits for them. If it reads like that, tell them that it still waits, and that they can answer it where it is shown." : "";
-    for (const m of to) this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}${where(false, p.thread, more)}`, "you");
+    for (const m of to) this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}${where(false, p.thread, `${this.how(ON_PAGE, "")}${more}${this.unset(m)}`)}`, "you");
     this.headline(p, to);
   }
 
@@ -523,7 +545,7 @@ export class Team {
         this.store.log("core", "error", { what: "answer", message: (e as Error).message });
       }
       const to = known.length ? known : asks.length ? [] : [this.coordinator().name];
-      for (const m of to) this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}`, "you");
+      for (const m of to) this.wake(m, `${FROM_YOU}, on the board in thread ${p.thread}:\n${p.text}${this.onPage() ? `\n\n(${ON_PAGE.trim()})` : ""}`, "you");
       return this.headline(p, [...to, ...asks.map((a) => (this.store.agent(a.agent) ? a.agent : this.coordinator().name))]);
     }
     if (p.author === "runner") return p.mentions.includes("you") ? undefined : this.headline(p, told); // the core already queued any wake that goes with its own posts
@@ -684,7 +706,7 @@ export class Team {
   /** Someone is about to open a pull request for one of the team's branches, or has: then `url` is where it is. Returns the branch that goes online. */
   async pr(by: Actor, name: string, title: string, url?: string): Promise<string> {
     if (!leads(by) && !works(by.role)) refuse("the coordinator opens a pull request, or whoever did the work");
-    if (!this.mayOpen()) refuse("your person has not allowed the team to open pull requests. Only they can, with `team prs on` in their own terminal, so ask them. Until then, have the branch ready, and tell them in the report what the pull request should say");
+    if (!this.mayOpen()) refuse("your person has not allowed the team to open pull requests. Only they can, " + this.how(`on the app's page under "${BUTTONS.prs}"`, "with `team prs on` in their own terminal") + ", so ask them. Until then, have the branch ready, and tell them in the report what the pull request should say");
     if (!this.ours().includes(name) || !this.code.exists(name)) refuse(`"${name}" is not a branch of the team. \`team branches\` shows those`);
     if (this.code.has(this.store.get("start") ?? "HEAD", this.code.at(name))) refuse(`there is nothing in \`${name}\` yet`);
     if (!title.trim()) refuse("give the pull request a title, and say in --body what changed, why, and how it was tested");
@@ -1094,7 +1116,7 @@ export class Team {
 
   /** `after` is the number of the goal that the person had in front of them, 0 for none. */
   setGoal(by: Actor, text: string, after?: number, reads = false) {
-    if (by.role !== "person") refuse("only your person sets the goal");
+    if (by.role !== "person") refuse(`only your person sets the goal${this.how(`, with the button "${BUTTONS.goal}" in the chat with the coordinator`, "")}`);
     if (!text.trim()) refuse("say what you want done");
     if (after !== undefined && after !== goalOf(this.store)) gone("another goal was set in the meantime");
     this.recall();
@@ -1134,7 +1156,7 @@ export class Team {
     return "paused. Agents that are working finish their turn, and nobody is woken until `team resume`.";
   }
   resume(by: Actor) {
-    if (by.role !== "person") refuse("only your person can resume the team");
+    if (by.role !== "person") refuse(`only your person can resume the team${this.how(`, with the button "${BUTTONS.goOn}" on its card or under "${BUTTONS.power}"`, "")}`);
     this.store.set("paused", null); this.store.set("started", String(Date.now())); this.store.log("you", "resume");
     this.store.run("update asks set answer='resumed' where kind='hours' and answer is null");
     return "resumed";
@@ -1152,7 +1174,7 @@ export class Team {
   }
   /** Give an agent whose session failed, or never proved its guardrails, a fresh start. */
   retry(by: Actor, name: string) {
-    if (by.role !== "person") refuse("only your person can restart an agent");
+    if (by.role !== "person") refuse(`only your person can restart an agent${this.how(`, with the button "${BUTTONS.again}"`, "")}`);
     const a = this.store.agent(name) ?? refuse(`there is no agent called ${name}`);
     if (!["failed", "unguarded"].includes(a.state)) refuse(`${name} is ${a.state}, so there is nothing to restart`);
     if (a.workdir) this.store.run("delete from guards where workdir=?", a.workdir);
@@ -1166,7 +1188,7 @@ export class Team {
   async plan(by: Actor, p: Plan) { this.planning++; try { return await this.propose(by, p); } finally { this.planning--; } }
   private async propose(by: Actor, p: Plan) {
     if (by.role !== "coordinator") refuse("only the coordinator proposes a plan");
-    if (this.store.get("goal_state") !== "active") refuse("there is no goal to plan for");
+    if (this.store.get("goal_state") !== "active") refuse(`there is no goal to plan for.${this.unset(by.name)}`);
     const wrong = oddIn(p); if (wrong.length) refuse(`the plan cannot be shown like this. Correct it and send all of it again:\n${wrong.map((why) => `- ${why}`).join("\n")}`);
     const briefs = (p.briefs ?? []).map(given), roles = p.roles ?? [], seen = new Set<string>();
     if (!briefs.length) refuse("the plan has no briefs");
@@ -1192,7 +1214,7 @@ export class Team {
       this.store.run("update asks set answer='replaced by a new plan' where kind='plan' and answer is null");
       this.store.set("plan", JSON.stringify(p));
     });
-    return "the plan is with your person. End your turn; nothing starts until they approve.";
+    return `the plan is with your person. ${this.onPage() ? `It has the buttons "${BUTTONS.approve}" and "${BUTTONS.changes}" there, so name no command. ` : ""}End your turn; nothing starts until they approve.`;
   }
   /** The branches that these briefs lead to, because that is how the person gets the work. */
   private endsIn(briefs: Plan["briefs"]): string {
@@ -1207,7 +1229,7 @@ export class Team {
     return `It starts with ${and(kinds.map(count).filter((c) => c !== 0)) || "nobody new"}.${wait ? ` The other ${wait === 1 ? "brief waits" : `${wait} briefs wait`} for that work or for a free place.` : ""}`;
   }
   async approve(by: Actor) {
-    if (by.role !== "person") refuse("only your person can approve a plan");
+    if (by.role !== "person") refuse(`only your person can approve a plan${this.how(`, with the button "${BUTTONS.approve}" on its card`, "")}`);
     if (this.planning) refuse("a new plan is on its way to you, so this one does not count now");
     const p = JSON.parse(this.store.get("plan") ?? refuse("there is no plan waiting for you")) as Plan;
     // One from before each part was checked.
@@ -1259,7 +1281,7 @@ export class Team {
     try { await this.messages.post(by.name, `summary: @you ${text}`); }
     catch (e) {
       const why = (e as Error).message; this.store.log("core", "error", { what: "report", message: why });
-      return `The goal is finished, and nothing has to be done again. But your report is not on the board: ${why}. So give your person the report here, in your last message. \`team office\` shows it to them too.`;
+      return `The goal is finished, and nothing has to be done again. But your report is not on the board: ${why}. So give your person the report here, in your last message. ${this.how("The app", "`team office`")} shows it to them too.`;
     }
     return "reported. The goal is finished.";
   }

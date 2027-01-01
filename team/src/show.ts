@@ -63,7 +63,7 @@ async function team({ place, since, repo }: { place: unknown; since?: unknown; r
     const briefs = s.tasks().filter((t) => ids.has(t.id)).map((t) => ({ id: t.id, title: t.title, role: t.role, state: t.state, holder: t.holder ?? t.assignee, reviewer: t.reviewer, verify: t.verify, needs: t.needs, files: t.files, body: t.body, note: t.note }));
     const { posts: _posts, tasks: _tasks, notes, ...rest } = seen, { topics, board } = sizeOf(s);
     const asks = rest.asks.map((a) => { const row = open.get(a.id)!; return { ...a, about: row.kind as string, text: row.text as string, answers: answersOf(row) }; });
-    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, board, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
+    return { ...now, stamp, team: { ...rest, self: s.get("self") ?? "", asks, notes, topics, board, briefs, plan: JSON.parse(s.get("plan") ?? "null"), goal_id: goalOf(s), said: said(s), typed: typed(s), reports: reports(s), talks: talks(s), alerts: alerts(s), set: own && set(own, s) } };
   } catch { return { problem: "unreadable" as Problem }; } finally { s.close(); }
 }
 /** goal, tell, answer, changes: their words, the last ones to a plan. approved: they said yes to a plan. stopped, started: the whole team, and not its first start. passed, sent-back: they looked at a piece of work. */
@@ -80,6 +80,8 @@ function said(s: Store): Said[] {
       read: wake ? wake.delivered : l.kind !== "goal" || lead?.state === "active" ? Math.max(l.at, l.kind === "goal" ? started : 0) : null, once: known.get(l.id) ?? null, unmerged: d.unmerged ?? [] };
   });
 }
+/** When the person last wrote in the coordinator's session itself, or null. Their words stay there, and answer nothing that is open here. */
+const typed = (s: Store): number | null => s.one("select max(at) at from log where kind='direct' and json_extract(data,'$.to')=?", s.agents().find((a) => a.role === "coordinator")?.name ?? "")?.at ?? null;
 /** What the person has to hear of, as long as it is open or nobody has told them. `about` is `ask:` or `report:` with the number of that, or `notice` for what needs nothing from them.
  *  `due` is until when the team waits for the program that tells the person, before it does so itself. A notice has its text here, because nothing else says it.
  *  told: here, by the team's own notification. there: by the program that said so. off: by nobody, because the person has turned those of the team off. null: not yet. `when` is when that was. */

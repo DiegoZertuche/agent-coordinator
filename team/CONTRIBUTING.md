@@ -24,6 +24,7 @@ The program itself needs no packages, only the type check does.
 | `src/core` | the team, briefs, rules and limits, and the runner that decides who wakes |
 | `src/connectors` | what plugs into the core: `messages/` and `engine/` |
 | `src/guardrails` | the hooks and deny rules for Claude Code |
+| `src/core/page.ts` | what the person's own things are called on the page of an app. Once one speaks for the team (`onPage` in `src/core/team.ts`), no text may send them to a terminal: `test/page.test.ts` checks it |
 | `src/office` | the page that shows your teams |
 | `src/show.ts` | shows teams to another program on the same computer, as lines of JSON. It only reads, and needs no key. Such a program sends what its person says to the team's own port, with an ID (`once`) so that nothing counts twice, and with which team (`of`) and which question (`at`) it is for. What the person writes on the board from there (`write`) stands there as theirs, but approves and answers nothing. If it tells its person itself what the team has for them (`alerts`), it says so with `told`: for how many seconds, whether that reaches a phone, and the numbers of those it is done with |
 | `src/act.ts` | does for another program what the person may do with a team that need not run: set one up, start it, change its settings, and say yes to T3. One question as JSON, one answer. In an agent's session it only looks |

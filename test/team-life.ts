@@ -107,7 +107,7 @@ export class TeamLife {
     };
     if (cmd === "tell" && agent !== lead) return then(busy ? "Got it. I’ll take that in before I hand in my work." : "Got it. I’m free right now, so I’ll look at it straight away.");
     if (cmd === "tell") return then(plan && /\b(approve|approved|yes|go ahead|start|ok|okay)\b/i.test(args.text) ? "A message doesn’t count as your yes, so nobody has started. Tap “Approve the plan” below, and we begin."
-      : asks ? `Got it. My ${plan ? "plan" : "question"} still waits for you below.` : keeps.get("goal_state") === "finished" ? "Glad to hear from you. Set the next goal whenever you like, and I’ll make a plan for it." : "Got it. I’ll pass it on to whoever it’s about, and tell you here when there’s news.");
+      : asks ? `Got it. My ${plan ? "plan still waits for you below" : "question still waits for you under Briefs"}.` : keeps.get("goal_state") === "finished" ? "Glad to hear from you. Set the next goal whenever you like, and I’ll make a plan for it." : "Got it. I’ll pass it on to whoever it’s about, and tell you here when there’s news.");
     if (cmd === "goal") return then("Good. I’ve read what’s there, and this is how I’d do it.", () => { team.plan(planFor(args.text)); });
     if (cmd === "retry" || answered?.kind.startsWith("agent:")) {
       const name = cmd === "retry" ? agent : answered!.kind.split(":")[1];

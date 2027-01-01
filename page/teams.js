@@ -5,6 +5,10 @@ import { cast } from './robots.js';
 
 /** How a team is, with its mark. */
 export const stateHTML = (t, short) => `<span class="st ${t.mood}">${t.mood === 'resting' ? '' : mark(t.mood)}<span class="t">${esc(short ? t.state.replace(' for you', '') : t.state)}</span></span>`;
+/** Who works meanwhile. It stands beside what the team needs. */
+export const worksHTML = (t) => (t.works ? `<span class="st working">${mark('working')}<span class="t">${esc(t.works)}</span></span>` : '');
+/** The one shown where there's room for one: the first in the chat, or else the first there is. */
+export const firstAsk = (t) => t.asks.find((ask) => !ask.away) ?? t.asks[0];
 /** Whether it waits for the user, and nothing says that it can't hear them. */
 export const needy = (t) => t.mood === 'needs';
 const face = (t, a) => cast('worker', a.seat, t.off ? (t.mood === 'unsure' ? 'unsure' : 'stopped') : a.mark === 'needs' ? 'needs' : a.mark === 'next' ? 'resting' : 'working');
@@ -44,24 +48,28 @@ export function needHTML(t) {
 }
 function needCard(t, ask) {
   const plan = ask.plan, n = plan?.briefs.length;
-  return `<section class="need" ${slot(ask.id)}><button class="whose" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}-${esc(ask.id)}">${cast('team', t.seat, t.mood)}<span class="name">${esc(t.name)}</span>${arrow()}</button><div class="ask"><p class="q">${esc(ask.q)}</p>${
+  return `<section class="need" ${slot(ask.id)}><button class="whose" data-project="${esc(t.id)}" data-k="p-${esc(t.id)}-${esc(ask.id)}">${cast('team', t.seat, t.mood)}<span class="name">${esc(t.name)}</span>${worksHTML(t)}${arrow()}</button><div class="ask"><p class="q">${esc(ask.q)}</p>${
     plan ? `<p class="why">${n === 1 ? 'One piece' : `${n} pieces`} of work. Nothing starts before you say yes.</p>` : ''}${ask.kind === 'question' ? '' : noteHTML(ask)}${
     ask.kind === 'question' ? `${ask.html ? `<div class="rich">${ask.html}</div>` : ''}${noteHTML(ask)}${answersHTML(t, ask)}`
       : `<div class="answers"><button class="btn" data-project="${esc(t.id)}" data-k="read-${esc(ask.id)}">${plan ? 'Read the plan' : 'Read it'}</button></div>`}</div></section>`;
 }
 
-const canGo = (t) => t.mood === 'met' && !deaf(t);
 const NEXT = '<div class="answers" data-k="next"><button class="btn" data-words="goal" data-k="set-goal">Set the next goal</button></div>';
+/** Its cards in the chat. Those that are away have left it. */
+const inChat = (t) => cardsOf(t, t.asks.filter(({ away }) => !away), t.settled.filter(({ card, away }) => card.startsWith('a') && !away));
+/** Whether the report of a goal is the last thing in the chat. Then it has the button for the next one, and otherwise that's at the end, where the user is. */
+export const endsIn = (t, talk, id) => talk.order.at(-1) === id && talk.items.get(id)?.who === 'report' && !inChat(t).length;
 /** The end of the coordinator's chat: how far the team is, what it needs from you, and whether the coordinator is answering. */
 export function endHTML(t, talk, unfold) {
-  const cards = cardsOf(t, t.asks, t.settled.filter(({ card }) => card.startsWith('a')));
+  const cards = inChat(t);
   return `${t.line ? `<p class="end" data-k="line" role="status">${esc(t.line)}</p>` : ''}${t.gone ? `<div class="answers" data-k="gone"><button class="btn second" data-off-team="${esc(t.id)}">Take it off the list</button></div>` : ''}${
     t.trouble.map((line, i) => `<p class="end" data-k="trouble-${i}">${esc(line)}</p>`).join('')}${cardsHTML(t, cards, unfold)}${
-    canGo(t) && ![...talk.items.values()].some(({ who }) => who === 'report') ? NEXT : ''}${typing(talk, cards.some(({ card }) => card))}`;
+    t.next && !endsIn(t, talk, talk.order.at(-1)) ? NEXT : ''}${typing(talk, cards.some(({ card }) => card?.agent === talk.agent))}`;
 }
-export const typing = (talk, asks = false) => (talk.replying && !asks ? `<div class="typing" data-k="dots">${DOTS}</div>` : '');
-/** What the team says about a goal it met. The latest one leads on to the next goal. */
-export const metHTML = (t, { html }, latest) => `<p class="q">The goal is met</p><div class="rich">${html}</div>${latest && canGo(t) ? NEXT : ''}`;
+/** `held`: its own session waits for the user, so it can't go on. */
+export const typing = (talk, held = false) => (talk.replying && !held ? `<div class="typing" data-k="dots">${DOTS}</div>` : '');
+/** What the team says about a goal it met. The one that the chat ends in leads on to the next goal. */
+export const metHTML = (t, { html }, last) => `<p class="q">The goal is met</p><div class="rich">${html}</div>${last && t.next ? NEXT : ''}`;
 
 // ---------- an agent and a brief ----------
 const briefLink = (brief) => `<li data-k="go-${brief.id}"><button class="row link" data-brief="${brief.id}">${mark(brief.state)}<span class="t">${esc(brief.title)}</span>${arrow()}</button></li>`;
@@ -95,9 +103,10 @@ export function teamPanelHTML(t, { tab, open, unfold }) {
     return all.length ? `<section><ul>${all.map((a) => `<li data-k="row-${esc(a.id)}"><button class="row" data-agent="${esc(a.id)}" ${current(a.id)}>${face(t, a)}<span class="t">${esc(a.name)}</span><span class="side">${esc(a.words)}</span></button></li>`).join('')}</ul></section>`
       : `<p class="none">${t.off || t.briefs.length ? 'Nobody is here.' : 'Nobody yet. Agents come once you approve a plan.'}</p>`;
   }
+  const waits = cardsOf(t, t.asks.filter(({ away }) => away), t.settled.filter(({ away }) => away), `${t.id} briefs`);
   const of = (...states) => t.briefs.filter((brief) => states.includes(brief.state)), row = (b) => `<li data-k="row-${b.id}"><button class="row" data-brief="${b.id}" ${current(b.id)}>${mark(b.state)}<span class="t">${esc(b.title)}</span></button></li>`;
   const group = (key, title, all) => (all.length ? `<section data-k="${key}"><h2>${title}</h2><ul>${all.map(row).join('')}</ul></section>` : ''), done = of('done');
-  return `${t.goal ? `<section data-k="goal"><h2>Goal</h2><p class="goal">${esc(t.goal)}</p></section>` : ''}${t.briefs.length
+  return `${waits.length ? `<section data-k="needs"><h2>Needs you</h2>${cardsHTML(t, waits, unfold)}</section>` : ''}${t.goal ? `<section data-k="goal"><h2>Goal</h2><p class="goal">${esc(t.goal)}</p></section>` : ''}${t.briefs.length
     ? `${group('working', 'Working', of('working', 'asks'))}${group('review', 'Being checked', of('review'))}${group('next', 'Waiting', of('next'))}${done.length ? `<section data-k="done"><button class="fold" data-fold="briefs" data-k="f-briefs" aria-expanded="${unfold.has('briefs')}">Done</button>${unfold.has('briefs') ? `<ul>${done.map(row).join('')}</ul>` : ''}</section>` : ''}`
     : t.mood === 'unsure' ? '' : '<p class="none">The work shows up here once you approve a plan.</p>'}`;
 }

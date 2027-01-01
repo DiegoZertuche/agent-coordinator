@@ -218,7 +218,10 @@ If the user writes instead of tapping, here or in T3, the coordinator closes the
 - **`coord` says in one line** which questions are open but no longer in the chat: when it asks, when it brings one back, and when it runs alone.
 - **Permission requests, T3's own questions and suggested changes** are apart from this. They stay in the chat until they're answered, and answering one doesn't move on from a question.
 - **What is stored** (`passed` in the database) is why each question left. A newer question and an answer note it as they come. `src/left.ts` notes that the user wrote something, because T3 sends only the last turns of a chat after a restart. If the user wrote in T3 while the app was off, it reads further back. What counts is when they wrote it, not when it got its turn: a question asked while a message waited stays. T3 only knows when a message got there. So the app notes for each of the last messages when the user pressed Send (`sendings`), and a question asked while the message or its files were on their way stays too. Each line of the page's live data carries the time on this Mac (`at`), and the page sends back the last one it had when the user tapped (`saw`). So a phone's own clock and the way here don't count, however long it takes, and a question that hadn't got to the page yet stays. A tap on an answer says it too. Without it, or if it makes no sense, a message counts from when it got here, less the time its files took. Alerts go by the same times: a reply that came while the user's words were on their way to the coordinator, a thread or a team still alerts, and so does one that came while an answer waited for Undo. For old turns T3 doesn't say when that was ([findings.md](findings.md#small-faults-from-daily-use)), so the app takes the earliest it can have been. `lastWrote` keeps the last such time and `shownAgain` when a question was brought back, never earlier than that. So it stays even if the clock was set back.
-- **A team's cards stay as they are.** Its coordinator waits for each answer, and they have no other place.
+- **A team's coordinator** follows the same rule with what it asks with `team ask`. Such a question waits above the goal under **Briefs** once the talk has moved on, and the button "Briefs" or the tab has the red dot. Nothing is stored for it: `passed` in `src/team-answers.ts` works it out from what the team keeps, each time. So nothing brings one back into the chat but Undo.
+  - One thing is different: for what the user wrote in T3 itself, a team only knows when its coordinator began to read it. So a question that was asked while such a message waited in T3 leaves the chat too.
+  - Everything else stays in the chat until it's settled, because it approves or spends something or holds someone up: a plan, work to check, a limit, hours that are over, an agent that failed, a session that waits in T3.
+  - What the user writes never answers the question. It stays open in the team, and its row and the office still say that the team needs them.
 
 ## A thread
 
@@ -360,8 +363,19 @@ A project has either a coordinator or a team of [agent-team](../team/README.md).
 - **The answer** is what the agent says in its own thread in T3, so it shows whether or not the agent posts it on the board. That was the reason for this chat: agent-team's office shows only what is on the board. An agent is told with each message, answer, goal and changed brief where the user reads what it says to it, also when a long one is repeated after a summary.
 - **Whose thread it is** comes from the team, and `src/gate.ts` checks it again with every item: the team is on the list, the thread is that agent's, and it sits in the T3 project of the team's folder. A coordinator's thread, a linked one, and one that two agents name are never shown, whatever the team says. One that's on the screen goes as soon as that's true of it. A thread that T3 has archived can be read too. The coordinator's is followed while a page is open, and another agent's from the moment someone opens it.
 - **What shows as the user's words** is what they sent through the team, with the time the agent read it, and what they wrote in T3 itself. What the team's program and other agents send into a thread is left out, because T3 marks it as not from the user.
-- **Without a goal** the box sets the first one. After a met goal, "Set the next goal" does. A goal goes along with the one that stood on the page, so it can't replace another one that was set meanwhile.
+- **Without a goal** the box sets the first one. After a met goal, "Set the next goal" does, whatever else waits for the user. It stands in the report if the chat ends with that, and otherwise below the last message. A goal goes along with the one that stood on the page, so it can't replace another one that was set meanwhile.
 - **Words for a card or a goal** have a draft of their own. When that card or goal is gone, they go back to the message box, below what's there already, and a line says that nothing was sent. That happens on every page, also while another project is open.
+
+- **Whoever works looks like it,** also while something waits for the user or the goal is met. Beside "Asks you" the row, the room's sign and the phone's home say who is at work. In the chat the dots show while the coordinator is at it, unless its own session waits for the user. In the office it then sits at its desk, and its question still stands at yours.
+- **A session that waits holds something up only if its agent has an open brief.** Without one, "waits for you in T3" stands on that agent's own page only: no card in the chat, no "Needs you" and no alert from the app. The coordinator's own session always counts.
+
+### What agents tell the user to do
+
+- **On the page everything is a button,** and the user may have no Terminal open. So agents name the button, and agent-team's own commands only for someone who doesn't use the app.
+- **How a team knows:** every call of the app has an ID or says which team it's for, and agent-team's command and office send neither. Whoever spoke last counts (`onPage` in `team/src/core/team.ts`). If the app tells the user what the team has for them, it says so every few minutes, and that counts too.
+- **Where it says so:** at the end of what an agent is told first, below each message from the user, in what the team refuses, and in what its program asks the user or has the coordinator pass on. The names of the buttons are in `team/src/core/page.ts`, and a test looks for them on the page.
+- **A wish after a met goal** can't be planned, because there's no goal. The coordinator is told to say how the user sets it as the next one, with its text ready to copy.
+- **A team whose program is from an earlier version** still says some of it with commands. The app takes those out of cards, the board and the lines in the chat. What its coordinator writes itself stays as it is, until the team is stopped and started again.
 
 ### Answering a team
 
@@ -431,7 +445,7 @@ All teams share one access to T3, apart from the app's own. With it they settle 
 - **Disconnect** is done once T3 itself refuses the old access. The app ends an access by its own ID, through T3's command, which goes by T3's data folder. So it also works after T3 came back at another port. Teams can't use an access from another port, and the page says that T3 still has it.
 - **If it breaks off halfway,** the file `t3-connecting.json` is still there. It also stays if T3 doesn't end the old access after a renewal. The page says that T3 may still have an access nobody uses, and the next Connect or Disconnect ends it, along with a code that wasn't used. The access that's in use is never ended by that, so a Connect that fails leaves it as it was.
 
-**The office** draws only what the team keeps. Whoever works sits at a desk, whoever rests is in the lounge, whoever checks something is at the review table, whoever asks a colleague stands beside the desks, and a coordinator with something for the user stands at the user's desk. Someone walks only when that changes. With less motion asked for, they're just there.
+**The office** draws only what the team keeps. Whoever works sits at a desk, whoever rests is in the lounge, whoever checks something is at the review table, whoever asks a colleague stands beside the desks, and a coordinator with something for the user stands at the user's desk, unless it's at work. Someone walks only when that changes. With less motion asked for, they're just there.
 
 **The list** has whoever needs the user first: coordinators, then teams. On a computer it holds still while it's pointed at or used with the keyboard, and sorts itself a moment later. The red marks show at once. [Archived projects](#an-archived-project) are in a closed group after all of it.
 
@@ -694,7 +708,7 @@ At startup and on reconnecting, the server compares T3's version with those it w
 
 ## Where it differs from the mockups
 
-- On the phone, the red dot is only on the tab where a card is: Chat, or Tasks for a question that has left the chat. In the mockup one question marks two tabs. On a computer the button "Tasks" has it too while the panel is closed.
+- On the phone, the red dot is only on the tab where a card is: Chat, or Tasks for a question that has left the chat. In the mockup one question marks two tabs. On a computer the button "Tasks" has it too while the panel is closed. For a team it's Briefs instead of Tasks.
 - Undo after an answer lasts 5 seconds. In the mockup it stays.
 - A chat opens at the first unread message, not always at the end.
 - The box on a thread's page writes to the thread. In the mockup it writes to the coordinator. The line above it says who it's for, and turns it.
@@ -731,7 +745,7 @@ From [the mockup with teams](../mockup/index.html), with pictures in [`look/scre
 - **An answer in one's own words** goes at once, as every message does. In the mockup it has Undo.
 - **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan".
 - **One line at the end of the chat** says how far the team is.
-- **Reports of earlier goals** stay in the chat. Only the latest one has "Set the next goal".
+- **Reports of earlier goals** stay in the chat. "Set the next goal" is there once: in the report if that's the last thing in the chat, and otherwise at its end.
 - **More to answer,** because it happens: work the user checks, an agent that failed, hours that are over, a resting thread, a limit, and a session that waits in T3.
 - **"Waiting to be read"** under a message, until the agent has it.
 - **A tap that isn't through yet** says so in place of its card. One that wasn't sent says why on the card.

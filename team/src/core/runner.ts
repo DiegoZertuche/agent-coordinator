@@ -60,7 +60,7 @@ export class Runner {
     const s = this.team.store, h = this.team.limits.hours_per_goal;
     if (s.get("goal_state") !== "active" || s.get("paused") || Date.now() - Number(s.get("started")) < h * 3600_000) return;
     s.set("paused", "hours"); s.log("runner", "pause", { hours: h });
-    await this.team.askPerson("runner", `the team has worked on this goal for ${h} hours, which is the limit. I paused it. Run \`team resume\` to give it another ${h}.`, "hours");
+    await this.team.askPerson("runner", `the team has worked on this goal for ${h} hours, which is the limit. I paused it. ${this.team.onPage() ? `If they go on, they have another ${h}.` : `Run \`team resume\` to give it another ${h}.`}`, "hours");
   }
 
   private setAgent(a: Agent, f: Partial<Agent>) {
@@ -93,8 +93,8 @@ export class Runner {
     if (st.state === "failed") {
       this.setAgent(a, { state: "failed" });
       const freed = this.team.dropAgent(a.name, `${a.name}'s session failed`);
-      if (a.role === "coordinator") await this.team.askPerson("runner", `the coordinator's session failed, and the team cannot continue without it. \`team retry ${a.name}\` starts a new one.`, "agent:" + a.name);
-      else if (a.role === "checker") await this.team.messages.post("runner", `${a.name}'s session failed, so nobody follows ${a.watches} now. The work goes on. \`team retry ${a.name}\` starts a new one.`);
+      if (a.role === "coordinator") await this.team.askPerson("runner", `the coordinator's session failed, and the team cannot continue without it.${this.team.onPage() ? "" : ` \`team retry ${a.name}\` starts a new one.`}`, "agent:" + a.name);
+      else if (a.role === "checker") await this.team.messages.post("runner", `${a.name}'s session failed, so nobody follows ${a.watches} now. The work goes on.${this.team.onPage() ? "" : ` \`team retry ${a.name}\` starts a new one.`}`);
       else this.team.wake(this.team.coordinator().name, `${a.name}'s session failed.${freed.length ? ` Task ${freed.map((t) => t.id).join(", ")} goes to someone else.` : ""}`);
       return;
     }
@@ -143,7 +143,7 @@ export class Runner {
     }
     if (st.unsafe || !seen) {
       this.setAgent(a, { state: "unguarded" });
-      await this.team.askPerson("runner", `I did not start ${a.name}: ${st.unsafe ?? "the repo's hooks did not run in its session, so its deny rules are probably not active either"}. When that is fixed, run \`team retry ${a.name}\`.`, "agent:" + a.name);
+      await this.team.askPerson("runner", `I did not start ${a.name}: ${st.unsafe ?? "the repo's hooks did not run in its session, so its deny rules are probably not active either"}. When that is fixed, ${this.team.onPage() ? "start it again here" : `run \`team retry ${a.name}\``}.`, "agent:" + a.name);
       return;
     }
     this.setAgent(a, { state: "active" });

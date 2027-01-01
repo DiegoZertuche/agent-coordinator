@@ -33,6 +33,11 @@ test("what waits for the person is with the agent it is about, and says what kin
   assert.deepEqual([doing(x).coordinator, doing(x)["engineer-2"], doing(x)["engineer-1"]], ["asking", "stuck", "idle"]);
   await x.t.approve(you); assert.deepEqual(look(x.store).asks.map((a) => a.kind), ["question", "session"]);
 });
+test("a coordinator with something for the person can be at work, but not while its own session waits for them", async () => {
+  const x = await running(), seen = () => { const { doing, busy } = look(x.store).agents.find((a) => a.role === "coordinator")!; return [doing, busy]; }; await x.t.ask(lead, "which region?"); x.store.set("activity:coordinator", "idle"); assert.deepEqual(seen(), ["asking", false]);
+  x.store.set("activity:coordinator", "busy"); assert.deepEqual(seen(), ["asking", true]);
+  await x.t.askPerson("runner", "coordinator is waiting for you in its own session", "session:coordinator"); assert.deepEqual(seen(), ["asking", false]);
+});
 test("an agent that waits says what for and until when, until it works again", async () => {
   const x = await running(); x.t.brief(lead, { to: "engineer", title: "a", done: "b", files: ["a.ts"] }); await x.runner.tick(); const at = Date.now(); x.t.wait(e1, 30, "the training run"); const by = Date.now(), seen = () => look(x.store).agents.find((a) => a.name === "engineer-1")!;
   x.store.set("activity:engineer-1", "busy"); assert.equal(seen().doing, "working"); x.store.set("activity:engineer-1", "idle"); assert.equal(seen().doing, "waiting"); assert.equal(seen().waits!.why, "the training run"); const until = seen().waits!.until - 30 * 60_000; assert.ok(until >= at && until <= by, `${at} ${until} ${by}`);
@@ -66,4 +71,9 @@ test("a step is said in plain words", () => {
   assert.equal(s("Edit", { file_path: "/w/engineer-1/src/a.ts" }), "Edits src/a.ts"); assert.equal(s("Read", { file_path: "/a.ts" }), "Reads a.ts"); assert.equal(s("Write", { file_path: "/x/y/z/b.ts" }), "Writes z/b.ts");
   assert.equal(s("WebSearch", { query: "GRPO 2026" }), "Searches the web: GRPO 2026"); assert.equal(s("WebFetch", { url: "https://arxiv.org/abs/1" }), "Reads https://arxiv.org/abs/1"); assert.equal(s("Task", { description: "Look around" }), "Look around"); assert.equal(s("Odd", { a: 1 }), "Uses Odd");
   assert.equal(step("Bash", '{"command":"python3 - <<E\\nprint(\\"hi\\")\\n and it is cut he'), "Runs: python3 - <<E"); assert.equal(step("Grep", undefined), "Uses Grep"); // what is recorded of a step can be cut short, or missing
+});
+test("an agent without an open brief is free, also of one that was left from the goal before", async () => {
+  const x = await running(), free = (name: string) => look(x.store).agents.find((a) => a.name === name)!.free; assert.deepEqual([free("engineer-1"), free("engineer-2")], [true, true]);
+  x.t.brief(lead, { to: "engineer", title: "one", done: "ok", files: [] }); x.t.dispatch(); assert.deepEqual([free("engineer-1"), free("engineer-2")], [false, true]);
+  x.store.set("goal_from", "99"); assert.equal(free("engineer-1"), false); x.store.run("update tasks set state='done'"); assert.equal(free("engineer-1"), true);
 });

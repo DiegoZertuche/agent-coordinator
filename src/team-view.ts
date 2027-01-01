@@ -2,11 +2,11 @@
 import { render } from "./markdown.ts";
 import { NOTE } from "./answers.ts";
 import type { TeamEntry, TeamTap } from "./store.ts";
-import { cardOf, choicesOf, isHidden, planOf, stuckOf, wordsFor } from "./team-answers.ts";
+import { cardOf, choicesOf, isHidden, passed, planOf, stuckOf, wordsFor } from "./team-answers.ts";
 import { questionOf, type TalkItem } from "./team-chat.ts";
 import type { Talk } from "./talks.ts";
 import { LIMITS, type Care } from "./team-care.ts";
-import type { Known, Member, Planned, Settings, TeamState, Work } from "./teams.ts";
+import type { Known, Member, Planned, Said, Settings, TeamState, Work } from "./teams.ts";
 
 export type Mark = "needs" | "working" | "review" | "asks" | "next" | "done";
 /** `line` is everything about a brief in one go, `more` its own words, files and branch. */
@@ -14,20 +14,20 @@ export type ShownPlan = { briefs: { title: string; line: string; more: string | 
 /**
  * What waits for the user. `q` is one line, `short` the same for a bubble, and `html` the rest. `picks` can be tapped, and `words` says what the user's
  * own words would be. `agent` is who it's about, if it's not the whole team, `t3` leads to where only T3 can take the answer, and `note`
- * says why a tap on it wasn't sent.
+ * says why a tap on it wasn't sent. One that's `away` has left the chat, and waits above the briefs.
  */
-export type ShownAsk = { id: string; kind: "plan" | "question" | "other"; q: string; short: string; html: string | null; plan: ShownPlan | null; picks: string[]; words: "answer" | "changes" | null; agent: string | null; t3: string | null; note: string };
+export type ShownAsk = { id: string; kind: "plan" | "question" | "other"; q: string; short: string; html: string | null; plan: ShownPlan | null; picks: string[]; words: "answer" | "changes" | null; agent: string | null; t3: string | null; note: string; away: boolean };
 /** A tap that Undo can still take back. `undo` is null for a line that only says something: it's on its way, or nothing was sent. */
-export type ShownTap = { id: string; card: string; text: string; undo: true | null };
+export type ShownTap = { id: string; card: string; text: string; undo: true | null; away: boolean };
 export type ShownBrief = { id: string; title: string; state: Mark; html: string; done: string; who: string[]; by: string | null; note: string };
 /** `slot` is the desk someone has for good, or null for who has none. `checker` is the face of whoever reads along, and whether that one is at work. */
 export type ShownAgent = { id: string; name: string; role: "coordinator" | "verifier" | "worker"; job: string; seat: number; slot: number | null; at: "desk" | "rest" | "review" | "asks" | "you" | "met"; words: string; mark: Mark; brief: string | null; steps: string[]; note: string; says: string; checker: { seat: number; busy: boolean } | null };
 /** `by` is whose choice counts for a kind of work, and `else` what it would be without the user's. A model's name is only for the page to send back. */
 export type ShownSet = { limits: Record<string, number>; fits: number; prs: boolean; models: { name: string; label: string; efforts: string[]; usual: string | null; old: boolean }[]; roles: { role: string; name: string; by: "you" | "coordinator" | "usual" | null; on: { model: string; effort?: string } | null; else: { model: string; effort?: string } | null }[]; may: string[] | null; broken: boolean };
 export type ShownTeam = {
-  id: string; name: string; seat: number; /** Which team it is, for whatever is done to it. */ self: string; mood: "needs" | "working" | "resting" | "paused" | "met" | "stopped" | "unsure"; state: string;
+  id: string; name: string; seat: number; /** Which team it is, for whatever is done to it. */ self: string; mood: "needs" | "working" | "resting" | "paused" | "met" | "stopped" | "unsure"; state: string; /** Who works meanwhile, if something waits for the user or the goal is met. */ works: string | null; /** Its goal is met and it can take the next one, whatever else waits. */ next: boolean;
   /** Nobody is there, or nobody knows. */
-  off: boolean; /** It isn't there any more. */ gone: boolean; /** Its program is from before this version, so it can't be told anything. */ old: boolean; goal: string | null; line: string; trouble: string[]; asks: ShownAsk[]; settled: ShownTap[]; /** Agents that can't go on although nothing asks about it. */ restarts: ShownAsk[];
+  off: boolean; /** It isn't there any more. */ gone: boolean; /** Its program is from before this version, so it can't be told anything. */ old: boolean; goal: string | null; line: string; trouble: string[]; asks: ShownAsk[]; settled: ShownTap[]; /** What only stands on an agent's own page: that it can't go on although nothing asks about it, or that its session waits and holds nothing up. */ restarts: ShownAsk[];
   /** Whether it runs, and why the last start or stop didn't work. */
   /** `sure`: not while its program doesn't answer, because then nobody can tell whether it runs. */
   power: { is: "up" | "stopped" | "starting" | "stopping" | "unsure"; sure: boolean; paused: boolean; problem: string | null };
@@ -38,11 +38,11 @@ export type ShownTeam = {
 };
 
 type ShownItem = { of: TalkItem; json: string };
-const blank = { html: null, plan: null, picks: [], words: null, agent: null, t3: null, note: "" };
+const blank = { html: null, plan: null, picks: [], words: null, agent: null, t3: null, note: "", away: false };
 /** What stands where a card was, until the team has it. Only what Undo can still take back says that it's done. A note stays for a while, if its card is gone. */
-const settledOf = (taps: TeamTap[], down: boolean): ShownTap[] => taps.flatMap(({ id, target, state, label, why, endedAt }): ShownTap[] =>
+const settledOf = (taps: TeamTap[], down: boolean, away: Set<string>): ShownTap[] => taps.flatMap(({ id, target, state, label, why, endedAt }): Omit<ShownTap, "away">[] =>
   state === "held" ? [{ id, card: target, text: down ? `${label}. The team gets it once it runs again` : label, undo: true }] : state === "sending" ? [{ id, card: target, text: why ?? "Your answer is on its way to the team.", undo: null }]
-    : state === "dropped" && endedAt! + NOTE > Date.now() ? [{ id, card: target, text: why ?? "", undo: null }] : []);
+    : state === "dropped" && endedAt! + NOTE > Date.now() ? [{ id, card: target, text: why ?? "", undo: null }] : []).map((one) => ({ ...one, away: away.has(one.card) }));
 
 const FACES = 9;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -53,8 +53,8 @@ export function nameOf(name: string): string {
   const [, role, n] = /^(.+?)-(\d+)$/.exec(name) ?? [, name, ""];
   return role === "verifier" && n === "1" ? "Verifier" : `${job(role!)}${n && ` ${n}`}`;
 }
-/** What agent-team asks the user, without the ways to answer that don't work in the app: its commands, and a word on the board. */
-export const inApp = (text: string) => text.replace(/ Post here to let them go on now\.$/, "").replace(/ (?:Run `team resume` to give it another ([\d.]+)\.|`team retry [\w-]+` starts a new one\.)/, (_, hours) => (hours ? ` If they go on, they have another ${hours}.` : "")).replace(/When that is fixed, run `team retry [\w-]+`\./, "When that is fixed, start it again here.").replace(/(?:^| )Reply "approve"(?: in this thread)?, or say what to change\./, "").replace(/\b(?:t3code:\/\/threads|t3-thread:\/\/v2)\/([\w.:-]+)\/([\w.:-]+)/g, "[open it in T3](t3-thread://v2/$1/$2)").trim();
+/** What agent-team says to the user, without what only works elsewhere: its commands, and a word on the board. It leaves them out by itself once it knows that an app speaks for it, but not what it said before, nor if its program is from an earlier version. */
+export const inApp = (text: string) => text.replace(/ Post here to let them go on now\.$/, "").replace(/ (?:Run `team resume` to give it another ([\d.]+)\.|`team retry [\w-]+` starts a new one\.)/, (_, hours) => (hours ? ` If they go on, they have another ${hours}.` : "")).replace(/When that is fixed, run `team retry [\w-]+`\./, "When that is fixed, start it again here.").replace(/Run `team connect` again/, "Connect your teams again under Team settings → T3").replace(/(?:^| )Reply "approve"(?: in this thread)?, or say what to change\./, "").replace(/\b(?:t3code:\/\/threads|t3-thread:\/\/v2)\/([\w.:-]+)\/([\w.:-]+)/g, "[open it in T3](t3-thread://v2/$1/$2)").trim();
 /** Always the same face for the same name, and different ones for numbers that follow each other. */
 export const faceOf = (name: string) => { const n = Number(/-(\d+)/.exec(name)?.[1] ?? 0); return ([...name.replace(/\d/g, "")].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) + n * 4) % FACES; };
 
@@ -71,16 +71,20 @@ export class TeamView {
   /** Each team's desks, by who sits there. */
   #desks = new Map<string, (string | null)[]>();
 
-  constructor(environment: () => string) {
+  #when: (teamId: string, taps: TeamTap[]) => (one: Pick<Said, "once" | "at">) => number;
+
+  /** `when` says when the user sent something that a team got. */
+  constructor(environment: () => string, when: (teamId: string, taps: TeamTap[]) => (one: Pick<Said, "once" | "at">) => number = () => ({ at }) => at) {
     this.#environment = environment;
+    this.#when = when;
   }
 
   /** The same object as long as nothing changed. */
   of(entry: TeamEntry, { run, problem, team, old, writes = null }: Known, taps: TeamTap[] = [], care: Care = { doing: null, problem: null }): ShownTeam {
-    const settled = settledOf(taps, run === "stopped" || run === "crashed" || run === "starting"), taken = taps.filter(({ state }) => ["held", "sending", "sent"].includes(state)).map(({ target }) => target), notes = new Map(taps.flatMap(({ target, state, why }) => (state === "dropped" ? [[target, why ?? ""]] : [])));
-    const of = [entry.name, entry.seat, run, old, writes, problem, team, this.#environment(), JSON.stringify([settled, taken, [...notes], care])], last = this.#made.get(entry.id);
+    const away = team ? passed(team, taps, this.#when(entry.id, taps)) : new Set<string>(), settled = settledOf(taps, run === "stopped" || run === "crashed" || run === "starting", away), taken = taps.filter(({ state }) => ["held", "sending", "sent"].includes(state)).map(({ target }) => target), notes = new Map(taps.flatMap(({ target, state, why }) => (state === "dropped" ? [[target, why ?? ""]] : [])));
+    const of = [entry.name, entry.seat, run, old, writes, problem, team, this.#environment(), JSON.stringify([settled, taken, [...notes], [...away], care])], last = this.#made.get(entry.id);
     if (last && last.of.every((value, i) => value === of[i])) return last.shown;
-    const shown = this.#make(entry, { run, problem, team, old, writes }, settled, taken, notes, care);
+    const shown = this.#make(entry, { run, problem, team, old, writes }, settled, taken, notes, away, care);
     this.#made.set(entry.id, { of, shown });
     return shown;
   }
@@ -108,9 +112,13 @@ export class TeamView {
 
   #html(text: string) { return render(text, { environmentId: this.#environment(), noPictures: true }).html; }
 
-  #make({ id, name, seat }: TeamEntry, { run, problem, team, old, writes }: Known, settled: ShownTap[], taken: string[], notes: Map<string, string>, care: Care): ShownTeam {
+  #make({ id, name, seat }: TeamEntry, { run, problem, team: kept, old, writes }: Known, settled: ShownTap[], taken: string[], notes: Map<string, string>, away: Set<string>, care: Care): ShownTeam {
+    // A coordinator can be at work while something of it waits for the user. Then it looks like it, and its cards say the rest.
+    // And a session that waits although its agent has no open brief holds nothing up. It's only on that agent's own page.
+    const idle = (kept?.asks ?? []).filter(({ kind, about }) => kind === "session" && kept!.agents.some(({ name, role, free }) => free && role !== "coordinator" && role !== "checker" && about === `session:${name}`));
+    const team = kept && { ...kept, asks: kept.asks.filter((ask) => !idle.includes(ask)), agents: kept.agents.map((agent): Member => (agent.doing === "asking" && agent.busy ? { ...agent, doing: "working" } : idle.some(({ about }) => about === `session:${agent.name}`) ? { ...agent, doing: "idle" } : agent)) };
     const off = problem !== null || run === null || run === "stopped" || run === "crashed", sure = problem === null && run !== null, up = run === "up" || run === "quiet";
-    const asks = team?.asks.filter((ask) => !taken.includes(cardOf(ask))).map((ask) => ({ ...this.#ask(ask, team), note: notes.get(cardOf(ask)) ?? "" })) ?? [], met = team?.goal_state === "finished", crew = team?.agents ?? [], lead = crew.find((agent) => agent.role === "coordinator");
+    const asks = team?.asks.filter((ask) => !taken.includes(cardOf(ask))).map((ask) => ({ ...this.#ask(ask, team), note: notes.get(cardOf(ask)) ?? "", away: away.has(cardOf(ask)) })) ?? [], first = asks.find((ask) => !ask.away) ?? asks[0], met = team?.goal_state === "finished", crew = team?.agents ?? [], lead = crew.find((agent) => agent.role === "coordinator");
     const busy = crew.filter((agent) => agent.role !== "coordinator" && agent.role !== "checker" && isAtWork(agent)).length, leads = lead?.doing === "working";
     const is = (mood: ShownTeam["mood"], state: string) => ({ mood, state });
     const { mood, state } =
@@ -121,7 +129,7 @@ export class TeamView {
       : run === "stopped" ? is("stopped", "Stopped")
       : run === "crashed" ? is("stopped", "Stopped by itself")
       : run === "starting" ? is("resting", "Starting")
-      : asks.length ? is("needs", asks[0].kind === "plan" ? "Has a plan for you" : asks[0].kind === "question" ? "Asks you" : "Needs you")
+      : first ? is("needs", first.kind === "plan" ? "Has a plan for you" : first.kind === "question" ? "Asks you" : "Needs you")
       : run === "quiet" ? is("unsure", "Doesn’t answer")
       : team!.paused ? is("paused", "Paused")
       : met ? is("met", "Goal met")
@@ -131,9 +139,9 @@ export class TeamView {
       : lead?.doing === "arriving" || begins(team!) ? is("resting", "Getting ready")
       : is("resting", "Resting");
     const briefs = team?.briefs.map((brief) => this.#brief(brief, crew)) ?? [];
-    const restarts: ShownAsk[] = team ? stuckOf(team).filter((agent) => !taken.includes(`r-${agent}`)).map((agent) => ({ ...blank, id: `r-${agent}`, kind: "other", q: `${nameOf(agent)} can’t go on`, short: "", picks: ["Start it again"], agent, note: notes.get(`r-${agent}`) ?? "" })) : [];
+    const restarts: ShownAsk[] = team ? [...idle.map((ask) => this.#ask(ask, team)), ...stuckOf(team).filter((agent) => !taken.includes(`r-${agent}`)).map((agent) => ({ ...blank, id: `r-${agent}`, kind: "other", q: `${nameOf(agent)} can’t go on`, short: "", picks: ["Start it again"], agent, note: notes.get(`r-${agent}`) ?? "" }))] : [];
     return {
-      id, name, seat, self: team?.self ?? "", mood, state, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: team?.problems ?? [], asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
+      id, name, seat, self: team?.self ?? "", mood, state, works: !["needs", "met"].includes(mood) || run !== "up" || team!.paused ? null : busy ? `${busy} at work` : leads ? "Working" : null, next: met && run === "up" && sure && !old && !team!.paused, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: (team?.problems ?? []).map(inApp), asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
       power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), sure: sure && run !== "quiet", paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
       board: { posts: team?.board ?? 0, writes: writes ?? null, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => (typeof thread === "string" ? thread : [])))] },
@@ -233,7 +241,7 @@ function wordsOf({ doing, role }: Member, team: TeamState, { off, sure, up, met 
 
 /** Where someone is in the room. It comes only from what the team keeps. */
 function placeOf({ doing, role }: Member, { asks, met, off }: { asks: boolean; met: boolean; off: boolean }): ShownAgent["at"] {
-  if (role === "coordinator") return off ? "desk" : asks ? "you" : met && doing !== "working" ? "met" : "desk";
+  if (role === "coordinator") return off || (asks && doing === "working") ? "desk" : asks ? "you" : met && doing !== "working" ? "met" : "desk";
   if (doing === "idle" || doing === "arriving") return "rest";
   if (role === "verifier" || doing === "review") return "review";
   return doing === "asking-lead" ? "asks" : "desk";
@@ -262,8 +270,8 @@ function lineOf({ run, old, problem, team, busy, met, leads, asks, care }: { run
   const { briefs, paused, goal } = team!, done = briefs.filter((brief) => brief.state === "done").length, far = briefs.length === 0 ? "" : briefs.length === 1 ? ` The one brief ${done ? "is" : "isn’t"} done${done ? "" : " yet"}.` : ` ${done || "None"} of ${briefs.length} briefs ${done > 1 ? "are" : "is"} done.`;
   if (run === "quiet") return `The team’s program doesn’t answer right now. This is what it wrote down last.${far}`;
   if (paused) return `Paused. Whoever is in the middle of something finishes that first.${far}`;
-  if (met) return "";
+  if (met) return leads ? "The coordinator is at work." : busy ? `${busy} at work.` : "";
   // What it asks says for itself what it waits for.
-  if (asks) return `${busy ? `${busy} at work.` : ""}${far}`.trim();
+  if (asks) return `${busy ? `${busy} at work.` : leads ? "The coordinator is at work." : ""}${far}`.trim();
   return `${busy ? `${busy} at work.` : goal === null ? "The team has no goal yet." : leads ? (briefs.length ? "The coordinator is at work." : "The coordinator is making a plan.") : team!.agents.some((agent) => agent.role === "coordinator" && agent.doing === "arriving") ? "The coordinator is starting." : begins(team!) ? `The coordinator is reading your ${begins(team!)}.` : "Nobody is at work right now."}${far}`;
 }

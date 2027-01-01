@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { quote, type Team } from "./core/team.ts";
+import { ON_PAGE, quote, type Team } from "./core/team.ts";
 import type { Agent } from "./core/types.ts";
 import { homeFrom } from "./project.ts";
 
@@ -16,5 +16,5 @@ export const playbook = (team: Team, repo: string, command: (agent: string) => s
     check: team.check || "not set, so use whatever this project tests itself with", max_working: String(team.most), roles, job: quote(made?.text ?? ""), maker: made?.by === "you" ? "Your person" : "The coordinator",
   };
   // In one go, so that nothing in what an agent or the person wrote is taken for a gap to fill.
-  return (a.role === "checker" ? ["roles/checker.md"] : ["PROTOCOL.md", `roles/${made ? "made" : a.role}.md`]).map(page).join("\n\n").replace(/\{\{(\w+)\}\}/g, (gap, k) => fill[k] ?? gap);
+  return (a.role === "checker" ? ["roles/checker.md"] : ["PROTOCOL.md", `roles/${made ? "made" : a.role}.md`]).map(page).join("\n\n").replace(/\{\{(\w+)\}\}/g, (gap, k) => fill[k] ?? gap) + (a.role !== "checker" && team.onPage() ? `\n\n## Where your person is\n\n${ON_PAGE.trim()}` : "");
 };

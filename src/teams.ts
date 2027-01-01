@@ -19,7 +19,7 @@ export type Run = "up" | "starting" | "stopped" | "crashed" | "quiet";
 /** Why a team can't be read. `gone`: it isn't there any more. `version`: kept by another version. `long`: more than a page can show. */
 export type Why = "gone" | "version" | "long" | "unreadable";
 type Doing = "arriving" | "working" | "idle" | "review" | "awaiting-fix" | "asking-lead" | "broke-off" | "waiting" | "asking" | "stuck" | "reporting";
-export type Member = { name: string; role: string; watches: string | null; doing: Doing; question: string; waits: { why: string; until: number } | null; steps: { at: number; text: string }[]; task: { id: number; title: string; state: string } | null };
+export type Member = { name: string; role: string; watches: string | null; doing: Doing; /** In the middle of a turn, also while something of it waits for the user. */ busy?: boolean; /** Without an open brief. */ free?: boolean; question: string; waits: { why: string; until: number } | null; steps: { at: number; text: string }[]; task: { id: number; title: string; state: string } | null };
 export type Work = { id: number; title: string; role: string; state: string; holder: string | null; reviewer: string | null; verify: boolean; needs: number[]; files: string[]; body: string; note: string };
 export type Planned = { key: string; role: string; title: string; body?: string; done: string; files?: string[]; needs?: string[]; verify?: boolean; reviewer?: string; branch?: string };
 /** What agent-team says about a team. All text in it was written by agents. */
@@ -32,7 +32,7 @@ export type TeamState = {
   /** Goes up with each goal. 0 before the first. */
   goal_id: number;
   /** What the user said to the team, and the latest results it reported. */
-  said: Said[]; reports: { id: number; at: number; text: string }[];
+  said: Said[]; /** When the user last wrote to the coordinator in T3 itself. */ typed?: number | null; reports: { id: number; at: number; text: string }[];
   /** Each agent's own thread in T3, and since when it's at work there. */
   talks: Record<string, { session: string; since: number }>;
   /** What the team has for the user, until it's dealt with. `told` is who said it: `here` agent-team itself, `there` a program such as this app, `off` nobody, null nobody yet. `due` is until when agent-team leaves it to this app. Not there if its program is from before that. */

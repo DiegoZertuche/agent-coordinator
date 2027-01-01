@@ -5,7 +5,7 @@ import { HOLD, NOTE } from "./answers.ts";
 import { NotAllowed } from "./gate.ts";
 import type { Store, TeamTap } from "./store.ts";
 import { OVER } from "./team-words.ts";
-import type { Cmd, Planned, TeamState, Teams } from "./teams.ts";
+import type { Cmd, Planned, Said, TeamState, Teams } from "./teams.ts";
 
 type Ask = TeamState["asks"][number];
 /** The name of a question's card. With the moment it was asked, so that a team that's started over never has the same one again. */
@@ -48,6 +48,29 @@ export function choicesOf({ id, at, kind, about, answers }: Ask): Choice[] {
 export const wordsFor = ({ kind, about }: Ask): "answer" | "changes" | null => (kind === "plan" || kind === "review" ? "changes" : kind === "question" || about === "quiet" ? "answer" : null);
 /** Agents that can't go on although nothing asks about it. Each can be started again from its own page. */
 export const stuckOf = ({ agents, asks }: TeamState) => agents.filter(({ name, role, doing }) => doing === "stuck" && role !== "checker" && !asks.some((ask) => ask.about.endsWith(`:${name}`))).map(({ name }) => name);
+/** When the user wrote or tapped what a team got. The team only knows when it got there. */
+export const whenSent = (store: Store, teamId: string, taps: TeamTap[] = store.teamTaps(teamId)) => ({ once, at }: Pick<Said, "once" | "at">): number =>
+  Math.min(store.board.sentWhen(teamId, { id: once ?? "", at }), (taps.find(({ id }) => id === once)?.due ?? Infinity) - HOLD);
+/** The user's own words to an agent. Everything else they said was a button. */
+const WORDS = new Set<Said["kind"]>(["goal", "tell", "answer", "changes", "sent-back"]);
+/**
+ * The questions of a team's coordinator that have left the chat, by their cards: the user has written or answered another one since, or a newer one came. It's the
+ * rule for a coordinator alone (`away` in board.ts), read from what the team keeps. Nothing else that waits ever leaves: a plan, a check, a limit and the like.
+ */
+export function passed({ agents, asks, said, typed }: TeamState, taps: TeamTap[], when: (one: Pick<Said, "once" | "at">) => number): Set<string> {
+  const questions = asks.filter(({ kind, about }) => kind === "question" && about === "question"), lead = agents.find(({ role }) => role === "coordinator")?.name;
+  if (questions.length === 0) return new Set();
+  const tappedAt = ({ id, due }: TeamTap) => when({ once: id, at: due - HOLD }), flies = ({ state }: TeamTap) => state === "held" || state === "sending";
+  // A team's page asks this all the time, and there can be many words since an old question. The last ones nearly always settle it, so the others are left alone.
+  const oldest = Math.min(...questions.map(({ at }) => at)), words = said.filter(({ kind, to, at }) => WORDS.has(kind) && to === lead && at > oldest).reverse();
+  const tapped = taps.filter((tap) => (flies(tap) || tap.state === "sent") && questions.some((one) => cardOf(one) === tap.target));
+  return new Set(questions.filter((one) => {
+    // What the user does while an answer to this one is on its way says nothing about it, if that comes to nothing.
+    const card = cardOf(one), own = taps.findLast(({ target }) => target === card), from = own ? tappedAt(own) : Infinity, until = own?.endedAt ?? Infinity;
+    const isPast = (at: number) => at > one.at && !(at >= from && at <= until);
+    return isPast(typed ?? 0) || words.some((one) => isPast(when(one))) || tapped.some((tap) => tap !== own && isPast(tappedAt(tap))) || questions.some((other) => other.id > one.id && !(own && flies(own) && other.at >= from));
+  }).map(cardOf));
+}
 const again = (agent: string): Choice[] => [{ label: "Start it again", said: "It starts again", cmd: "retry", args: { agent } }];
 
 export class TeamAnswers {

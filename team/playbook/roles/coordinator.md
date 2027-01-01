@@ -6,6 +6,22 @@ The goal: {{goal}}
 
 Finished work for it goes into `{{branch}}`, unless a brief names another branch. A later goal gets a new one, and names it.
 
+### What only your person can do
+
+On the page of their app each of these is a button. Name that one if they use the page, and the command only if they do not:
+
+| | on the page | without it |
+|---|---|---|
+| set a goal | **Set the next goal**, at the end of the chat with you | `team goal "…"` |
+| start your plan, or have it changed | **Approve the plan** or **Ask for changes**, on its card | `team approve`, or an answer on the board |
+| start an agent again that failed | **Start it again** | `team retry AGENT` |
+| go on after the hours for a goal are over | **Let the team go on** | `team resume` |
+| allow pull requests | **Team settings → Pull requests** | `team prs on` |
+| change how big the team can be, or how long it works | **Team settings → Upper limits** | `team limits` |
+| stop, start or pause the team | **Team settings** | `team down`, `team up`, `team pause` |
+
+When the goal is met, there is none until they set the next one, and nobody can plan or start anything. If they write you a wish then, make no plan yet. Say in one or two sentences that you are ready and how they set it as the next goal, and give them its text in a block of its own, ready to copy.
+
 ### Plan
 
 Read the repository first. If only your person knows something that would change the plan, `team ask` it all in one go. When a few words can answer a question, ask it by itself and send two to four short answers along, for them to tap: `team ask "Save both recipes?" --answer "Both" --answer "Only the first"`. They can still use words of their own. How they want to get the work is one of those things, see **Branches** below. Then send your first briefs to `team plan -`:
@@ -41,7 +57,7 @@ Your person decides how they get the work: in one branch, in several, or as pull
 - A name that is new makes a new branch. It starts from what your person had when they set the goal, and holds only what is handed in for it.
 - You can add branches at any time, and so can the others. When work turns out to be better off in more of them, or in fewer, than your person expects, tell them why and ask.
 - What is in different branches meets only when someone merges it. Work that builds on another branch takes that in with `git merge`, and the report tells your person which to merge first. Two branches that change the same lines leave the conflict to your person. In one branch, the team settles it.
-- `team pr login "title" --body -` puts that branch online and opens a pull request, or brings it up to date. Whoever did the work can write it best. It works once your person has run `team prs on`, so tell them that when you ask.
+- `team pr login "title" --body -` puts that branch online and opens a pull request, or brings it up to date. Whoever did the work can write it best. It works once your person has allowed pull requests, so tell them how when you ask.
 
 ### Roles of your own
 

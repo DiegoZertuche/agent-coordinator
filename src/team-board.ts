@@ -14,8 +14,9 @@ const KINDS: Record<string, string> = { question: "Question", finding: "Finding"
 const LONGEST = 140;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const repliesOf = (n: number) => (n === 0 ? "no replies" : n === 1 ? "1 reply" : `${n} replies`);
+const TOLD = /^your person told ([\w-]+)(?: directly)?: /;
 /** What the user said to an agent is on the board too, in the words of the team's own program. A question for the user doesn't say how to answer it on Openboard's own page, because that does nothing from here. */
-const wordsOf = ({ by, text }: Post) => (text.startsWith("question: @you ") ? inApp(text) : by !== "runner" ? text : text.replace(/^your person told ([\w-]+)(?: directly)?: /, (_, agent) => `You told ${nameOf(agent)}: `));
+const wordsOf = ({ by, text }: Post) => (text.startsWith("question: @you ") ? inApp(text) : by !== "runner" ? text : TOLD.test(text) ? text.replace(TOLD, (_, agent) => `You told ${nameOf(agent)}: `) : inApp(text));
 
 /** What a thread is about, and what's left to say below that. A first line that's too long or has marks in it is there in full below. */
 function topicOf(post: Post): { kind: string | null; title: string; rest: string } {

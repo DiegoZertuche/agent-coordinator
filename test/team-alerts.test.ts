@@ -100,6 +100,8 @@ test("a question from a team: once, after 5 seconds, with the project's name, it
 test("a plan, work to look at, an agent that can't go on, a session that waits, hours that are over, and a talk that rests, each in plain words", async (t) => {
   const { made, pass, bodies, said } = await setup(t), ask = (kind: string, about = kind) => made.keeps.run("insert into asks(agent,text,thread,kind,at,answers) values('coordinator','x','t1',?,?,'[]')", about, Date.now());
   made.plan(PLAN);
+  // A session counts only while it holds something up.
+  made.brief({ title: "The map", who: "engineer-2", state: "working", done: "It opens." });
   for (const kind of ["review:1", "agent:engineer-1", "session:engineer-2", "hours", "loop:t1", "limit", "quiet"]) ask(kind);
   await pass();
   await pass(WAIT);
@@ -364,6 +366,33 @@ test("someone is looking at it: none, for no device, and agent-team says nothing
   await pass();
   await pass(WAIT);
   assert.equal(texts().length, 4);
+});
+
+test("a question that has left the chat gives no second alert, its own leads to the same card, and only a page that shows it there counts as looked at", async (t) => {
+  const { asks, alerts, devices, made, pass, texts, said, service, id, teams } = await setup(t);
+  await asks("One?");
+  await pass();
+  await pass(WAIT);
+  const card = cardOf(teams.of(id).team!.asks[0]);
+  await made.team.tell(YOU, "coordinator", "Go on.", true);
+  await pass(HOUR, MINUTE);
+  assert.deepEqual([texts(), opens(service.shown[0].navigate), said], [[["phone", "Trail Map", "One?"]], `${id}.${card}`, []]);
+  // The next two come at once, so the first of them never stands in the chat.
+  const looks = (shows: string[]) => alerts.here(devices.phone, { page: "phone", view: "chat", project: id, active: true, asks: shows });
+  looks([]);
+  await asks("Two?");
+  await asks("Three?");
+  await pass();
+  await pass(WAIT);
+  assert.deepEqual(texts().slice(1), [["phone", "Trail Map", "Two?"]]);
+  await asks("Four?");
+  await asks("Five?");
+  looks([`${id} ${cardOf(teams.of(id).team!.asks.at(-1)!)}`]);
+  await pass();
+  const four = teams.of(id).team!.asks.at(-2)!;
+  looks([`${id} ${cardOf(four)}`]);
+  await pass(WAIT);
+  assert.equal(texts().length, 2);
 });
 
 test("a page that goes while the app stops doesn't have it read teams again", async (t) => {

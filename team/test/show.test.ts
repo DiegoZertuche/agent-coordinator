@@ -108,6 +108,11 @@ test("it says what the person told the team, whether it was read, and which call
   await x.t.plan(lead, { briefs: [{ key: "a", role: "engineer", title: "one", done: "d", files: ["a.ts"], reviewer: "you" }] }); await call("answer", { id: x.t.openAsks()[0].id, yes: true, once: "k3" });
   l = await said("two-0123abcd"); assert.deepEqual(l.slice(1).map((m) => [m.kind, m.to, m.text, m.about, m.once]), [["tell", "engineer-1", "use tabs", null, "k1"], ["answer", "coordinator", "Both", "Which one?", "k2"], ["changes", "coordinator", "ok", null, null], ["approved", "coordinator", "", null, "k3"]]); assert.ok(l[1].read >= l[1].at);
 });
+test("when the person last wrote in the coordinator's own session is said too, and that answers nothing", async (t) => {
+  const x = await running(), s = shown(t), seen = async (p: string) => { s.keep(p, x.store); return (await s.team(p)).team; };
+  await x.t.ask(lead, "Which one?"); x.store.log("you", "direct", { to: "engineer-1", text: "x" }); assert.equal((await seen("one-0123abcd")).typed, null);
+  x.store.log("you", "direct", { to: "coordinator", text: "Both" }); const at = x.store.one("select max(at) at from log where kind='direct'")!.at, team = await seen("two-0123abcd"); assert.deepEqual([team.typed, team.asks.length], [at, 1]);
+});
 test("a piece of work that the person looked at is part of what they said", async (t) => {
   const x = await running(), s = shown(t); for (const title of ["one", "two"]) x.t.brief(lead, B(title, { files: [title], reviewer: "you" })); await x.runner.tick(); x.repo.changed = [];
   await x.t.done(as("engineer-1"), 1, "did it"); await x.t.done(as("engineer-2"), 2, "did it"); const [a, b] = x.t.openAsks(); await x.t.answer(you, a.id, "", true); await x.t.answer(you, b.id, "bigger", false);

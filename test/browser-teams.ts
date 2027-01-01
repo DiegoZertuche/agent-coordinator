@@ -34,7 +34,8 @@ test("the list has teams with the coordinators, and whoever needs you first", as
   const names = await order();
   assert.deepEqual(names.slice(0, 3), ["Juniper", "Trail Map", "Recipe Box"]);
   assert.deepEqual(names.slice(-3), ["Weather Desk", "Choir Site", "Bike Shop"]);
-  for (const [name, says] of [["Trail Map", "I have a plan. Shall we start?"], ["Recipe Box", "Save both recipes?"], ["Weather Desk", "5 at work"], ["Choir Site", "Goal met"], ["Bike Shop", "Stopped"]]) assert.equal(await row(name).locator(".says, .st").textContent(), says, name);
+  for (const [name, says] of [["Trail Map", "I have a plan. Shall we start?"], ["Recipe Box", "Save both recipes?"], ["Weather Desk", "5 at work"], ["Choir Site", "Goal met"], ["Bike Shop", "Stopped"]]) assert.equal(await row(name).locator(".says, .st").first().textContent(), says, name);
+  assert.deepEqual(await row("Recipe Box").locator(".st").allTextContents(), ["2 at work"], "who needs you can be at work");
   assert.equal(await row("Weather Desk").locator("canvas").getAttribute("data-scene"), "team");
 });
 

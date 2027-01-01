@@ -128,4 +128,4 @@ export function panelHTML(p, { tab, open, unfold }) {
   return group('needs', 'Needs you', of('needs')) + group('working', 'Working', of('working')) + folded('Finished', of('done'));
 }
 /** `dot`: the red one is on the tab where a card is. */
-export const tabsHTML = (p, tabs, on, dot) => tabs.map(([id, name]) => `<button role="tab" data-tab="${id}" data-k="${id}" aria-selected="${id === on}">${name}${dot && id !== on && p.cards.some((card) => id === (card.away ? 'tasks' : 'chat')) ? '<i class="dot" role="img" aria-label="needs you"></i>' : ''}</button>`).join('');
+export const tabsHTML = (p, tabs, on, dot) => tabs.map(([id, name]) => `<button role="tab" data-tab="${id}" data-k="${id}" aria-selected="${id === on}">${name}${dot && id !== on && p.cards.some((card) => (card.away ? ['tasks', 'briefs'].includes(id) : id === 'chat')) ? '<i class="dot" role="img" aria-label="needs you"></i>' : ''}</button>`).join('');

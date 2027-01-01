@@ -23,7 +23,8 @@ export const TAKES = ["once", "of", "at", "yes", "after", "reads", "down", "told
 /** The whole vocabulary of the `team` command. If it is not here, nobody can do it. A call from the person can have an ID in `once`, and then counts once. */
 export async function command(team: Team, by: Actor, cmd: string, a: Args = {}): Promise<string> {
   if (by.role === "person") team.isMe(a.of);
-  return by.role === "person" && typeof a.once === "string" && a.once ? team.once(a.once, () => run(team, by, cmd, a)) : run(team, by, cmd, a);
+  const go = () => (by.role === "person" && typeof a.once === "string" && a.once ? team.once(a.once, () => run(team, by, cmd, a)) : run(team, by, cmd, a));
+  return by.role === "person" && !CHECKER.includes(cmd) ? team.spoke(typeof a.once === "string" || a.of !== undefined, go) : go();
 }
 async function run(team: Team, by: Actor, cmd: string, a: Args): Promise<string> {
   // Only the runner may use its stamp. In anything an agent writes, it is changed on the way in.

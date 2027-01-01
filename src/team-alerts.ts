@@ -2,15 +2,14 @@
 // While alerts from here get to some device, each team hears that every minute or two, and its own notifications wait. The app names what the user knows by now.
 // What it doesn't name in time, agent-team says after all. So if this app is closed, crashes or reaches nobody, nothing is lost and nobody has to notice.
 import { names } from "./copy.ts";
-import { HOLD } from "./answers.ts";
 import { plain, type Reason, type Subject } from "./alerts.ts";
 import { NotAllowed } from "./gate.ts";
 import type { Push } from "./push.ts";
 import type { Store, TeamEntry, TeamSetup } from "./store.ts";
-import { cardOf } from "./team-answers.ts";
+import { cardOf, whenSent } from "./team-answers.ts";
 import type { TeamCare } from "./team-care.ts";
 import type { TeamView } from "./team-view.ts";
-import type { Said, TeamState, Teams } from "./teams.ts";
+import type { TeamState, Teams } from "./teams.ts";
 
 /** Whether a goal that's met sends an alert. Without it nobody says so, agent-team neither. */
 const GOAL_MET = true;
@@ -80,19 +79,19 @@ export class TeamAlerts {
       // Whoever has gone on with the team since then has read it. What was on its way to the team by then doesn't count.
       isSeen: (_row, { kind, since }) => {
         if (kind === "card") return false;
-        const taps = store.teamTaps(id), when = ({ once, at }: Said) => Math.min(store.board.sentWhen(id, { id: once ?? "", at }), (taps.find((tap) => tap.id === once)?.due ?? Infinity) - HOLD);
+        const when = whenSent(store, id);
         return Boolean(team?.said.some((one) => ["goal", "tell", "answer", "changes"].includes(one.kind) && one.at > since && when(one) > since));
       },
       reasons: () => {
         const all = new Map<string, Reason>();
         if (broke) all.set(...failed(setup?.step ?? (run === "up" || (run === "quiet" && care.failed === "stop") ? "stop" : "coordinator")));
         if (!isRead) return all;
-        const now = this.#o.now(), taps = store.teamTaps(id), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "", back?: number) => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, back, ...this.#saidBy(told) });
+        const now = this.#o.now(), taps = store.teamTaps(id), card = (key: string, body: string, asked: number | undefined, told?: Told, open = "", back?: number, away = false) => all.set(key, { kind: "card", body, open, since: now, asked, thread: null, back, away, ...this.#saidBy(told) });
         if (run === "crashed" && !setup && !broke && !care.doing) card(crashKey(known.since), "The team stopped by itself. Nothing is lost.", undefined);
         for (const ask of teamView.of(entry, known, taps, care).asks) {
           const of = team.asks.find((one) => cardOf(one) === ask.id), told = team.alerts?.find(({ about }) => about === `ask:${of?.id}`), back = taps.find(({ target, state }) => target === ask.id && state === "dropped")?.endedAt ?? undefined;
           // Whoever told the user did so before they answered.
-          card(ask.id, plain(ask.short), of?.at, back !== undefined && told?.when != null && told.when <= back ? undefined : told, ask.id, back);
+          card(ask.id, plain(ask.short), of?.at, back !== undefined && told?.when != null && told.when <= back ? undefined : told, ask.id, back, ask.away);
         }
         const report = team.goal_state === "finished" ? team.reports.at(-1) : undefined;
         if (report) all.set(metKey(report), { kind: "reply", body: plain(`The goal is met. ${plain(report.text, 1000)}`), open: "", since: report.at, thread: null, ...this.#saidBy(team.alerts?.find(({ about }) => about === `report:${report.id}`)), ...(!GOAL_MET && { quiet: true }) });

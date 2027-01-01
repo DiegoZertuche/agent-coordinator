@@ -1,3 +1,4 @@
+import { BUTTONS } from "./core/page.ts";
 import { DEFAULT_LIMITS, mostOf, type Limits } from "./core/types.ts";
 import { saveSettings, settings } from "./project.ts";
 
@@ -33,10 +34,10 @@ export function limitsOf(set: Partial<Limits> = {}): Limits {
   return { ...all, max_agents: set.max_agents ?? Math.max(all.max_agents, 3 * all.max_working) };
 }
 
-export function showLimits(l: Limits): string {
+export function showLimits(l: Limits, onPage = false): string {
   const wide = Math.max(...Object.keys(DOES).map((k) => k.length)), most = mostOf(l);
   return [...Object.entries(DOES).map(([k, does]) => { const n = l[k as keyof Limits], normal = DEFAULT_LIMITS[k as keyof Limits]; return `${k.padEnd(wide)}  ${String(n).padEnd(5)} ${does}${n === normal ? "" : ` (normally ${normal})`}`; }),
-    ...(most < l.max_working ? ["", tight(most)] : []), "", "Change one with, for example, `team limits max_working 40`. They are kept in .team/config.json, under \"limits\"."].join("\n");
+    ...(most < l.max_working ? ["", tight(most)] : []), "", onPage ? `Your person changes them on the app's page, under "${BUTTONS.limits}".` : "Change one with, for example, `team limits max_working 40`. They are kept in .team/config.json, under \"limits\"."].join("\n");
 }
 const tight = (most: number) => `Of those that do the work, only ${most} fit, because of max_agents. Raise that too if you want more.`;
 

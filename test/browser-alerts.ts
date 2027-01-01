@@ -445,6 +445,18 @@ describe("alerts on the page", { concurrency: 4 }, () => {
     assert.deepEqual([service.shown[1].title, service.shown[1].body], ["Trail Map", "Seen elsewhere?"]);
   });
 
+  for (const away of [false, true]) test(`the alert about a team's question that has left the chat leads to where it waits (${away ? "phone" : "computer"})`, async (t) => {
+    const made: Record<string, StandTeam> = {}, { page, store } = await start(t, chats(), { away, teams: (stand) => Object.assign(made, { "Trail Map": stand.make("trail", MADE["Weather Desk"]) }) }), [{ id }] = store.teams(), { keeps } = made["Trail Map"];
+    const number = made["Trail Map"].ask("Which color?");
+    made["Trail Map"].told("coordinator", "Go on.", Date.now() + 1);
+    const card = `a${number}-${Number(keeps.one("select at from asks where id=?", number)!.at).toString(36)}`;
+    await page.locator("#list").getByText("Which color?").waitFor(); // an alert goes out only once the app knows the question
+    if (!away) await page.locator("#shut").click();
+    await page.evaluate((to) => { navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { lead: `#open=${to}` } })); }, `${id}.${card}`);
+    await page.locator("#lists .ask", { hasText: "Which color?" }).waitFor();
+    assert.equal(await page.locator("#view .ask").count(), 0);
+  });
+
   test("the alert about the teams' access to T3 leads to where it's renewed", async (t) => {
     const { page, app, store } = await start(t, {}, { away: true, teams: (stand) => { stand.t3(5); return { "Trail Map": stand.make("trail", MADE["Weather Desk"]) }; } }), [{ id }] = store.teams();
     await until("it's known", () => app.teams.t3?.is === "on");

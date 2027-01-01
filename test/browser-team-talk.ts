@@ -137,6 +137,84 @@ test("a question is answered with a tap, or in the user’s own words", async (t
   assert.deepEqual(stand.calls.map(({ cmd, args }) => [cmd, args.text]), [["answer", "Large"], ["answer", "Green, like the logo."]]);
 });
 
+/** The coordinator got what the user wrote, and is at work on it. */
+const begins = ({ life, made }: App) => { made.Lab.keeps.set("activity:coordinator", "busy"); life.reads(made.Lab, "coordinator"); };
+for (const size of SIZES) test(`after the user wrote, they see the coordinator at work, and its old question waits under Briefs (${size})`, async (t) => {
+  const app = await small(t, { size }), { page, view, made, pass, stand } = app, lists = page.locator("#lists"), briefs = page.getByRole("tab", { name: "Briefs" }), dots = view.locator(".dots3");
+  made.Lab.ask("Which size? I’d take small.", "question", "coordinator", ["Small", "Large"]);
+  await row(app, "Lab");
+  await button(view, "Large").waitFor();
+  assert.equal(await lists.locator(".ask").count(), 0, "it stands in the chat");
+  await write(app, "yes, and how far are we?");
+  await msg(app, "how far are we?").getByText("Waiting to be read").waitFor();
+  await until("the card has left the chat", async () => (await view.locator(".ask").count()) === 0);
+  begins(app);
+  await dots.waitFor();
+  await view.getByText("1 at work.").waitFor();
+  await picture(page, `team-old-question-${size}`);
+  assert.equal(made.Lab.keeps.one("select answer from asks")!.answer, null, "words answer nothing");
+  if (isPhone(size)) {
+    await briefs.locator(".dot").waitFor();
+    assert.equal(await page.getByRole("tab", { name: "Chat" }).locator(".dot").count(), 0);
+    await briefs.click();
+  } else {
+    assert.match((await app.row("Lab").textContent())!, /Which size\?.*1 at work/);
+    await page.locator("#sidetabs").getByRole("tab", { name: "Agents" }).click();
+    await briefs.locator(".dot").waitFor();
+    await briefs.click();
+    await button(page, "Close the panel").click();
+    await page.locator("#toggle .dot").waitFor();
+    await page.locator("#toggle").click();
+  }
+  await lists.getByRole("heading", { name: "Needs you" }).waitFor();
+  await picture(page, `team-old-question-briefs-${size}`);
+  assert.deepEqual(await sideways(page), []);
+  await tap(button(lists, "Large"));
+  await tap(button(lists, "Undo"));
+  await tap(button(lists, "Large"));
+  await button(lists, "Undo").waitFor();
+  assert.equal(await view.locator(".settled").count(), 0, "once, where its card stood");
+  await pass();
+  await until("it has the answer", () => made.Lab.keeps.one("select answer from asks")!.answer === "Large");
+  await until("nothing waits", async () => (await lists.locator(".ask, .settled, h2:text-is('Needs you')").count()) === 0);
+  assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["tell", "answer"]);
+});
+
+for (const size of SIZES) test(`a plan and a limit stay in the chat below newer messages, with the coordinator at work (${size})`, async (t) => {
+  const app = await small(t, { size }), { page, view, made } = app;
+  made.Lab.plan(PLAN);
+  made.Lab.ask("engineer-1 took 40 steps.", "limit");
+  await row(app, "Lab");
+  await write(app, "Approve");
+  await msg(app, "Approve").waitFor();
+  begins(app);
+  await view.locator(".dots3").waitFor();
+  assert.deepEqual([await button(view, "Approve the plan").count(), await button(view, "OK").count(), await page.locator("#lists .ask").count(), tasks(app)], [1, 1, 0, 0]);
+  // In its own session it waits for them, so it isn't at work.
+  made.Lab.ask("coordinator is waiting for you in its own session", "session:coordinator", "runner");
+  await until("nothing says it's at work", async () => (await view.locator(".dots3").count()) === 0);
+});
+
+test("the office shows a coordinator at work at its desk, and its old question, which opens where it can be answered", async (t) => {
+  const app = await small(t), { page, made } = app, office = page.locator("#office"), at = async () => (await office.locator(".who", { hasText: "Coordinator" }).textContent());
+  made.Lab.ask("Which size?");
+  await row(app, "Lab");
+  await app.view.locator(".ask", { hasText: "Which size?" }).waitFor(); // what they haven't seen yet stays in the chat
+  await write(app, "Go on.");
+  await msg(app, "Go on.").waitFor();
+  await page.getByRole("tab", { name: "Office" }).click();
+  await page.locator("[data-room-of]").click();
+  await until("it needs the user", async () => /needs you/.test((await at()) ?? ""));
+  begins(app);
+  await until("it works", async () => /working/.test((await at()) ?? ""));
+  assert.match((await office.locator(".inside > header").textContent())!, /Asks you.*1 at work/);
+  await button(page, "Back to the office").click();
+  await picture(page, "team-old-question-office");
+  assert.match((await office.locator(".room .sign").textContent())!, /Asks you.*1 at work/);
+  await office.locator(".caller", { hasText: "Which size?" }).click();
+  await page.locator("#lists .ask", { hasText: "Which size?" }).waitFor();
+});
+
 test("a phone’s home answers a question, and opens the chat for the user’s own words", async (t) => {
   const app = await start(t, { size: "phone" }), { page, made, pass } = app, card = page.locator(".need", { hasText: "Recipe Box" });
   await tap(button(card, "Save both"));
@@ -168,6 +246,66 @@ for (const size of SIZES) test(`the next goal after one that’s met, and the fi
   await until("it’s the goal", () => made.Fresh.keeps.get("goal") === "Make a page.");
   await until("the box is for messages again", async () => (await app.box.getAttribute("placeholder")) === "Message Fresh");
   assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["goal", "goal"]);
+});
+
+for (const size of SIZES) test(`a team with its goal met can get the next one at the end of its chat, whatever else is open there (${size})`, async (t) => {
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Lab: stand.make("lab", { goal: "Measure it.", state: "finished", report: "All measured.", agents: [{ name: "coordinator" }] }) }) }), { page, view, made, life } = app, next = button(view, "Set the next goal"), report = view.locator(".metcard");
+  const ends = () => next.evaluate((el) => { const last = [...document.querySelectorAll("#view .msg, #view .metcard, #view .ask")].at(-1)!; return last.contains(el) ? "in it" : last.getBoundingClientRect().bottom <= el.getBoundingClientRect().top + 1 ? "below it" : "above it"; });
+  await row(app, "Lab");
+  await report.getByRole("button", { name: "Set the next goal" }).waitFor();
+  assert.deepEqual([await next.count(), await ends()], [1, "in it"], "the report is the last thing there");
+  for (let i = 1; i <= 4; i++) life.says(made.Lab, "coordinator", Array.from({ length: 20 }, (_, n) => `Point ${i}.${n + 1} of it.`).join("\n\n"));
+  await app.says("Point 4.20 of it.").waitFor();
+  const waits = async (when: string) => {
+    await until(`it stands below all of it ${when}`, async () => (await next.count()) === 1 && (await ends()) === "below it");
+    assert.equal(await report.getByRole("button").count(), 0, when);
+  };
+  await waits("as it comes in");
+  made.Lab.ask("Which size?", "question", "coordinator", ["Small", "Large"]);
+  await button(view, "Large").waitFor();
+  await waits("with a question");
+  await write(app, "Can you measure the roof too?");
+  await until("the question has left the chat", async () => (await view.locator(".ask").count()) === 0);
+  await waits("with an old question under Briefs");
+  await page.reload();
+  await app.box.waitFor().catch(() => {});
+  if (!(await next.count())) await row(app, "Lab").catch(() => {});
+  await msg(app, "measure the roof").waitFor();
+  await waits("after a reload");
+  await until("it’s on the screen", () => next.evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; }));
+  await picture(page, `team-next-goal-${size}`);
+  await next.click();
+  assert.equal(await app.box.getAttribute("placeholder"), "What do you want next?");
+  await write(app, "Measure the roof.");
+  await until("it’s the goal", () => made.Lab.keeps.get("goal") === "Measure the roof.");
+  await until("nothing offers another one", async () => (await next.count()) === 0);
+});
+
+for (const size of SIZES) test(`words after a met goal arrive and are worked on, whatever card of an engineer is still there (${size})`, async (t) => {
+  const briefs = [{ title: "Measure the walls", who: "engineer-1", state: "done", done: "it is there" }];
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Lab: stand.make("lab", { goal: "Measure it.", state: "finished", report: "All measured.", briefs, agents: [{ name: "coordinator" }, { name: "engineer-1" }] }) }) }), { page, view, made, life } = app, next = button(view, "Set the next goal");
+  made.Lab.ask("engineer-1 is waiting for you in its own session", "session:engineer-1", "runner");
+  await row(app, "Lab");
+  await view.locator(".metcard").getByText("The goal is met").waitFor();
+  await write(app, "yes");
+  await msg(app, "yes").getByText("Waiting to be read").waitFor();
+  begins(app);
+  await view.locator(".dots3").waitFor();
+  await view.getByText("The coordinator is at work.").waitFor();
+  assert.deepEqual([await msg(app, "yes").getByText("Waiting to be read").count(), await view.locator(".ask").count()], [0, 0], "the card holds nothing up");
+  assert.deepEqual([await next.count(), await view.locator(".metcard").count()], [1, 1]);
+  await picture(page, `team-met-yes-${size}`);
+  // With an open brief it does hold something up. Then the card is there, and hides nothing of this.
+  made.Lab.brief({ title: "Measure the roof", who: "engineer-1", state: "working", done: "it is there" });
+  await view.locator(".ask", { hasText: "Engineer 1 waits for you in T3" }).waitFor();
+  assert.deepEqual([await view.locator(".dots3").count(), await next.count(), await msg(app, "yes").count()], [1, 1, 1]);
+  life.says(made.Lab, "coordinator", "I’m ready for it.");
+  await app.says("I’m ready for it.").waitFor();
+  if (isPhone(size)) await page.locator("#back").click();
+  // The list on a computer says what waits beside the name, and a phone's home has the card itself.
+  await (isPhone(size) ? page.locator(".need", { hasText: "Lab" }) : app.row("Lab")).getByText("Engineer 1 waits for you in T3").waitFor();
+  made.Lab.keeps.run("update tasks set state='done'");
+  await app.row("Lab").getByText("Goal met").waitFor();
 });
 
 test("a tap on what was dealt with elsewhere does nothing and says so, and words for it stay", async (t) => {
@@ -299,6 +437,7 @@ test("everything else a team can ask has its way: work to approve, a failed agen
   assert.ok(stand.calls.every(({ cmd, args }) => cmd === "answer" && args.yes === true));
   // Started again, it has a new session.
   Lab.keeps.run("update agents set state='active', session='session-engineer-1' where name='engineer-1'");
+  Lab.brief({ title: "The scale", who: "engineer-1", state: "working", done: "It weighs." });
   Lab.ask("It asks for a permission.", "session:engineer-1", "runner");
   assert.match((await view.locator(".ask").getByRole("link", { name: "Open in T3" }).getAttribute("href"))!, /^t3code:\/\/threads\/[^/]+\/session-engineer-1$/);
   Lab.keeps.run("update asks set answer='gone' where kind like 'session:%'");
@@ -366,12 +505,12 @@ test("a first goal that’s being typed stays when another is set elsewhere", as
 });
 
 test("words for a card that’s dealt with go back to the box, also from another page, and join what’s there", async (t) => {
-  const app = await small(t, { extra: (stand) => ({ Other: stand.make("other", { goal: "h", agents: [{ name: "coordinator" }] }) }) }), { page, view, made, stand } = app;
+  const app = await small(t, { extra: (stand) => ({ Other: stand.make("other", { goal: "h", agents: [{ name: "coordinator" }] }) }) }), { page, made, stand } = app;
   const [one, two] = [made.Lab.ask("Which colour?"), made.Lab.ask("Which size?")];
   await row(app, "Lab");
   await app.box.fill("A message.");
-  for (const [i, words] of ["Green.", "Small."].entries()) {
-    await button(view, "Answer in your own words").nth(i).click();
+  for (const [card, words] of [["Which colour?", "Green."], ["Which size?", "Small."]]) {
+    await button(page.locator("#lists .ask, #view .ask", { hasText: card }), "Answer in your own words").click();
     await app.box.fill(words);
     await page.keyboard.press("Escape");
   }

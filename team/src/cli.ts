@@ -5,6 +5,8 @@ import { createInterface } from "node:readline/promises";
 import { isatty } from "node:tty";
 import { call } from "./client.ts";
 import { t3Home } from "./connectors/engine/t3-home.ts";
+import { BUTTONS } from "./core/page.ts";
+import { Store } from "./core/store.ts";
 import { hookReply, readHook } from "./guardrails/claude-code.ts";
 import { closeOffice, openOffice } from "./office/open.ts";
 import { phoneOff, phoneOn, tailnet } from "./office/phone.ts";
@@ -15,7 +17,7 @@ import { allowPrs, mayOpenPrs, openPr } from "./pr.ts";
 import { config, git, home, project } from "./project.ts";
 import { keepOn, running, runs, turnOff } from "./runs.ts";
 import { engineOf, onlyOurs, placeCommand, ready, repoOf, setup } from "./setup.ts";
-import { byAgent, hadTeam, inSession, prepare, SESSION, start } from "./start.ts";
+import { byAgent, hadTeam, inSession, prepare, SESSION, sessionOnPage, start } from "./start.ts";
 
 const HELP = `team: a coordinator and the agents it briefs, on one repo
 
@@ -89,7 +91,9 @@ const text = (from: number) => { const w = words.slice(from).join(" "); return w
 const READS = ["status", "tasks", "show", "log", "read", "search", "memory", "roles", "models", "branches", "whoami"];
 
 /** An agent's session has the person's files at hand, so it could take the person's place by accident. */
-function personOnly() { if (inSession()) throw new Error(SESSION); }
+function personOnly() { if (inSession()) throw new Error(onPage() ? sessionOnPage(({ prs: `"${BUTTONS.prs}"`, limits: `"${BUTTONS.limits}"`, office: "\"Office\"" } as Record<string, string>)[cmd] ?? `"${BUTTONS.power}"`) : SESSION); }
+/** Whether the person uses an app for this team. Only an agent has to know. */
+const onPage = () => { if (!inSession()) return false; try { const s = new Store(join(where(), "team.db"), true); try { return s.get("page") === "1"; } finally { s.close(); } } catch { return false; } };
 /** The team's own folder. An agent's command names it together with the key. On its own the name may only have come along: what an agent runs, such as the tests of this very program, must not reach its team. */
 const where = () => (process.env.TEAM_KEY && process.env.TEAM_DIR) || project(process.cwd()).dir;
 async function rpc(c: string, args: object = {}, ms?: number) {
@@ -127,7 +131,7 @@ const ask = isatty(0) && isatty(1) ? async (why?: string) => {
 const setUp = () => setup(process.cwd(), { check: flags.check as string, protect: String(flags.protect ?? "").split(",").filter(Boolean), remote: flags.remote as string, ask });
 function limits() {
   const { repo } = project(process.cwd()), [name, n] = words, now = config(repo).limits;
-  if (!name) return showLimits(now);
+  if (!name) return showLimits(now, onPage());
   personOnly();
   onlyOurs(process.cwd());
   if (n === undefined) throw new Error(`which number? For example \`team limits ${name} 40\``);
@@ -135,6 +139,7 @@ function limits() {
 }
 function prs() {
   const { repo } = project(process.cwd()), now = mayOpenPrs(repo);
+  if (!words[0] && onPage()) return `The team ${now ? "can put its own branches online and open pull requests" : "opens no pull requests here"}. Your person changes that on the app's page, under "${BUTTONS.prs}".`;
   if (!words[0]) return now ? "The team can put its own branches online and open pull requests. `team prs off` takes that back." : "The team opens no pull requests here. `team prs on` lets it.";
   personOnly();
   if (!["on", "off"].includes(words[0])) throw new Error("`team prs on` or `team prs off`?");
