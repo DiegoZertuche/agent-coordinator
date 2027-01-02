@@ -88,7 +88,7 @@ export const unhurried = (context: BrowserContext) => context.addInitScript((lim
 export const drawn = (page: Page) => page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
 
 const HOUR = 3_600_000;
-type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Page) => Promise<unknown>;
+type Options = { size?: Size; /** How many pixels the screen has for each point, if it's not as many as a window of this size has. */ density?: number; still?: boolean; dir?: string; before?: (page: Page) => Promise<unknown>;
   /** Fills the board before anything starts. */
   board?: (board: Board, standin: Standin) => void;
   /** Fills the instructions. */
@@ -123,7 +123,7 @@ type Options = { size?: Size; still?: boolean; dir?: string; before?: (page: Pag
 };
 
 /** Starts the app with these threads and opens its page, signed in. */
-export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, log, patience = HOUR, teams, agentSession, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
+export async function open(t: TestContext, threads: Record<string, Thread>, { size = "wide", density, still = false, before, board, fill, hold = HOUR, noteWait = HOUR, noteAgain, away = false, reach, beat, post, alertWait, settleEvery, log, patience = HOUR, teams, agentSession, pace = { reads: 0, busy: 0, says: Infinity } }: Options = {}) {
   const dir = realpathSync(temp(t));
   const standin = new Standin();
   const store = new Store(join(dir, "data"));
@@ -166,7 +166,7 @@ export async function open(t: TestContext, threads: Record<string, Thread>, { si
   app.start();
   ends.unwatch = store.board.watch(100);
 
-  const context = await browser.newContext({ ...windowOf(size), reducedMotion: still ? "reduce" : "no-preference" });
+  const context = await browser.newContext({ ...windowOf(size), ...(density && { deviceScaleFactor: density }), reducedMotion: still ? "reduce" : "no-preference" });
   ends.context = () => context.close();
   context.setDefaultTimeout(LIMIT);
   const page = await context.newPage();

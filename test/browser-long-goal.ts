@@ -38,12 +38,16 @@ const lines = (page: Page, part: string) => page.evaluate((part) => {
 }, part);
 const SIGN = ".hallsign p", GOAL = "#lists .goal";
 
-describe("a goal and a name of any length", { concurrency: 4 }, () => {
+/** A tablet has two pixels for each point, and a phone three. With three, each page in a tablet's size took up to 1,300 MB for what it draws. */
+const densityOf = (width: number) => (width === 744 ? 2 : undefined);
+
+// Two at a time, not four as elsewhere: these pages draw large rooms, and Chrome lets go of an old drawing only later. In the slow run all of this has to fit beside another file.
+describe("a goal and a name of any length", { concurrency: 2 }, () => {
 /** How many lines have room: below one line of state, and below two. */
 const PLACES = [["a phone", 390, 844, 100, 3, 2], ["a small phone", 360, 740, 100, 2, 1], ["a narrow phone", 320, 640, 100, 2, 1], ["a tablet", 744, 1133, 100, 7, 6], ["a phone on its side", 844, 390, 100, 3, 2], ["larger text", 390, 844, 150, 1, 0], ["the largest text on a narrow phone", 320, 640, 200, 0, 0]] as const;
 for (const [where, width, height, text, one, two] of PLACES) test(`in its room a goal stays above the desk of the coordinator (${where})`, async (t) => {
   const kinds = Object.keys(TEAMS) as (keyof typeof TEAMS)[], goals = Object.keys(GOALS) as (keyof typeof GOALS)[];
-  const { page, ids } = await start(t, { size: "phone", still: true, solo: false, names: [], extra: (stand) => Object.fromEntries(kinds.flatMap((kind) => goals.map((goal) => [`${kind} ${goal}`, stand.make(`${kind} ${goal}`, { ...TEAMS[kind], goal: GOALS[goal] })]))) });
+  const { page, ids } = await start(t, { size: "phone", density: densityOf(width), still: true, solo: false, names: [], extra: (stand) => Object.fromEntries(kinds.flatMap((kind) => goals.map((goal) => [`${kind} ${goal}`, stand.make(`${kind} ${goal}`, { ...TEAMS[kind], goal: GOALS[goal] })]))) });
   await page.setViewportSize({ width, height });
   if (text !== 100) await larger(page, text);
   await page.locator("#dock").getByRole("tab", { name: "Office" }).click();
@@ -185,7 +189,7 @@ for (const [width, height, text = 100] of [...COMPUTERS, ...PHONES]) test(`in th
     Waits: [{ goal: "Sing.", agents: [{ name: "coordinator" }, { name: "engineer-1", busy: true }] }, ["1 at work"]], ManyWait: [many(11), ["11 at work"]],
   };
   // A coordinator whose turn broke off waits at its own desk, with a mark over its head.
-  const phone = PHONES.some(([w, h]) => w === width && h === height), { page, ids } = await start(t, { size: phone ? "phone" : "wide", still: true, solo: false, names: [], extra: (stand) => Object.fromEntries(Object.entries(teams).map(([name, [made]]) => { const team = stand.make(name, made); if (/wait/i.test(name)) team.keeps.set("broke:coordinator", "1"); return [name, team]; })) });
+  const phone = PHONES.some(([w, h]) => w === width && h === height), { page, ids } = await start(t, { size: phone ? "phone" : "wide", density: densityOf(width), still: true, solo: false, names: [], extra: (stand) => Object.fromEntries(Object.entries(teams).map(([name, [made]]) => { const team = stand.make(name, made); if (/wait/i.test(name)) team.keeps.set("broke:coordinator", "1"); return [name, team]; })) });
   await page.setViewportSize({ width, height });
   if (text !== 100) await larger(page, text);
   await page.getByRole("tab", { name: "Office" }).filter({ visible: true }).click();
