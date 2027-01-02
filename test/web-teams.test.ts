@@ -164,8 +164,13 @@ test("a signed-in page can make, start, stop and set a team, and nobody else can
 
   const looked = (await post("new/look", { folder: "~/fresh" }))[1], setup_ = { id: randomUUID() as string, name: "Fresh", goal: "Do it.", folder: "~/fresh" };
   assert.equal((await post("new/look", { folder: 5 }))[0], 400);
-  assert.deepEqual([(await post("new/team", { ...setup_, mark: "another" }))[0], (await post("new/team", { ...setup_, goal: "", mark: looked.mark }))[1].field], [409, "goal"]);
+  assert.deepEqual([(await post("new/team", { ...setup_, mark: "another" }))[0], (await post("new/team", { ...setup_, goal: "x".repeat(100_001), mark: looked.mark }))[1].field], [409, "goal"]);
+  for (const goal of [undefined, null, 5]) assert.equal((await post("new/team", { ...setup_, goal, mark: looked.mark }))[0], 400, "a goal that’s left empty is an empty text");
   assert.deepEqual(await post("new/team", { ...setup_, mark: looked.mark }), [204, ""]);
   await until("it's on the list", () => teams.get(setup_.id)?.goal === "Do it." && store.teamSetups().length === 0);
+  const empty = { id: randomUUID() as string, name: "Quiet", goal: "", folder: "~/quiet" }, told = stand.calls.length;
+  assert.deepEqual(await post("new/team", { ...empty, mark: (await post("new/look", { folder: empty.folder }))[1].mark }), [204, ""]);
+  await until("the one without a goal is there", () => store.teamSetups().length === 0 && teams.get(empty.id)?.power?.is === "up");
+  assert.deepEqual([teams.get(empty.id).goal, stand.calls.length], [null, told]);
   assert.doesNotMatch(JSON.stringify(lines), /THE-KEY/, "no key is in what the page gets");
 });

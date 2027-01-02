@@ -89,13 +89,13 @@ npm run instructions -- --name <name> --for "<what the project is for>"
 
 A team is a coordinator with agents of its own for each kind of work. It's run by [agent-team](../team/README.md), which is part of this app.
 
-**To make one,** tap **New project → A team**, type a name and what should be done, and choose a new folder or one you have. The page says what goes into the folder before you tap Create:
+**To make one,** tap **New project → A team**, type a name, and choose a new folder or one you have. Say what should be done, or leave that empty and write it in the chat once the team is there. The page says what goes into the folder before you tap Create:
 
 - One commit with two files, `.claude/settings.json` and `.team/config.json`. They're the team's settings and safety rules. A folder without git becomes a git repo first.
 - Your own files stay as they are, and nothing is put online. Agents get only what's committed, so the page tells you if some of your changes aren't.
 - If something is missing on your Mac or in the way in that folder, the page says what to do. It doesn't work in some unusual repos, such as a bare one or a submodule. Choose a normal clone for those.
 
-The team's coordinator then looks at the folder and comes back with a plan. If a step fails or the Mac turns off in between, the app goes on from there, and nothing is made twice.
+The team's coordinator then looks at the folder and comes back with a plan. Without a goal, no agent starts before you write what you want. If a step fails or the Mac turns off in between, the app goes on from there, and nothing is made twice.
 
 It needs [Openboard](../README.md#teams), where the agents talk to each other, and T3's own command. In T3's settings, the default permission mode for new threads has to be auto or something stricter. An agent with full access gets no work.
 
@@ -281,7 +281,7 @@ If a thread it links doesn't show up on the page, running `coord` says why.
 
 What the app keeps is in `~/.coordinator/`, readable only by you: the key for T3 (`t3-device.json`), the `coord` command, and one file (`coordinator.db`) with the allowed projects and teams, which of them are archived, the projects' tasks, questions, answers and decisions, what coordinators told each other, what you wrote to their threads from the app, every version of the instructions, the signed-in browsers and phones, and which alerts were sent, with their text. In the background it also keeps a log (`app.log`), without any chat text or key. Apart from those messages and alerts, chats and what a thread is doing are never stored. They always come from T3.
 
-Of a team, it keeps only its name, its robot and where it is, and while it's being made its goal. The rest is read from the team while you look, and never stored.
+Of a team, it keeps only its name, its robot and where it is, and while it's being made its goal, if you gave it one. The rest is read from the team while you look, and never stored.
 
 The files you send go straight on to T3, which keeps them with the chat. The app never writes them to its folder. One that you uploaded but never sent is deleted by T3 after a day.
 

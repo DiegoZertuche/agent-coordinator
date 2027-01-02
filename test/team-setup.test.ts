@@ -57,6 +57,13 @@ test("a team in a new folder: the page says what goes in, and that's all that do
   assert.deepEqual([stand.acts.map((what) => what.do).filter((what) => what !== "look"), goals(stand)], [["setup", "start"], ["Show the week."]]);
 });
 
+for (const goal of ["", " \n\t "]) test(`a team without a goal: it's made and started, and nothing is sent (${JSON.stringify(goal)})`, async (t) => {
+  const { stand, store, app, git, at, make } = await setup(t), { setups } = app(), { id } = await make(setups, "~/Projects/weather", { goal });
+  await until("it's made", () => store.teamSetups().length === 0);
+  assert.deepEqual([store.teams().map((team) => team.id), git(at("weather"), "log", "--format=%s"), stand.acts.map((what) => what.do).filter((what) => what !== "look")], [[id], "Set up the agent team", ["setup", "start"]]);
+  assert.deepEqual([stand.calls, stand.all[0].keeps.get("goal") ?? null, stand.all[0].keeps.all("select 1 from wakes").length], [[], null, 0], "nobody is told anything");
+});
+
 test("in a folder that exists only the two files are committed, never the user's own work", async (t) => {
   const { store, app, git, repo, make } = await setup(t), { setups } = app(), folder = repo("garden", { "a.txt": "a\n", "b.txt": "b\n" });
   writeFileSync(join(folder, "a.txt"), "changed\n");
@@ -119,7 +126,7 @@ test("a team that's already there only comes on the list, as it is", async (t) =
   await assert.rejects(setups.look(made.repo), /Trail Map already works in that folder/);
 });
 
-test("what's missing on the computer, a bad name and an empty goal are said before anything is made", async (t) => {
+test("what's missing on the computer, a bad name and a goal that’s too long are said before anything is made", async (t) => {
   const { stand, store, app, solo, at } = await setup(t), { setups } = app(), folder = "~/Projects/weather";
   for (const [answer, words] of [[{ missing: ["openboard"], t3: true }, /Openboard isn’t installed/], [{ missing: [], t3: false }, /no T3 to work in/], [{ missing: [], t3: true, name: false }, /doesn’t know your name/]] as const) {
     stand.says.look = { ok: true, there: false, ...answer } as any;
@@ -131,7 +138,7 @@ test("what's missing on the computer, a bad name and an empty goal are said befo
   solo("Garden", "/elsewhere");
   const { mark } = await setups.look(folder), begin = (name: string, goal: string) => setups.begin({ id: randomUUID(), name, goal, folder, mark });
   await assert.rejects(begin("garden", "x"), /already a project called Garden/);
-  await assert.rejects(begin("Weather", "  "), /Say what should be done/);
+  await assert.rejects(begin("Weather", "x".repeat(100_001)), /too long for a goal/);
   await assert.rejects(begin("", "x"));
   assert.deepEqual([store.teamSetups(), existsSync(at("weather"))], [[], false]);
 });
@@ -156,17 +163,28 @@ test("a second tap whose look at the folder comes late is the same tap", async (
   assert.equal(goals(stand).length, 1);
 });
 
-test("wherever the app is killed, it goes on from there and nothing is made twice", async (t) => {
-  for (const point of ["begun", "folder made", "folder noted", "rules added", "on the list", "started", "goal sent"]) await t.test(point, async (t) => {
-    const { stand, store, app, git, at, make } = await setup(t), first = app(point), { id } = await make(first.setups, "~/Projects/weather");
+for (const goal of ["Show the week.", ""]) test(`wherever the app is killed, it goes on from there and nothing is made twice (${goal ? "with" : "without"} a goal)`, async (t) => {
+  for (const point of ["begun", "folder made", "folder noted", "rules added", "on the list", "started", ...(goal ? ["goal sent"] : [])]) await t.test(point, async (t) => {
+    const { stand, store, app, git, at, make } = await setup(t), first = app(point), { id } = await make(first.setups, "~/Projects/weather", { goal });
     await first.setups.idle();
     assert.deepEqual(store.teamSetups().map(({ id, problem }) => [id, problem]), [[id, null]], "it waits for the next start");
     const { setups } = app();
     setups.resume();
     await until("it's made", () => store.teamSetups().length === 0);
     assert.deepEqual([store.teams().map((team) => team.id), git(at("weather"), "log", "--format=%s"), stand.all.length], [[id], "Set up the agent team", 1]);
-    assert.equal(stand.all[0].keeps.all("select 1 from log where kind='goal'").length, 1);
+    assert.equal(stand.all[0].keeps.all("select 1 from log where kind='goal'").length, goal ? 1 : 0);
+    assert.deepEqual([...new Set(goals(stand))], goal ? [goal] : []);
   });
+});
+
+test("a team without a goal goes on after Try again too, and still gets none", async (t) => {
+  const { stand, store, app, make } = await setup(t), { setups } = app();
+  stand.says.start = { no: "failed" };
+  const { id } = await make(setups, "~/Projects/weather", { goal: "  " });
+  await until("it says why", () => store.teamSetups()[0]?.problem);
+  setups.again(id);
+  await until("it's made", () => store.teamSetups().length === 0);
+  assert.deepEqual([store.teams().map((team) => team.id), stand.all.length, stand.calls], [[id], 1, []]);
 });
 
 test("a step that fails says why, can be tried again, or taken off the list with everything left as it is", async (t) => {

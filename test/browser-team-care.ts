@@ -81,6 +81,59 @@ for (const size of SIZES) test(`a team in a new folder: what goes in is said fir
   await until("nothing is being set up any more", () => store.teamSetups().length === 0);
 });
 
+const EMPTY = "What you want. You can also leave this empty and write it in the chat.";
+for (const size of SIZES) test(`a name and a folder are enough for a new team, and what the user wants then goes into the chat (${size})`, async (t) => {
+  const app = await form(t, { size }), { page, view, go, store, stand } = app, goal = page.getByLabel("What should be done?");
+  assert.equal(await goal.getAttribute("placeholder"), EMPTY);
+  assert.equal(await go.isDisabled(), true, "it has no name yet");
+  await app.write("Garden Plan", "");
+  await app.ready();
+  // The whole line can be read, without scrolling in the box.
+  assert.equal(await goal.evaluate((el) => el.scrollHeight <= el.clientHeight), true);
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `new-team-empty-${size}`);
+  await goal.fill("   ");
+  assert.equal(await go.isEnabled(), true);
+  const goOn = hold(app, "start");
+  try {
+    await go.evaluate((el) => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+    await view.locator(".steps li", { hasText: "Coordinator" }).waitFor();
+    // A reload in the middle changes nothing.
+    await page.reload();
+    await view.locator(".steps li", { hasText: "Coordinator" }).waitFor();
+  } finally { goOn(); }
+  await app.box.waitFor();
+  await view.getByText("The team has no goal yet.").waitFor();
+  assert.equal(await app.box.getAttribute("placeholder"), "Message Garden Plan");
+  await until("nothing is being set up any more", () => store.teamSetups().length === 0);
+  assert.deepEqual([app.acts(), stand.calls, store.teams().length], [["setup", "start"], [], 1]);
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `new-team-no-goal-yet-${size}`);
+  await app.box.fill("Plan the beds for spring.");
+  await page.locator("#send").click();
+  await until("the coordinator gets it", () => stand.calls.length === 1);
+  assert.deepEqual([stand.calls[0].cmd, stand.calls[0].args.text], ["tell", "Plan the beds for spring."]);
+  const [made] = stand.all;
+  made.plan({ goal: "The beds are planned for spring.", briefs: [{ key: "a", role: "engineer", title: "Plan the beds", done: "beds.md is there", files: ["beds.md"] }] });
+  await until("one card has the goal and the plan", async () => (await view.locator(".ask .forgoal .goal").innerText()) === "The beds are planned for spring.");
+  await button(view, "Start").waitFor();
+  assert.equal(await view.locator(".ask").count(), 1);
+});
+
+test("an app from before says in the form that it needs a goal, and takes one", async (t) => {
+  const app = await form(t), { page, go } = app;
+  await page.route("**/api/new/team", async (route) => route.request().postDataJSON().goal.trim() ? route.continue() : route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Say what should be done.", field: "goal" }) }));
+  await app.write("Garden Plan", "");
+  await app.ready();
+  await go.click();
+  await page.locator("#n-wrong", { hasText: "Say what should be done." }).waitFor();
+  await app.write();
+  await app.ready();
+  await go.click();
+  await app.goal.waitFor();
+  assert.equal(app.stand.calls.filter(({ cmd }) => cmd === "goal").length, 1);
+});
+
 test("a team in a folder that exists takes none of the user’s work, and says what isn’t committed", async (t) => {
   const app = await form(t, {}, (user) => {
     const folder = join(user, "Projects", "garden");

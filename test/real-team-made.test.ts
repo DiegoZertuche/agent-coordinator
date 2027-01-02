@@ -23,9 +23,9 @@ const missing = needs((() => { try { execFileSync("openboard", ["--version"], { 
 const LONG = 180_000;
 /** The scripted agents. A real one finishes its turn also while the team is stopped, but theirs ends in the middle with the team's program and never goes on. So while there's a file `hold`, whoever does a task
  *  is only busy with it, and begins once that's gone. A turn that was cut counts as over. */
-const ENGINE = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const engine = (agents: string) => `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import talking from ${JSON.stringify(join(import.meta.dirname, "talking-engine.ts"))};
+import talking from ${JSON.stringify(join(import.meta.dirname, agents))};
 export default (ctx) => {
   const engine = talking(ctx), file = join(ctx.dir, "held.json"), held = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}, here = new Set();
   const holds = () => existsSync(join(process.env.HOME, "hold")), save = () => writeFileSync(file, JSON.stringify(held));
@@ -48,12 +48,12 @@ export default (ctx) => {
 };`;
 
 /** The app as it is, with a home folder of its own. The tests act as the person on made-up data, in the way agent-team has for that. */
-async function world(t: TestContext) {
+async function world(t: TestContext, agents = "talking-engine.ts") {
   const home = realpathSync(temp(t)), state = join(home, "state"), t3 = join(home, "t3");
   mkdirSync(join(home, "bin"));
   mkdirSync(join(t3, "userdata"), { recursive: true });
   program(join(home, "bin/t3"), "#!/bin/sh\n");
-  writeFileSync(join(home, "engine.mjs"), ENGINE);
+  writeFileSync(join(home, "engine.mjs"), engine(agents));
   writeFileSync(join(home, ".gitconfig"), "[user]\nname=t\nemail=t@example.com\n[init]\ndefaultBranch=main\n");
   const before = { ...process.env };
   Object.assign(process.env, { HOME: home, TEAM_AS_PERSON: "1", TEAM_NODE: process.execPath, PATH: `${join(home, "bin")}:${process.env.PATH}` });
@@ -169,5 +169,30 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     assert.equal(w.woken().filter(({ text }) => text.includes("Keep both names short.")).length, 1, "the message came once");
     assert.deepEqual(["one.txt", "two.txt"].map((file) => git(folder, "show", `team/result:${file}`)), ["one", "two"]);
     assert.equal(git(folder, "status", "--porcelain"), kind === "existing" ? "?? mine.md" : "");
+  });
+
+  test("without a goal it starts and nobody works, until the user writes what they want and taps Start", { timeout: WHOLE }, async (t) => {
+    const w = await world(t, "wishing-engine.ts"), { home, store, git } = w, folder = join(home, "Projects", "demo"), id = crypto.randomUUID();
+    const { mark } = (await w.app.post("new/look", { folder })).body;
+    assert.equal((await w.app.post("new/team", { id, name: "Demo", goal: " ", folder, mark })).status, 204);
+    // The app is closed and opened again while the team's program starts.
+    await until("its program starts", () => store.teamSetups()[0]?.step === "coordinator");
+    const app = await w.again();
+    await until("it's made", () => store.teams().length === 1 && store.teamSetups().length === 0, LONG);
+    await until("it runs and waits for the user", () => app.shown().power.is === "up" && app.shown().state === "No goal yet", LONG);
+    const quiet = () => w.keeps((s) => ({ goal: s.get("goal") ?? null, goals: s.all("select 1 from log where kind='goal'").length, sessions: s.agents().filter((agent) => agent.session).length, wakes: s.all("select 1 from wakes").length, tasks: s.tasks().length, asks: s.all("select 1 from asks").length }));
+    await pause(2000); // the team's program looks around every 100 ms, and there's nothing for anyone to do
+    assert.deepEqual([w.woken(), quiet()], [[], { goal: null, goals: 0, sessions: 0, wakes: 0, tasks: 0, asks: 0 }]);
+    assert.deepEqual([(await daemons(store.teams()[0].repo)).length, w.added.length, app.shown().asks], [1, 1, []]);
+
+    // What the user writes brings one card with the goal and the plan. Only a tap on it sets the goal.
+    const path = `teams/${id}`;
+    assert.equal((await app.post(`${path}/say`, { id: "the-first-words", agent: "coordinator", text: "I want apples", about: null })).status, 204);
+    await until("the card", () => app.shown().asks[0]?.kind === "plan", LONG);
+    const { asks } = app.shown();
+    assert.deepEqual([asks.length, asks[0].plan!.goal, quiet().goals, quiet().tasks], [1, "There is a file apples.", 0, 0]);
+    assert.equal((await app.post(`${path}/answer`, { card: asks[0].id, pick: 0, says: asks[0].says })).status, 204);
+    await untilSteps("it finishes", () => app.shown().state === "Goal met", () => stepsOf(join(home, "state/projects", store.teams()[0].place)));
+    assert.deepEqual([quiet().goal, quiet().goals, git(folder, "show", "team/result:apples.txt")], ["There is a file apples.", 1, "apples"]);
   });
 });

@@ -1,4 +1,4 @@
-// New project with a team: a folder, the team's safety rules in it, and its coordinator with a goal. agent-team does the work, and every step can be repeated,
+// New project with a team: a folder, the team's safety rules in it, and its coordinator, with a goal if the user gave one. agent-team does the work, and every step can be repeated,
 // so it goes on after anything that stops it. What goes into the folder is said before the user's tap, and has to be the same when it happens.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
@@ -104,7 +104,6 @@ export class TeamSetups {
     const called = check("name", () => fit(name, "name", 40).normalize()), { looked, ...where } = await this.#look(folder);
     if (looked.no) throw new Refusal("folder", looked.no);
     if (looked.mark !== mark) throw new Changed("Something about this folder has changed. Read it again, and then start the team.");
-    if (!looked.team && goal.trim() === "") throw new Refusal("goal", "Say what should be done.");
     if (goal.length > GOAL) throw new Refusal("goal", "That’s too long for a goal. Shorten it, or put it in a file in the folder.");
     store.pages.write(() => {
       if (known()) return;
@@ -182,8 +181,11 @@ export class TeamSetups {
     }
     well(await teams.act(id, { do: "start" }), "The team didn’t start.", setup.place);
     reached("started");
-    await this.#say(setup);
-    reached("goal sent");
+    // Left empty, nobody is told anything: the user writes in the chat what they want.
+    if (setup.goal !== "") {
+      await this.#say(setup);
+      reached("goal sent");
+    }
     note("done", "step = 'done'");
   }
 

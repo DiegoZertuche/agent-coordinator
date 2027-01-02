@@ -1,4 +1,4 @@
-// A new team: its name, its goal and its folder. What a team would mean for that folder is asked from the server before anything can be started.
+// A new team: its name, its folder, and its goal unless the user wants to write that in the chat. What a team would mean for that folder is asked from the server before anything can be started.
 import { esc, make, morph } from './dom.js';
 
 export function teamForm({ call, starts, made, note, slug, chosenHTML }) {
@@ -18,7 +18,7 @@ export function teamForm({ call, starts, made, note, slug, chosenHTML }) {
     if (form?.isConnected) return void (typed.where === 'new' && typed.path === null && !busy && follow());
     form = make(`<form class="new enter" id="newform" novalidate>${chosenHTML('team')}
       <label><span>Name</span><input id="n-name" autocomplete="off" maxlength="40" enterkeyhint="next"></label>
-      <label id="n-goal-of"><span>What should be done?</span><textarea id="n-goal" rows="4" placeholder="What you want, and how you’ll know it’s done"></textarea></label>
+      <label id="n-goal-of"><span>What should be done?</span><textarea id="n-goal" rows="4" placeholder="What you want. You can also leave this empty and write it in the chat."></textarea></label>
       <div><span class="lab" id="n-where">Folder</span><div class="chips" role="radiogroup" aria-labelledby="n-where"><button type="button" role="radio" data-where="new">Make a new one</button><button type="button" role="radio" data-where="have">Use one I have</button></div>
         <div class="folders" id="n-folders" role="radiogroup" aria-label="Which folder"></div><input id="n-folder" aria-label="Where the folder is" placeholder="~/…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
       <div id="n-means" role="status"></div>
@@ -73,7 +73,7 @@ export function teamForm({ call, starts, made, note, slug, chosenHTML }) {
       looked.no ? `<p class="wrong" role="alert">${esc(looked.no)}</p><button type="button" class="quiet" data-look>Look again</button>` : ''}`);
     at('#n-goal-of').hidden = Boolean(has);
     at('#n-create').textContent = has ? 'Add the team' : 'Start the team';
-    at('#n-create').disabled = busy || typed.name.trim() === '' || !looked || Boolean(looked.no) || (!has && typed.goal.trim() === '');
+    at('#n-create').disabled = busy || typed.name.trim() === '' || !looked || Boolean(looked.no);
   }
   function unsay() {
     form.querySelector('.wrong.said')?.remove();
