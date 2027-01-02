@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { temp } from "./temp.ts";
 import { LIMIT } from "./until.ts";
+import { few } from "../team/test/few.ts";
 import { program } from "../team/test/program.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -32,7 +33,7 @@ async function setup(t: TestContext) {
 
 test("help lists the npm commands, ends with 0 and does nothing", async (t) => {
   const { run, touched, untouched } = await setup(t), all = [["--help"], ["-h"], ["help"], ...COMMANDS.flatMap((name) => [[name, "--help"], [name, "-h"], [name, "help"]]), ["add", "--name", "One", "--help"], ["autostart", "on", "--help"]];
-  const answers = await Promise.all(all.map(async (args) => [args.join(" "), await run(args)] as const));
+  const answers = await few(all, async (args) => [args.join(" "), await run(args)] as const);
   for (const [args, { code, out, err }] of answers) assert.deepEqual([args, code, out, err], [args, 0, answers[0][1].out, ""]);
   assert.deepEqual(touched(), untouched);
   const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -42,7 +43,7 @@ test("help lists the npm commands, ends with 0 and does nothing", async (t) => {
 test("a word or option a command doesn't know gets a few lines too, doesn't end with 0, and does nothing", async (t) => {
   const { run, touched, untouched } = await setup(t), all = [["frob"], ["--frob"], ["--background"], [""], ["Start"], ["start", "now"], ["start", "--frob"], ["start", "--background", "--frob"], ["pair", "now"], ["pair", "--frob"],
     ["add", "--frob"], ["remove", "--name", "One", "now"], ["instructions", "--frob"], ["phone", "off", "--frob"], ["autostart", "--frob"], ["autostart", "on", "now"], ["autostart", "off", "--frob"]];
-  for (const [args, { code, out, err }] of await Promise.all(all.map(async (args) => [args.join(" "), await run(args)] as const))) {
+  for (const [args, { code, out, err }] of await few(all, async (args) => [args.join(" "), await run(args)] as const)) {
     assert.deepEqual([args, code, err], [args, 1, ""]);
     assert.match(out, /npm (start|run)/, args);
     assert.doesNotMatch(out, /made-up$/m, args);
