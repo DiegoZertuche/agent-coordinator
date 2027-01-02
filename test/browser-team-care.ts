@@ -103,7 +103,7 @@ for (const size of SIZES) test(`a name and a folder are enough for a new team, a
     await view.locator(".steps li", { hasText: "Coordinator" }).waitFor();
   } finally { goOn(); }
   await app.box.waitFor();
-  await view.getByText("The team has no goal yet.").waitFor();
+  await view.getByText("The team has no goal yet. Write what you want, and you get a plan.").waitFor();
   assert.equal(await app.box.getAttribute("placeholder"), "Message Garden Plan");
   await until("nothing is being set up any more", () => store.teamSetups().length === 0);
   assert.deepEqual([app.acts(), stand.calls, store.teams().length], [["setup", "start"], [], 1]);

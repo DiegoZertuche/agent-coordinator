@@ -184,11 +184,14 @@ describe("a team made, stopped and started by the app", { skip: missing }, () =>
     await pause(2000); // the team's program looks around every 100 ms, and there's nothing for anyone to do
     assert.deepEqual([w.woken(), quiet()], [[], { goal: null, goals: 0, sessions: 0, wakes: 0, tasks: 0, asks: 0 }]);
     assert.deepEqual([(await daemons(store.teams()[0].repo)).length, w.added.length, app.shown().asks], [1, 1, []]);
+    assert.equal(app.shown().line, "The team has no goal yet. Write what you want, and you get a plan.");
 
     // What the user writes brings one card with the goal and the plan. Only a tap on it sets the goal.
     const path = `teams/${id}`;
     assert.equal((await app.post(`${path}/say`, { id: "the-first-words", agent: "coordinator", text: "I want apples", about: null })).status, 204);
-    await until("the card", () => app.shown().asks[0]?.kind === "plan", LONG);
+    const lines = new Set<string>();
+    await until("the card", () => { lines.add(app.shown().line); return app.shown().asks[0]?.kind === "plan"; }, LONG);
+    assert.equal([...lines].some((line) => line.includes("no goal yet")), false, `once the user has written, it isn't asked for any more: ${[...lines].join(" | ")}`);
     const { asks } = app.shown();
     assert.deepEqual([asks.length, asks[0].plan!.goal, quiet().goals, quiet().tasks], [1, "There is a file apples.", 0, 0]);
     assert.equal((await app.post(`${path}/answer`, { card: asks[0].id, pick: 0, says: asks[0].says })).status, 204);

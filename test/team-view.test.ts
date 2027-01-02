@@ -329,6 +329,26 @@ test("with no goal set, your words are seen to be read, and then that a plan is 
   const first = { goal: null, goal_state: "none", reports: [] }; assert.equal(now({ ...first, said: [{ ...wish, read: null }] })[3], READS); assert.equal(now({ ...first, said: [] })[3], "The team has no goal yet."); assert.equal(now({ ...first, ...busy, planning: 300 })[3], "The coordinator is writing a plan.");
 });
 
+test("a team that never had a goal says what your words bring, but only where they do", () => {
+  const WRITE = "The team has no goal yet. Write what you want, and you get a plan.", JUST = "The team has no goal yet.", none = { goal: null, goal_state: "none" } as const;
+  const line = (team: Partial<TeamState> = {}, known: Partial<Known> = {}) => view({ ...none, ...team }, { brings: true, ...known }).line, said = (read: number | null) => [{ ...goal(200), id: 2, kind: "tell" as const, text: "A page.", read }];
+  assert.equal(line(), WRITE);
+  assert.equal(line({ agents: [member("coordinator", "arriving")] }), WRITE);
+  // A program from before sets the goal with these words, and while nobody can tell, nothing is promised.
+  for (const brings of [false, null]) assert.equal(line({}, { brings }), JUST, `${brings}`);
+  // Nobody would hear it, or nothing would come of it yet.
+  for (const known of [{ run: "stopped" }, { run: "crashed" }, { run: "starting" }, { run: "quiet" }, { run: null }, { old: true }, { problem: "unreadable" }] as Partial<Known>[]) assert.doesNotMatch(line({}, known), /Write what you want/, JSON.stringify(known));
+  assert.doesNotMatch(line({ paused: true }), /Write what you want/);
+  assert.equal(line({ problems: ["T3: it doesn't answer"] }), JUST);
+  assert.equal(line({ agents: [member("coordinator", "stuck")] }), JUST, "it has to be started again first");
+  // Once you wrote, it's as it was. An answer that brought no plan leaves the team where it was.
+  assert.equal(line({ said: said(null) }), "The coordinator is reading your message.");
+  assert.equal(line({ said: said(210), agents: [member("coordinator", "working")] }), "The coordinator is reading your message.");
+  assert.equal(line({ said: said(210), agents: [member("coordinator", "working")], planning: 300 }), "The coordinator is writing a plan.");
+  assert.equal(line({ said: said(210) }), WRITE);
+  assert.equal(line({ goal: "A page.", goal_state: "active" }).includes("no goal"), false);
+});
+
 const tap = (target: string, state: TeamTap["state"], more: Partial<TeamTap> = {}): TeamTap => ({ id: `tap-${target}`, teamId: "team-1", target, pick: 0, call: { cmd: "answer", args: {} }, label: "Both", state, why: null, due: 0, endedAt: null, ...more });
 test("each card says what can be tapped, and whether it takes words", () => {
   const plan = { briefs: [{ key: "a", role: "engineer", title: "One", done: "it works" }] }, of = (...given: Parameters<typeof asks>) => { const { picks, words, agent } = view({ ...asks(...given), plan }).asks[0]; return [picks, words, agent]; };

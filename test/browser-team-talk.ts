@@ -437,8 +437,21 @@ for (const size of SIZES) test(`the card says right below its goal that it repla
 for (const size of SIZES) test(`the first words to a team without a goal are a wish too (${size})`, async (t) => {
   const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, view, made, pass } = app, { Fresh } = made;
   await row(app, "Fresh");
-  await view.getByText("The team has no goal yet.").waitFor();
+  const line = view.locator("[data-k=line]"), fits = async () => assert.deepEqual([await sideways(page), await line.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= document.querySelector("#box")!.getBoundingClientRect().top)], [[], true]);
+  await until("it says what to do", async () => (await line.textContent()) === "The team has no goal yet. Write what you want, and you get a plan.");
   assert.equal(await app.box.getAttribute("placeholder"), "Message Fresh");
+  await fits();
+  await picture(page, `no-goal-yet-${size}`);
+  // Twice as large: on a phone the text grows, and on a computer the window holds half as much.
+  const was = page.viewportSize()!, one = (await line.boundingBox())!.height;
+  if (isPhone(size)) await page.evaluate(() => document.body.style.setProperty("-webkit-text-size-adjust", "200%", "important"));
+  else await page.setViewportSize({ width: was.width / 2, height: was.height / 2 });
+  if (isPhone(size)) assert.ok((await line.boundingBox())!.height > one * 2, "it's larger, and has more lines");
+  await until("nothing runs over", async () => (await sideways(page)).length === 0); // the window's parts move to their places first
+  await fits();
+  await picture(page, `no-goal-yet-large-${size}`);
+  await page.evaluate(() => document.body.style.removeProperty("-webkit-text-size-adjust"));
+  await page.setViewportSize(was);
   await write(app, "Make a page for our choir.");
   await view.getByText("The coordinator is reading your message.").waitFor();
   Fresh.plan({ ...PLAN, goal: "Our choir has a page." });
@@ -448,6 +461,28 @@ for (const size of SIZES) test(`the first words to a team without a goal are a w
   await button(view, "Undo").waitFor();
   await pass();
   await until("it’s set", () => Fresh.keeps.get("goal") === "Our choir has a page.");
+});
+
+for (const size of SIZES) test(`only the chat of a team that hears you asks for what you want (${size})`, async (t) => {
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }, { name: "engineer-1" }] }) }) }), { page, view, made } = app, asks = page.getByText("Write what you want").filter({ visible: true });
+  const list = page.locator("#groups");
+  await list.getByText("No goal yet").first().waitFor();
+  assert.equal(await list.getByText("Write what you want").count(), 0, "the list");
+  await row(app, "Fresh");
+  await asks.waitFor();
+  await (isPhone(size) ? page.getByRole("tab", { name: "Room" }) : button(page, "Go to the room")).click();
+  await page.locator(".hallsign, .roomsign, canvas.floor").filter({ visible: true }).first().waitFor();
+  assert.equal(await asks.count(), isPhone(size) ? 0 : 1, "the room has it only in the chat beside it");
+  await app.who("engineer-1").click();
+  await until("the box is the agent’s", async () => (await app.box.getAttribute("placeholder")) === "Message Engineer 1");
+  assert.equal(await asks.count(), 0, "an agent’s own chat");
+  if (isPhone(size)) { await page.locator("#back").click(); await page.getByRole("tab", { name: "Chat" }).click(); }
+  else { await page.reload(); await row(app, "Fresh"); }
+  await asks.waitFor();
+  made.Fresh.stop();
+  await page.locator("#down", { hasText: "The team is stopped." }).waitFor();
+  assert.deepEqual([await asks.count(), await app.box.isVisible()], [0, false]);
+  assert.equal(await view.locator("[data-k=line]").textContent(), "Nothing is lost. The team goes on where it was.");
 });
 
 for (const size of SIZES) test(`where the program takes no goal with a plan, you set the next one after one that’s met, and the first one of all (${size})`, async (t) => {
@@ -464,6 +499,7 @@ for (const size of SIZES) test(`where the program takes no goal with a plan, you
   if (isPhone(size)) await page.locator("#back").click();
   await row(app, "Fresh");
   await until("the box is for the goal", async () => (await app.box.getAttribute("placeholder")) === "What do you want done?");
+  assert.equal(await view.locator("[data-k=line]").textContent(), "The team has no goal yet.", "here your words set the goal");
   await write(app, "Make a page.");
   await until("it’s the goal", () => made.Fresh.keeps.get("goal") === "Make a page.");
   await until("the box is for messages again", async () => (await app.box.getAttribute("placeholder")) === "Message Fresh");

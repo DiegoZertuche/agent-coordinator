@@ -143,7 +143,7 @@ export class TeamView {
     const briefs = team?.briefs.map((brief) => this.#brief(brief, crew)) ?? [];
     const restarts: ShownAsk[] = team ? [...idle.map((ask) => this.#ask(ask, team)), ...stuckOf(team).filter((agent) => !taken.includes(`r-${agent}`)).map((agent) => ({ ...blank, id: `r-${agent}`, kind: "other", q: `${nameOf(agent)} can’t go on`, short: "", picks: ["Start it again"], agent, note: notes.get(`r-${agent}`) ?? "" }))] : [];
     return {
-      id, name, seat, self: team?.self ?? "", mood, state, works: !["needs", "met"].includes(mood) || run !== "up" || team!.paused ? null : busy ? `${busy} at work` : leads ? "Working" : null, next: met && run === "up" && sure && !old && !team!.paused && brings === false, first: team?.goal === null && brings === false, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care }), trouble: (team?.problems ?? []).map(inApp), asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
+      id, name, seat, self: team?.self ?? "", mood, state, works: !["needs", "met"].includes(mood) || run !== "up" || team!.paused ? null : busy ? `${busy} at work` : leads ? "Working" : null, next: met && run === "up" && sure && !old && !team!.paused && brings === false, first: team?.goal === null && brings === false, off, gone: problem === "gone", old, goal: team?.goal ?? null, line: lineOf({ run, old, problem, team, busy, met, leads, asks: asks.length > 0, care, wish: brings === true }), trouble: (team?.problems ?? []).map(inApp), asks, briefs, topics: team?.topics ?? 0, goalId: `${team?.goal_id ?? 0}-${team?.self ?? ""}`,
       settled: settled.filter(({ card }) => ![...asks, ...restarts].some(({ id }) => id === card)), restarts,
       power: { is: care.doing ?? (off ? (problem || run === null ? "unsure" : "stopped") : run === "starting" ? "starting" : "up"), sure: sure && run !== "quiet", paused: team?.paused ?? false, problem: care.problem }, set: team?.set ? setOf(team.set) : null,
       board: { posts: team?.board ?? 0, writes: writes ?? null, waits: [...new Set((team?.asks ?? []).flatMap(({ thread }) => (typeof thread === "string" ? thread : [])))] },
@@ -282,7 +282,8 @@ function setOf({ limits, fits, prs, models: { all, roles, may }, problem }: Sett
     roles: roles.map((one) => ({ ...one, name: one.role === "coordinator" ? "Coordinator" : `${job(one.role)}s` })),
   };
 }
-function lineOf({ run, old, problem, team, busy, met, leads, asks, care }: { run: Known["run"]; old: boolean; problem: Known["problem"]; team: TeamState | null; busy: number; met: boolean; leads: boolean; asks: boolean; care: Care }): string {
+/** `wish`: the program takes a goal with a plan, so the user's words bring one. */
+function lineOf({ run, old, problem, team, busy, met, leads, asks, care, wish }: { run: Known["run"]; old: boolean; problem: Known["problem"]; team: TeamState | null; busy: number; met: boolean; leads: boolean; asks: boolean; care: Care; wish: boolean }): string {
   const last = team ? " This is how it was." : "";
   if (care.problem) return care.problem;
   if (problem === "gone") return `The team isn’t there any more.${last}`;
@@ -298,10 +299,12 @@ function lineOf({ run, old, problem, team, busy, met, leads, asks, care }: { run
   const { briefs, paused, goal } = team!, done = briefs.filter((brief) => brief.state === "done").length, far = briefs.length === 0 ? "" : briefs.length === 1 ? ` The one brief ${done ? "is" : "isn’t"} done${done ? "" : " yet"}.` : ` ${done || "None"} of ${briefs.length} briefs ${done > 1 ? "are" : "is"} done.`;
   if (run === "quiet") return `The team’s program doesn’t answer right now. This is what it wrote down last.${far}`;
   if (paused) return `Paused. Whoever is in the middle of something finishes that first.${far}`;
+  // Only where that's what comes of it, and not while the coordinator is at something or in trouble.
+  const invites = wish && !leads && stuckOf(team!).length === 0 && team!.problems.length === 0;
   const reading = reads(team!, leads) ? "The coordinator is reading your message." : "";
   if (leads && plans(team!)) return `The coordinator is writing a plan.${goal === null || met ? "" : far}`;
   if (met) return reading ? reading : leads ? "The coordinator is at work." : busy ? `${busy} at work.` : "";
   // What it asks says for itself what it waits for.
   if (asks) return `${busy ? `${busy} at work.` : leads ? "The coordinator is at work." : ""}${far}`.trim();
-  return `${busy ? `${busy} at work.` : goal === null ? reading || "The team has no goal yet." : leads ? (briefs.length ? "The coordinator is at work." : "The coordinator is writing a plan.") : team!.agents.some((agent) => agent.role === "coordinator" && agent.doing === "arriving") ? "The coordinator is starting." : begins(team!) ? `The coordinator is reading your ${begins(team!)}.` : "Nobody is at work right now."}${far}`;
+  return `${busy ? `${busy} at work.` : goal === null ? reading || `The team has no goal yet.${invites ? " Write what you want, and you get a plan." : ""}` : leads ? (briefs.length ? "The coordinator is at work." : "The coordinator is writing a plan.") : team!.agents.some((agent) => agent.role === "coordinator" && agent.doing === "arriving") ? "The coordinator is starting." : begins(team!) ? `The coordinator is reading your ${begins(team!)}.` : "Nobody is at work right now."}${far}`;
 }
