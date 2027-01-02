@@ -10,7 +10,7 @@ import type { Known, Member, Planned, Said, Settings, Start, TeamState, Work } f
 
 export type Mark = "needs" | "working" | "review" | "asks" | "next" | "done";
 /** `line` is everything about a brief in one go, `more` its own words, files and branch. */
-export type ShownPlan = { /** What the work is for: the goal that the yes sets, or the one that is set already. */ goal: string | null; /** What the user has to know about where that work begins. */ start: string | null; briefs: { title: string; line: string; more: string | null }[]; roles: { name: string; html: string }[]; foot: string };
+export type ShownPlan = { /** What the work is for: the goal that the yes sets, or the one that is set already. */ goal: string | null; /** Says so if the yes puts that goal in place of one that the user set. */ replaces: string | null; /** What the user has to know about where that work begins. */ start: string | null; briefs: { title: string; line: string; more: string | null }[]; roles: { name: string; html: string }[]; foot: string };
 /**
  * What waits for the user. `q` is one line, `short` the same for a bubble, and `html` the rest. `picks` can be tapped, and `words` says what the user's
  * own words would be. `agent` is who it's about, if it's not the whole team, `t3` leads to where only T3 can take the answer, and `note`
@@ -154,7 +154,7 @@ export class TeamView {
   #ask(ask: TeamState["asks"][number], team: TeamState): ShownAsk {
     const { talks } = team, plan = planOf(team), hidden = isHidden(ask, team), { who, kind, about, text } = ask, agent = kind === "session" || kind === "restart" ? (about.split(":")[1] ?? who) : null, session = agent !== null && kind === "session" && Object.hasOwn(talks, agent) ? talks[agent].session : null;
     const how = { ...blank, picks: hidden ? [] : choicesOf(ask).map(({ label }) => label), words: wordsFor(ask), agent, says: saysOf(ask, team), t3: session === null || this.#environment() === "" ? null : `t3code://threads/${this.#environment()}/${encodeURIComponent(session)}` };
-    if (kind === "plan" && plan) return { ...how, id: cardOf(ask), kind: "plan", q: "Here’s the plan. Shall we start?", short: "I have a plan. Shall we start?", plan: this.#plan(plan, text, team.goal_state === "active" ? team.goal : null) };
+    if (kind === "plan" && plan) return { ...how, id: cardOf(ask), kind: "plan", q: "Here’s the plan. Shall we start?", short: "I have a plan. Shall we start?", plan: this.#plan(plan, text, team) };
     // How to answer in the team's own way doesn't belong here, and a thread in T3 gets a link.
     const said = inApp(text.replace(/^here is the plan\. (?=Reply "approve")/, ""));
     if (hidden) return { ...how, id: cardOf(ask), kind: "plan", q: "This plan can’t be shown, so it can’t start. Ask for changes, and the coordinator writes it again.", short: "My plan can’t be shown. Ask me to write it again.", html: this.#html(said) };
@@ -165,14 +165,14 @@ export class TeamView {
   }
 
   /** From the plan itself, because only that is what a yes would start. Around it the team's own words, about its branches and models. */
-  #plan({ goal, start, briefs, roles }: NonNullable<ReturnType<typeof planOf>>, text: string, active: string | null): ShownPlan {
+  #plan({ goal, start, briefs, roles }: NonNullable<ReturnType<typeof planOf>>, text: string, team: TeamState): ShownPlan {
     const place = (key: string) => briefs.findIndex((brief) => brief.key === key), lines = text.split("\n"), last = lines.findLastIndex((line) => /^\d+\. \*\*/.test(line)), models = lines.slice(0, last).find((line) => line.startsWith("Models: "));
     // The goal and where its work begins come last there, and the card has them in a place of their own.
     const ends = goal === null ? -1 : lines.indexOf(SETS, last + 1);
     const check = (brief: Planned) => (brief.reviewer === "you" ? " You check it." : brief.verify ? " A verifier checks it too." : "");
     const files = (brief: Planned) => [brief.files?.length ? `Files: ${brief.files.map(code).join(", ")}` : "", brief.branch ? `Branch: ${code(brief.branch)}` : ""];
     return {
-      goal: goal ?? active, start: start && beginning(start),
+      goal: goal ?? (team.goal_state === "active" ? team.goal : null), replaces: goal !== null && replaces(goal, team) ? "This replaces the goal you set." : null, start: start && beginning(start),
       briefs: briefs.map((brief) => {
         const more = [brief.body?.trim() ?? "", ...files(brief)].filter(Boolean).join("\n\n");
         return { title: brief.title, line: `${job(brief.role)}${brief.needs?.length ? after(brief.needs.map(place)) : ""}. ${ended(brief.done)}${check(brief)}`, more: more ? this.#html(more) : null };
@@ -217,6 +217,11 @@ const code = (text: string) => { const mark = "`".repeat(Math.max(0, ...[...text
 
 /** The line with which agent-team begins what it says about a plan's goal. A test there keeps the two alike. */
 const SETS = "A yes also sets this goal:";
+/** Whether a plan's goal is another one than the user set. Once work for that has begun, no plan can change it. In other spacing it's still the same. */
+function replaces(brought: string, { goal, goal_state, briefs }: TeamState): boolean {
+  const words = (text: string) => text.trim().replace(/\s+/g, " ");
+  return goal !== null && goal_state === "active" && briefs.length === 0 && words(brought) !== words(goal);
+}
 /** Where the work for a goal begins, if it isn't simply what the user has. */
 function beginning({ is, with: what }: Start): string | null {
   if (is === "without") return "The last result isn’t merged, so this starts without it. If it should build on that, ask for changes.";

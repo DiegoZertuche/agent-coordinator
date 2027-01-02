@@ -17,8 +17,8 @@ export const briefOf = (t, id) => t.briefs.find((brief) => brief.id === id);
 
 // ---------- what it needs ----------
 const fold = (key, name, unfold, inner) => `<button class="fold" data-fold="${esc(key)}" data-k="f-${esc(key)}" aria-expanded="${unfold.has(key)}">${name}</button>${unfold.has(key) ? `<div class="rich" data-k="in-${esc(key)}">${inner}</div>` : ''}`;
-function planHTML(id, { goal, start, briefs, roles, foot }, unfold) {
-  return `${goal ? `<div class="forgoal" data-k="${id}-goal"><p>The goal</p><p class="goal">${esc(goal)}</p></div>` : ''}<ol class="plan">${briefs.map((brief, i) => `<li data-k="${id}-${i}"><div><b>${esc(brief.title)}</b><span>${esc(brief.line)}</span>${brief.more ? fold(`${id}-b${i}`, 'All of it', unfold, brief.more) : ''}</div></li>`).join('')}</ol>${
+function planHTML(id, { goal, replaces, start, briefs, roles, foot }, unfold) {
+  return `${goal ? `<div class="forgoal" data-k="${id}-goal"><p>The goal</p><p class="goal">${esc(goal)}</p>${replaces ? `<p class="why">${esc(replaces)}</p>` : ''}</div>` : ''}<ol class="plan">${briefs.map((brief, i) => `<li data-k="${id}-${i}"><div><b>${esc(brief.title)}</b><span>${esc(brief.line)}</span>${brief.more ? fold(`${id}-b${i}`, 'All of it', unfold, brief.more) : ''}</div></li>`).join('')}</ol>${
     roles.map((role, i) => `<div class="newrole" data-k="${id}-r${i}"><p>New kind of agent: ${esc(role.name)}</p>${fold(`${id}-r${i}`, 'What it’s told', unfold, role.html)}</div>`).join('')}<div class="planfoot rich">${foot}${start ? `<p>${esc(start)}</p>` : ''}</div>`;
 }
 /** Whether nothing can be said to it: it isn't there, or its program is from an earlier version. */

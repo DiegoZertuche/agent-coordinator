@@ -287,6 +287,36 @@ for (const size of SIZES) test(`a wish after a met goal becomes one card with th
   await step(7, "work");
 });
 
+for (const size of SIZES) test(`the card says right below its goal that it replaces the one you set, and only then (${size})`, async (t) => {
+  const MINE = "Every lesson is easy to follow.", SAYS = "This replaces the goal you set.", LAST = "This builds on the last result, which isn’t merged yet.";
+  const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Lab: stand.make("lab", { goal: MINE, agents: [{ name: "coordinator" }] }) }) }), { page, view, made } = app, { Lab } = made;
+  const card = view.locator(".ask"), box = card.locator(".forgoal"), foot = card.locator(".planfoot"), plans = async (goal: string, more = {}) => { Lab.plan({ ...PLAN, goal, ...more }); await until(goal, async () => (await card.count()) === 1 && (await card.locator(".goal").textContent()) === goal); };
+  await row(app, "Lab");
+  await plans("Every lesson  is easy\nto follow. ");
+  assert.equal(await card.getByText("replaces").count(), 0, "it’s the same goal");
+  await plans("Lessons 1 to 5 are easy to follow on one reading. Code and numbers stay as they are.");
+  const reads = async (goal: string) => {
+    assert.deepEqual(await box.locator("p").allTextContents(), ["The goal", goal, SAYS]); assert.equal(await card.getByText(SAYS).count(), 1, "in one place only");
+    assert.equal(await box.ariaSnapshot(), ["The goal", goal, SAYS].map((text) => `- paragraph: ${text}`).join("\n"), "a screen reader says it right after the goal");
+    const [words, note, all] = await Promise.all([box.locator(".goal"), box.getByText(SAYS), box].map(async (it) => (await it.boundingBox())!)); assert.ok(note.y >= words.y + words.height && note.y + note.height <= all.y + all.height && note.x >= all.x && note.x + note.width <= all.x + all.width);
+  };
+  await reads("Lessons 1 to 5 are easy to follow on one reading. Code and numbers stay as they are.");
+  assert.ok(!(await card.innerText()).includes(MINE), "nothing more about it");
+  assert.deepEqual(await sideways(page), []);
+  await box.evaluate((it) => it.scrollIntoView({ block: "center" }));
+  await picture(page, `goal-replaced-${size}`);
+  const long = `${"Every lesson is easy to follow on one reading, and code and numbers stay as they are. ".repeat(21)}${"x".repeat(190)}`; // as long as a goal can be
+  await plans(long); await reads(long); assert.deepEqual(await sideways(page), []);
+  await box.getByText(SAYS).evaluate((it) => it.scrollIntoView({ block: "center" }));
+  await picture(page, `goal-replaced-long-${size}`);
+  Lab.merge(false); await plans("Only lesson 1 is easy to follow.", { builds_on_last: true });
+  await reads("Only lesson 1 is easy to follow."); assert.equal(await foot.locator("p").last().textContent(), LAST, "where the work begins stays above Start");
+  Lab.merge(true); Lab.keeps.set("goal_state", "finished"); await plans("The next one.");
+  assert.equal(await card.getByText("replaces").count(), 0, "the one before is met");
+  Lab.keeps.set("goal", null); Lab.keeps.set("goal_state", "none"); await plans("The first one.");
+  assert.equal(await card.getByText("replaces").count(), 0, "there was none");
+});
+
 for (const size of SIZES) test(`the first words to a team without a goal are a wish too (${size})`, async (t) => {
   const app = await start(t, { size, names: [], solo: false, extra: (stand) => ({ Fresh: stand.make("fresh", { agents: [{ name: "coordinator" }] }) }) }), { page, view, made, pass } = app, { Fresh } = made;
   await row(app, "Fresh");

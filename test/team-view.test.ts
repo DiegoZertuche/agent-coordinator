@@ -294,6 +294,16 @@ test("a plan for a goal that's set shows that one", () => {
   const { goal: _, ...plan } = GOAL, card = view({ goal: "Yours.", ...asks("plan", "x"), plan }).asks[0];
   assert.deepEqual([card.plan!.goal, card.plan!.start, card.says], ["Yours.", null, null]); assert.equal(view({ ...MET, ...asks("plan", "x"), plan }).asks[0].plan!.goal, null, "one that's met isn't what it's for");
 });
+test("a plan says that its goal replaces the one you set, as long as no work for that has begun", () => {
+  const SAYS = "This replaces the goal you set.", SET = { goal: "Lessons for everyone.", goal_state: "active" as const }, card = (more: Partial<TeamState>, goal = GOAL.goal, start: Start = { is: "yours", last: [] }) => view({ ...asks("plan", around(goal)), plan: { ...GOAL, goal, start }, ...more }).asks[0].plan!;
+  const set = card(SET); assert.deepEqual([set.goal, set.replaces, set.start], [GOAL.goal, SAYS, null]); assert.ok(!JSON.stringify(set).includes(SET.goal), "what yours was isn't on it");
+  const both = card(SET, GOAL.goal, { is: "on", last: ["team/result"] }); assert.equal(both.replaces, SAYS); assert.match(both.start!, /^This builds on/);
+  for (const same of ["Every lesson is easy. The code stays.", "  Every lesson  is easy.\n\n\tThe code stays.\n", "Every\u00a0lesson is easy.\r\nThe code stays."]) assert.equal(card({ ...SET, goal: same }).replaces, null, "only the spacing is another one");
+  assert.equal(card({ ...SET, goal: "every lesson is easy. The code stays." }).replaces, SAYS);
+  assert.equal(card({ goal: null, goal_state: "none" }).replaces, null, "there was none"); assert.equal(card(MET).replaces, null, "that one is met");
+  assert.equal(card({ ...SET, briefs: [work(1, "working")] }).replaces, null, "its work has begun, so a yes wouldn't count");
+  const { goal: _, ...plan } = GOAL; assert.equal(view({ ...SET, ...asks("plan", "x"), plan }).asks[0].plan!.replaces, null, "a plan for the goal that's set, as an older program sends it");
+});
 test("a goal that can't be read hides its plan", () => { for (const goal of [5, ["x"]]) assert.equal(view({ ...MET, ...asks("plan", "x"), plan: { ...GOAL, goal } as any }).asks[0].plan, null); });
 test("with no goal set, your words are seen to be read, and then that a plan is written", () => {
   const wish = { ...goal(200), id: 2, kind: "tell" as const, text: "Easier." }, reports = [{ id: 1, at: 100, text: "Done." }], now = (more: Partial<TeamState>) => { const { mood, state, works, line } = view({ ...MET, reports, said: [wish], ...more }); return [mood, state, works, line]; };

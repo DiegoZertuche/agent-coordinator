@@ -5,7 +5,7 @@ import talking from "./talking-engine.ts";
 export default (ctx: Context) => talking(ctx, async ({ agent, id, run, sh }, text) => {
   if (agent === "coordinator") {
     const [, how, name] = text.match(/(I want|Rather|On top of that) (\w+)/) ?? [];
-    if (!name || !/No goal is set now/.test(text)) return /approved the plan/.test(text) || !/Every brief is done|the whole result/.test(text);
+    if (!name || !/No goal is set now|^New goal from your person/m.test(text)) return /approved the plan/.test(text) || !/Every brief is done|the whole result/.test(text);
     // Whatever a coordinator tries, it can't set a goal by itself.
     await run(`goal "${name}"`).then(() => { throw new Error("it could set a goal"); }, () => {});
     await run("plan --begin");

@@ -94,4 +94,17 @@ test("a real team takes its first goal and the next ones from what the user writ
   await met();
   has(branch(), "cherries", "mine", "pears", "plums");
   assert.deepEqual([git("rev-parse", "main"), goals()], [main, 3]);
+
+  // The user sets a goal by itself, and the plan for it brings another one. The card says that it replaces theirs, and Start does that.
+  await until("it shows that one too", () => app.shown().state === "Goal met");
+  await run("goal", "I want dates");
+  const dates = await shows("dates");
+  assert.equal(dates.plan!.replaces, "This replaces the goal you set.");
+  assert.deepEqual([cherries.plan!.replaces, plums.plan!.replaces, apples.plan!.replaces], [null, null, null], "none was set that they could replace");
+  assert.deepEqual([(await now()).goal, goals()], ["I want dates", 4]);
+  assert.equal(await start(dates), 204);
+  pass();
+  await until("the plan's goal is set", async () => (await now()).goal === "There is a file dates.");
+  await met();
+  assert.equal(goals(), 5);
 });
