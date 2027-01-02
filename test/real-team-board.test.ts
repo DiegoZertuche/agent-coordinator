@@ -47,6 +47,8 @@ test("the app's board is the real team's board, and words from there reach its a
   await until("it hears what waited for it", () => heard("Which names will they get?").length > 0);
   assert.deepEqual(heard("Which names will they get?"), ["coordinator"], "it's told what waited for it, once");
   const plan = (await status()).asks[0];
+  // The card is there a moment before the team has read its own thread on the board. In the app nobody can open that thread, or write in it, before then.
+  await until("the plan's thread is on the app's board", async () => (await board()).some((row) => row.id === plan.thread));
   for (const [i, word] of ["approve", "yes", "ok", "Approve."].entries()) assert.deepEqual(await write(`word-${i}`, word, plan.thread), [200, { thread: plan.thread }]);
   assert.equal((await write("alone", "approve", null))[0], 200);
   await until("they all stand there", async () => (await says(plan.thread)).filter((text) => text.startsWith("you: ")).length === 4);
