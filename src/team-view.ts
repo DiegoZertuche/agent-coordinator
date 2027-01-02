@@ -2,7 +2,7 @@
 import { render } from "./markdown.ts";
 import { NOTE } from "./answers.ts";
 import type { TeamEntry, TeamTap } from "./store.ts";
-import { cardOf, choicesOf, isHidden, passed, planOf, saysOf, stuckOf, wordsFor } from "./team-answers.ts";
+import { cardOf, choicesOf, isHidden, isPutAway, NOT_NEEDED, passed, planOf, saysOf, stuckOf, wordsFor } from "./team-answers.ts";
 import { questionOf, type TalkItem } from "./team-chat.ts";
 import type { Talk } from "./talks.ts";
 import { LIMITS, type Care } from "./team-care.ts";
@@ -40,10 +40,10 @@ export type ShownTeam = {
 
 type ShownItem = { of: TalkItem; json: string };
 const blank = { html: null, plan: null, picks: [], words: null, agent: null, t3: null, note: "", away: false };
-/** What stands where a card was, until the team has it. Only what Undo can still take back says that it's done. A note stays for a while, if its card is gone. */
-const settledOf = (taps: TeamTap[], down: boolean, away: Set<string>): ShownTap[] => taps.flatMap(({ id, target, state, label, why, endedAt }): Omit<ShownTap, "away">[] =>
+/** What stands where a card was, until the team has it. Only what Undo can still take back says that it's done. A note stays for a while, if its card is gone. What was put away was under Briefs, also when the team has nothing of it any more. */
+const settledOf = (taps: TeamTap[], down: boolean, away: Set<string>): ShownTap[] => taps.flatMap(({ id, target, pick, state, label, why, endedAt }) => (
   state === "held" ? [{ id, card: target, text: down ? `${label}. The team gets it once it runs again` : label, undo: true }] : state === "sending" ? [{ id, card: target, text: why ?? "Your answer is on its way to the team.", undo: null }]
-    : state === "dropped" && endedAt! + NOTE > Date.now() ? [{ id, card: target, text: why ?? "", undo: null }] : []).map((one) => ({ ...one, away: away.has(one.card) }));
+    : state === "dropped" && endedAt! + NOTE > Date.now() ? [{ id, card: target, text: why ?? "", undo: null }] : []).map((one) => ({ ...one, away: pick === NOT_NEEDED || away.has(one.card) })));
 
 const FACES = 9;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -241,8 +241,9 @@ function begins({ agents, briefs, asks, goal_state, said }: TeamState): "goal" |
 const plans = ({ planning }: TeamState) => typeof planning === "number";
 /** No goal is active, and the coordinator has the user's words or is about to get them. They can be a wish or a question, and only it can tell. */
 function reads({ goal_state, said, agents, reports }: TeamState, leads: boolean): boolean {
-  const lead = agents.find(({ role }) => role === "coordinator"), last = said.findLast(({ kind, to }) => to === lead?.name && ["tell", "answer", "changes"].includes(kind));
-  return goal_state !== "active" && last !== undefined && last.at > (reports.at(-1)?.at ?? 0) && (last.read === null || leads);
+  const lead = agents.find(({ role }) => role === "coordinator"), all = said.filter(({ kind, to }) => to === lead?.name && ["tell", "answer", "changes"].includes(kind)), last = all.findLast((one) => !isPutAway(one));
+  // Once it has read the last words, it's at work on them until something else came. A question that was put away is no message.
+  return goal_state !== "active" && last !== undefined && last.at > (reports.at(-1)?.at ?? 0) && (last.read === null || (leads && last === all.at(-1)));
 }
 
 /** What asks for the user that isn't a question of the coordinator. */

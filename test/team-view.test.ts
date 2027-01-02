@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { TeamTap } from "../src/store.ts";
-import { choicesOf } from "../src/team-answers.ts";
+import { choicesOf, NOT_NEEDED, PUT_AWAY } from "../src/team-answers.ts";
 import { TeamBoard } from "../src/team-board.ts";
 import type { Known, Member, Post, TeamState, Work } from "../src/teams.ts";
 import { TeamView } from "../src/team-view.ts";
@@ -167,6 +167,21 @@ test("an answer to another question moves on from this one, Undo takes that back
   const wrote = { asks: [one], said: [{ ...goal(700), kind: "tell" as const }] };
   assert.deepEqual(left(wrote, [tapOn(A, { due: 5_600, state: "undone", endedAt: 900 })]), []);
   assert.deepEqual(left(wrote, [tapOn(A, { due: 5_600, state: "undone", endedAt: 650 })]), [A]);
+});
+
+test("putting an old question away leaves the newest one in the chat, and says nothing of a message", () => {
+  const one = question(1, 400), old = question(0, 100), OLD = "a0-2s", both = { asks: [old, one] };
+  assert.deepEqual(left(both, [tapOn(OLD, { due: 5_600, pick: NOT_NEEDED })]), [], "on its way, and the other one stays");
+  const put = { ...goal(700), kind: "answer" as const, text: PUT_AWAY, about: "Question 0?" };
+  assert.deepEqual(left({ asks: [one], said: [put] }), [], "and so it is once the team has it");
+  assert.deepEqual(left({ asks: [one], said: [{ ...put, text: "Small" }] }), ["a1-b4"], "another answer moves on");
+  const line = (said: TeamState["said"]) => view({ goal_state: "finished", agents: [member("coordinator", "working")], said }).line;
+  assert.notEqual(line([{ ...put, text: "Small" }]), line([put]));
+  assert.equal(line([put]), line([]));
+  const wrote = { ...goal(600), kind: "tell" as const }, unread = { ...wrote, read: null };
+  assert.equal(line([wrote]), "The coordinator is reading your message.");
+  assert.equal(line([wrote, put]), line([]), "that one was read long ago");
+  assert.equal(line([unread, put]), line([wrote]), "this one wasn't");
 });
 
 test("when it can't be sure, it says so and claims nothing", () => {

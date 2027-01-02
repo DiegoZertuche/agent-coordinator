@@ -25,13 +25,14 @@ function planHTML(id, { goal, replaces, start, briefs, roles, foot }, unfold) {
 export const deaf = (t) => t.off || t.old;
 /** Why a tap on this card wasn't sent. */
 const noteHTML = ({ note }) => (note ? `<p class="why" role="status">${esc(note)}</p>` : '');
-/** What can be tapped, and the way to the user's own words. Only a button approves something. */
-function answersHTML(t, { id, picks, words, t3, says }) {
+/** What can be tapped, and the way to the user's own words. Only a button approves something. Only a question that has left the chat can be put away, and -1 says so (`NOT_NEEDED` in src/team-answers.ts). */
+function answersHTML(t, { id, picks, words, t3, says, away }) {
   if (deaf(t)) return `<p class="waitsoff">You can answer once the team ${t.off ? 'runs' : 'was started'} again.</p>`;
   const own = (name, how) => `<button class="${how}" data-words="${esc(id)}" data-of="${esc(t.id)}" data-k="words-${esc(id)}">${name}</button>`;
   const buttons = picks.map((pick, i) => `<button class="btn" data-card="${esc(id)}" data-pick="${i}"${says ? ` data-says="${esc(says)}"` : ''} data-of="${esc(t.id)}" data-k="pick-${esc(id)}-${i}">${esc(pick)}</button>`).join('') + (t3 ? inT3(t3, `Open in T3${arrow('out')}`, 'class="btn"') : '')
     + (words === 'changes' ? own('Ask for changes', 'btn second') : words === 'answer' && !picks.length ? own('Answer in your own words', 'btn') : '');
-  return `${buttons ? `<div class="answers">${buttons}</div>` : ''}${words === 'answer' && picks.length ? own('Answer in your own words', 'own') : ''}`;
+  return `${buttons ? `<div class="answers">${buttons}</div>` : ''}${words === 'answer' && picks.length ? own('Answer in your own words', 'own') : ''}${
+    away ? `<button class="own" data-card="${esc(id)}" data-pick="-1" data-of="${esc(t.id)}" data-k="away-${esc(id)}">Not needed any more</button>` : ''}`;
 }
 const askHTML = (t, ask, unfold) => `<div class="ask" ${slot(ask.id)}><p class="q">${esc(ask.q)}</p>${ask.plan ? planHTML(ask.id, ask.plan, unfold) : ask.html ? `<div class="rich">${ask.html}</div>` : ''}${noteHTML(ask)}${answersHTML(t, ask)}</div>`;
 /** Where the cards of a team stand. Each keeps its place while others come and go, and a tapped one makes room for what was tapped. */

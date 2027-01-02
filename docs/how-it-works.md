@@ -222,6 +222,7 @@ If the user writes instead of tapping, here or in T3, the coordinator closes the
   - One thing is different: for what the user wrote in T3 itself, a team only knows when its coordinator began to read it. So a question that was asked while such a message waited in T3 leaves the chat too.
   - Everything else stays in the chat until it's settled, because it approves or spends something or holds someone up: a plan, work to check, a limit, hours that are over, an agent that failed, a session that waits in T3.
   - What the user writes never answers the question. It stays open in the team, and its row and the office still say that the team needs them.
+  - **"Not needed any more"** puts such a question away, under Briefs and on a phone's home. Only a question that has left the chat has it, and the app refuses the tap for anything else. It's held for Undo and sent once, as [every tap](#answering-a-team) is. For the team it's an ordinary answer (`PUT_AWAY` in `src/team-answers.ts`), so a program from before this takes it too. Its words say that nothing was decided or approved, and that the agent may ask again in a new question. Until then an open question keeps the team from finishing its goal. In the chat it's the line "You put away …", because the user wrote nothing. Unlike an answer, it doesn't move on from the question that stands in the chat.
 
 ## A thread
 
@@ -747,7 +748,7 @@ From [the mockup with teams](../mockup/index.html), with pictures in [`look/scre
 - **Team settings** say why a start or stop didn't work, have three more limits behind "More limits", and say how many can be at work at once when the limits don't fit together. For models they say "Effort" and use the provider's own words, such as "Opus 5.6 · low". The mockup has words of its own there.
 - **A team whose files are gone** can be taken off the list on its page.
 - **An answer in one's own words** goes at once, as every message does. In the mockup it has Undo.
-- **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan".
+- **Labels over the user's words** say what they were for: "Goal", "Changes to the plan", "Answer to: …". An approval stays in the chat as the line "You approved the plan". So does a question that was put away.
 - **A long goal** is cut with "…": in the phone's room after as many lines as fit above the coordinator's desk, and under Briefs after four, with "All of it" below. In the office who's at work meanwhile stands beside what the team needs, and is left out if there's no room for both. On a computer a long team name ends at the board there.
 - **One line at the end of the chat** says how far the team is.
 - **Reports of earlier goals** stay in the chat. "Set the next goal" is there only for a team with an earlier program, and once: in the report if that's the last thing in the chat, and otherwise at its end.

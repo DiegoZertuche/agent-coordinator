@@ -12,7 +12,7 @@ import { Link } from "../src/link.ts";
 import { Push } from "../src/push.ts";
 import { Store } from "../src/store.ts";
 import { TeamAlerts } from "../src/team-alerts.ts";
-import { TeamAnswers, cardOf } from "../src/team-answers.ts";
+import { NOT_NEEDED, TeamAnswers, cardOf } from "../src/team-answers.ts";
 import { TeamCare } from "../src/team-care.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Teams } from "../src/teams.ts";
@@ -340,6 +340,24 @@ test("a tap on its card deals with it, also while the team still shows it", asyn
   assert.equal(answers.tap(id, cardOf(teams.of(id).team!.asks[0]), 0), "held");
   await pass(MINUTE);
   assert.deepEqual(texts(), []);
+});
+
+test("putting an old question away takes its alert away, and Undo brings no second one", async (t) => {
+  const { asks, answers, alerts, devices, made, teams, pass, texts, id } = await setup(t);
+  await asks("One?");
+  await pass();
+  await pass(WAIT);
+  await pass(MINUTE);
+  await made.team.tell(YOU, "coordinator", "Go on.", true);
+  await pass();
+  assert.equal(alerts.open(devices.phone).length, 1);
+  const card = cardOf(teams.of(id).team!.asks[0]);
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "held");
+  await pass();
+  assert.deepEqual(alerts.open(devices.phone), []);
+  assert.equal(answers.undo(id, answers.of(id)[0].id), true);
+  await pass(MINUTE);
+  assert.deepEqual(texts(), [["phone", "Trail Map", "One?"]]);
 });
 
 test("someone is looking at it: none, for no device, and agent-team says nothing either", async (t) => {

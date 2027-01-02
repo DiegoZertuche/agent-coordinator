@@ -1,4 +1,5 @@
 // Brings the made-up teams to life in the stand-in T3: every agent has a thread there, reads what it gets, and answers with made-up words. No model.
+import { PUT_AWAY } from "../src/team-answers.ts";
 import type { Standin } from "./standin.ts";
 import type { Plan, StandTeam, StandTeams } from "./stand-teams.ts";
 import { Thread } from "./threads.ts";
@@ -116,6 +117,7 @@ export class TeamLife {
     }
     if (answered?.kind === "plan" && args.yes) return this.#starts(team, then);
     if (answered?.kind === "plan") return then("That makes sense. I’ve changed the plan.", () => { const { briefs } = planFor(""), goal = keeps.get("goal_state") === "active" ? undefined : `${this.#goals.get(team) ?? "What you asked for."} ${args.text}`; team.plan({ goal, briefs: [{ ...briefs[0], title: "What you asked for", done: args.text, body: undefined }, ...briefs.slice(1).map((brief) => ({ ...brief, needs: brief.needs?.filter((key) => key !== "build") }))] }); });
+    if (answered?.kind === "question" && args.text === PUT_AWAY) return then("All right. I’ll go on without it, and nothing changes there.");
     if (answered?.kind === "question") return then(`Good, thanks. I’ve told everyone at work: “${args.text}”.`);
   }
 

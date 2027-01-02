@@ -1,5 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { PUT_AWAY } from "../src/team-answers.ts";
 import { conversation } from "../src/team-chat.ts";
 import type { Said, TeamState } from "../src/teams.ts";
 import { START, Thread } from "./threads.ts";
@@ -48,6 +49,16 @@ describe("a conversation with an agent", () => {
     ]);
     const set = conversation({ said: [at(8, { kind: "goal", text: "More.", unmerged: ["team/result"] })], reports: [], talks: {} } as unknown as TeamState, "coordinator", null, false);
     assert.match(set.items[1].text, /merge team\/result and set the goal again\.$/, "a plan can't change that where the program takes no goal with one");
+  });
+  test("a question that was put away is one line, where the user did that, and not their words", () => {
+    const put = said({ id: 2, to: "coordinator", kind: "answer", text: PUT_AWAY, about: "Save both recipes? One photo out of ten shows two.", at: START + 2 });
+    assert.deepEqual(lines(null, [put, said({ id: 3, to: "coordinator", at: START + 3, read: START + 3 })], "coordinator"), ["note: You put away “Save both recipes?”", "me: Use tabs."]);
+    assert.deepEqual(lines(null, [{ ...put, about: "Look at `this`." }], "coordinator"), ["note: You put a question away"]);
+    // While the agent answers what the user wrote before, it still does, and once it has this it's at work on it.
+    const thread = new Thread().ask("[team runner]", { from: "note" }).tool(), read = thread.now + 30_000, asked = said({ read }), away = { ...put, to: "engineer-1", at: read + 1 }, at = (all: Said[], state: any) => conversation(team(all), "engineer-1", state).replying;
+    assert.deepEqual([at([asked], thread.tool().state()), at([asked, away], thread.state())], [true, true]);
+    const answered = new Thread().ask("[team runner]", { from: "note" }).says("Nearly there.").tool(), then = { ...away, at: answered.now + 1 };
+    assert.deepEqual([at([then], answered.state()), at([{ ...then, read: then.at + 1 }], answered.state())], [false, true]);
   });
   test("a stop and the next start are there where they happened, and end nobody's answer", () => {
     const thread = new Thread().ask("[team runner]", { from: "note" }).tool(), read = thread.now + 30_000, state = thread.tool().state();

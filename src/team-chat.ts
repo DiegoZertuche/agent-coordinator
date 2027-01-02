@@ -1,6 +1,7 @@
 // The conversation with an agent of a team, put together from two sides: what the user said through this app or agent-team's own office, which the team
 // keeps, and what the agent says in its own thread, which T3 has.
 import { talkOf, type Item } from "./chat.ts";
+import { isPutAway } from "./team-answers.ts";
 import type { Said, TeamState } from "./teams.ts";
 
 /** `unread`: the agent gets it at its next step. `label` says what a message answers. A `report` is what the team says about a goal it met. */
@@ -22,6 +23,7 @@ function shownOf({ id, kind, text, about, once, at, read, unmerged }: Said, brin
   const base = { id: once ?? `s${id}`, at: new Date(at).toISOString() }, q = about === null ? null : questionOf(about).q;
   if (isPower(kind)) return [{ ...base, who: "note", text: kind === "stopped" ? "You stopped the team." : "You started the team again." }];
   if (kind === "approved" || kind === "passed") return [{ ...base, who: "note", text: kind === "approved" ? "You approved the plan" : `You approved “${about}”` }];
+  if (isPutAway({ kind, text })) return [{ ...base, who: "note", text: q === null ? "You put a question away" : `You put away “${q}”` }];
   const label = kind === "goal" ? "Goal" : kind === "changes" ? "Changes to the plan" : kind === "sent-back" ? `Changes to “${about}”` : kind === "answer" ? (q === null ? "Answer" : `Answer to: ${q}`) : undefined;
   return [{ ...base, who: "me", text, ...(label && { label }), ...(read === null && { waiting: "unread" as const }) },
     ...(unmerged.length ? [{ ...base, id: `${base.id}-unmerged`, who: "note" as const, text: `The last result isn’t merged, so this goal starts without it. If it builds on that, ${brings ? "tell the coordinator" : `merge ${both(unmerged)} and set the goal again`}.` }] : [])];
@@ -32,13 +34,13 @@ export function conversation(team: TeamState, name: string, state: any, brings =
   const mine = team.said.filter((one) => one.to === name), since = team.talks[name]?.since ?? 0, loaded = Boolean(state?.projection), leads = team.agents?.some((agent) => agent.name === name && agent.role === "coordinator") ?? name === "coordinator";
   const chat = loaded ? talkOf(state, mine.flatMap(({ read }) => read ?? []), since) : null, starts = chat?.starts ?? [];
   /** Where a message stands: where it was read, and at the end until then. T3 can have the turn it began a little earlier than the team wrote that down. */
-  const placeOf = ({ kind, at, read }: Said) => {
-    if (kind === "approved" || kind === "passed" || isPower(kind)) return at;
+  const placeOf = ({ kind, text, at, read }: Said) => {
+    if (kind === "approved" || kind === "passed" || isPower(kind) || isPutAway({ kind, text })) return at;
     if (read === null) return Infinity;
     const start = starts.findLast((one) => one <= read + CLOSE);
     return start !== undefined && start >= read - CLOSE ? Math.min(read, start) : read;
   };
-  const told = [...mine.map((one) => ({ place: placeOf(one), items: shownOf(one, brings), heard: isPower(one.kind) ? null : one.read !== null })),
+  const told = [...mine.map((one) => ({ place: placeOf(one), items: shownOf(one, brings), heard: isPower(one.kind) || (isPutAway(one) && one.read === null) ? null : one.read !== null })),
     ...(leads ? team.reports : []).map(({ id, at, text }) => ({ place: at, items: [{ id: `report-${id}`, who: "report" as const, text, at: new Date(at).toISOString() }], heard: false }))].toSorted((a, b) => a.place - b.place);
   const first = chat?.hasOlder ? state.projection.visibleTurnItems[0]?.item : undefined, from = first === undefined ? 0 : (first.startedAt ?? first.updatedAt).epochMilliseconds;
   const items: TalkItem[] = [];

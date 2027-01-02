@@ -50,6 +50,13 @@ export function choicesOf({ id, at, kind, about, answers }: Ask, start: Start | 
   if (about === "limit") return yes("OK", "Seen");
   return kind === "question" ? answers.map((text) => ({ label: text, said: text, cmd: "answer", args: { id, at, text, yes: false } })) : [];
 }
+/** In place of a button's number: the one under a question that has left the chat, which puts it away. The page has the same number (`answersHTML` in teams.js). */
+export const NOT_NEEDED = -1;
+/** What the team gets then. It's an ordinary answer, so a team from before this takes it too, and its words keep the agent from reading a yes into it. The chat knows it by these words (`isPutAway`), so with others the ones from before would show as the user's own message. */
+export const PUT_AWAY = "I put this question away without an answer, because I don’t need it any more. Nothing was decided and nothing was approved, so this is not a yes to anything in it, nor to what you suggested. Go on with what doesn’t depend on it. If you can’t go on without an answer, ask me again in a new question.";
+const putAway = ({ id, at }: Ask): Choice => ({ label: "Not needed any more", said: "You put this question away", cmd: "answer", args: { id, at, text: PUT_AWAY, yes: false, reads: true } });
+/** Whether the user put a question away with that, and so wrote nothing. */
+export const isPutAway = ({ kind, text }: Pick<Said, "kind" | "text">) => kind === "answer" && text === PUT_AWAY;
 /** What the user's own words are on a card, if it takes any. */
 export const wordsFor = ({ kind, about }: Ask): "answer" | "changes" | null => (kind === "plan" || kind === "review" ? "changes" : kind === "question" || about === "quiet" ? "answer" : null);
 /** Agents that can't go on although nothing asks about it. Each can be started again from its own page. */
@@ -62,14 +69,15 @@ const WORDS = new Set<Said["kind"]>(["goal", "tell", "answer", "changes", "sent-
 /**
  * The questions of a team's coordinator that have left the chat, by their cards: the user has written or answered another one since, or a newer one came. It's the
  * rule for a coordinator alone (`away` in board.ts), read from what the team keeps. Nothing else that waits ever leaves: a plan, a check, a limit and the like.
+ * Putting an old one away only tidies up, so the newest one stays where it is.
  */
 export function passed({ agents, asks, said, typed }: TeamState, taps: TeamTap[], when: (one: Pick<Said, "once" | "at">) => number): Set<string> {
   const questions = asks.filter(({ kind, about }) => kind === "question" && about === "question"), lead = agents.find(({ role }) => role === "coordinator")?.name;
   if (questions.length === 0) return new Set();
   const tappedAt = ({ id, due }: TeamTap) => when({ once: id, at: due - HOLD }), flies = ({ state }: TeamTap) => state === "held" || state === "sending";
   // A team's page asks this all the time, and there can be many words since an old question. The last ones nearly always settle it, so the others are left alone.
-  const oldest = Math.min(...questions.map(({ at }) => at)), words = said.filter(({ kind, to, at }) => WORDS.has(kind) && to === lead && at > oldest).reverse();
-  const tapped = taps.filter((tap) => (flies(tap) || tap.state === "sent") && questions.some((one) => cardOf(one) === tap.target));
+  const oldest = Math.min(...questions.map(({ at }) => at)), words = said.filter((one) => WORDS.has(one.kind) && one.to === lead && one.at > oldest && !isPutAway(one)).reverse();
+  const tapped = taps.filter((tap) => tap.pick !== NOT_NEEDED && (flies(tap) || tap.state === "sent") && questions.some((one) => cardOf(one) === tap.target));
   return new Set(questions.filter((one) => {
     // What the user does while an answer to this one is on its way says nothing about it, if that comes to nothing.
     const card = cardOf(one), own = taps.findLast(({ target }) => target === card), from = own ? tappedAt(own) : Infinity, until = own?.endedAt ?? Infinity;
@@ -115,10 +123,11 @@ export class TeamAnswers {
 
   /** `changed` means that the card on the screen isn't there any more, `down` that the team can't take it, and `old` that it can't before it's started again. The page had shown what was there until `saw`, and `says` is what the card said then. */
   tap(teamId: string, card: string, pick: number, saw = Infinity, says: string | null = null): "held" | "same" | "other" | "changed" | "down" | "old" {
-    const { run, team, old, brings } = this.#teams.of(teamId), before = this.#store.teamTaps(teamId).find((one) => one.target === card && this.#counts(one));
+    const { run, team, old, brings } = this.#teams.of(teamId), taps = this.#store.teamTaps(teamId), before = taps.find((one) => one.target === card && this.#counts(one));
     if (before) return before.pick === pick ? "same" : "other";
     const ask = team?.asks.find((one) => cardOf(one) === card), stuck = card.startsWith("r-") && team ? stuckOf(team).find((name) => `r-${name}` === card) : undefined;
-    const choice = (ask ? (isHidden(ask, team!) ? [] : choicesOf(ask, planOf(team!)?.start)) : stuck === undefined ? [] : again(stuck))[pick];
+    const isOld = () => passed(team!, taps, whenSent(this.#store, teamId, taps)).has(card);
+    const choice = pick === NOT_NEEDED ? (ask && isOld() ? putAway(ask) : undefined) : (ask ? (isHidden(ask, team!) ? [] : choicesOf(ask, planOf(team!)?.start)) : stuck === undefined ? [] : again(stuck))[pick];
     if (!choice || (ask && saysOf(ask, team!) !== says)) return "changed";
     if (run === "stopped" || run === "crashed") return "down";
     if (old || (choice.args.start && brings === false)) return "old";

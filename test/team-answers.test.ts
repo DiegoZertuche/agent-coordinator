@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Store } from "../src/store.ts";
-import { TeamAnswers } from "../src/team-answers.ts";
+import { NOT_NEEDED, PUT_AWAY, TeamAnswers } from "../src/team-answers.ts";
 import { TeamView } from "../src/team-view.ts";
 import { Teams } from "../src/teams.ts";
 import { Stays } from "../team/src/core/team.ts";
@@ -554,4 +554,88 @@ test("one tap that can't be looked at holds no other up", async (t) => {
   t.mock.method(store, "moveTeamTap", (...what: Parameters<typeof move>) => { if (what[0] === odd) throw new TypeError("odd"); return move(...what); });
   pass();
   await until("the other team has its answer", () => calls().some(([, args]) => (args as { text?: string }).text === "All"));
+});
+
+/** A question with answers, and the user has written something else since. */
+async function old(t: TestContext) {
+  const app = await setup(t), { made, id, run, pass } = app, ask = made.ask("Which size? I’d take small.", "question", "coordinator", ["Small", "Large"]), now = await run();
+  await now.sees(ask);
+  const moveOn = async () => {
+    pass(1000);
+    await made.team.tell({ name: "you", role: "person" }, "coordinator", "How far are we?", true);
+    made.hears("coordinator");
+    await until("the app has read that", () => now.teams.of(id).team!.said.length > 0);
+  };
+  return { ...app, ...now, ask, card: made.card(ask), moveOn, answer: () => made.keeps.one("select answer from asks where id=?", ask)!.answer };
+}
+
+test("an old question is put away with one tap, and its agent hears that nothing was decided", async (t) => {
+  const { made, id, pass, calls, answers, ask, card, moveOn, answer } = await old(t);
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "changed", "not while it stands in the chat");
+  await moveOn();
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "held");
+  assert.deepEqual([answers.tap(id, card, NOT_NEEDED), answers.tap(id, card, 0)], ["same", "other"], "two taps at once, or another window");
+  const [held] = answers.of(id);
+  assert.equal(held.label, "You put this question away");
+  assert.equal(answers.undo(id, held.id), true);
+  pass();
+  await pause(60);
+  assert.deepEqual([calls(), answer()], [[], null]);
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "held", "after Undo it can be tapped again");
+  pass();
+  await until("the team has it", () => answer() === PUT_AWAY);
+  assert.deepEqual(calls(), [["answer", { id: ask, text: PUT_AWAY, yes: false, reads: true }]]);
+  const heard = made.hears("coordinator").join("\n");
+  for (const words of [/answering "Which size\? I’d take small\."/, /put this question away/, /Nothing was decided and nothing was approved/, /not a yes/, /ask me again in a new question/]) assert.match(heard, words);
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "same", "a late second tap");
+});
+
+test("only an old question can be put away: nothing that approves, spends or still stands in the chat", async (t) => {
+  const { made, id, answers, sees, moveOn, pass, calls } = await old(t), all: number[] = [];
+  for (const kind of ["plan", "review:1", "session:engineer-1", "agent:engineer-1", "hours", "loop:t1", "limit", "quiet"]) all.push(kind === "plan" ? made.plan(PLAN) : made.ask(`About ${kind}?`, kind, "runner"));
+  await sees(all.at(-1)!);
+  await moveOn();
+  for (const one of all) assert.equal(answers.tap(id, made.card(one), NOT_NEEDED), "changed");
+  for (const pick of [-2, 2, 99]) assert.equal(answers.tap(id, made.card(1), pick), "changed", String(pick));
+  pass(1000);
+  const fresh = made.ask("And which colour?");
+  await sees(fresh);
+  assert.equal(answers.tap(id, made.card(fresh), NOT_NEEDED), "changed");
+  pass();
+  await pause(60);
+  assert.deepEqual(calls(), []);
+});
+
+test("putting one away that was settled meanwhile, or whose team is off or from before, does what other answers do", async (t) => {
+  const { stand, made, id, pass, answers, ask, card, moveOn, teams, waits } = await old(t);
+  await moveOn();
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "held");
+  made.answered(ask); // withdrawn, or answered on the board's own page
+  pass();
+  await until("it says so", () => waits(answers)[0]?.[1] === "dropped");
+  assert.equal(answers.of(id)[0].why, "This was dealt with elsewhere, so nothing was sent.");
+  await until("the app has read that", () => teams.of(id).team!.asks.length === 0);
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "changed");
+  const next = made.ask("Which colour?");
+  pass(1000);
+  await made.team.tell({ name: "you", role: "person" }, "coordinator", "And now?", true);
+  await until("that's old too", () => teams.of(id).team!.said.length > 1 && teams.of(id).team!.asks.length === 1);
+  made.stop();
+  await until("it's off", () => teams.of(id).run === "stopped");
+  assert.equal(answers.tap(id, made.card(next), NOT_NEEDED), "down");
+  stand.old = true;
+  made.up();
+  await until("it's from before", () => teams.of(id).old);
+  assert.equal(answers.tap(id, made.card(next), NOT_NEEDED), "old");
+});
+
+for (const word of [["told", "shares"], ["board", "writes"], ["goal", "brings"]] as const) test(`a team from before it took "${word[0]}" lets a question be put away too`, async (t) => {
+  const { stand, id, pass, answers, card, moveOn, answer, teams } = await old(t);
+  stand.forgets = word[0];
+  await until("the app knows", () => teams.of(id)[word[1]] === false);
+  await moveOn();
+  assert.equal(teams.of(id).old, false);
+  assert.equal(answers.tap(id, card, NOT_NEEDED), "held");
+  pass();
+  await until("the team has it", () => answer() === PUT_AWAY);
 });

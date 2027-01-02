@@ -5,8 +5,9 @@ import type { Page } from "playwright-core";
 import { isPhone, sideways } from "./look.ts";
 import { PLAN } from "./made-teams.ts";
 import { start } from "./page-teams.ts";
-import { atOnce, button, open, pause, picture, rest, tap, until } from "./page.ts";
+import { atOnce, button, holding, open, pause, picture, rest, tap, until } from "./page.ts";
 import { Thread } from "./threads.ts";
+import { PUT_AWAY } from "../src/team-answers.ts";
 import { command } from "../team/src/core/commands.ts";
 
 const SIZES = ["wide", "phone"] as const;
@@ -178,6 +179,122 @@ for (const size of SIZES) test(`after the user wrote, they see the coordinator a
   await until("it has the answer", () => made.Lab.keeps.one("select answer from asks")!.answer === "Large");
   await until("nothing waits", async () => (await lists.locator(".ask, .settled, h2:text-is('Needs you')").count()) === 0);
   assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["tell", "answer"]);
+});
+
+/** A question asked so many seconds ago. With `old` the user wrote something else 5 seconds after that, so it has left the chat. Both are far enough back that a tap of this test and its time for Undo come after them. */
+function asked(team: App["made"][string], text: string, { ago = 60, answers = [] as string[], old = true } = {}) {
+  const id = team.ask(text, "question", "coordinator", answers), at = Date.now() - ago * 1000;
+  team.keeps.run("update asks set at=? where id=?", at, id);
+  if (old) team.told("coordinator", `After ${text}`, at + 5000);
+  return id;
+}
+for (const size of SIZES) test(`an old question is put away with one tap, and nothing says any more that it waits (${size})`, async (t) => {
+  const app = await small(t, { size }), { page, view, made, pass, stand, life } = app, lists = page.locator("#lists"), home = page.locator("#list"), not = "Not needed any more";
+  asked(made.Lab, "Which pictures may I make smaller?", { answers: ["All of them", "Only the big ones"], old: false });
+  await row(app, "Lab");
+  await button(view, "All of them").waitFor();
+  assert.equal(await button(page, not).count(), 0, "not in the chat");
+  made.Lab.told("coordinator", "How far are we?", Date.now() - 30_000);
+  await until("the card has left the chat", async () => (await view.locator(".ask").count()) === 0);
+  if (isPhone(size)) await page.getByRole("tab", { name: "Briefs" }).click();
+  await button(lists, not).waitFor();
+  const [words, away] = await Promise.all(["Answer in your own words", not].map(async (name) => ({ box: (await button(lists, name).boundingBox())!, style: await button(lists, name).evaluate((el) => { const { fontSize, color, textDecorationLine } = getComputedStyle(el); return [fontSize, color, textDecorationLine]; }) })));
+  assert.deepEqual([away.style, away.box.x], [words.style, words.box.x], "it looks like the one above it");
+  assert.ok(away.box.y >= words.box.y + words.box.height && away.box.height >= 44, "below it, and as easy to hit");
+  assert.deepEqual(await sideways(page), []);
+  await picture(page, `not-needed-1-before-${size}`);
+  await tap(button(lists, not));
+  await lists.locator(".settled", { hasText: "You put this question away" }).waitFor();
+  await picture(page, `not-needed-2-tapped-${size}`);
+  await tap(button(lists, "Undo"));
+  await button(lists, not).waitFor();
+  await pass();
+  assert.deepEqual(stand.calls, [], "Undo took it back");
+  await tap(button(lists, not));
+  await button(lists, "Undo").waitFor();
+  await pass();
+  await until("the team has it", () => made.Lab.keeps.one("select answer from asks")!.answer === PUT_AWAY);
+  await until("nothing waits", async () => (await lists.locator(".ask, .settled, h2:text-is('Needs you')").count()) === 0);
+  assert.equal(await page.locator("#toggle .dot, #tabs .dot").filter({ visible: true }).count(), 0);
+  if (isPhone(size)) await page.getByRole("tab", { name: "Chat" }).click();
+  await view.locator(".log .end", { hasText: "You put away “Which pictures may I make smaller?”" }).waitFor();
+  assert.equal(await view.getByText("Nothing was decided").count(), 0, "the words for the agent aren't the user's");
+  await picture(page, `not-needed-3-after-${size}`);
+  if (isPhone(size)) await page.locator("#back").click();
+  await app.row("Lab").getByText("1 at work").waitFor();
+  assert.equal(await home.getByText(/Asks you|Which pictures/).count(), 0);
+  await page.getByRole("tab", { name: "Office" }).filter({ visible: true }).click();
+  await page.locator(".room .sign", { hasText: "1 at work" }).waitFor();
+  assert.equal(await page.locator(".caller").count(), 0);
+  assert.match(life.reads(made.Lab, "coordinator").join(), /Nothing was decided and nothing was approved/);
+});
+
+test("a phone’s home puts an old question away too, and nothing else has that button", async (t) => {
+  const app = await small(t, { size: "phone" }), { page, view, made, pass, stand } = app, card = (text: string) => page.locator(".need", { hasText: text }), not = "Not needed any more";
+  asked(made.Lab, "Which size?");
+  await row(app, "Lab");
+  made.Lab.ask("Which colour?", "question", "coordinator", ["Red"]);
+  made.Lab.plan(PLAN);
+  made.Lab.ask("engineer-1 took 40 steps.", "limit");
+  await button(view, "Start").waitFor();
+  assert.deepEqual([await view.locator(".ask").count(), await button(view, not).count()], [3, 0]);
+  await page.locator("#back").click();
+  await card("Which colour?").waitFor();
+  assert.deepEqual([await button(page, not).count(), await button(card("Which size?"), not).count()], [1, 1]);
+  await picture(page, "not-needed-home-1-before");
+  await tap(button(card("Which size?"), not));
+  await page.locator("#list .settled", { hasText: "Lab: You put this question away" }).waitFor();
+  await picture(page, "not-needed-home-2-tapped");
+  await pass();
+  await until("the team has it", () => made.Lab.keeps.one("select answer from asks")!.answer === PUT_AWAY);
+  await until("it's gone", async () => (await page.locator("#list .settled").count()) === 0);
+  assert.deepEqual([await page.locator(".need").count(), await button(page, not).count()], [3, 0], "the newest one is still in the chat, and so is the rest");
+  assert.deepEqual(stand.calls.map(({ cmd }) => cmd), ["answer"]);
+});
+
+test("putting a question away counts once from two windows, does nothing once it was withdrawn, and a team that’s off or from before has no button for it", async (t) => {
+  const app = await small(t), { page, made, web, context, pass, stand } = app, lists = page.locator("#lists"), not = "Not needed any more";
+  const old = async (text: string, ago: number) => { const id = asked(made.Lab, text, { ago }); await button(lists.locator(".ask", { hasText: text }), not).waitFor(); return id; };
+  const answer = (id: number) => made.Lab.keeps.one("select answer from asks where id=?", id)!.answer;
+  await row(app, "Lab");
+  const first = await old("Which size?", 60), other: Page = await context.newPage();
+  await other.goto(web.signInLink());
+  await button(other.locator("#lists"), not).waitFor();
+  for (const one of [page, other]) await rest(button(one.locator("#lists"), not));
+  // The other window is behind: its tap waits on its way until this one's are made.
+  const late = await holding(other, "**/answer");
+  await button(other.locator("#lists"), not).click();
+  await late.asked;
+  await atOnce(page, () => button(lists, not).dblclick());
+  await button(lists, "Undo").waitFor();
+  assert.equal(await late.go(), 204, "it's the same answer");
+  await other.locator("#lists .settled").waitFor();
+  await pass();
+  await until("the team has it", () => answer(first) === PUT_AWAY);
+  await until("it's gone in both", async () => (await lists.locator(".settled").count()) + (await other.locator("#lists .settled").count()) === 0);
+  await other.close();
+  const puts = () => stand.calls.filter(({ cmd }) => cmd === "answer").length;
+  assert.equal(puts(), 1);
+
+  const second = await old("Which colour?", 40);
+  await tap(button(lists, not));
+  await button(lists, "Undo").waitFor();
+  made.Lab.answered(second);
+  await pass();
+  await lists.getByText("This was dealt with elsewhere, so nothing was sent.").waitFor();
+  assert.equal(answer(second), "yes");
+
+  const third = await old("Which paper?", 20);
+  made.Lab.stop();
+  await lists.getByText("You can answer once the team runs again.").waitFor();
+  assert.equal(await button(lists, not).count(), 0);
+  stand.old = true;
+  made.Lab.up();
+  await lists.getByText("You can answer once the team was started again.").waitFor();
+  assert.equal(await button(lists, not).count(), 0);
+  stand.old = false;
+  await button(lists, not).waitFor();
+  assert.equal(answer(third), null);
 });
 
 for (const size of SIZES) test(`a plan and a limit stay in the chat below newer messages, with the coordinator at work (${size})`, async (t) => {
